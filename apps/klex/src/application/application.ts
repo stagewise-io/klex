@@ -60,8 +60,8 @@ import {
 } from '@/session/chat/extensions/episode-summary';
 import type { ExtensionFactory } from '@/session/chat/extensions/extension-api';
 import { createImageInputOptimizerExt } from '@/session/chat/extensions/image-input-optimizer';
-import { createJsReplSandboxExt } from '@/session/chat/extensions/js-repl-sandbox';
 import { createMcpIngressExt } from '@/session/chat/extensions/mcp-ingress';
+import { createMcpToolsExt } from '@/session/chat/extensions/mcp-tools';
 import {
   createMemoryWriterExt,
   migrateMemoryDocuments,
@@ -730,7 +730,7 @@ class ApplicationModule implements Application {
       createEffortExt,
       createNameLoaderExt,
       createSoulExt,
-      createJsReplSandboxExt,
+      createMcpToolsExt,
       createContextCompactionExt,
       defaultTimeExt,
       createImageInputOptimizerExt,

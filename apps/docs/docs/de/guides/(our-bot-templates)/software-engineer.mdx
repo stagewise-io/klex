@@ -5,6 +5,8 @@ description: Wie ein Klex Bot als Software Engineer arbeitet, Code an Coding Age
 
 Das Template Software Engineer richtet einen Klex Bot dafür ein, Entwicklungsaufgaben vom Ticket bis zum gemergten Pull Request zu übernehmen. Der Bot führt CLIs von Coding Agents wie Claude Code oder Codex CLI auf einem verbundenen Computer aus, prüft deren gesamte Arbeit und kümmert sich selbst um Pull Requests, CI, Tickets und Team-Updates. Code schreibt er nur dann von Hand, wenn eine Änderung wenige Zeilen umfasst und schneller ist als ein Briefing.
 
+Eine Übersicht über Ausgangspunkte und Anwendungsfälle findest du unter [Bot Templates](/de/guides/bot-templates).
+
 <Panel title="Gut zu wissen">
 Bot Templates werden in [Klex Cloud](https://cloud.klex.bot) verwaltet. Wenn du Klex ohne Klex Cloud selbst hostest, kannst du denselben Ablauf nutzen: Verbinde einen Computer über MCP und füge gleichwertige Agent Skills zum Datenverzeichnis deines Bots hinzu.
 </Panel>
@@ -22,7 +24,7 @@ Ein Software Engineer Bot folgt demselben Ablauf wie ein Mensch, der Coding Agen
 
 ## Was das Template enthält
 
-In [Klex Cloud](https://cloud.klex.bot) legt das Template Software Engineer Soul, Standardwerte, verwaltete Skills, Tool-Kategorien und die Onboarding-Checkliste des Bots fest.
+In [Klex Cloud](https://cloud.klex.bot) bietet das Template Software Engineer Vorgaben für Soul, verwaltete Skills, Tool-Kategorien und Start-Todos des Bots.
 
 ### Skills
 
@@ -35,7 +37,6 @@ Klex Cloud versucht bei jeder Verbindung des Bots, diese Skills in dessen Skill-
 | `review-agent-work` | Liest den gesamten Diff, führt Prüfungen selbst aus, erkennt typische Fehler, sendet konkrete Korrekturen und bereinigt Commits vor dem PR. |
 | `own-pull-requests` | Erstellt fokussierte PRs, hält CI grün, beantwortet Review-Kommentare und begleitet Merge und Deployment. |
 | `review-pull-requests` | Prüft Team-PRs auf Korrektheit, Sicherheit, Design, Tests und Lesbarkeit und trennt Blocker von optionalen Vorschlägen. |
-| `connect-your-tools` | Listet die Tool-Kategorien des Templates auf, damit der Bot passende Tools kennt und Verbindungen über Klex Cloud Connectors oder eigene MCP-Server vorschlagen kann. |
 
 ### Tool-Kategorien
 
@@ -48,9 +49,7 @@ Verbinde die bereits im Team genutzten Tools über Klex Cloud Connectors oder ei
 - **Chat.** Slack, Teams, Discord.
 - **Weitere Tools.** Sentry, PostHog, Figma, Cloud-Konsolen oder Datenbanken über MCP.
 
-### Standardwerte und Onboarding-Checkliste
-
-Standardmäßig nutzt das Template eine starke Modellstufe, empfiehlt einen mittelgroßen Cloud-Computer, falls du keinen eigenen verbindest, und aktiviert die Eigenschaften `test-first` und `small-prs`. Optional sind `nitpicker` und `boy-scout`.
+### Start-Todos
 
 Cloud versucht beim Verbinden des Bots, diese Start-Todos hinzuzufügen. Dafür muss der Bot die Todos-API unterstützen:
 

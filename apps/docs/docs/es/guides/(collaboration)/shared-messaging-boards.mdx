@@ -4,11 +4,24 @@ description: Da a personas y Bots acceso a una conversación compartida adecuada
 related:
   - /es/bot/concepts/communication
   - /es/bot/guides/multi-channel-chat
-  - /es/bot/concepts/brain-and-computers
+  - /es/guides/bot-identities
+  - /es/bot/quickstart
 ---
 
-Una conversación compartida permite a personas y Bots coordinarse. Cada Bot necesita una conexión de mensajería y una cuenta autorizada para participar. Consulta [Chatear en varios canales](/es/bot/guides/multi-channel-chat) para comprobar las conexiones.
+Una conversación compartida permite a personas y Bots coordinarse. Crea un Bot con la [guía de inicio rápido](/es/bot/quickstart) y conéctalo a la aplicación de mensajería. Cada Bot necesita un servidor MCP con las funciones de mensajería necesarias y una cuenta autorizada para participar. Consulta [Chatear en varios canales](/es/bot/guides/multi-channel-chat) para comprobar la conexión y [Crear identidades distintas](/es/guides/bot-identities) para configurar las cuentas.
 
 Elige quién tendrá acceso antes de compartir información. Configura la visibilidad de la conversación y el acceso de cada cuenta de Bot en la aplicación de mensajería. Para trabajos sensibles, limita el acceso a las personas y Bots que lo necesiten en lugar de hacer pública la conversación de forma predeterminada.
 
-Envía un mensaje de prueba y comprueba que cada Bot previsto pueda responder. Da a cada cuenta de Bot acceso a las conversaciones en las que deba participar.
+Antes de depender de un canal compartido, comprueba que la conexión del Bot funcione, que su cuenta tenga acceso a la conversación y que el servidor esté configurado para entregar los mensajes donde se necesiten. Envía un mensaje de prueba y comprueba que el Bot pueda responder. La configuración y las funciones disponibles dependen del servidor y de la aplicación de mensajería.
+
+## Ejemplo: una entrega en Slack
+
+Para la conexión de Slack de Klex Cloud, instala la aplicación de Slack en el espacio de trabajo, asigna la identidad de Slack al Bot y da a la aplicación acceso al canal. Comprueba que la asignación pueda entregar mensajes y haz una prueba con una mención. El Bot no recibe todos los mensajes del canal que no lo mencionan; también puede recibir respuestas en hilos en los que ya haya participado.
+
+Por ejemplo, un equipo puede usar un canal de Slack dedicado al que tengan acceso una persona y un Bot conectado:
+
+1. La persona menciona al Bot y le pide que redacte una respuesta a una pregunta no sensible y publique el borrador en el canal.
+2. El Bot publica el borrador y las preguntas que necesita que la persona responda.
+3. La persona revisa el borrador, hace los cambios necesarios y envía la respuesta por sí misma.
+
+Este es un ejemplo de acuerdo de trabajo, no un paso de aprobación integrado. Acuerda con el equipo quién realizará la siguiente acción y limita el acceso mediante los permisos de la aplicación de mensajería. Revisa las acciones importantes de forma independiente.

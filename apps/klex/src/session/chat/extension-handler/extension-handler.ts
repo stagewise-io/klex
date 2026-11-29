@@ -18,9 +18,11 @@ import type {
   ExtensionDeps,
   ExtensionFactory,
   GenerateTextResult,
+  HistoryTransformOptions,
   InstinctClassificationRequest,
   InstinctContext,
   InstinctInput,
+  PreparedHistoryPresentation,
   ProvisionalStepContext,
   ResolvedModel,
   StepCompleteEvent,
@@ -75,6 +77,11 @@ export interface InstinctReactionSettlement {
 }
 
 export interface ExtensionHandler {
+  prepareHistoryPresentation(
+    history: readonly ExtendedUIMessage[],
+    signal?: AbortSignal,
+  ): Promise<PreparedHistoryPresentation>;
+
   /** All instantiated extensions. */
   readonly extensions: readonly Extension[];
 
@@ -200,6 +207,7 @@ export interface ExtensionHandler {
   runHistoryTransformers: (
     history: ExtendedUIMessage[],
     model: ResolvedModel,
+    options?: HistoryTransformOptions,
   ) => Promise<{ history: ExtendedUIMessage[]; flags: TransformationFlags }>;
 
   /**
@@ -759,9 +767,61 @@ class ExtensionHandlerModule implements ExtensionHandler {
     throw new Error('History changed repeatedly during annotation preparation');
   }
 
+  async prepareHistoryPresentation(
+    history: readonly ExtendedUIMessage[],
+    signal?: AbortSignal,
+  ): Promise<PreparedHistoryPresentation> {
+    let current = structuredClone([...history]);
+    const providers: NonNullable<
+      PreparedHistoryPresentation['recoveryTools']
+    >[] = [];
+    for (const extension of this.extensions) {
+      signal?.throwIfAborted();
+      if (!extension.prepareHistoryPresentation) continue;
+      const occurrences = current.map((message) => ({
+        id: message.id,
+        parts: message.parts.length,
+      }));
+      const result = await extension.prepareHistoryPresentation(
+        current,
+        signal,
+      );
+      if (
+        result.history.length !== occurrences.length ||
+        result.history.some(
+          (message, index) =>
+            message.id !== occurrences[index]!.id ||
+            message.parts.length !== occurrences[index]!.parts,
+        )
+      ) {
+        throw new Error(
+          'Presentation preparation must preserve event occurrences',
+        );
+      }
+      current = result.history;
+      if (result.recoveryTools) providers.push(result.recoveryTools);
+    }
+    signal?.throwIfAborted();
+    return {
+      history: current,
+      recoveryTools: (ids) => {
+        const tools: ToolSet = {};
+        for (const provider of providers) {
+          for (const [name, tool] of Object.entries(provider(ids))) {
+            if (Object.hasOwn(tools, name))
+              throw new Error(`Duplicate recovery tool: ${name}`);
+            tools[name] = tool;
+          }
+        }
+        return tools;
+      },
+    };
+  }
+
   async runHistoryTransformers(
     history: ExtendedUIMessage[],
     model: ResolvedModel,
+    options: HistoryTransformOptions = { purpose: 'inference' },
   ): Promise<{ history: ExtendedUIMessage[]; flags: TransformationFlags }> {
     let currentHistory = history;
     let flags: TransformationFlags = {};
@@ -769,7 +829,11 @@ class ExtensionHandlerModule implements ExtensionHandler {
     for (const ext of this.extensions) {
       if (!ext.historyTransformer) continue;
       try {
-        const result = await ext.historyTransformer(currentHistory, model);
+        const result = await ext.historyTransformer(
+          currentHistory,
+          model,
+          options,
+        );
         const normalized = normalizeResult(result);
         currentHistory = normalized.history;
         flags = mergeFlags(flags, normalized.flags);

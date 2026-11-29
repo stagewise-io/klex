@@ -46,6 +46,7 @@ export type {
   FittedHistory,
   FittedMessage,
   FittedRecord,
+  HistoryBudget,
   HistoryFilterOptions,
   HistoryRole,
   HistorySegment,

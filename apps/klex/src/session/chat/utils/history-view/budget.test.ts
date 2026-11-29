@@ -81,6 +81,7 @@ describe('keep newest', () => {
     expect(result.text).toBe(LINES_TRUNCATION_MARKER);
     expect(result.truncated).toBe(true);
     expect(result.cursor).toBe('new');
+    expect(result.messageIds).toEqual([]);
   });
 
   it('retains the latest summary in addition to the recent ordinary suffix', () => {
@@ -98,6 +99,25 @@ describe('keep newest', () => {
     expect(text).not.toContain('old ordinary');
     expect(text).toContain('middle ordinary');
     expect(text).toContain('new ordinary');
+  });
+
+  it('reports only messages that survive summary selection and the character budget', () => {
+    const history = [
+      message('older', 'discard'),
+      message('summary', 'summary', 'facts'),
+      message('old', 'old'),
+      message('new', 'new'),
+    ];
+    const result = render(history, { keep: 'newest', recentMessageLimit: 1 });
+    expect(result.messageIds).toEqual(['summary', 'new']);
+    const bounded = render(history, {
+      keep: 'newest',
+      maxCharacters: 100,
+      recentMessageLimit: 2,
+    });
+    for (const id of bounded.messageIds)
+      expect(bounded.text).toContain(id === 'summary' ? 'facts' : id);
+    expect(bounded.messageIds).not.toContain('older');
   });
 
   it('does not duplicate a summary inside the recent range', () => {
@@ -203,6 +223,7 @@ describe('keep oldest', () => {
 
   it('keeps an existing cursor when nothing follows it', () => {
     expect(oldest(history, 'm9', 10_000)).toEqual({
+      messageIds: [],
       text: '',
       segments: [],
       cursor: 'm9',

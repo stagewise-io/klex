@@ -27,6 +27,10 @@ export interface SessionInteractionLeaseDependencies {
   sessionId: string;
   mode: InteractionMode;
   bootstrap(): Promise<PreparedInferenceContextHandle>;
+  prepareUpdate?: (
+    update: InteractionUpdateEnvelope,
+    signal?: AbortSignal,
+  ) => Promise<InteractionUpdateEnvelope>;
   executeTool(request: InteractionToolRequest): Promise<InteractionToolResult>;
   commit(
     event: RealtimeCommitEvent,
@@ -71,6 +75,16 @@ export class SessionInteractionLease implements InteractionLease {
         };
       },
     };
+  }
+
+  async prepareUpdate(
+    update: InteractionUpdateEnvelope,
+    signal?: AbortSignal,
+  ): Promise<InteractionUpdateEnvelope> {
+    signal?.throwIfAborted();
+    const result = (await this.deps.prepareUpdate?.(update, signal)) ?? update;
+    signal?.throwIfAborted();
+    return result;
   }
 
   async bootstrap(): Promise<PreparedInferenceContextHandle> {

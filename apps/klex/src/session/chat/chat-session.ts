@@ -102,6 +102,8 @@ import {
 import type { ExtendedUIMessage } from './message-types';
 import { createTurn, type Turn, type TurnResult } from './turn';
 import { BackoffManager } from './utils/backoff-manager';
+import { convertToModelMessagesExtended } from './utils/convert-to-model-messages';
+import { createTranscriptHistoryView } from './utils/history-view';
 import { ModelFallbackManager } from './utils/model-fallback-manager';
 import {
   getExtensionIdentifier,
@@ -568,6 +570,20 @@ class ChatSessionModule implements AgentSession {
       getHistory: () => [...this.messages],
       getDataPartTransformers: () =>
         this.extensionHandler.getDataPartTransformers(),
+      prepareChildContext: async (history, budget, signal) => {
+        const prepared = await this.extensionHandler.prepareHistoryPresentation(
+          history,
+          signal,
+        );
+        const rendered = createTranscriptHistoryView(
+          budget,
+          this.extensionHandler.getDataPartTransformers(),
+        ).render(prepared.history);
+        return {
+          text: rendered.text,
+          tools: prepared.recoveryTools?.(new Set(rendered.messageIds)) ?? {},
+        };
+      },
       checkpoints: {
         commit: (request) => {
           if (this._status === 'terminated') {
@@ -652,6 +668,44 @@ class ChatSessionModule implements AgentSession {
         quiesceGenerationLane: (reason) => this.quiesceGenerationLane(reason),
         resumeGenerationLane: () => this.resumeGenerationLane(),
         prepareContext: (request) => this.prepareLeaseContext(request),
+        prepareUpdate: async (update, signal) => {
+          signal?.throwIfAborted();
+          this.scheduleTranscriptSync();
+          const locator = update.source;
+          if (!locator) throw new Error('Realtime update source unavailable');
+          const source = this.messages.find(
+            (message) => message.id === locator.messageId,
+          );
+          const partIndex = locator.partIndex;
+          if (!source || source.parts[partIndex]?.type !== 'data-context')
+            throw new Error('Realtime update source unavailable');
+          const { history: projected } =
+            await this.extensionHandler.prepareHistoryPresentation(
+              [source],
+              signal,
+            );
+          const part = projected[0]?.parts[partIndex];
+          if (!part)
+            throw new Error('Realtime update presentation unavailable');
+          if (JSON.stringify(part) === JSON.stringify(source.parts[partIndex]))
+            return update;
+          const transformers = this.extensionHandler.getDataPartTransformers();
+          const messages = await convertToModelMessagesExtended(
+            [{ ...source, parts: [part] }],
+            transformers,
+          );
+          // Realtime adapters consume typed-block text, not SDK message envelopes.
+          const text = messages
+            .flatMap((message) =>
+              typeof message.content === 'string'
+                ? [message.content]
+                : message.content.flatMap((content) =>
+                    content.type === 'text' ? [content.text] : [],
+                  ),
+            )
+            .join('\n\n');
+          return { ...update, modelText: text };
+        },
         executeTool: (request) => this.executeLeaseTool(request),
         finalizeLease: () => this.finalizeLeaseState(),
         commit: (event) => this.commitLeaseEvent(event),
@@ -1133,7 +1187,10 @@ class ChatSessionModule implements AgentSession {
     // tell a routine update from one worth speaking about, so a live call
     // never starts a reply because of one; the caller's speech still does.
     if (this.leaseManager.isLeased()) {
-      return this.leaseManager.forward(event, false);
+      return this.leaseManager.forward(event, false, {
+        messageId: message.id,
+        partIndex: 0,
+      });
     }
 
     return false;
@@ -1144,7 +1201,12 @@ class ChatSessionModule implements AgentSession {
     const message = this.inboxEventMessage(event);
     const historyIndex = this.messages.length;
     this.messages.push(message);
-    if (this.leaseManager.forward(event, false)) {
+    if (
+      this.leaseManager.forward(event, false, {
+        messageId: message.id,
+        partIndex: 0,
+      })
+    ) {
       this.scheduleTranscriptSync();
       return true;
     }
@@ -1180,7 +1242,6 @@ class ChatSessionModule implements AgentSession {
     this.scheduleTranscriptSync();
   };
 
-  /** Coalesced, non-throwing transcript persistence. */
   private scheduleTranscriptSync(): void {
     this.transcriptRecorder?.scheduleSync(() => this.messages);
   }
@@ -1337,6 +1398,7 @@ class ChatSessionModule implements AgentSession {
       extensionHandler: this.extensionHandler,
       model,
       baseInstructions: voiceSystemPrompt,
+      signal: request.signal,
       onMemoryMetrics: (metrics) =>
         this.deps.logger.debug(metrics, 'Memory context rendered'),
     });

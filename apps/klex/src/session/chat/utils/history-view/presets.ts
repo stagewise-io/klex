@@ -76,7 +76,13 @@ const TRANSCRIPT_HISTORY_FILTER: HistoryFilterOptions = {
 export function createTranscriptHistoryView(
   budget: HistoryBudget = { keep: 'newest' },
   transformers: DataPartRegistry = {},
-  keys: readonly string[] = [],
+  keys: readonly string[] = [
+    'time',
+    'timezone',
+    'todos',
+    'consult-report',
+    'filtered-input',
+  ],
 ): HistoryView {
   return createHistoryView({
     filter: {

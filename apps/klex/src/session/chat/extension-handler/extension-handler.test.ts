@@ -17,6 +17,7 @@ import type {
   ExtensionFactory,
   GenerateTextArgs,
   GenerateTextResult,
+  HistoryTransformOptions,
   ProvisionalStepContext,
   ResolvedModel,
   StepCompleteEvent,
@@ -174,11 +175,112 @@ function factoryWith(
       onStepComplete: overrides.onStepComplete,
       dataPartTransformers: overrides.dataPartTransformers,
       introspect: overrides.introspect,
+      prepareHistoryPresentation: overrides.prepareHistoryPresentation,
     }),
   };
 }
 
 // --- tests ---
+
+it('passes history-transform options through existing hooks', async () => {
+  const history = [makeMessage('raw')];
+  const baseline = structuredClone(history);
+  const absent = createExtensionHandler({ ...HANDLER_OPTS, factories: [] });
+  expect(
+    (
+      await absent.runHistoryTransformers(
+        structuredClone(history),
+        mockResolvedModel,
+        { purpose: 'inference' },
+      )
+    ).history,
+  ).toEqual(baseline);
+  expect((await absent.prepareHistoryPresentation(history)).history).toEqual(
+    history,
+  );
+  const project = vi.fn(
+    async (
+      copy: ExtendedUIMessage[],
+      _model: ResolvedModel,
+      _options?: HistoryTransformOptions,
+    ) => {
+      copy[0]!.parts = [{ type: 'text', text: 'projected' }];
+      return copy;
+    },
+  );
+  const enabled = createExtensionHandler({
+    ...HANDLER_OPTS,
+    factories: [factoryWith({ historyTransformer: project })],
+  });
+  for (const purpose of [
+    'inference',
+    'transcript',
+    'realtime-update',
+  ] as const) {
+    expect(
+      (
+        await enabled.runHistoryTransformers(
+          structuredClone(history),
+          mockResolvedModel,
+          { purpose },
+        )
+      ).history[0]?.parts,
+    ).toEqual([{ type: 'text', text: 'projected' }]);
+  }
+  expect(history).toEqual(baseline);
+  expect(project).toHaveBeenCalledTimes(3);
+  expect(project.mock.calls.map((call) => call[2]?.purpose)).toEqual([
+    'inference',
+    'transcript',
+    'realtime-update',
+  ]);
+});
+
+it('prepares presentation without invoking inference transformers and scopes recovery to the selection', async () => {
+  const inference = vi.fn();
+  const recovery = vi.fn(() => ({}));
+  const history = [makeMessage('raw')];
+  const handler = createExtensionHandler({
+    ...HANDLER_OPTS,
+    factories: [
+      factoryWith({
+        historyTransformer: inference,
+        prepareHistoryPresentation: async (copy) => {
+          copy[0]!.parts = [{ type: 'text', text: 'presented' }];
+          return { history: copy, recoveryTools: recovery };
+        },
+      }),
+    ],
+  });
+  const prepared = await handler.prepareHistoryPresentation(history);
+  expect(inference).not.toHaveBeenCalled();
+  expect(history[0]!.parts).not.toEqual(prepared.history[0]!.parts);
+  const ids = new Set([history[0]!.id]);
+  prepared.recoveryTools!(ids);
+  expect(recovery).toHaveBeenCalledWith(ids);
+  const controller = new AbortController();
+  controller.abort();
+  await expect(
+    handler.prepareHistoryPresentation(history, controller.signal),
+  ).rejects.toThrow();
+});
+
+it('rejects presentation providers that mutate occurrence identity in place', async () => {
+  const handler = createExtensionHandler({
+    ...HANDLER_OPTS,
+    factories: [
+      factoryWith({
+        prepareHistoryPresentation: async (history) => {
+          history[0]!.id = 'different';
+          return { history };
+        },
+      }),
+    ],
+  });
+  await expect(
+    handler.prepareHistoryPresentation([makeMessage('raw')]),
+  ).rejects.toThrow('preserve event occurrences');
+});
 
 it('runs full-idle hooks synchronously and isolates hook failures', () => {
   const idle = vi.fn();
@@ -682,10 +784,12 @@ describe('ExtensionHandler — runHistoryTransformers', () => {
     expect(hook1).toHaveBeenCalledExactlyOnceWith(
       [makeMessage('orig')],
       mockResolvedModel,
+      { purpose: 'inference' },
     );
     expect(hook2).toHaveBeenCalledExactlyOnceWith(
       [makeMessage('orig'), makeMessage('ext1')],
       mockResolvedModel,
+      { purpose: 'inference' },
     );
     expect(result.history).toEqual([
       makeMessage('orig'),
@@ -823,6 +927,7 @@ describe('ExtensionHandler — runHistoryTransformers', () => {
     expect(hook).toHaveBeenCalledExactlyOnceWith(
       [makeMessage('a')],
       mockResolvedModel,
+      { purpose: 'inference' },
     );
   });
 });

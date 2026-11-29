@@ -19,6 +19,7 @@ import type { ProviderModelResolver } from '@/provider-registry';
 import type {
   DataBlock,
   DataPartTransformer,
+  HistoryBudget,
 } from '@/session/chat/utils/history-view';
 import type {
   ChildSessionHandle,
@@ -657,6 +658,20 @@ export function readInstinctClassification<
   return ctx.classification.answers as InstinctClassificationAnswers<K>;
 }
 
+export interface HistoryTransformOptions {
+  purpose: 'inference' | 'transcript' | 'realtime-update';
+  signal?: AbortSignal;
+}
+
+/** Presentation preparation preserves message IDs, order, and part positions.
+ * It must not run inference-only transformations or helper-model generation.
+ * Recovery tools are scoped to the selected message IDs of this preparation.
+ */
+export interface PreparedHistoryPresentation {
+  history: ExtendedUIMessage[];
+  recoveryTools?: (messageIds: ReadonlySet<string>) => ToolSet;
+}
+
 export interface Extension {
   /**
    * Checked before step-start hooks, history repair, or inference. Returning
@@ -805,6 +820,7 @@ export interface Extension {
   historyTransformer?: (
     history: ExtendedUIMessage[],
     model: ResolvedModel,
+    options?: HistoryTransformOptions,
   ) => HistoryProcessingResult | Promise<HistoryProcessingResult>;
 
   /**
@@ -872,6 +888,12 @@ export interface Extension {
    */
   onCheckpointApplied?: (event: CheckpointAppliedEvent) => void | Promise<void>;
 
+  /** Explicit opt-in for helper/live presentation, separate from inference transforms. */
+  prepareHistoryPresentation?: (
+    history: ExtendedUIMessage[],
+    signal?: AbortSignal,
+  ) => Promise<PreparedHistoryPresentation>;
+
   dataPartTransformers?: DataPartTransformers;
 
   /**
@@ -894,6 +916,12 @@ export interface ExtensionDeps {
   getHistory: () => ExtendedUIMessage[];
   /** Shared projections for history consumers; resolved after extension initialization. */
   getDataPartTransformers?: () => DataPartTransformers;
+  /** Selects and renders child context together with its scoped recovery tools. */
+  prepareChildContext?: (
+    history: readonly ExtendedUIMessage[],
+    budget: HistoryBudget,
+    signal?: AbortSignal,
+  ) => Promise<{ text: string; tools: ToolSet }>;
 
   /** Core checkpoint API; see {@link CheckpointApi}. */
   checkpoints: CheckpointApi;

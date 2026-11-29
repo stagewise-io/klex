@@ -5,6 +5,8 @@ description: Comment un Klex Bot travaille comme ingénieur logiciel, délègue 
 
 Le modèle Software Engineer configure un Klex Bot pour prendre en charge le travail de développement, du ticket à la pull request fusionnée. Il exécute des CLI d’agents de codage comme Claude Code ou Codex CLI sur un ordinateur connecté, vérifie tout leur travail et gère lui-même les pull requests, la CI, les tickets et les nouvelles de l’équipe. Il écrit le code à la main uniquement si quelques lignes suffisent et sont plus rapides qu’un brief.
 
+Consultez les [modèles de Bot](/fr/guides/bot-templates) pour découvrir les points de départ et les cas d’utilisation.
+
 <Panel title="Bon à savoir">
 Les modèles de Bot sont gérés dans [Klex Cloud](https://cloud.klex.bot). Si vous hébergez Klex vous-même sans Klex Cloud, vous pouvez suivre le même processus en connectant un ordinateur via MCP et en ajoutant des Agent Skills équivalentes au répertoire de données de votre Bot.
 </Panel>
@@ -22,7 +24,7 @@ Un Bot Software Engineer suit le même cycle qu’un ingénieur humain qui dirig
 
 ## Contenu du modèle
 
-Dans [Klex Cloud](https://cloud.klex.bot), le modèle Software Engineer définit la soul, les valeurs par défaut, les skills gérées, les catégories d’outils et la liste d’intégration initiale du Bot.
+Dans [Klex Cloud](https://cloud.klex.bot), le modèle Software Engineer fournit des indications pour la soul du Bot, les skills gérées, les catégories d’outils et les tâches initiales.
 
 ### Skills
 
@@ -35,7 +37,6 @@ Dans [Klex Cloud](https://cloud.klex.bot), le modèle Software Engineer définit
 | `review-agent-work` | Lit tout le diff, exécute les vérifications, repère les erreurs courantes, renvoie des corrections précises et nettoie les commits avant la PR. |
 | `own-pull-requests` | Ouvre des PR ciblées, maintient la CI au vert, répond aux commentaires et suit la fusion et le déploiement. |
 | `review-pull-requests` | Vérifie les PR de l’équipe pour la justesse, la sécurité, la conception, les tests et la lisibilité, en séparant blocages et suggestions facultatives. |
-| `connect-your-tools` | Liste les catégories d’outils du modèle pour aider le Bot à proposer des connexions via les connecteurs Klex Cloud ou des serveurs MCP personnalisés. |
 
 ### Catégories d’outils
 
@@ -48,9 +49,7 @@ Connectez les outils déjà utilisés par votre équipe via les connecteurs Klex
 - **Chat.** Slack, Teams, Discord.
 - **Autres outils.** Sentry, PostHog, Figma, consoles cloud ou bases de données via MCP.
 
-### Valeurs par défaut et liste d’intégration
-
-Par défaut, le modèle utilise un niveau de modèle puissant, recommande un ordinateur cloud moyen si vous ne connectez pas votre propre machine et active les traits `test-first` et `small-prs`. Vous pouvez aussi activer `nitpicker` et `boy-scout`.
+### Tâches initiales
 
 Cloud tente d’ajouter ces tâches initiales à la connexion du Bot. Celui-ci doit prendre en charge l’API des tâches :
 

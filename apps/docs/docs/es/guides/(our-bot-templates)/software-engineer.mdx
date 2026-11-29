@@ -5,6 +5,8 @@ description: Cómo trabaja un Klex Bot como ingeniero de software, delega códig
 
 La plantilla Software Engineer configura un Klex Bot para hacerse cargo del trabajo de desarrollo desde el ticket hasta la fusión del pull request. El Bot ejecuta CLI de agentes de programación como Claude Code o Codex CLI en un equipo conectado, revisa todo lo que escriben y gestiona los pull requests, la CI, los tickets y las actualizaciones al equipo. Solo escribe código a mano cuando el cambio ocupa unas pocas líneas y es más rápido que redactar instrucciones.
 
+Consulte [Plantillas de bots](/es/guides/bot-templates) para ver los puntos de partida y casos de uso.
+
 <Panel title="Conviene saberlo">
 Las plantillas de Bot se gestionan en [Klex Cloud](https://cloud.klex.bot). Si tienes Klex autoalojado sin Klex Cloud, puedes seguir el mismo flujo conectando un equipo por MCP y añadiendo Agent Skills equivalentes al directorio de datos de tu Bot.
 </Panel>
@@ -22,7 +24,7 @@ Un Bot Software Engineer sigue el mismo ciclo que un ingeniero humano al dirigir
 
 ## Qué incluye la plantilla
 
-En [Klex Cloud](https://cloud.klex.bot), la plantilla Software Engineer establece la soul del Bot, los valores predeterminados, las skills gestionadas, las categorías de herramientas y la lista inicial de incorporación.
+En [Klex Cloud](https://cloud.klex.bot), la plantilla Software Engineer ofrece orientación para la soul del Bot, skills gestionadas, categorías de herramientas y tareas iniciales.
 
 ### Skills
 
@@ -35,7 +37,6 @@ Cada vez que el Bot se conecta, Klex Cloud intenta sincronizar estas skills en s
 | `review-agent-work` | Lee todo el diff, ejecuta las comprobaciones, detecta errores habituales, envía correcciones concretas y limpia los commits antes del PR. |
 | `own-pull-requests` | Abre PR centrados, mantiene la CI en verde, responde a la revisión y sigue el trabajo hasta la fusión y el despliegue. |
 | `review-pull-requests` | Revisa los PR del equipo en cuanto a corrección, seguridad, diseño, pruebas y legibilidad, y separa bloqueos de sugerencias opcionales. |
-| `connect-your-tools` | Enumera las categorías de herramientas de la plantilla para que el Bot conozca las útiles y pueda proponer conexiones mediante conectores de Klex Cloud o servidores MCP personalizados. |
 
 ### Categorías de herramientas
 
@@ -48,9 +49,7 @@ Puedes conectar las herramientas que ya usa tu equipo mediante conectores de Kle
 - **Chat.** Slack, Teams, Discord.
 - **Otras herramientas.** Sentry, PostHog, Figma, consolas de nube o bases de datos mediante MCP.
 
-### Valores predeterminados y lista de incorporación
-
-Por defecto, la plantilla usa un nivel de modelo potente, recomienda un equipo cloud mediano si no conectas uno propio y activa los rasgos `test-first` y `small-prs`. También puedes activar `nitpicker` y `boy-scout`.
+### Tareas iniciales
 
 Cloud intenta añadir estas tareas iniciales cuando se conecta el Bot. Para ello, el Bot debe admitir la API de tareas:
 

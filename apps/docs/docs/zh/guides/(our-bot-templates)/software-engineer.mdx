@@ -5,6 +5,8 @@ description: 了解 Klex Bot 如何作为软件工程师工作、将代码委派
 
 Software Engineer 模板将 Klex Bot 配置为负责从工单到合并拉取请求的工程工作。Bot 在已连接的计算机上运行 Claude Code 或 Codex CLI 等编码代理的 CLI，审查它们编写的所有内容，并自行处理拉取请求、CI、工单和团队更新。只有修改仅涉及几行代码且手写比编写任务说明更快时，Bot 才会亲自编写代码。
 
+有关起点和使用案例的概览，请参阅 [Bot 模板](/zh/guides/bot-templates)。
+
 <Panel title="提示">
 Bot 模板在 [Klex Cloud](https://cloud.klex.bot) 中管理。如果你在不使用 Klex Cloud 的情况下自行托管 Klex，可以通过 MCP 连接计算机，并向 Bot 的数据目录添加等效的 Agent Skills，以使用相同的工作流程。
 </Panel>
@@ -22,7 +24,7 @@ Software Engineer Bot 遵循与人类工程师指导编码代理相同的工作�
 
 ## 模板包含的内容
 
-在 [Klex Cloud](https://cloud.klex.bot) 中，Software Engineer 模板设置 Bot 的 soul、默认值、托管 skills、工具类别和首次入门清单。
+在 [Klex Cloud](https://cloud.klex.bot) 中，Software Engineer 模板提供有关 Bot soul 的指导、托管 skills、工具类别和初始待办事项。
 
 ### Skills
 
@@ -35,7 +37,6 @@ Software Engineer Bot 遵循与人类工程师指导编码代理相同的工作�
 | `review-agent-work` | 阅读完整 diff，亲自运行检查，发现常见错误，发送具体修复要求，并在打开 PR 前整理提交。 |
 | `own-pull-requests` | 打开范围明确的 PR，保持 CI 通过，回复审查评论，并跟进合并和部署。 |
 | `review-pull-requests` | 按正确性、安全性、设计、测试和可读性审查队友的 PR，区分阻塞问题和可选建议。 |
-| `connect-your-tools` | 列出模板的工具类别，让 Bot 了解有用的工具，并建议通过 Klex Cloud 连接器或自定义 MCP 服务器连接。 |
 
 ### 工具类别
 
@@ -48,9 +49,7 @@ Software Engineer Bot 遵循与人类工程师指导编码代理相同的工作�
 - **聊天。** Slack, Teams, Discord.
 - **其他工具。** Sentry、PostHog、Figma、云控制台，或通过 MCP 连接的数据库。
 
-### 默认值和入门清单
-
-默认情况下，模板使用高性能模型档位；如果你没有连接自己的计算机，它会推荐中等规格的云计算机，并启用 `test-first` 和 `small-prs` 特性。你也可以启用 `nitpicker` 和 `boy-scout`。
+### 初始待办事项
 
 Cloud 会在 Bot 连接时尝试添加以下初始待办事项。这要求 Bot 支持待办事项 API：
 

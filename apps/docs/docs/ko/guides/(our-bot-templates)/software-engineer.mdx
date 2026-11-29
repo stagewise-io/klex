@@ -5,6 +5,8 @@ description: Klex Bot이 소프트웨어 엔지니어로 일하며 코드를 에
 
 Software Engineer 템플릿은 티켓부터 병합된 풀 리퀘스트까지 개발 작업을 맡도록 Klex Bot을 설정합니다. Bot은 연결된 컴퓨터에서 Claude Code나 Codex CLI 같은 코딩 에이전트 CLI를 실행하고 작성된 모든 결과를 검토하며, 풀 리퀘스트, CI, 티켓과 팀 업데이트를 직접 처리합니다. 변경이 몇 줄에 불과하고 지시문 작성보다 빠를 때만 직접 코드를 작성합니다.
 
+출발점과 사용 사례는 [Bot 템플릿](/ko/guides/bot-templates)을 참조하세요.
+
 <Panel title="알아두기">
 Bot 템플릿은 [Klex Cloud](https://cloud.klex.bot)에서 관리합니다. Klex Cloud 없이 Klex를 자체 호스팅한다면 MCP로 컴퓨터를 연결하고 Bot 데이터 디렉터리에 동등한 Agent Skills를 추가해 같은 흐름을 사용할 수 있습니다.
 </Panel>
@@ -22,7 +24,7 @@ Software Engineer Bot은 사람이 코딩 에이전트를 지휘할 때와 같�
 
 ## 템플릿 구성
 
-[Klex Cloud](https://cloud.klex.bot)의 Software Engineer 템플릿은 Bot의 soul, 기본값, 관리형 skills, 도구 범주와 첫 온보딩 체크리스트를 설정합니다.
+[Klex Cloud](https://cloud.klex.bot)의 Software Engineer 템플릿은 Bot의 soul에 관한 지침, 관리형 skills, 도구 범주와 초기 할 일을 제공합니다.
 
 ### Skills
 
@@ -35,7 +37,6 @@ Klex Cloud는 Bot이 연결될 때마다 이 skills를 Bot의 `templates` 네임
 | `review-agent-work` | 전체 diff를 읽고 검사를 직접 실행하며 흔한 오류를 찾아 구체적인 수정을 보내고 PR 전에 커밋을 정리합니다. |
 | `own-pull-requests` | 범위가 명확한 PR을 열고 CI를 정상으로 유지하며 리뷰에 답하고 병합과 배포까지 추적합니다. |
 | `review-pull-requests` | 팀 PR의 정확성, 안전성, 설계, 테스트, 가독성을 검토하고 차단 문제와 선택적 제안을 구분합니다. |
-| `connect-your-tools` | 템플릿의 도구 범주를 나열해 Bot이 유용한 도구를 파악하고 Klex Cloud 커넥터나 사용자 지정 MCP 서버 연결을 제안할 수 있게 합니다. |
 
 ### 도구 범주
 
@@ -48,9 +49,7 @@ Klex Cloud 커넥터 또는 사용자 지정 MCP 서버를 통해 팀이 이미 
 - **채팅.** Slack, Teams, Discord.
 - **기타 도구.** Sentry, PostHog, Figma, 클라우드 콘솔 또는 MCP를 통한 데이터베이스.
 
-### 기본값과 온보딩 체크리스트
-
-기본적으로 템플릿은 강력한 모델 등급을 사용하고, 자체 컴퓨터를 연결하지 않으면 중간 규모의 클라우드 컴퓨터를 권장하며, `test-first`와 `small-prs` 특성을 활성화합니다. `nitpicker`와 `boy-scout`도 활성화할 수 있습니다.
+### 초기 할 일
 
 Cloud는 Bot이 연결될 때 다음 초기 할 일을 추가하려고 시도합니다. Bot이 todos API를 지원해야 합니다:
 

@@ -5,6 +5,8 @@ description: Klex Bot がソフトウェアエンジニアとしてコードを�
 
 Software Engineer テンプレートは、チケットからマージ済みのプルリクエストまで開発作業を担当する Klex Bot を設定します。Bot は接続したコンピューターで Claude Code や Codex CLI などのコーディングエージェントの CLI を実行し、その成果をすべて確認します。プルリクエスト、CI、チケット、チームへの報告も自分で担当します。変更が数行で、指示を書くより速い場合に限り、手作業でコードを書きます。
 
+出発点と活用例の概要は [Bot テンプレート](/ja/guides/bot-templates)をご覧ください。
+
 <Panel title="知っておくと便利">
 Bot テンプレートは [Klex Cloud](https://cloud.klex.bot) で管理します。Klex Cloud を使わず Klex をセルフホストしている場合も、MCP でコンピューターを接続し、同等の Agent Skills を Bot のデータディレクトリに追加すれば同じ手順を利用できます。
 </Panel>
@@ -22,7 +24,7 @@ Software Engineer Bot は、人間のエンジニアがコーディングエー�
 
 ## テンプレートの内容
 
-[Klex Cloud](https://cloud.klex.bot) の Software Engineer テンプレートは、Bot の soul、デフォルト設定、管理対象 skills、ツールカテゴリ、初回オンボーディングのチェックリストを設定します。
+[Klex Cloud](https://cloud.klex.bot) の Software Engineer テンプレートは、Bot の soul に関する指針、管理対象 skills、ツールカテゴリ、初期タスクを提供します。
 
 ### Skills
 
@@ -35,7 +37,6 @@ Klex Cloud は Bot が接続するたびに、これらの skills を Bot の `t
 | `review-agent-work` | 差分全体を読み、自分でチェックを実行し、よくある誤りを見つけ、具体的な修正を送り、PR 前にコミットを整理します。 |
 | `own-pull-requests` | 対象を絞った PR を開き、CI を正常に保ち、レビューに回答してマージとデプロイまで追跡します。 |
 | `review-pull-requests` | チームの PR を正確性、安全性、設計、テスト、読みやすさで確認し、必須の修正と任意の提案を分けます。 |
-| `connect-your-tools` | テンプレートのツールカテゴリを示し、Bot が役立つツールを把握して Klex Cloud コネクタまたはカスタム MCP サーバー経由の接続を提案できるようにします。 |
 
 ### ツールカテゴリ
 
@@ -48,9 +49,7 @@ Klex Cloud は Bot が接続するたびに、これらの skills を Bot の `t
 - **チャット。** Slack, Teams, Discord.
 - **その他のツール。** Sentry、PostHog、Figma、クラウドコンソール、MCP 経由のデータベース。
 
-### デフォルトとオンボーディング
-
-デフォルトでは高性能なモデルの階層を使い、独自のコンピューターを接続しない場合は中規模のクラウドコンピューターを推奨し、`test-first` と `small-prs` の特性を有効にします。`nitpicker` と `boy-scout` も有効にできます。
+### 初期タスク
 
 Cloud は Bot の接続時に次の初期タスクを追加しようとします。Bot が todos API に対応している必要があります。
 

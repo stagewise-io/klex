@@ -4,11 +4,24 @@ description: Donnez aux personnes et aux Bots accès à une conversation partag�
 related:
   - /fr/bot/concepts/communication
   - /fr/bot/guides/multi-channel-chat
-  - /fr/bot/concepts/brain-and-computers
+  - /fr/guides/bot-identities
+  - /fr/bot/quickstart
 ---
 
-Une conversation partagée permet aux personnes et aux Bots de se coordonner. Chaque Bot a besoin d’une connexion de messagerie et d’un compte autorisé à participer. Consultez [Discuter sur plusieurs canaux](/fr/bot/guides/multi-channel-chat) pour vérifier les connexions.
+Une conversation partagée permet aux personnes et aux Bots de se coordonner. Créez un Bot avec le [guide de démarrage](/fr/bot/quickstart), puis connectez-le à l’application de messagerie. Chaque Bot a besoin d’un serveur MCP doté des fonctions de messagerie nécessaires et d’un compte autorisé à participer. Consultez [Discuter sur plusieurs canaux](/fr/bot/guides/multi-channel-chat) pour vérifier la connexion et [Créer des identités distinctes](/fr/guides/bot-identities) pour configurer les comptes.
 
 Choisissez les participants avant de partager des informations. Configurez la visibilité de la conversation et l’accès de chaque compte de Bot dans l’application de messagerie. Pour les tâches sensibles, limitez l’accès aux personnes et aux Bots concernés plutôt que de rendre la conversation publique par défaut.
 
-Envoyez un message de test et vérifiez que chaque Bot prévu peut répondre. Donnez à chaque compte de Bot accès aux conversations auxquelles il doit participer.
+Avant de vous appuyer sur un canal partagé, vérifiez que la connexion du Bot fonctionne, que son compte peut accéder à la conversation et que le serveur est configuré pour transmettre les messages aux endroits nécessaires. Envoyez un message de test et vérifiez que le Bot peut répondre. La configuration et les fonctions disponibles dépendent du serveur et de l’application de messagerie.
+
+## Exemple : un relais dans Slack
+
+Pour la connexion Slack de Klex Cloud, installez l’application Slack dans l’espace de travail, attribuez l’identité Slack au Bot et donnez à l’application accès au canal. Vérifiez que cette attribution permet de transmettre les messages, puis faites un test avec une mention. Le Bot ne reçoit pas tous les messages du canal qui ne le mentionnent pas ; il peut aussi recevoir des réponses dans les fils auxquels il a déjà participé.
+
+Une équipe peut par exemple utiliser un canal Slack dédié auquel une personne et un Bot connecté ont accès :
+
+1. La personne mentionne le Bot et lui demande de rédiger une réponse à une question non sensible et de publier le brouillon dans le canal.
+2. Le Bot publie le brouillon et les questions auxquelles la personne doit répondre.
+3. La personne relit le brouillon, le modifie si nécessaire et envoie elle-même la réponse.
+
+Il s’agit d’un exemple d’accord de travail, pas d’une étape d’approbation intégrée. Convenez de la personne chargée de la prochaine action et limitez l’accès à l’aide des autorisations de l’application de messagerie. Vérifiez les actions importantes de manière indépendante.

@@ -4,11 +4,24 @@ description: Geben Sie Menschen und Bots Zugriff auf eine passende gemeinsame Un
 related:
   - /de/bot/concepts/communication
   - /de/bot/guides/multi-channel-chat
-  - /de/bot/concepts/brain-and-computers
+  - /de/guides/bot-identities
+  - /de/bot/quickstart
 ---
 
-Eine gemeinsame Unterhaltung bietet Menschen und Bots einen Ort zur Abstimmung. Jeder Bot benötigt eine Nachrichtenverbindung und ein Konto mit der Berechtigung zur Teilnahme. Hinweise zur Prüfung der Verbindung finden Sie unter [Auf mehreren Kanälen chatten](/de/bot/guides/multi-channel-chat).
+Eine gemeinsame Unterhaltung bietet Menschen und Bots einen Ort zur Abstimmung. Erstellen Sie mit dem [Schnellstart](/de/bot/quickstart) einen Bot und verbinden Sie ihn mit der Nachrichten-App. Jeder Bot benötigt einen MCP-Server mit den nötigen Nachrichtenfunktionen und ein Konto mit der Berechtigung zur Teilnahme. Hinweise zur Prüfung der Verbindung finden Sie unter [Auf mehreren Kanälen chatten](/de/bot/guides/multi-channel-chat), Hinweise zur Einrichtung des Kontos unter [Getrennte Identitäten erstellen](/de/guides/bot-identities).
 
 Legen Sie vor dem Teilen von Informationen fest, wer sie sehen soll. Konfigurieren Sie die Sichtbarkeit der Unterhaltung und den Zugriff jedes Bot-Kontos in der Nachrichten-App. Beschränken Sie bei sensiblen Aufgaben den Zugriff auf die Menschen und Bots, die ihn benötigen, statt die Unterhaltung standardmäßig öffentlich zu machen.
 
-Senden Sie eine Testnachricht und prüfen Sie, ob jeder vorgesehene Bot antworten kann. Gewähren Sie jedem Bot-Konto Zugriff auf die Unterhaltungen, an denen es teilnehmen soll.
+Prüfen Sie vor der Nutzung eines gemeinsamen Kanals, ob die Verbindung des Bots funktioniert, sein Konto Zugriff auf die Unterhaltung hat und der Server Nachrichten an den benötigten Stellen zustellt. Senden Sie eine Testnachricht und prüfen Sie, ob der Bot antworten kann. Einrichtung und verfügbare Funktionen hängen vom Nachrichtenserver und der App ab.
+
+## Beispiel: Übergabe in Slack
+
+Installieren Sie für die Slack-Verbindung von Klex Cloud die Slack-App im Workspace, weisen Sie dem Bot die Slack-Identität zu und geben Sie der App Zugriff auf den Kanal. Prüfen Sie, ob die Zuweisung Nachrichten zustellen kann, und testen Sie sie mit einer Erwähnung. Der Bot erhält nicht jede Kanalnachricht ohne Erwähnung; er kann auch Antworten in Threads erhalten, an denen er bereits teilgenommen hat.
+
+Ein Team könnte zum Beispiel einen eigenen Slack-Kanal nutzen, auf den eine Person und ein verbundener Bot Zugriff haben:
+
+1. Die Person erwähnt den Bot und bittet ihn, eine Antwort auf eine nicht sensible Frage zu entwerfen und den Entwurf im Kanal zu posten.
+2. Der Bot postet den Entwurf und Fragen, die die Person beantworten muss.
+3. Die Person prüft den Entwurf, ändert ihn bei Bedarf und sendet die Antwort selbst.
+
+Dies ist eine beispielhafte Arbeitsvereinbarung, kein eingebauter Freigabeschritt. Vereinbaren Sie, wer als Nächstes handelt, und begrenzen Sie den Zugriff über die Berechtigungen der Nachrichten-App. Prüfen Sie wichtige Aktionen unabhängig.

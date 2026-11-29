@@ -36,6 +36,8 @@ export interface PreparedInferenceContextHandle {
 }
 
 export interface InteractionUpdateEnvelope {
+  readonly modelText?: string;
+  readonly source?: { readonly messageId: string; readonly partIndex: number };
   readonly sequence: number;
   readonly eventId: string;
   readonly event: SessionInboxEvent;
@@ -122,6 +124,10 @@ export type InteractionLeaseClosure =
   | { readonly type: 'failed'; readonly error: unknown };
 
 export interface InteractionLease {
+  prepareUpdate?: (
+    update: InteractionUpdateEnvelope,
+    signal?: AbortSignal,
+  ) => Promise<InteractionUpdateEnvelope>;
   readonly id: string;
   readonly sessionId: string;
   readonly mode: InteractionMode;

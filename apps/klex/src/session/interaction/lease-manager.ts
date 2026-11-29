@@ -47,6 +47,10 @@ export class GenerationLaneClosedError extends Error {
  * interaction mode can run on canonical session state.
  */
 export interface GenerationLaneHost {
+  prepareUpdate?: (
+    update: import('./types').InteractionUpdateEnvelope,
+    signal?: AbortSignal,
+  ) => Promise<import('./types').InteractionUpdateEnvelope>;
   readonly sessionId: string;
   /**
    * Stops the chat generation lane at its next commit boundary and
@@ -139,6 +143,11 @@ export class GenerationLaneLeaseManager {
         maxPendingUpdates: this.deps.maxPendingUpdates,
       }),
       bootstrap: () => this.deps.host.prepareContext(request),
+      prepareUpdate: (update, signal) =>
+        this.deps.host.prepareUpdate?.(
+          update,
+          AbortSignal.any([request.signal, ...(signal ? [signal] : [])]),
+        ) ?? Promise.resolve(update),
       executeTool: (toolRequest) => this.deps.host.executeTool(toolRequest),
       commit: (event) => this.deps.host.commit(event),
       onRelease: (reason) => this.finalize(lease, reason),
@@ -175,7 +184,11 @@ export class GenerationLaneLeaseManager {
    * Forwards an inbox event to the active lease. Returns true when the
    * lease consumed the event, false when the chat loop must handle it.
    */
-  forward(event: SessionInboxEvent, requestResponse: boolean): boolean {
+  forward(
+    event: SessionInboxEvent,
+    requestResponse: boolean,
+    source?: import('./types').InteractionUpdateEnvelope['source'],
+  ): boolean {
     if (!this.active) return false;
     this.sequence += 1;
     return this.active.publish({
@@ -185,6 +198,7 @@ export class GenerationLaneLeaseManager {
       eventId: event.eventId ?? randomUUID(),
       event,
       requestResponse,
+      source,
     });
   }
 

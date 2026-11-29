@@ -354,6 +354,48 @@ function lastPrompt(deps: ExtensionDeps): string {
 
 // --- tests ---
 
+it('summarizes canonical MCP fields without invoking child presentation preparation', async () => {
+  const prepareChildContext = vi.fn(async () => ({
+    text: 'filtered',
+    tools: {},
+  }));
+  const source: ExtendedUIMessage = {
+    id: 'canonical-event',
+    role: 'user',
+    parts: [
+      {
+        type: 'data-context',
+        data: {
+          sourceEnv: 'fixture',
+          metadata: {
+            origin: 'events',
+            data: { traceId: 'canonical-only-fact' },
+          },
+          content: [],
+        },
+      },
+    ],
+  };
+  const deps = makeWindowDeps(
+    sliceOf(
+      source,
+      makeTextMessage('assistant', 'reviewed'),
+      makeTextMessage('user', 'active turn'),
+    ),
+    {
+      prepareChildContext,
+      generateText: vi.fn().mockResolvedValue(genSuccess('Summary')),
+    },
+  );
+  await step(
+    createContextCompactionExt.create(deps),
+    FALLBACK_COMPACTION_THRESHOLD,
+  );
+  await vi.waitFor(() => expect(deps.generateText).toHaveBeenCalledOnce());
+  expect(lastPrompt(deps)).toContain('canonical-only-fact');
+  expect(prepareChildContext).not.toHaveBeenCalled();
+});
+
 describe('compaction media adaptation', () => {
   it('keeps readAttachment placeholders without replaying remote URLs', async () => {
     const source: ExtendedUIMessage = {

@@ -187,6 +187,8 @@ export interface HistoryViewOptions {
 }
 
 export interface RenderedHistory {
+  /** Exact non-empty messages surviving scope, summary selection, and aggregate budget. */
+  messageIds: string[];
   text: string;
   segments: HistorySegment[];
   /** Id to resume from with an `after-cursor` scope. */

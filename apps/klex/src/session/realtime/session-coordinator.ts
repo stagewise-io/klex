@@ -434,7 +434,12 @@ class RealtimeSessionCoordinatorModule implements RealtimeSessionCoordinator {
     try {
       for await (const update of lease.updates) {
         if (session.controller.signal.aborted) return;
-        await this.forwardUpdate(lease, processor, update);
+        await this.forwardUpdate(
+          lease,
+          processor,
+          update,
+          session.controller.signal,
+        );
       }
     } catch (error) {
       if (!session.controller.signal.aborted)
@@ -446,8 +451,13 @@ class RealtimeSessionCoordinatorModule implements RealtimeSessionCoordinator {
     lease: InteractionLease,
     processor: RealtimeModelSession,
     update: InteractionUpdateEnvelope,
+    signal: AbortSignal,
   ): Promise<void> {
-    await processor.sendUpdate(update);
+    // Shared awaited boundary covers all three provider adapters and replay logs.
+    signal.throwIfAborted();
+    const prepared = (await lease.prepareUpdate?.(update, signal)) ?? update;
+    signal.throwIfAborted();
+    await processor.sendUpdate(prepared);
     lease.acknowledgeUpdate(update.sequence);
     this.deps.logger.debug(
       {

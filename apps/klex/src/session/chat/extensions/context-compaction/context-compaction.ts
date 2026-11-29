@@ -516,7 +516,6 @@ class ContextCompactionExt implements Extension {
     const transcript = createTranscriptHistoryView(
       undefined,
       this.deps.getDataPartTransformers?.(),
-      ['time', 'timezone', 'todos', 'consult-report'],
     ).render(slice).text;
     span.setAttribute('compaction.transcriptLength', transcript.length);
 

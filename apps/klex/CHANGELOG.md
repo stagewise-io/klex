@@ -2,6 +2,49 @@
 
 All notable Klex changes are documented here.
 
+## 0.39.0 (2026-11-30)
+
+### Features
+
+- add persistent MCP input filtering and recovery (f130493)
+- create and replace skills in the user and learning namespaces (02ae187)
+- disable instincts and add explicit extension decisions (1e13e2c)
+- report in-flight tool calls in session info (c36abf9)
+- add Klex Cloud provider type (e1b982a)
+- add idle memory consolidator (e930bd0)
+- preload writer memory and unify memory read formatting (a6f5cdb)
+
+### Bug Fixes
+
+- stop unvalidated context disclaimers and verbose reiteration (KLEX-104) (5002bbd)
+- preserve classified SoulError when failure persistence fails (CLOUD-244) (5523021)
+- preserve failures for existing soul updates (CLOUD-244) (12076ed)
+- ignore stale soul failure state once a soul is saved (CLOUD-244) (b34c21c)
+- persist safe soul generation failures (4dcbd0d)
+- diff individual memory relationship targets (da97782)
+- distinguish names from memory representation (0f066b0)
+- keep memory internals out of recalled answers (3877b5f)
+- add safe provider rejection diagnostics (d146110)
+- keep dated gpt-live models out of klex-cloud discovery (380566a)
+- treat realtime base URLs as API roots and keep wss endpoints secure (55321c8)
+- align Klex Cloud audio routing and discovery kinds (eb38a19)
+- address recall review findings (f7fdf34)
+- load recall evidence and enforce answer completion (b82f8f3)
+- address memory writer review findings (20a0bec)
+- remove semantic memory write restrictions (b7f4ffd)
+- remove tag-based memory validation (14a1f35)
+- make linked identities optional for issue entities (b978647)
+- restrict linked identities to actors (0281cc6)
+- address consolidator review findings (9aae62c)
+- correct skill read hints and enforce memory preload cap (1b6d756)
+
+### Other Changes
+
+- avoid guessing external identities (b93519f)
+- bound recall and separate memory context delivery (c457391)
+- unify model context and history rendering (e5940d6)
+- qualify when active tool calls leave the record (aaa15fe)
+
 ## 0.38.2 (2026-11-24)
 
 ### Features

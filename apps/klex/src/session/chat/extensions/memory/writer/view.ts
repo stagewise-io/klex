@@ -11,6 +11,8 @@ import { maskSecrets } from './tools';
 // Writer-only: the main session keeps the shared activity view unchanged.
 const HIDDEN_TOOLS = new Set([
   'recall',
+  'learn',
+  'getLearningResult',
   'readSkill',
   'createTodo',
   'changeTodoReminder',

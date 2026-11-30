@@ -77,6 +77,9 @@ const LEARNING_CONTEXT_MESSAGES = 12;
 const MAX_LEARNING_JOBS = 8;
 const MAX_LEARNING_RESULTS = 20;
 const MAX_LEARNING_OPERATIONS = 40;
+const LEARNING_TIMEOUT_MS = 120_000;
+const LEARNING_MAX_STEPS = 12;
+const LEARNING_MAX_TOOL_CALLS = 40;
 
 type SourceSnapshot = Pick<
   ActivityPage,
@@ -101,7 +104,7 @@ const learnSchema = z.object({
     .min(1)
     .max(8_000)
     .describe(
-      'What to retain or correct, why it matters, and supporting evidence. Include concise conclusions, procedures and verification results; distinguish researched from tested. Recent context is attached automatically. No secrets or private reasoning required.',
+      'What to retain or correct, why it matters, and supporting evidence. Include concise conclusions, procedures and verification results; distinguish researched from tested. Recent context is attached automatically. Request learning in a later step after observing tool results, not alongside the tool producing the evidence. No secrets or private reasoning required.',
     ),
 });
 
@@ -397,9 +400,13 @@ class MemoryWriterExtension implements Extension {
       contextTruncated ||= message.omittedRecords > 0 || rendered.includes('…');
       blocks.unshift(block);
       // Only actually rendered records can be cited, including not-yet-persisted messages.
+      const original = recent.find(({ id }) => id === message.id);
       sources.set(message.id, {
         text: rendered,
         startedAt: null,
+        platforms: original?.parts.flatMap((part) =>
+          part.type === 'data-context' ? [part.data.sourceEnv] : [],
+        ),
         truncated: false,
       });
     }
@@ -583,25 +590,25 @@ class MemoryWriterExtension implements Extension {
             await this.state.update((draft) => {
               draft.pendingThrough = null;
             });
-            continue;
+          } else {
+            const first = this.state.get().initialized
+              ? null
+              : firstRunStart(eligible, Date.now());
+            if (first?.skipped)
+              this.deps.logger.info(
+                { skipped: first.skipped, cursor: first.cursor },
+                'Memory writer first run skips history older than its initial window',
+              );
+            await this.state.update((draft) => {
+              // Once initialized, a missing cursor means oldest retained history.
+              if (!draft.initialized) {
+                draft.initialized = true;
+                draft.cursor ??= first?.cursor ?? null;
+              }
+              draft.pendingThrough = latest.id;
+            });
+            await this.drain();
           }
-          const first = this.state.get().initialized
-            ? null
-            : firstRunStart(eligible, Date.now());
-          if (first?.skipped)
-            this.deps.logger.info(
-              { skipped: first.skipped, cursor: first.cursor },
-              'Memory writer first run skips history older than its initial window',
-            );
-          await this.state.update((draft) => {
-            // Once initialized, a missing cursor means oldest retained history.
-            if (!draft.initialized) {
-              draft.initialized = true;
-              draft.cursor ??= first?.cursor ?? null;
-            }
-            draft.pendingThrough = latest.id;
-          });
-          await this.drain();
           if (
             !this.closed &&
             !this.wakePending &&
@@ -803,7 +810,21 @@ class MemoryWriterExtension implements Extension {
 
   private async runLearning(job: LearningJob): Promise<void> {
     job.status = 'running';
-    this.abort = new AbortController();
+    const abort = new AbortController();
+    this.abort = abort;
+    const exhaust = () => abort.abort(new Error('Learning budget exceeded'));
+    let closing: Promise<void> | undefined;
+    const stopChild = () => {
+      if (this.child && !closing)
+        closing = this.child.close().catch((error: unknown) => {
+          this.deps.logger.warn({ error }, 'Learning child cleanup failed');
+        });
+      return closing;
+    };
+    abort.signal.addEventListener('abort', stopChild, { once: true });
+    const deadline = setTimeout(exhaust, LEARNING_TIMEOUT_MS);
+    let steps = 0;
+    let calls = 0;
     const mutations = new Set([
       'createEntity',
       'updateEntity',
@@ -817,12 +838,35 @@ class MemoryWriterExtension implements Extension {
     try {
       const skills = this.deps.skills;
       if (!skills) throw new Error('Missing learned skills handle');
+      // Enrich provenance only; never replace the captured evidence with later text.
+      await Promise.all(
+        [...job.sources].map(async ([id, snapshot]) => {
+          try {
+            const page = await this.options.activities.readPage(id, {
+              offset: 0,
+              limit: 1,
+              maxBytes: 2_000_000,
+              view: writerView,
+            });
+            snapshot.startedAt = page?.startedAt ?? null;
+            snapshot.platforms = page?.platforms?.length
+              ? page.platforms
+              : snapshot.platforms;
+          } catch (error) {
+            this.deps.logger.warn(
+              { error },
+              'Learning source metadata unavailable',
+            );
+          }
+        }),
+      );
+      abort.signal.throwIfAborted();
       const tools = createWriterTools({
         entities: this.entities,
         skills,
         skillReader: this.options.skillReader,
         activities: this.options.activities,
-        signal: this.abort.signal,
+        signal: abort.signal,
         view: writerView,
         sourceIds: new Set(job.sources.keys()),
         sourceSnapshots: job.sources,
@@ -830,12 +874,15 @@ class MemoryWriterExtension implements Extension {
       this.tools = Object.fromEntries(
         Object.entries(tools).map(([name, tool]) => [
           name,
-          !mutations.has(name) || !tool.execute
+          !tool.execute
             ? tool
             : {
                 ...tool,
                 execute: async (input, options) => {
+                  if (++calls > LEARNING_MAX_TOOL_CALLS) exhaust();
+                  abort.signal.throwIfAborted();
                   const result = await tool.execute?.(input, options);
+                  if (!mutations.has(name)) return result;
                   if (job.operations.length < MAX_LEARNING_OPERATIONS)
                     job.operations.push({
                       tool: name,
@@ -854,13 +901,19 @@ class MemoryWriterExtension implements Extension {
           'Summarize saved, updated, unchanged and rejected learning. This report does not replace actual write operations.',
         inputSchema: z.object({ report: z.string().trim().min(1).max(4_000) }),
         execute: async ({ report }) => {
-          if (this.closed || this.abort?.signal.aborted)
+          if (++calls > LEARNING_MAX_TOOL_CALLS) exhaust();
+          if (this.closed || abort.signal.aborted)
             return { status: 'cancelled' };
           job.report = maskSecrets(report);
           return { status: 'reported' };
         },
       };
-      await this.createChild(true);
+      await this.createChild(true, () => {
+        if (++steps > LEARNING_MAX_STEPS) exhaust();
+        return !abort.signal.aborted;
+      });
+      if (abort.signal.aborted) stopChild();
+      abort.signal.throwIfAborted();
       if (this.closed) return;
       const child = this.child;
       if (!child) throw new Error('Memory writer child unavailable');
@@ -912,24 +965,31 @@ class MemoryWriterExtension implements Extension {
       await settleChild(
         child,
         'Intentional memory writer',
-        () => this.closed,
+        () => this.closed || abort.signal.aborted,
         () => this.childCompleted,
       );
+      abort.signal.throwIfAborted();
       if (!this.closed) job.status = 'completed';
     } catch (error) {
-      if (!this.closed) job.status = 'failed';
+      if (!this.closed) {
+        job.status = 'failed';
+        if (abort.signal.aborted)
+          job.report =
+            'Learning budget exceeded; partial writes may have completed.';
+      }
       this.deps.logger.warn(
         { error },
         'Intentional memory writer failed; partial writes may have completed',
       );
     } finally {
-      this.abort?.abort();
+      clearTimeout(deadline);
+      abort.signal.removeEventListener('abort', stopChild);
+      abort.abort();
       this.tools = {};
-      const child = this.child;
-      this.child = undefined;
       try {
-        await child?.close();
+        await stopChild();
       } finally {
+        this.child = undefined;
         job.context = '';
         job.brief = '';
         job.sources.clear();
@@ -937,7 +997,10 @@ class MemoryWriterExtension implements Extension {
     }
   }
 
-  private async createChild(intentional = false): Promise<void> {
+  private async createChild(
+    intentional = false,
+    shouldRunStep?: () => boolean,
+  ): Promise<void> {
     const child = await this.deps.createChildSession({
       name: 'memory-writer',
       extensionIdentifier: 'io.stagewise/memory-writer',
@@ -953,11 +1016,14 @@ class MemoryWriterExtension implements Extension {
         {
           identifier: 'io.stagewise/memory-writer-tools',
           create: () =>
-            childToolsExtension(
-              () => this.tools,
-              (completed) => {
-                this.childCompleted = completed;
-              },
+            Object.assign(
+              childToolsExtension(
+                () => this.tools,
+                (completed) => {
+                  this.childCompleted = completed;
+                },
+              ),
+              { shouldRunStep },
             ),
         },
       ],

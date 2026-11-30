@@ -40,12 +40,14 @@ describe('memory writer view', () => {
     expect(action).toMatch(/\nresult: \|\n¦ ok$/);
   });
 
-  it('hides todo tools', () => {
+  it('hides internal bookkeeping tools', () => {
     expect(
       render([
         tool('createTodo', { title: 'x' }, 'list'),
         tool('changeTodoReminder', {}, 'list'),
         tool('clearTodo', {}, 'list'),
+        tool('learn', { brief: 'unsupported' }, { status: 'queued' }),
+        tool('getLearningResult', {}, { report: 'unsupported' }),
       ]),
     ).toEqual([]);
   });

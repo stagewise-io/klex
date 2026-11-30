@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import type { ModuleLogger } from '@stagewise/logger';
 
+import type { McpServerInfo } from '@/mcp';
 import { SessionInboxUrgency } from '@/session/chat/inbox';
 import type { ExtendedUIMessage } from '@/session/chat/message-types';
 import { createDataPartDispatcher } from '@/session/chat/utils/history-view';
@@ -4010,3 +4011,46 @@ describe('MCP Ingress extension', () => {
     expect(unsubPn).toHaveBeenCalledTimes(1);
   });
 });
+
+it.each([false, true, undefined])(
+  'respects autonomous MCP policy %s',
+  async (allowAutonomousMcpServers) => {
+    const deps = createMockDeps();
+    vi.mocked(deps.mcp.getServerStatuses).mockReturnValue([
+      { name: 'pending', status: 'connecting' } as McpServerInfo,
+    ]);
+    deps.config.get = (() => ({
+      allowAutonomousMcpServers,
+    })) as typeof deps.config.get;
+    const ext = createMcpIngressExt().create(deps);
+    const result = await callTool(ext, 'addMcpServer', {
+      name: 'pending',
+      url: 'https://pending.example/mcp',
+      headers: { Authorization: 'secret' },
+    });
+    expect(deps.config.addMcpServer).toHaveBeenCalledExactlyOnceWith(
+      'pending',
+      {
+        type: 'http',
+        url: 'https://pending.example/mcp',
+        headers: { Authorization: 'secret' },
+        ...(allowAutonomousMcpServers === false
+          ? { approvalRequired: true }
+          : {}),
+      },
+    );
+    expect(result).toEqual({
+      name: 'pending',
+      type: 'http',
+      url: 'https://pending.example/mcp',
+      headerNames: ['Authorization'],
+      status:
+        allowAutonomousMcpServers === false
+          ? 'approval_required'
+          : 'connecting',
+    });
+    if (allowAutonomousMcpServers === false)
+      expect(deps.mcp.getServerStatuses).not.toHaveBeenCalled();
+    else expect(deps.mcp.getServerStatuses).toHaveBeenCalledOnce();
+  },
+);

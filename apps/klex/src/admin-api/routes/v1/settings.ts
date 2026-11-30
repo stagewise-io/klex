@@ -9,6 +9,7 @@ import {
   agentIdentityPatchSchema,
   agentIdentityResponseSchema,
   errorResponseSchema,
+  mcpSettingsSchema,
   modelSelectionPatchResponseSchema,
   modelSelectionPatchSchema,
   modelSelectionSchema,
@@ -41,7 +42,15 @@ export const getAgentIdentityRoute = createRoute({
 export function getAgentIdentity(
   deps: SettingsRouteDependencies,
 ): RouteHandler<typeof getAgentIdentityRoute> {
-  return (c) => c.json({ officialName: deps.config.get().officialName }, 200);
+  return (c) =>
+    c.json(
+      {
+        officialName: deps.config.get().officialName,
+        allowAutonomousMcpServers:
+          deps.config.get().allowAutonomousMcpServers !== false,
+      },
+      200,
+    );
 }
 
 export const patchAgentIdentityRoute = createRoute({
@@ -84,14 +93,20 @@ export function patchAgentIdentity(
   deps: SettingsRouteDependencies,
 ): RouteHandler<typeof patchAgentIdentityRoute> {
   return async (c) => {
-    const { officialName } = c.req.valid('json');
+    const patch = c.req.valid('json');
 
     try {
       const config = await deps.config.mutate((current) => ({
         ...current,
-        officialName,
+        ...patch,
       }));
-      return c.json({ officialName: config.officialName }, 200);
+      return c.json(
+        {
+          officialName: config.officialName,
+          allowAutonomousMcpServers: config.allowAutonomousMcpServers !== false,
+        },
+        200,
+      );
     } catch (error) {
       if (error instanceof ConfigValidationError) {
         return c.json({ error: error.message, code: 'invalid_request' }, 400);
@@ -224,4 +239,78 @@ export function getTimezone(
   deps: SettingsRouteDependencies,
 ): RouteHandler<typeof getTimezoneRoute> {
   return (c) => c.json({ timezone: deps.timezone }, 200);
+}
+
+export const getMcpSettingsRoute = createRoute({
+  method: 'get',
+  path: '/v1/settings/mcp',
+  tags: ['Settings'],
+  summary: 'Get autonomous MCP server policy',
+  responses: {
+    200: {
+      content: { 'application/json': { schema: mcpSettingsSchema } },
+      description: 'MCP policy',
+    },
+  },
+});
+export function getMcpSettings(
+  deps: SettingsRouteDependencies,
+): RouteHandler<typeof getMcpSettingsRoute> {
+  return (c) =>
+    c.json(
+      {
+        allowAutonomousMcpServers:
+          deps.config.get().allowAutonomousMcpServers !== false,
+      },
+      200,
+    );
+}
+export const patchMcpSettingsRoute = createRoute({
+  method: 'patch',
+  path: '/v1/settings/mcp',
+  tags: ['Settings'],
+  summary: 'Update autonomous MCP server policy',
+  request: {
+    body: {
+      required: true,
+      content: { 'application/json': { schema: mcpSettingsSchema } },
+    },
+  },
+  responses: {
+    ...getMcpSettingsRoute.responses,
+    400: {
+      content: { 'application/json': { schema: errorResponseSchema } },
+      description: 'Invalid MCP policy',
+    },
+    500: {
+      content: { 'application/json': { schema: errorResponseSchema } },
+      description: 'Internal server error',
+    },
+  },
+});
+export function patchMcpSettings(
+  deps: SettingsRouteDependencies,
+): RouteHandler<typeof patchMcpSettingsRoute> {
+  return async (c) => {
+    const patch = c.req.valid('json');
+    try {
+      const config = await deps.config.mutate((current) => ({
+        ...current,
+        ...patch,
+      }));
+      return c.json(
+        { allowAutonomousMcpServers: config.allowAutonomousMcpServers },
+        200,
+      );
+    } catch (error) {
+      if (error instanceof ConfigValidationError) {
+        return c.json({ error: error.message, code: 'invalid_request' }, 400);
+      }
+      deps.logger.error({ error }, 'MCP policy update failed');
+      return c.json(
+        { error: 'Failed to update MCP policy', code: 'internal_error' },
+        500,
+      );
+    }
+  };
 }

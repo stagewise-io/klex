@@ -155,6 +155,7 @@ export type McpRealtimeMediaAvailabilityListener = (
  * - `connected` — connection is active and tools are available.
  * - `connecting` — a connection attempt is in progress.
  * - `authorization_required` — OAuth consent is required but could not be completed.
+ * - `approval_required` — Saved by the bot, awaiting human approval before connecting.
  * - `authorizing` — an interactive OAuth authorization is in progress.
  * - `error` — the connection failed and is awaiting retry.
  * - `disconnected` — the server is not configured or was removed.
@@ -163,6 +164,7 @@ export type McpConnectionStatus =
   | 'connected'
   | 'connecting'
   | 'authorization_required'
+  | 'approval_required'
   | 'authorizing'
   | 'error'
   | 'disconnected';
@@ -175,6 +177,8 @@ export interface McpServerInfo extends McpServerMetadata {
   status: McpConnectionStatus;
   /** Number of tools exposed by this server (0 if not connected). */
   toolCount: number;
+  /** Prompt count when known (pending servers expose none). */
+  promptCount?: number;
   /** Combined count of resources and resource templates (0 if not connected or not yet fetched). */
   resourceCount: number;
   /** Whether the server supports Push Notifications. */
@@ -1224,6 +1228,13 @@ class McpModule implements Mcp {
 
   private connectRuntime(runtime: McpServerRuntime): void {
     if (
+      !('command' in runtime.config) &&
+      runtime.config.approvalRequired === true
+    ) {
+      runtime.status = 'approval_required';
+      return;
+    }
+    if (
       !this.isCurrentRuntime(runtime) ||
       runtime.connection ||
       runtime.attempt
@@ -1988,8 +1999,12 @@ class McpModule implements Mcp {
       statuses.push({
         ...connection?.metadata,
         name,
-        status: runtime?.status ?? 'disconnected',
+        status:
+          config && !('command' in config) && config.approvalRequired === true
+            ? 'approval_required'
+            : (runtime?.status ?? 'disconnected'),
         toolCount: connection?.tools.length ?? 0,
+        ...(!connection ? { promptCount: 0 } : {}),
         resourceCount: runtime?.resourceCount ?? 0,
         supportsPushNotifications:
           connection?.supportsPushNotifications ?? false,
@@ -2017,6 +2032,7 @@ class McpModule implements Mcp {
           transport === 'http' &&
           config !== undefined &&
           !('command' in config) &&
+          config.approvalRequired !== true &&
           shouldUseAutomaticOAuth(config),
         authorization: pending
           ? {
@@ -2062,6 +2078,7 @@ class McpModule implements Mcp {
     const config = this.deps.config.getMcpServers()[serverName];
     if (!config) return { outcome: 'not_found' };
     if ('command' in config) return { outcome: 'unsupported_transport' };
+    if (config.approvalRequired === true) return { outcome: 'unavailable' };
     if (!shouldUseAutomaticOAuth(config)) {
       return { outcome: 'manual_credentials' };
     }

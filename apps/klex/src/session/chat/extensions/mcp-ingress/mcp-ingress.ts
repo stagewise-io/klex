@@ -128,7 +128,7 @@ function matchesTruncatedResource(
 // ---------------------------------------------------------------------------
 
 export interface McpIngressExtensionDeps {
-  config: Pick<Config, 'addMcpServer' | 'getMcpServers'>;
+  config: Pick<Config, 'addMcpServer' | 'getMcpServers' | 'get'>;
   mcp: Mcp;
   logger: ModuleLogger;
   inbox: ChatSessionInbox;
@@ -324,12 +324,15 @@ class McpIngressExtension implements Extension {
           if (Object.hasOwn(this.deps.config.getMcpServers(), name)) {
             return { error: 'An MCP server with this name already exists.' };
           }
+          const approvalRequired =
+            this.deps.config.get().allowAutonomousMcpServers === false;
           try {
             // Config serializes mutations and checks duplicates again atomically.
             // Its subscribers reconcile the runtime connections after persistence.
             await this.deps.config.addMcpServer(name, {
               type: 'http',
               url,
+              ...(approvalRequired ? { approvalRequired: true } : {}),
               ...(headers && Object.keys(headers).length > 0
                 ? { headers }
                 : {}),
@@ -346,11 +349,12 @@ class McpIngressExtension implements Extension {
             type: 'http',
             url,
             headerNames: Object.keys(headers ?? {}).sort(),
-            status:
-              this.deps.mcp
-                .getServerStatuses()
-                .find((server) => server.name === name)?.status ??
-              'disconnected',
+            status: approvalRequired
+              ? 'approval_required'
+              : (this.deps.mcp
+                  .getServerStatuses()
+                  .find((server) => server.name === name)?.status ??
+                'disconnected'),
           };
         },
       },

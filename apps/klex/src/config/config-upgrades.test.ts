@@ -173,7 +173,10 @@ describe('frozen persisted config upgrades', () => {
           env: { PRIMARY_API_KEY: 'fixture-key' },
         });
         await config.start();
-        expect(config.get()).toEqual(expected);
+        expect(config.get()).toEqual({
+          ...expected,
+          allowAutonomousMcpServers: true,
+        });
         await config.close();
         await localData.close();
       };
@@ -183,11 +186,12 @@ describe('frozen persisted config upgrades', () => {
       );
       expect(migrated).toEqual({
         ...expected,
+        allowAutonomousMcpServers: true,
         _klex: {
           store: 'config',
           schemaVersion: CONFIG_STORE_DEFINITION.schemaVersion,
           compatibilityVersion: 8,
-          minimumKlexVersion: '0.36.0',
+          minimumKlexVersion: CONFIG_STORE_DEFINITION.minimumKlexVersion,
           writtenByKlexVersion: KLEX_VERSION,
         },
       });
@@ -209,6 +213,7 @@ describe('frozen persisted config upgrades', () => {
     // v0.27.1 inherited these positions from v5, then appended instinct.
     // Keep the order literal and independent of the live parser.
     const payload = {
+      allowAutonomousMcpServers: true,
       configVersion: expected.configVersion,
       officialName: expected.officialName,
       providers: expected.providers,
@@ -231,7 +236,7 @@ describe('frozen persisted config upgrades', () => {
           _klex: {
             ..._klex,
             schemaVersion: CONFIG_STORE_DEFINITION.schemaVersion,
-            minimumKlexVersion: '0.36.0',
+            minimumKlexVersion: CONFIG_STORE_DEFINITION.minimumKlexVersion,
           },
         },
         null,
@@ -427,11 +432,12 @@ describe('frozen persisted config upgrades', () => {
     const { _klex: _originalMetadata, ...originalPayload } = original;
     expect(persisted).toEqual({
       ...originalPayload,
+      allowAutonomousMcpServers: true,
       instinct: { ...originalPayload.instinct, ...liftedInstinct },
     });
     expect(_klex).toMatchObject({
       schemaVersion: CONFIG_STORE_DEFINITION.schemaVersion,
-      minimumKlexVersion: '0.36.0',
+      minimumKlexVersion: CONFIG_STORE_DEFINITION.minimumKlexVersion,
     });
     const beforeStartup = await snapshot(directory);
     await start();
@@ -509,7 +515,7 @@ describe('frozen persisted config upgrades', () => {
     });
     expect(_klex).toMatchObject({
       schemaVersion: CONFIG_STORE_DEFINITION.schemaVersion,
-      minimumKlexVersion: '0.36.0',
+      minimumKlexVersion: CONFIG_STORE_DEFINITION.minimumKlexVersion,
     });
   });
 
@@ -587,13 +593,14 @@ describe('frozen persisted config upgrades', () => {
     const beforeRestart = await snapshot(directory);
     await start();
     expect(await snapshot(directory)).toEqual(beforeRestart);
-    // Only `_klex` and the lifted instinct timers change; events stay intact.
+    // Metadata, policy default, and lifted instinct timers change; events stay intact.
     const { _klex: _before, ...expectedPayload } = JSON.parse(original);
     const { _klex, ...persistedPayload } = JSON.parse(
       await readFile(configPath, 'utf8'),
     );
     expect(persistedPayload).toEqual({
       ...expectedPayload,
+      allowAutonomousMcpServers: true,
       instinct: { ...expectedPayload.instinct, ...liftedInstinct },
     });
     expect(_klex).toMatchObject({

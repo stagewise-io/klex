@@ -63,7 +63,7 @@ it('migrates the frozen v12 payload unchanged through startup, and is idempotent
     _klex: {
       ...original._klex,
       schemaVersion: CONFIG_STORE_DEFINITION.schemaVersion,
-      minimumKlexVersion: '0.36.0',
+      minimumKlexVersion: CONFIG_STORE_DEFINITION.minimumKlexVersion,
       writtenByKlexVersion: '0.37.1',
     },
   });
@@ -121,9 +121,11 @@ it('loads the frozen v13 Langdock config with environment references and selecti
   const stored = JSON.parse(await readFile(path, 'utf8'));
   expect(stored).toEqual({
     ...parsed,
+    allowAutonomousMcpServers: true,
     _klex: {
       ...parsed._klex,
       schemaVersion: CONFIG_STORE_DEFINITION.schemaVersion,
+      minimumKlexVersion: CONFIG_STORE_DEFINITION.minimumKlexVersion,
       writtenByKlexVersion: stored._klex.writtenByKlexVersion,
     },
   });

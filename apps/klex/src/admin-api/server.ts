@@ -34,6 +34,8 @@ import {
   registerIntrospectionPathRoute,
 } from './routes/v1/introspection';
 import {
+  approveMcpServer,
+  approveMcpServerRoute,
   createMcpServer,
   createMcpServerRoute,
   deleteMcpServer,
@@ -118,12 +120,16 @@ import {
 import {
   getAgentIdentity,
   getAgentIdentityRoute,
+  getMcpSettings,
+  getMcpSettingsRoute,
   getModelSelection,
   getModelSelectionRoute,
   getTimezone,
   getTimezoneRoute,
   patchAgentIdentity,
   patchAgentIdentityRoute,
+  patchMcpSettings,
+  patchMcpSettingsRoute,
   patchModelSelection,
   patchModelSelectionRoute,
 } from './routes/v1/settings';
@@ -230,6 +236,9 @@ export function createAdminApp(deps: AdminAppDependencies) {
     .openapi(patchSoulRoute, patchSoul(deps))
     .openapi(getCloudStatusRoute, getCloudStatus(deps))
     .openapi(enrollCloudRoute, enrollCloud(deps))
+    .openapi(getMcpSettingsRoute, getMcpSettings(deps))
+    .openapi(patchMcpSettingsRoute, patchMcpSettings(deps))
+    .openapi(approveMcpServerRoute, approveMcpServer(deps))
     .openapi(getAgentIdentityRoute, getAgentIdentity(deps))
     .openapi(patchAgentIdentityRoute, patchAgentIdentity(deps))
     .openapi(getModelSelectionRoute, getModelSelection(deps))

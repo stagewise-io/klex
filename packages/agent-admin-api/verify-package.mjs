@@ -116,6 +116,24 @@ void validateMemory;
 void client.v1.memory.entities.$post;
 // @ts-expect-error Relationship registration is not an admin API operation.
 void client.v1.memory['relationship-types'].$post;
+async function validateMcpApprovalPolicy() {
+  const response = await client.v1.settings.mcp.$get();
+  if (response.status === 200) {
+    const { allowAutonomousMcpServers } = await response.json();
+    const policy: boolean = allowAutonomousMcpServers;
+    await client.v1.settings.mcp.$patch({ json: { allowAutonomousMcpServers: policy } });
+    await client.v1.settings.agent.$patch({ json: { allowAutonomousMcpServers: policy } });
+  }
+  const approved = await client.v1['mcp-servers'][':name'].approve.$post({ param: { name: 'pending' } });
+  if (approved.status === 200) {
+    const { server } = await approved.json();
+    const pending: typeof server.status = 'approval_required';
+    void pending;
+  }
+  await client.v1['mcp-servers'][':name'].$patch({ param: { name: 'pending' }, json: { approvalRequired: false } });
+  await client.v1['mcp-servers'][':name'].$delete({ param: { name: 'pending' } });
+}
+void validateMcpApprovalPolicy;
 async function validateMcpMetadata() {
   const response = await client.v1['mcp-servers'].$get();
   if (response.status === 200) {

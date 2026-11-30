@@ -247,6 +247,7 @@ const mcpConnectionStatusSchema = z
     'connected',
     'connecting',
     'authorization_required',
+    'approval_required',
     'authorizing',
     'error',
     'disconnected',
@@ -346,6 +347,7 @@ const mcpServerInfoSchema = z
     protocolEra: z.enum(['legacy', 'modern']).optional(),
     supportedVersions: z.array(z.string()).optional(),
     toolCount: z.number().int().min(0),
+    promptCount: z.number().int().min(0).optional(),
     resourceCount: z.number().int().min(0),
     supportsPushNotifications: z.boolean(),
     supportsEvents: z.boolean().optional(),
@@ -459,6 +461,7 @@ const updateMcpServerBodySchema = z
       .object({
         type: z.enum(['http', 'streamable-http']).optional(),
         url: z.url().optional(),
+        approvalRequired: z.literal(false).optional(),
         headerUpdates: z
           .record(z.string(), z.union([z.string(), z.null()]))
           .optional(),
@@ -572,15 +575,22 @@ const officialNameSchema = z
 const agentIdentityResponseSchema = z
   .object({
     officialName: officialNameSchema,
+    allowAutonomousMcpServers: z.boolean(),
   })
   .openapi('AgentIdentityResponse');
 
 const agentIdentityPatchSchema = z
   .object({
-    officialName: officialNameSchema,
+    officialName: officialNameSchema.optional(),
+    allowAutonomousMcpServers: z.boolean().optional(),
   })
   .strict()
   .openapi('AgentIdentityPatch');
+
+export const mcpSettingsSchema = z
+  .object({ allowAutonomousMcpServers: z.boolean() })
+  .strict()
+  .openapi('McpSettings');
 
 // --- Settings / Timezone ---
 

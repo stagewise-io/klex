@@ -49,6 +49,109 @@ afterEach(async () => {
       .map((directory) => rm(directory, { recursive: true, force: true })),
   );
 });
+describe('custom relationship registry', () => {
+  const definition = {
+    name: 'mentors',
+    inverse: 'mentoredBy',
+    description: 'Subject mentors target.',
+    inverseDescription: 'Subject is mentored by target.',
+  };
+  it('persists immutable pairs, retries idempotently, and preserves links across rename and restart', async () => {
+    const { store, root } = await fixture();
+    await store.registerRelationshipType(definition);
+    const registryFile = join(dirname(root), 'relationships.json');
+    const before = await readFile(registryFile, 'utf8');
+    await store.registerRelationshipType(definition);
+    expect(await readFile(registryFile, 'utf8')).toBe(before);
+    expect(store.listRelationshipTypes()).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          name: 'mentors',
+          inverse: 'mentoredBy',
+          builtin: false,
+        }),
+        expect.objectContaining({
+          name: 'mentoredBy',
+          inverse: 'mentors',
+          builtin: false,
+        }),
+      ]),
+    );
+    await store.create(
+      {
+        ...fields(),
+        relatedTo: [
+          relation('Bob', 'mentors'),
+          { ...skill(), relationship: 'mentors' },
+        ],
+      },
+      sections(),
+    );
+    await store.create({ title: 'Bob', tags: ['people'] }, sections());
+    await store.update('Bob', { title: 'Robert' }, {});
+    const restarted = createEntityStore(root);
+    await restarted.start();
+    expect(restarted.relationshipInverse('mentors')).toBe('mentoredBy');
+    expect(restarted.get('Alex Smith')?.frontmatter.RelatedTo).toEqual([
+      relation('Robert', 'mentors'),
+      { ...skill(), relationship: 'mentors' },
+    ]);
+    expect(await readFile(registryFile, 'utf8')).toBe(before);
+    await expect(
+      restarted.registerRelationshipType({
+        ...definition,
+        inverse: 'coachedBy',
+      }),
+    ).rejects.toThrow('immutable');
+    await expect(
+      restarted.registerRelationshipType({ ...definition, name: 'worksFor' }),
+    ).rejects.toThrow('immutable');
+    await expect(
+      restarted.registerRelationshipType({ ...definition, name: 'MENTORS' }),
+    ).rejects.toThrow();
+  });
+  it('rejects unknown predicates before writes and rejects missing definitions on restart without mutation', async () => {
+    const { store, root } = await fixture();
+    await expect(
+      store.create(
+        { ...fields(), relatedTo: [relation('Bob', 'mentors')] },
+        sections(),
+      ),
+    ).rejects.toThrow('register it first');
+    expect(await readdir(root)).toEqual([]);
+    await store.registerRelationshipType(definition);
+    await store.create(
+      { ...fields(), relatedTo: [relation('Bob', 'mentors')] },
+      sections(),
+    );
+    const file = join(root, 'Alex Smith.md');
+    const before = await readFile(file, 'utf8');
+    await rm(join(dirname(root), 'relationships.json'));
+    await expect(createEntityStore(root).start()).rejects.toThrow(
+      'Invalid entity',
+    );
+    expect(await readFile(file, 'utf8')).toBe(before);
+  });
+  it('supports symmetry and serializes concurrent conflicting registrations', async () => {
+    const { store } = await fixture();
+    await store.registerRelationshipType({
+      name: 'knows',
+      inverse: 'knows',
+      description: 'Subject knows target.',
+      inverseDescription: 'Subject knows target.',
+    });
+    expect(store.relationshipInverse('knows')).toBe('knows');
+    const results = await Promise.allSettled([
+      store.registerRelationshipType(definition),
+      store.registerRelationshipType({ ...definition, inverse: 'coachedBy' }),
+    ]);
+    expect(results.map(({ status }) => status)).toEqual([
+      'fulfilled',
+      'rejected',
+    ]);
+  });
+});
+
 const fields = () =>
   entityFieldsSchema.parse({ title: 'Alex Smith', tags: ['people'] });
 const fact = (text: string, id = 'abc'): Fact => ({
@@ -155,7 +258,7 @@ describe('flat titled entities', () => {
     const migrated = await migrate(root);
     const entity = migrated.get('Ada');
     expect(entity?.frontmatter).toMatchObject({
-      FormatVersion: 8,
+      FormatVersion: 9,
       Tags: ['people/coworkers'],
       RelatedTo: [{ ...skill(), relationship: 'uses' }],
     });
@@ -192,7 +295,7 @@ describe('flat titled entities', () => {
     'introducedTo',
     'introducedBy',
   ] as const)(
-    'round-trips %s entity and skill links in format 8',
+    'round-trips %s entity and skill links in format 9',
     async (relationship) => {
       const { store, root } = await fixture();
       const relatedTo = [
@@ -232,7 +335,7 @@ describe('flat titled entities', () => {
     expect(await readdir(root)).toEqual(['Alex Smith.md']);
     const content = await readFile(join(root, 'Alex Smith.md'), 'utf8');
     expect(
-      content.startsWith('---\nFormatVersion: 8\nTags:\n  - people\n'),
+      content.startsWith('---\nFormatVersion: 9\nTags:\n  - people\n'),
     ).toBe(true);
     expect(content).not.toMatch(/^(Title|Id|EntityType|MergedFrom):/m);
     expect((await restart(root)).get(entity.id)).toEqual(entity);
@@ -387,7 +490,7 @@ describe('flat titled entities', () => {
       }),
     ).toThrow();
   });
-  it('rejects relation strength and arbitrary predicates in current tool fields', () => {
+  it('rejects relation strength and malformed predicates in current tool fields', () => {
     expect(() =>
       entityFieldsSchema.parse({
         ...fields(),
@@ -397,7 +500,7 @@ describe('flat titled entities', () => {
     for (const relationship of [
       'uses protocol (80)',
       'works on',
-      'belongsTo',
+      'constructor',
       'Uses',
     ])
       expect(() =>
@@ -903,7 +1006,7 @@ describe('startup flattening', () => {
     const file = join(root, 'Ada Lovelace.md');
     const before = await readFile(file, 'utf8');
     const beforeStat = await stat(file);
-    expect(before).toContain('FormatVersion: 8');
+    expect(before).toContain('FormatVersion: 9');
     const restarted = await restart(root);
     expect(restarted.conversion()).toBeNull();
     expect(await readFile(file, 'utf8')).toBe(before);
@@ -932,7 +1035,7 @@ describe('startup flattening', () => {
       ],
     ],
   ])(
-    'converts released v0.38.0 format 5 straight to format 8 fallback lists: %j',
+    'converts released v0.38.0 format 5 straight to format 9 fallback lists: %j',
     async (links) => {
       const { root } = await fixture();
       await seed(root, 'person/Alex Smith.md', v5Note(links));
@@ -946,7 +1049,7 @@ describe('startup flattening', () => {
       );
       const file = join(root, 'Alex Smith.md');
       const converted = await readFile(file, 'utf8');
-      expect(converted).toContain('FormatVersion: 8\nTags:\n  - person\n');
+      expect(converted).toContain('FormatVersion: 9\nTags:\n  - person\n');
       expect(converted).not.toMatch(/\||^RelatedTo:|\((80|50|20)\)/m);
       expect(converted).toContain('- Engineer [old](history:abc)');
       expect((await readdir(root)).sort()).toEqual([
@@ -960,7 +1063,7 @@ describe('startup flattening', () => {
     },
   );
   it.each([3, 4])(
-    'converts released format %s object relations to exact format 8 output',
+    'converts released format %s object relations to exact format 9 output',
     async (version) => {
       const { root } = await fixture();
       // Frozen released contracts: v3 (v0.37.1-nightly20261117c001) and v4
@@ -990,13 +1093,13 @@ describe('startup flattening', () => {
       await expect(readFile(source)).rejects.toMatchObject({ code: 'ENOENT' });
       const target = join(root, 'Alex Smith.md');
       const converted = await readFile(target, 'utf8');
-      // Literal format 8 output: retain targets, discard labels and strength.
+      // Literal format 9 output: retain targets, discard labels and strength.
       expect(converted).toBe(
-        '---\nFormatVersion: 8\nTags:\n  - person\nCreatedAt: 2026-11-17T10:00:00.000Z\nLastUpdatedAt: 2026-11-17T11:00:00.000Z\nLastReadAt: null\nLinkedIdentities:\n  - server: slack\n    match:\n      user: U071HL78SDN\nLoadOn: []\nTrustScore: 2\nAuthorityScore: 5\nrelatedTo:\n  - "[[Klex]]"\n  - "[[learning/deploy/SKILL.md]]"\n---\n\n## General\n\n- Engineer [2026-11-17 · slack](history:abc)\n  - was: Intern [2026-11-01 · slack](history:def)\n',
+        '---\nFormatVersion: 9\nTags:\n  - person\nCreatedAt: 2026-11-17T10:00:00.000Z\nLastUpdatedAt: 2026-11-17T11:00:00.000Z\nLastReadAt: null\nLinkedIdentities:\n  - server: slack\n    match:\n      user: U071HL78SDN\nLoadOn: []\nTrustScore: 2\nAuthorityScore: 5\nrelatedTo:\n  - "[[Klex]]"\n  - "[[learning/deploy/SKILL.md]]"\n---\n\n## General\n\n- Engineer [2026-11-17 · slack](history:abc)\n  - was: Intern [2026-11-01 · slack](history:def)\n',
       );
       expect(store.get('Klex')?.frontmatter.Tags).toEqual(['project']);
       expect(await readFile(join(root, 'Klex.md'), 'utf8')).toContain(
-        'FormatVersion: 8',
+        'FormatVersion: 9',
       );
       const beforeStat = await stat(target);
       await restart(root);
@@ -1215,7 +1318,7 @@ describe('startup flattening', () => {
             path: 'person/Alex Smith.md',
           },
         ]);
-        expect(journal.documents[0].content).toContain('FormatVersion: 8');
+        expect(journal.documents[0].content).toContain('FormatVersion: 9');
         expect(journal.documents[0].content).toContain('relatedTo:');
         expect(journal.documents[0].content).not.toContain('|uses');
       } finally {

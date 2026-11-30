@@ -52,7 +52,7 @@ function entity(): MemoryEntity {
   return {
     id: 'Ada',
     frontmatter: {
-      FormatVersion: 8,
+      FormatVersion: 9,
       Tags: ['people'],
       CreatedAt: '2026-01-01',
       LastUpdatedAt: '2026-01-01',

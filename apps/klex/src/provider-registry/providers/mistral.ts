@@ -21,6 +21,7 @@ const MODEL_CATALOG = [
       ],
       ['zai-glm-5-3-flash', 'Z.ai GLM 5.3 Flash', 'zai-glm-5-3-flash'],
       ['mistral-large-4', 'Mistral Large 4', 'mistral-large-4'],
+      ['mistral-large-4-0', 'Mistral Large 4', 'mistral-large-4'],
     ] as const
   ).map(([modelId, displayName, docsId]) =>
     exactModel(

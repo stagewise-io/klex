@@ -58,6 +58,7 @@ describe('built-in provider model catalogs', () => {
     ['mistral', 'deepseek-v4-1-flash-1017', 'DeepSeek V4.1 Flash 1017'],
     ['mistral', 'zai-glm-5-3-flash', 'Z.ai GLM 5.3 Flash'],
     ['mistral', 'mistral-large-4', 'Mistral Large 4'],
+    ['mistral', 'mistral-large-4-0', 'Mistral Large 4'],
     ['deepseek', 'deepseek-flash', 'DeepSeek V4.1 Flash'],
     ['deepseek', 'deepseek-v4-1-flash-1017', 'DeepSeek V4.1 Flash 1017'],
     ['deepseek', 'deepseek-v4-flash', 'DeepSeek-V4-Flash'],

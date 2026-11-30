@@ -623,6 +623,16 @@ export interface WriterToolsOptions {
   activities: ActivityHistory;
   signal: AbortSignal;
   sourceIds: ReadonlySet<string>;
+  /** Bounded, rendered live evidence captured by an intentional learning request. */
+  sourceSnapshots?: ReadonlyMap<
+    string,
+    {
+      text: string;
+      startedAt: string | null;
+      platforms?: string[];
+      truncated: boolean;
+    }
+  >;
   view?: ActivityView;
   /**
    * `curation`: maintenance without a batch. Only `CURATION_TOOLS`; facts
@@ -717,12 +727,14 @@ class WriterToolsModule implements WriterTools {
       for (const id of [...new Set(ids)]) {
         if (!options.sourceIds.has(id))
           throw new Error('Source ID was not supplied in this batch');
-        const page = await options.activities.readPage(id, {
-          offset: 0,
-          limit: 1,
-          maxBytes: 2_000_000,
-          view: options.view,
-        });
+        const page =
+          options.sourceSnapshots?.get(id) ??
+          (await options.activities.readPage(id, {
+            offset: 0,
+            limit: 1,
+            maxBytes: 2_000_000,
+            view: options.view,
+          }));
         if (!page?.text || page.truncated)
           throw new Error('Source is unavailable or omitted');
         const label = `${page.startedAt?.slice(0, 10) || 'unknown date'} · ${sourceLabel(page.platforms)}`;

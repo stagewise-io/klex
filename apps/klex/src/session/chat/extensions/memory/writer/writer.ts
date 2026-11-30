@@ -2,9 +2,11 @@ import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 
 import type { ToolSet } from 'ai';
+import { z } from 'zod';
 
 import {
   type ActivityHistory,
+  type ActivityPage,
   activityMessageId,
   activityOrdinal,
 } from '@/activity-history';
@@ -36,6 +38,7 @@ import {
   LINES_FORMAT_PROMPT,
   RECORD_SEPARATOR,
   renderDataRecord,
+  renderFittedMessage,
 } from '@/session/chat/utils/history-view';
 import { SessionInboxUrgency } from '@/session/inbox';
 import type { ChildSessionHandle } from '@/session/types';
@@ -50,9 +53,15 @@ import {
   knownTags,
   renderKnownTags,
 } from './entities';
+import intentionalPrompt from './intentional-prompt.md';
 import { createWriterState, type WriterState } from './state';
 import prompt from './system-prompt.md';
-import { createWriterTools, entityReadResult, skillReadResult } from './tools';
+import {
+  createWriterTools,
+  entityReadResult,
+  maskSecrets,
+  skillReadResult,
+} from './tools';
 import { writerView } from './view';
 
 // Enabling memory on an existing bot must not replay its whole history on the user's budget.
@@ -63,6 +72,38 @@ const CHUNK_CHARACTERS = 60_000;
 // Pre-opened memory is a shortcut, not a second history budget.
 const OPENED_MEMORY_CHARACTERS = 30_000;
 const SKILL_FILE = /^skills\/(.+)\/SKILL\.md$/;
+const LEARNING_CONTEXT_CHARACTERS = 30_000;
+const LEARNING_CONTEXT_MESSAGES = 12;
+const MAX_LEARNING_JOBS = 8;
+const MAX_LEARNING_RESULTS = 20;
+const MAX_LEARNING_OPERATIONS = 40;
+
+type SourceSnapshot = Pick<
+  ActivityPage,
+  'text' | 'startedAt' | 'platforms' | 'truncated'
+>;
+interface LearningJob {
+  id: string;
+  status: 'queued' | 'running' | 'completed' | 'failed' | 'cancelled';
+  brief: string;
+  context: string;
+  contextTruncated: boolean;
+  sources: Map<string, SourceSnapshot>;
+  operations: { tool: string; result: string }[];
+  omittedOperations: number;
+  report?: string;
+}
+
+const learnSchema = z.object({
+  brief: z
+    .string()
+    .trim()
+    .min(1)
+    .max(8_000)
+    .describe(
+      'What to retain or correct, why it matters, and supporting evidence. Include concise conclusions, procedures and verification results; distinguish researched from tested. Recent context is attached automatically. No secrets or private reasoning required.',
+    ),
+});
 
 /**
  * Memory currently loaded into the host session: the newest `loadedMemories`
@@ -184,6 +225,8 @@ class MemoryWriterExtension implements Extension {
   private readonly entities: EntityStore;
   private readonly loader: MemoryLoader | undefined;
   private detachRecallSource: (() => void) | undefined;
+  private readonly learningJobs = new Map<string, LearningJob>();
+  private readonly learningQueue: LearningJob[] = [];
 
   readonly dataPartTransformers = MEMORY_DATA_PART_TRANSFORMERS;
 
@@ -292,7 +335,102 @@ class MemoryWriterExtension implements Extension {
   }
 
   getTools(): ToolSet {
-    return this.loader?.tools ?? {};
+    return {
+      ...this.loader?.tools,
+      learn: {
+        description:
+          'Use to intentionally retain or correct durable facts and reusable skills, including explicitly taught or deliberately researched procedures. Provide a concise brief with conclusions, relevant evidence, corrections, and what was actually verified; distinguish researched from execution-tested procedures. A dedicated asynchronous memory writer receives bounded recent conversation and tool context automatically; summarize older material with supporting evidence. Do not include secrets or private reasoning. The writer reconciles existing knowledge and may reject unsupported claims. Returns a queued job ID, not confirmation that anything was saved; never claim a save based only on this handoff. Use getLearningResult with that jobId when the outcome matters. Requests and results are process-local and do not survive restart; saved knowledge does.',
+        inputSchema: learnSchema,
+        execute: async ({ brief }) => this.enqueueLearning(brief),
+      },
+      getLearningResult: {
+        description:
+          'Use when the outcome of a learn request matters, passing the jobId returned by learn. Inspect actual operation receipts for successful writes and rejections, not just the writer report or job status. Completed means the writer finished, not that knowledge was saved; a completed job with no operations made no changes. Failed or cancelled jobs may have partial writes. Do not repeatedly poll or claim a save based only on queue acceptance. Requests and results are process-local, bounded, and do not survive restart; saved knowledge does.',
+        inputSchema: z.object({ jobId: z.string().uuid() }),
+        execute: async ({ jobId }) => {
+          const job = this.learningJobs.get(jobId);
+          return job
+            ? {
+                jobId,
+                status: job.status,
+                contextTruncated: job.contextTruncated,
+                operations: [...job.operations],
+                omittedOperations: job.omittedOperations,
+                report: job.report,
+              }
+            : { jobId, status: 'not-found' };
+        },
+      },
+    };
+  }
+
+  private enqueueLearning(brief: string) {
+    if (!this.ready || this.closed)
+      return { status: 'rejected', reason: 'memory-unavailable' };
+    if (
+      [...this.learningJobs.values()].filter((job) =>
+        ['queued', 'running'].includes(job.status),
+      ).length >= MAX_LEARNING_JOBS
+    )
+      return { status: 'rejected', reason: 'capacity-reached' };
+    // Snapshot synchronously: subsequent turns/compaction cannot change the evidence.
+    const history = this.deps.getHistory();
+    const recent = history.slice(-LEARNING_CONTEXT_MESSAGES);
+    const fitted = writerView(
+      recent.map((message) => ({
+        ...message,
+        parts: message.parts.filter((part) => part.type !== 'reasoning'),
+      })),
+    ).messages;
+    const blocks: string[] = [];
+    const sources = new Map<string, SourceSnapshot>();
+    let remaining = LEARNING_CONTEXT_CHARACTERS;
+    let contextTruncated = recent.length < history.length;
+    for (const message of [...fitted].reverse()) {
+      const rendered = renderFittedMessage(message).text;
+      const block = `[${message.id}]\n${rendered}`;
+      if (block.length + 2 > remaining) {
+        contextTruncated = true;
+        break;
+      }
+      remaining -= block.length + 2;
+      contextTruncated ||= message.omittedRecords > 0 || rendered.includes('…');
+      blocks.unshift(block);
+      // Only actually rendered records can be cited, including not-yet-persisted messages.
+      sources.set(message.id, {
+        text: rendered,
+        startedAt: null,
+        truncated: false,
+      });
+    }
+    const job: LearningJob = {
+      id: randomUUID(),
+      status: 'queued',
+      brief: maskSecrets(brief),
+      context: blocks.join(RECORD_SEPARATOR),
+      contextTruncated,
+      sources,
+      operations: [],
+      omittedOperations: 0,
+    };
+    while (this.learningJobs.size >= MAX_LEARNING_RESULTS) {
+      const oldest = [...this.learningJobs.values()].find((entry) =>
+        ['completed', 'failed', 'cancelled'].includes(entry.status),
+      );
+      if (!oldest) break;
+      this.learningJobs.delete(oldest.id);
+    }
+    this.learningJobs.set(job.id, job);
+    this.learningQueue.push(job);
+    clearTimeout(this.retry);
+    this.retry = undefined;
+    this.wake();
+    return {
+      jobId: job.id,
+      status: 'queued',
+      contextTruncated,
+      durable: false,
+    };
   }
 
   onHistoryAnnotationsCommitted(parts: ExtendedUIMessage['parts']): undefined {
@@ -316,6 +454,14 @@ class MemoryWriterExtension implements Extension {
 
   async onClose(): Promise<void> {
     this.closed = true;
+    for (const job of this.learningJobs.values())
+      if (job.status === 'queued' || job.status === 'running') {
+        job.status = 'cancelled';
+        job.context = '';
+        job.brief = '';
+        job.sources.clear();
+      }
+    this.learningQueue.length = 0;
     this.detachRecallSource?.();
     this.detachRecallSource = undefined;
     clearTimeout(this.retry);
@@ -397,6 +543,10 @@ class MemoryWriterExtension implements Extension {
       dataDirectory: this.dataDirectory,
       entitiesDirectory: join(this.dataDirectory, 'entities'),
       entityCount: this.entities.list().length,
+      learningJobs: [...this.learningJobs.values()].map(({ id, status }) => ({
+        id,
+        status,
+      })),
       brokenReferences: this.brokenReferences(),
     };
   }
@@ -412,6 +562,12 @@ class MemoryWriterExtension implements Extension {
       try {
         while (this.wakePending && !this.closed) {
           this.wakePending = false;
+          const learning = this.learningQueue.shift();
+          if (learning) {
+            await this.runLearning(learning);
+            this.wakePending = true;
+            continue;
+          }
           // Only consume the persisted prefix that has left the live window.
           // Recompute on retries too: older versions may have queued live history.
           const manifest = await this.options.activities.manifest();
@@ -487,6 +643,10 @@ class MemoryWriterExtension implements Extension {
     const skills = this.deps.skills;
     if (!skills) throw new Error('Missing learned skills handle');
     while (!this.closed && activities.isAvailable()) {
+      if (this.learningQueue.length) {
+        this.wakePending = true;
+        return;
+      }
       const { cursor, pendingThrough } = this.state.get();
       if (!pendingThrough) return;
       if (cursor && activities.compareIds(cursor, pendingThrough) >= 0) {
@@ -641,11 +801,151 @@ class MemoryWriterExtension implements Extension {
     }
   }
 
-  private async createChild(): Promise<void> {
+  private async runLearning(job: LearningJob): Promise<void> {
+    job.status = 'running';
+    this.abort = new AbortController();
+    const mutations = new Set([
+      'createEntity',
+      'updateEntity',
+      'mergeEntities',
+      'createLearnedSkill',
+      'updateLearnedSkill',
+      'deleteLearnedSkill',
+      'writeSkillReference',
+      'deleteSkillReference',
+    ]);
+    try {
+      const skills = this.deps.skills;
+      if (!skills) throw new Error('Missing learned skills handle');
+      const tools = createWriterTools({
+        entities: this.entities,
+        skills,
+        skillReader: this.options.skillReader,
+        activities: this.options.activities,
+        signal: this.abort.signal,
+        view: writerView,
+        sourceIds: new Set(job.sources.keys()),
+        sourceSnapshots: job.sources,
+      }).tools;
+      this.tools = Object.fromEntries(
+        Object.entries(tools).map(([name, tool]) => [
+          name,
+          !mutations.has(name) || !tool.execute
+            ? tool
+            : {
+                ...tool,
+                execute: async (input, options) => {
+                  const result = await tool.execute?.(input, options);
+                  if (job.operations.length < MAX_LEARNING_OPERATIONS)
+                    job.operations.push({
+                      tool: name,
+                      result: maskSecrets(
+                        JSON.stringify(result) ?? 'null',
+                      ).slice(0, 4_000),
+                    });
+                  else job.omittedOperations++;
+                  return result;
+                },
+              },
+        ]),
+      );
+      this.tools.reportLearning = {
+        description:
+          'Summarize saved, updated, unchanged and rejected learning. This report does not replace actual write operations.',
+        inputSchema: z.object({ report: z.string().trim().min(1).max(4_000) }),
+        execute: async ({ report }) => {
+          if (this.closed || this.abort?.signal.aborted)
+            return { status: 'cancelled' };
+          job.report = maskSecrets(report);
+          return { status: 'reported' };
+        },
+      };
+      await this.createChild(true);
+      if (this.closed) return;
+      const child = this.child;
+      if (!child) throw new Error('Memory writer child unavailable');
+      this.childCompleted = false;
+      const selfName = this.options.selfName?.()?.trim();
+      const delivered = child.inbox.sendMessage(
+        {
+          id: randomUUID(),
+          role: 'user',
+          parts: [
+            {
+              type: 'text',
+              text: [
+                joinDataBlocks([
+                  ...(selfName
+                    ? [{ type: 'self', value: inline(selfName) }]
+                    : []),
+                  {
+                    type: 'known-tags',
+                    fields: [
+                      field(
+                        'tags',
+                        renderKnownTags(knownTags(this.entities.list())),
+                        'trusted',
+                      ),
+                    ],
+                  },
+                ]),
+                this.openedMemory(),
+                renderDataRecord(
+                  'learning-request',
+                  {
+                    brief: job.brief,
+                    contextTruncated: String(job.contextTruncated),
+                  },
+                  'bot',
+                ),
+                `<new-activities date="${new Date().toISOString().slice(0, 10)}">\n${job.context}\n</new-activities>`,
+              ]
+                .filter(Boolean)
+                .join(RECORD_SEPARATOR),
+            },
+          ],
+        },
+        SessionInboxUrgency.Default,
+      );
+      if (delivered === false)
+        throw new Error('Learning request delivery failed');
+      await settleChild(
+        child,
+        'Intentional memory writer',
+        () => this.closed,
+        () => this.childCompleted,
+      );
+      if (!this.closed) job.status = 'completed';
+    } catch (error) {
+      if (!this.closed) job.status = 'failed';
+      this.deps.logger.warn(
+        { error },
+        'Intentional memory writer failed; partial writes may have completed',
+      );
+    } finally {
+      this.abort?.abort();
+      this.tools = {};
+      const child = this.child;
+      this.child = undefined;
+      try {
+        await child?.close();
+      } finally {
+        job.context = '';
+        job.brief = '';
+        job.sources.clear();
+      }
+    }
+  }
+
+  private async createChild(intentional = false): Promise<void> {
     const child = await this.deps.createChildSession({
       name: 'memory-writer',
       extensionIdentifier: 'io.stagewise/memory-writer',
-      basePrompt: `${prompt.trimEnd()}\n\n${LINES_FORMAT_PROMPT}`,
+      basePrompt: [
+        prompt.trimEnd(),
+        LINES_FORMAT_PROMPT,
+        ...(intentional ? [intentionalPrompt] : []),
+      ].join('\n\n'),
       modelPurpose: 'memory',
       fallbackModelPurposes: ['chat'],
       extensions: [

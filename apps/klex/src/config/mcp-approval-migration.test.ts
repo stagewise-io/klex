@@ -65,8 +65,8 @@ it('migrates frozen v14 through startup, persists approval policy, and blocks ol
     ...payload,
     _klex: {
       ..._klex,
-      schemaVersion: 15,
-      minimumKlexVersion: '0.39.1',
+      schemaVersion: CONFIG_STORE_DEFINITION.schemaVersion,
+      minimumKlexVersion: CONFIG_STORE_DEFINITION.minimumKlexVersion,
       writtenByKlexVersion: '0.39.0',
     },
   });
@@ -129,7 +129,9 @@ it('restores failed approval migration and retries without modifying historical 
   ).rejects.toThrow(/restored/);
   expect(await readFile(path, 'utf8')).toBe(bytes);
   await start();
-  expect(JSON.parse(await readFile(path, 'utf8'))._klex.schemaVersion).toBe(15);
+  expect(JSON.parse(await readFile(path, 'utf8'))._klex.schemaVersion).toBe(
+    CONFIG_STORE_DEFINITION.schemaVersion,
+  );
 });
 it.each(['invalid', 'newer'])(
   'rejects %s approval config without mutation',
@@ -137,7 +139,8 @@ it.each(['invalid', 'newer'])(
     const { path, start } = await setup();
     await start();
     const value = JSON.parse(await readFile(path, 'utf8'));
-    if (kind === 'newer') value._klex.schemaVersion = 16;
+    if (kind === 'newer')
+      value._klex.schemaVersion = CONFIG_STORE_DEFINITION.schemaVersion + 1;
     else value.allowAutonomousMcpServers = 'false';
     const bytes = JSON.stringify(value);
     await writeFile(path, bytes);

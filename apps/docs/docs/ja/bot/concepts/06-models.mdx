@@ -36,6 +36,9 @@ Klex ボットは、設定されたプロバイダーのモデルを使用しま
 
 モデルを自動的に検出するプロバイダーもあれば、モデル情報を手動で追加する必要があるプロバイダーもあります。利用できるモデルや対応する機能は、プロバイダーとモデルによって異なります。
 
+<a id="instincts-and-model-usage"></a>
+<a id="instincts-とモデルの使用量"></a>
+
 <a id="choosing-models-for-different-tasks"></a>
 
 ## タスクに応じたモデルの選択
@@ -43,27 +46,6 @@ Klex ボットは、設定されたプロバイダーのモデルを使用しま
 同じモデルを複数の用途に使うことも、用途ごとに異なるモデルを選ぶこともできます。必要な入力にモデルが対応しているか、プロバイダーの費用と応答時間も考慮してください。利用前にプロバイダーの利用条件と料金を確認してください。
 
 チャット用のモデルは優先順位を付けて複数設定できます。モデルでエラーが発生した場合、Klex は設定済みの別のチャットモデルに切り替えることができます。モデルの操作画面で順序を確認してください。
-
-<a id="instincts-and-model-usage"></a>
-
-## Instincts とモデルの使用量
-
-Klex は生成ステップの前にコンテキストを分類するため、**Instincts** モデルを使用できます。Instincts モデルが設定されていない場合は、利用可能な Chat モデルを分類に使用します。これらの呼び出しにより、モデルの使用量と費用が増えることがあります。料金を確認し、使用量を監視してください。
-
-<Tabs syncKey="hosting" hash={false}>
-<Tab title="クラウドホスト">
-
-ボットの **Models** セクションを開き、モデル表で **Quick Decisions** 用のモデルを選択します。これが Instincts モデルです。
-
-</Tab>
-<Tab title="セルフホスト">
-
-**Settings → Model Selection** で Instincts モデルを選択します。
-
-</Tab>
-</Tabs>
-
-dynamic effort はデフォルトでシャドーモードで動作します。メインモデルの設定を変更せずに、推奨される推論の effort を評価します。シャドーモードでの分類でもモデルが使用され、費用が発生することがあります。
 
 <noscript><link rel="stylesheet" href="/hosting-noscript.css" /></noscript>
 <script src="/hosting-tabs.js" defer></script>

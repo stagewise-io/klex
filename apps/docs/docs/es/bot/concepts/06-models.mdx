@@ -36,6 +36,9 @@ En la aplicación Klex autoalojada:
 
 Algunos proveedores detectan modelos automáticamente; otros requieren que añadas la información de los modelos manualmente. La disponibilidad y las capacidades admitidas dependen del proveedor y del modelo.
 
+<a id="instincts-and-model-usage"></a>
+<a id="instincts-y-uso-de-modelos"></a>
+
 <a id="choosing-models-for-different-tasks"></a>
 
 ## Elegir modelos para distintas tareas
@@ -43,27 +46,6 @@ Algunos proveedores detectan modelos automáticamente; otros requieren que añad
 Puedes usar el mismo modelo para varios propósitos o elegir modelos diferentes para cada tarea. Comprueba si el modelo admite la entrada necesaria y ten en cuenta el coste y la latencia del proveedor. Consulta sus condiciones y precios antes de usarlo.
 
 Para el chat, puedes configurar una lista ordenada de modelos. Si un modelo falla, Klex puede recurrir a otro modelo de chat configurado. Revisa el orden en los controles de modelos.
-
-<a id="instincts-and-model-usage"></a>
-
-## Instincts y uso de modelos
-
-Klex puede usar un modelo de **Instincts** para clasificar el contexto antes de un paso de generación. Si no hay un modelo de Instincts configurado, usa los modelos de Chat disponibles para la clasificación. Estas llamadas pueden aumentar el uso de modelos y los costes. Consulta el precio y supervisa el uso.
-
-<Tabs syncKey="hosting" hash={false}>
-<Tab title="Alojado en la nube">
-
-Abre la sección **Models** de tu Bot y selecciona un modelo para **Quick Decisions** en la tabla de modelos. Ese es el modelo de Instincts.
-
-</Tab>
-<Tab title="Autoalojado">
-
-Selecciona un modelo de Instincts en **Settings → Model Selection**.
-
-</Tab>
-</Tabs>
-
-Por defecto, Dynamic Effort funciona en modo shadow: evalúa un esfuerzo de razonamiento propuesto sin cambiar la configuración del modelo principal. La clasificación en modo shadow también puede usar un modelo y generar costes.
 
 <noscript><link rel="stylesheet" href="/hosting-noscript.css" /></noscript>
 <script src="/hosting-tabs.js" defer></script>

@@ -6,6 +6,7 @@ export {
   entityIdSchema,
   entityPatchSchema,
   entityRevision,
+  isSelfEntityId,
   linkedIdentitySchema,
   loadMatcherSchema,
   MEMORY_RELATIONSHIPS_STORE_DEFINITION,
@@ -17,6 +18,7 @@ export {
   relationshipDefinitionSchema,
   relationshipTypeSchema,
   renderEntity,
+  SELF_ENTITY_ID,
   sectionNameSchema,
   serializeEntity,
 } from './entities';

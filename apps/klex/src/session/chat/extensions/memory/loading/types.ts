@@ -41,6 +41,7 @@ export interface LoadingStatus {
   ranked: RankedMemory[];
   removed: string[];
   unavailable: string[];
+  updatedSections?: Record<string, string[]>;
 }
 /** Closed sections of a loaded entity whose facts changed since the last committed preparation. */
 export const memoryUpdatesSchema = z.array(

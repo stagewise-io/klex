@@ -89,6 +89,84 @@ function loader(current: () => Promise<MemoryEntity[]>) {
     logger: { debug: vi.fn(), warn: vi.fn() } as never,
   });
 }
+
+it('baseline-loads self without matches, refreshes it and keeps details on-demand', async () => {
+  const self = entity();
+  self.id = 'self';
+  self.frontmatter.Tags = ['self'];
+  self.frontmatter.LoadOn = [];
+  self.sections = {
+    General: [fact('Owns release support')],
+    'Experience & Milestones': [fact('Handled a formative incident')],
+  };
+  const instance = loader(async () => [self]);
+  const first = await instance.prepare([], model);
+  instance.commit(first);
+  expect(first.every((part) => part.type.startsWith('data-'))).toBe(true);
+  const history = [message('first', first)];
+  const initial = texts(materializeMemories(history));
+  expect(initial).toContain('entity: self');
+  expect(initial).toContain('Owns release support');
+  expect(initial).toContain('additionalSections:');
+  expect(initial).toContain('Experience & Milestones');
+  expect(initial).not.toContain('Handled a formative incident');
+
+  self.sections.General = [fact('Owns infrastructure support')];
+  self.sections['Working Relationships'] = [
+    fact('Pairs with the platform team'),
+  ];
+  self.sections['Experience & Milestones'] = [fact('Shipped the incident fix')];
+  const next = await instance.prepare(history, model);
+  instance.commit(next);
+  expect(next.every((part) => part.type.startsWith('data-'))).toBe(true);
+  history.push(message('next', next));
+  const refreshed = texts(materializeMemories(history));
+  expect(refreshed).toContain('Owns infrastructure support');
+  expect(refreshed).toContain('Working Relationships');
+  expect(refreshed).toContain('updatedSections:');
+  expect(refreshed).not.toContain('Shipped the incident fix');
+  expect(refreshed).not.toContain('Pairs with the platform team');
+
+  const input = { entity: 'self', sectionName: 'Experience & Milestones' };
+  const read = instance.tools.readMemorySection?.execute as unknown as (
+    input: { entity: string; sectionName: string },
+    options: { toolCallId: string; messages: [] },
+  ) => Promise<unknown>;
+  const output = await read(input, { toolCallId: 'read-self', messages: [] });
+  history.push(
+    message('read', [
+      {
+        type: 'tool-readMemorySection',
+        toolCallId: 'read-self',
+        state: 'output-available',
+        input,
+        output,
+      },
+    ]),
+  );
+  const details = await instance.prepare(history, model);
+  expect(
+    texts(materializeMemories([...history, message('details', details)])),
+  ).toContain('Shipped the incident fix');
+  self.sections['Experience & Milestones'] = [
+    fact('Shipped the follow-up fix'),
+  ];
+  expect(JSON.stringify(await instance.prepare(history, model))).toContain(
+    'Shipped the follow-up fix',
+  );
+
+  const tiny = await instance.prepare([], { ...model, contextSize: 10 });
+  expect(texts(materializeMemories([message('tiny', tiny)]))).toContain(
+    'Owns infrastructure support',
+  );
+});
+
+it('does not fabricate self when absent', async () => {
+  const parts = await loader(async () => []).prepare([], model);
+  expect(texts(materializeMemories([message('empty', parts)]))).not.toContain(
+    'entity: self',
+  );
+});
 function base(id: string, body: string): ExtendedUIMessage {
   return message(
     id,

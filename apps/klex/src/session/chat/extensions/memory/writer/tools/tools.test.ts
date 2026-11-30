@@ -220,6 +220,26 @@ describe('memory writer tools', () => {
       });
     },
   );
+  it('rejects merging self away and exposes no entity deletion tool', async () => {
+    const { tools, entities } = await fixture();
+    const self = await entities.create(
+      { title: 'Self', tags: ['self'] },
+      { General: [fact('Owns releases')] },
+    );
+    const other = await entities.create(
+      { title: 'Other', tags: ['people'] },
+      { General: [fact('Teammate')] },
+    );
+    const result = await call(tools, 'mergeEntities', {
+      keepId: other.id,
+      keepRevision: revision(await call(tools, 'readEntity', { id: other.id })),
+      dropId: 'SELF',
+      dropRevision: revision(await call(tools, 'readEntity', { id: self.id })),
+    });
+    expect(JSON.stringify(result)).toContain('Cannot merge reserved entity');
+    expect(entities.get('self')).not.toBeNull();
+    expect(tools.deleteEntity).toBeUndefined();
+  });
   it('restricts curation tools and inherits fact sources without conversation evidence', async () => {
     const f = await fixture();
     const entity = await f.entities.create(

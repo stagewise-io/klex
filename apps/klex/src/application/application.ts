@@ -751,6 +751,7 @@ class ApplicationModule implements Application {
         skillReader: skillRegistry,
         loadingSkills: skillRegistry,
         selfName: () => config.get().officialName,
+        getSoulContent: () => soul.get(),
         legacyLearningDirectory: join(
           dataDirectory,
           'extensions',

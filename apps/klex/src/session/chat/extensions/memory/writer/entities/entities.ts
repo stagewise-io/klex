@@ -275,6 +275,11 @@ export function normalizeEntityName(value: string): string {
   return name;
 }
 const entityKey = (id: string) => id.normalize('NFC').toLowerCase();
+export const SELF_ENTITY_ID = 'self';
+export const isSelfEntityId = (id: string): boolean =>
+  normalizeNameSegment(id.replace(/\//g, ' ')).toLowerCase() === SELF_ENTITY_ID;
+const canonicalTitle = (title: string): string =>
+  isSelfEntityId(title) ? SELF_ENTITY_ID : normalizeTitle(title);
 /** Format 4–6 identity (`type/Name`, `type/namespace/Name`); forward-conversion reader only. */
 const typedEntityIdSchema = z
   .string()
@@ -1324,6 +1329,7 @@ class EntityStoreModule implements EntityStore {
     return structuredClone([...this.entities.values()]);
   }
   get(id: string): MemoryEntity | null {
+    if (isSelfEntityId(id)) id = SELF_ENTITY_ID;
     entityIdSchema.parse(id);
     return structuredClone(this.entities.get(entityKey(id)) ?? null);
   }
@@ -1337,12 +1343,14 @@ class EntityStoreModule implements EntityStore {
       const at = new Date().toISOString();
       const identities = dedupeIdentities(input.linkedIdentities);
       this.checkIdentities(identities);
-      const id = this.availableId(normalizeTitle(input.title));
+      const id = this.availableId(canonicalTitle(input.title));
       const entity: MemoryEntity = {
         id,
         frontmatter: {
           FormatVersion: 9,
-          Tags: uniqueTags(input.tags),
+          Tags: uniqueTags(
+            id === SELF_ENTITY_ID ? [...input.tags, 'self'] : input.tags,
+          ),
           CreatedAt: at,
           LastUpdatedAt: at,
           LastReadAt: null,
@@ -1366,6 +1374,7 @@ class EntityStoreModule implements EntityStore {
     removeSections: string[] = [],
     expectedRevision?: string,
   ): Promise<MemoryEntity> {
+    if (isSelfEntityId(id)) id = SELF_ENTITY_ID;
     entityIdSchema.parse(id);
     const patch = entityPatchSchema.parse(fields);
     return this.enqueue(async () => {
@@ -1385,8 +1394,18 @@ class EntityStoreModule implements EntityStore {
         ...Object.entries(sections),
       ]);
       const previousId = entity.id;
+      if (
+        isSelfEntityId(previousId) &&
+        patch.title !== undefined &&
+        !isSelfEntityId(patch.title)
+      )
+        throw new Error('Cannot rename reserved entity "self"');
       entity.id = this.availableId(
-        patch.title === undefined ? entity.id : normalizeTitle(patch.title),
+        patch.title === undefined
+          ? isSelfEntityId(entity.id)
+            ? SELF_ENTITY_ID
+            : entity.id
+          : canonicalTitle(patch.title),
         previousId,
       );
       const previous = entity.frontmatter;
@@ -1396,7 +1415,11 @@ class EntityStoreModule implements EntityStore {
       this.checkIdentities(identities, previousId);
       entity.frontmatter = {
         ...previous,
-        Tags: patch.tags ? uniqueTags(patch.tags) : previous.Tags,
+        Tags: uniqueTags(
+          entity.id === SELF_ENTITY_ID
+            ? [...(patch.tags ?? previous.Tags), 'self']
+            : (patch.tags ?? previous.Tags),
+        ),
         LinkedIdentities: identities,
         LoadOn: dedupeLoadOn(patch.loadOn ?? previous.LoadOn, identities),
         RelatedTo: combineRelations(patch.relatedTo ?? previous.RelatedTo),
@@ -1443,6 +1466,10 @@ class EntityStoreModule implements EntityStore {
     dropRevision: string,
   ): Promise<MemoryEntity> {
     return this.enqueue(async () => {
+      if (isSelfEntityId(dropId))
+        throw new Error(
+          'Cannot merge reserved entity "self" into another entity',
+        );
       const keep = this.get(keepId);
       const drop = this.get(dropId);
       if (!keep || !drop) throw new Error('Unknown entity');

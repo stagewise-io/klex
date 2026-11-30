@@ -31,6 +31,7 @@ import {
   type Fact,
   type FactSource,
   factText,
+  isSelfEntityId,
   loadMatcherSchema,
   MAX_FACT_HISTORY,
   type MemoryEntity,
@@ -1218,6 +1219,10 @@ class WriterToolsModule implements WriterTools {
           .strict(),
         execute: guarded(
           async ({ keepId, keepRevision, dropId, dropRevision }) => {
+            if (isSelfEntityId(dropId))
+              throw new Error(
+                'Cannot merge reserved entity "self" into another entity',
+              );
             const keep = options.entities.get(keepId);
             const drop = options.entities.get(dropId);
             if (!keep || !drop) throw new Error('Unknown entity');

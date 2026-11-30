@@ -39,7 +39,7 @@ Use the Bot's Admin API to review skills. See [Review Bot activity](/bot/guides/
 </Tab>
 </Tabs>
 
-The Bot’s Admin API can list skills, retrieve their contents, and edit or delete them. Use `GET /v1/skills` to list skills and `GET /v1/skills/{namespace}/{name}` to read one. The same qualified path supports `PATCH` and `DELETE`. For the `user` and `learning` namespaces it also supports `PUT`, which creates or replaces a whole skill, including its reference files. Reference files have separate API routes. Deletion can fail if a memory entity references the skill.
+The Bot’s Admin API can list skills, retrieve their contents, and edit or delete them. Use `GET /v1/skills` to list skills and `GET /v1/skills/{namespace}/{name}` to read one. The same qualified path supports `PATCH` and `DELETE`. For the `user` and `learning` namespaces it also supports `PUT`, which creates or replaces a whole skill. Include the complete set of reference files and metadata you want to keep: `PUT` deletes references missing from the request and clears metadata if omitted. Reference files also have separate API routes. Deletion can fail if a memory entity references the skill.
 
 Review learned skills for accuracy. The memory process can update or remove them over time, including skills an administrator has edited; an edit does not lock a learned skill against later changes.
 

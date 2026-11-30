@@ -14,6 +14,33 @@ const IMAGE_CAPABILITY = {
 const MODEL_CATALOG = [
   ...(
     [
+      [
+        'deepseek-v4-1-flash-1017',
+        'DeepSeek V4.1 Flash 1017',
+        'deepseek-v4-flash-1017',
+      ],
+      ['zai-glm-5-3-flash', 'Z.ai GLM 5.3 Flash', 'zai-glm-5-3-flash'],
+      ['mistral-large-4', 'Mistral Large 4', 'mistral-large-4'],
+    ] as const
+  ).map(([modelId, displayName, docsId]) =>
+    exactModel(
+      modelId,
+      {
+        kind: 'language',
+        displayName,
+        contextSize: 1_000_000,
+        capabilities: { input: { image: IMAGE_CAPABILITY } },
+      },
+      `https://docs.mistral.ai/models/${docsId}`,
+    ),
+  ),
+  exactModel(
+    'zai-glm-5-3',
+    { kind: 'language', displayName: 'Z.ai GLM 5.3', contextSize: 1_000_000 },
+    'https://docs.mistral.ai/models/zai-glm-5-3',
+  ),
+  ...(
+    [
       ['mistral-medium-3-5', 'Mistral Medium 3.5', 'mistral-medium-3-5-26-04'],
       ['mistral-small-2603', 'Mistral Small 4', 'mistral-small-4-0-26-03'],
       ['mistral-large-2512', 'Mistral Large 3', 'mistral-large-3-25-12'],
@@ -160,7 +187,7 @@ export const mistralProviderDefinition: ProviderDefinition = {
     description: 'Mistral models served through the official API.',
   },
   resolveModelMetadata: (modelId) =>
-    resolveCatalogMetadata(modelId, MODEL_CATALOG, undefined, [
+    resolveCatalogMetadata(modelId, MODEL_CATALOG, modelId, [
       {
         prefixes: ['voxtral-'],
         metadata: { kind: 'language', capabilities: { input: { audio: {} } } },

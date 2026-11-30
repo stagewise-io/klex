@@ -36,6 +36,8 @@ The process connects outbound to Cloud. The computer appears offline when the pr
 
 A compatible desktop may also be available on your own computer. On macOS, desktop use requires a logged-in session and Screen Recording and Accessibility permissions. On Windows, it requires an interactive signed-in session. If an administrator app has focus, Windows can block remote input across the desktop. Close the app or switch focus to another window. The lock screen and User Account Control (UAC) prompts cannot be controlled through the desktop. Linux desktop support depends on a working display and the required desktop tools. A headless computer can still provide file and shell tools.
 
+On Wayland, `@klex/machine` v1.11.0 uses the RemoteDesktop and ScreenCast interfaces of xdg-desktop-portal and PipeWire for desktop access. Approve the desktop's screen-sharing prompt when it appears. Your desktop may remember permission for later starts. Window listing, window focus, and the accessibility tree are unavailable on Wayland.
+
 ### Keep a Linux computer connected
 
 A Linux administrator can configure a systemd service to start `klex-machine` at boot and restart it on failure. The service must run as the intended unprivileged user and use that user's existing machine identity. A background service does not by itself provide a desktop session.

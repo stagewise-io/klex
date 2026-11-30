@@ -93,6 +93,51 @@ const create = (id = source, text = 'Project owner') => ({
 });
 
 describe('memory writer tools', () => {
+  it('uses captured live evidence without requiring persistence, and rejects missing sources', async () => {
+    const f = await fixture();
+    const { tools } = createWriterTools({
+      ...f,
+      skillReader: f.registry,
+      signal: f.controller.signal,
+      sourceIds: new Set(['live', 'missing']),
+      sourceSnapshots: new Map([
+        [
+          'live',
+          {
+            text: 'Project owner',
+            startedAt: null,
+            truncated: false,
+          },
+        ],
+      ]),
+    });
+    expect(await call(tools, 'createEntity', create('live'))).toMatchObject({
+      status: 'created',
+    });
+    expect(f.activities.readPage).not.toHaveBeenCalled();
+    expect(f.entities.list()[0]?.sections.General?.[0]?.sources).toEqual([
+      { label: 'unknown date · agent', id: 'live' },
+    ]);
+    vi.mocked(f.activities.readPage).mockResolvedValue(null);
+    expect(
+      await call(tools, 'createEntity', {
+        ...create('missing'),
+        fields: { title: 'Other Person', tags: ['people'] },
+      }),
+    ).toMatchObject({
+      status: 'rejected',
+      reason: expect.stringContaining('unavailable'),
+    });
+    expect(
+      await call(tools, 'createEntity', {
+        ...create('unseen'),
+        fields: { title: 'Unseen Person', tags: ['people'] },
+      }),
+    ).toMatchObject({
+      status: 'rejected',
+      reason: expect.stringContaining('not supplied'),
+    });
+  });
   it('restricts curation tools and inherits fact sources without conversation evidence', async () => {
     const f = await fixture();
     const entity = await f.entities.create(

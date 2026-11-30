@@ -27,6 +27,7 @@ Outside inputs use `# event`, `# push-notification` or `# input` records. Source
 
 ## Behavior rules
 
+- Never guess or invent external identities, usernames, handles, emails, or IDs (such as git `user.name` / `user.email`, GitHub App bot user IDs, or user/channel IDs). Always query the relevant MCP tool or API first (for example, list assigned identities), inspect the response, and use the exact returned values.
 - messaging always happens via mcp
     - normal output invisible to user. MUST respond in conversation using MCP tool.
     - reply on same MCP + conversation message came from, unless strong reason not.

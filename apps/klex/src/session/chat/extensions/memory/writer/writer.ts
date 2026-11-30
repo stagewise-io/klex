@@ -191,6 +191,12 @@ export interface MemoryWriterExtOptions {
   >;
   /** Bot's configured name, read per chunk. */
   selfName?: () => string | undefined;
+  /** Read-only soul context, refreshed per chunk. */
+  getSoulContent?: () =>
+    | string
+    | null
+    | undefined
+    | Promise<string | null | undefined>;
 }
 
 /**
@@ -248,6 +254,7 @@ class MemoryWriterExtension implements Extension {
       activities: options.activities,
       skillReader: options.skillReader,
       selfName: options.selfName,
+      getSoulContent: options.getSoulContent,
     });
     if (options.loadingSkills) {
       this.loader = createMemoryLoader({
@@ -737,6 +744,7 @@ class MemoryWriterExtension implements Extension {
           },
         );
         const selfName = this.options.selfName?.()?.trim() || undefined;
+        const soulContent = (await this.options.getSoulContent?.())?.trim();
         // Static for this session: defaults plus every tag in use right now.
         const tagSnapshot = renderKnownTags(knownTags(this.entities.list()));
         const opened = this.openedMemory();
@@ -770,6 +778,14 @@ class MemoryWriterExtension implements Extension {
                             {
                               type: 'self',
                               value: inline(selfName),
+                            },
+                          ]
+                        : []),
+                      ...(soulContent
+                        ? [
+                            {
+                              type: 'soul',
+                              fields: [field('content', soulContent, 'bot')],
                             },
                           ]
                         : []),

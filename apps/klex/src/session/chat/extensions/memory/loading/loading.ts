@@ -11,7 +11,10 @@ import {
   type ResolvedModel,
 } from '@/session/chat/extensions/extension-api';
 import { parseRecallAnswer } from '@/session/chat/extensions/memory/recall';
-import type { MemoryEntity } from '@/session/chat/extensions/memory/writer/entities';
+import {
+  isSelfEntityId,
+  type MemoryEntity,
+} from '@/session/chat/extensions/memory/writer/entities';
 import type { ExtendedUIMessage } from '@/session/chat/message-types';
 
 import {
@@ -441,7 +444,11 @@ class MemoryLoaderModule implements MemoryLoader {
       lexical(a.filename, b.filename),
     )) {
       const recallIndex = recalled.get(candidate.filename);
-      let tier = recallIndex === undefined ? 0 : 2,
+      let tier =
+          recallIndex === undefined &&
+          !isSelfEntityId(candidate.entity?.id ?? '')
+            ? 0
+            : 2,
         recency = recallIndex ?? -1;
       for (let index = 0; index < projections.length; index++) {
         const hit = await this.matcher.match(
@@ -583,6 +590,9 @@ class MemoryLoaderModule implements MemoryLoader {
         )
         .sort(lexical),
       unavailable,
+      ...(changedSections.size
+        ? { updatedSections: Object.fromEntries(changedSections) }
+        : {}),
     };
     this.deps.logger.debug(
       {

@@ -4,6 +4,7 @@ import { z } from 'zod';
 
 import { isDataPartOf } from '@/session/chat/extensions/extension-api';
 import { parseRecallAnswer } from '@/session/chat/extensions/memory/recall';
+import { SELF_ENTITY_ID } from '@/session/chat/extensions/memory/writer/entities';
 import type { ExtendedUIMessage } from '@/session/chat/message-types';
 import {
   type BlockField,
@@ -42,6 +43,7 @@ const loadingStatusSchema = z.object({
   ),
   removed: z.array(z.string()),
   unavailable: z.array(z.string()),
+  updatedSections: z.record(z.string(), z.array(z.string())).optional(),
 });
 interface Entry {
   index: number;
@@ -344,6 +346,14 @@ export function materializeMemories(
     const x = ranks.get(aa.at(-1)!.filename),
       y = ranks.get(bb.at(-1)!.filename);
     return (
+      Number(
+        bb.at(-1)!.snapshot.kind === 'entity' &&
+          bb.at(-1)!.snapshot.title.toLowerCase() === SELF_ENTITY_ID,
+      ) -
+        Number(
+          aa.at(-1)!.snapshot.kind === 'entity' &&
+            aa.at(-1)!.snapshot.title.toLowerCase() === SELF_ENTITY_ID,
+        ) ||
       Number(b.startsWith('detail:')) - Number(a.startsWith('detail:')) ||
       (y?.tier ?? 0) - (x?.tier ?? 0) ||
       (y?.recency ?? bb.at(-1)!.index) - (x?.recency ?? aa.at(-1)!.index) ||
@@ -365,6 +375,9 @@ export function materializeMemories(
     output.set(index, list);
   };
   for (const [, chain] of ordered) {
+    const baselineSelf =
+      chain.at(-1)!.snapshot.kind === 'entity' &&
+      chain.at(-1)!.snapshot.title.toLowerCase() === SELF_ENTITY_ID;
     let rendered = chain.map((entry, index) => ({
       index: entry.index,
       ...block(entry, chain[index - 1]?.snapshot),
@@ -378,7 +391,9 @@ export function materializeMemories(
       rendered = [{ index: last.index, ...block(last, undefined, true) }];
       cost = tokenCost(rendered[0]!.text);
     }
-    if (cost > remaining) {
+    // Self's bounded General context is mandatory, even with a tiny model budget.
+    // Detail sections still use ordinary admission and remain on-demand.
+    if (cost > remaining && !baselineSelf) {
       metrics.omittedDocuments++;
       metrics.omittedTokens += cost;
       omitted.push(chain.at(-1)!.filename);
@@ -386,7 +401,7 @@ export function materializeMemories(
         omittedDetails.add(chain[0]!.key);
       continue;
     }
-    remaining -= cost;
+    remaining = Math.max(0, remaining - cost);
     for (const item of rendered) {
       if (item.kind === 'detail') metrics.emittedDetail++;
       else if (item.kind === 'diff') metrics.emittedDiff++;
@@ -419,6 +434,14 @@ export function materializeMemories(
     ],
   });
   const notices = [
+    ...Object.entries(status?.updatedSections ?? {}).map(
+      ([entity, updatedSections]) =>
+        renderDataRecord(
+          'memory-update',
+          { entity, updatedSections },
+          'trusted',
+        ),
+    ),
     ...(omitted.length
       ? [
           tokenCost(detailedOmission) <= reserve

@@ -32,6 +32,7 @@ import {
   tagSchema,
 } from './entities';
 import { type Fact, formatFacts, parseFacts } from './facts';
+import { DEFAULT_TAGS, knownTags } from './tags';
 
 const directories: string[] = [];
 async function fixture() {
@@ -220,6 +221,49 @@ const fact = (text: string, id = 'abc'): Fact => ({
   history: [],
 });
 const sections = (text = 'Engineer') => ({ General: [fact(text)] });
+
+it('reserves canonical self, preserves account identities and prevents merging or renaming it away', async () => {
+  const { store, root } = await fixture();
+  expect(DEFAULT_TAGS).toContain('self');
+  expect(knownTags([])).toContainEqual({ tag: 'self', count: 0 });
+  const linkedIdentities = [{ server: 'slack', match: { user: 'BOT' } }];
+  const self = await store.create(
+    { title: ' SELF ', tags: ['self'], linkedIdentities },
+    sections('Owns release support'),
+  );
+  expect(self.id).toBe('self');
+  expect(await readdir(root)).toEqual(['self.md']);
+  expect(store.get(' Self ')?.frontmatter.LinkedIdentities).toEqual(
+    linkedIdentities,
+  );
+  expect(
+    (await store.update('SELF', { title: 'Self', tags: ['people'] }, {})).id,
+  ).toBe('self');
+  expect(store.get('self')?.frontmatter.Tags).toContain('self');
+  await expect(store.update('self', { title: 'Bot' }, {})).rejects.toThrow(
+    'Cannot rename reserved entity "self"',
+  );
+  await expect(
+    store.create({ title: 'Self', tags: ['self'] }, sections()),
+  ).rejects.toThrow('already used');
+  const other = await store.create(fields(), sections());
+  await expect(
+    store.merge(other.id, 'SELF', entityRevision(other), entityRevision(self)),
+  ).rejects.toThrow('Cannot merge reserved entity "self"');
+  // There is no deletion API in this store; merging is its only deletion path.
+  expect('delete' in store).toBe(false);
+  const current = store.get('self')!;
+  const merged = await store.merge(
+    'self',
+    other.id,
+    entityRevision(current),
+    entityRevision(other),
+  );
+  expect(merged.id).toBe('self');
+  const restarted = createEntityStore(root);
+  await restarted.start();
+  expect(restarted.get('SELF')?.id).toBe('self');
+});
 const relation = (
   id: string,
   relationship: Relation['relationship'] = 'relatedTo',

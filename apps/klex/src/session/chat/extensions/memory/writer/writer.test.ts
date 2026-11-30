@@ -38,6 +38,7 @@ async function fixture(
   completion: 'normal' | 'failed' | 'skip' = 'normal',
   selfName?: string,
   entities?: EntityStore,
+  soulContent?: string,
 ) {
   const root = await mkdtemp(join(tmpdir(), 'memory-writer-'));
   directories.push(root);
@@ -194,6 +195,7 @@ async function fixture(
     skillReader: registry,
     legacyLearningDirectory: join(root, 'legacy'),
     selfName: () => selfName,
+    getSoulContent: () => soulContent,
   });
   const deps = {
     sessionId: 'default',
@@ -723,7 +725,12 @@ describe('oldest-first memory writer', () => {
   });
 
   it('consolidates once after all writer chunks settle, not after each chunk', async () => {
-    const f = await fixture();
+    const f = await fixture(
+      'normal',
+      'Klex',
+      undefined,
+      '  Value candor.\nKeep promises.  ',
+    );
     const store = createEntityStore(
       join(f.root, 'extensions/io.stagewise/memory/entities'),
     );
@@ -749,6 +756,18 @@ describe('oldest-first memory writer', () => {
     const part = f.messages.at(-1)?.parts[0];
     if (part?.type !== 'text') throw new Error('Missing consolidator input');
     const input = part.text;
+    expect(input).toContain('# self Klex');
+    expect(input).toContain(
+      '# soul\ncontent: |\n~ Value candor.\n~ Keep promises.',
+    );
+    for (const message of f.messages.slice(0, -1)) {
+      expect(message.parts[0]).toMatchObject({
+        type: 'text',
+        text: expect.stringContaining(
+          '# soul\ncontent: |\n~ Value candor.\n~ Keep promises.',
+        ),
+      });
+    }
     expect(input).toContain('\n\n# memory\nentity: Project');
     expect(input).toContain('facts: |\n~ 1. Builds widgets');
     expect(input).not.toMatch(/^~ (?:# memory|filename:|~ )/m);
@@ -782,6 +801,7 @@ describe('oldest-first memory writer', () => {
     const input = part.text;
     expect(input).toMatch(/^# self Ada Lovelace\n\n# known-tags/);
     expect(input).not.toContain('name: |');
+    expect(input).not.toContain('# soul');
     await f.extension.onClose?.();
   });
 

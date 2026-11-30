@@ -5,6 +5,7 @@ import { createContextCompactionExt } from '@/session/chat/extensions/context-co
 import type { ExtensionDeps } from '@/session/chat/extensions/extension-api';
 import {
   field,
+  inline,
   joinDataBlocks,
   LINES_FORMAT_PROMPT,
   RECORD_SEPARATOR,
@@ -38,6 +39,11 @@ export interface ConsolidatorOptions {
   activities: ActivityHistory;
   skillReader: Pick<SkillRegistry, 'list' | 'get' | 'readReference'>;
   selfName?: () => string | undefined;
+  getSoulContent?: () =>
+    | string
+    | null
+    | undefined
+    | Promise<string | null | undefined>;
 }
 class ConsolidatorModule implements Consolidator {
   private state: ConsolidatorState;
@@ -88,6 +94,8 @@ class ConsolidatorModule implements Consolidator {
     ];
     const initial = stamp();
     if (changes.items.length) {
+      const selfName = this.options.selfName?.()?.trim();
+      const soulContent = (await this.options.getSoulContent?.())?.trim();
       this.abort = new AbortController();
       const tools = createWriterTools({
         mode: 'curation',
@@ -138,6 +146,17 @@ class ConsolidatorModule implements Consolidator {
                 type: 'text',
                 text: [
                   joinDataBlocks([
+                    ...(selfName
+                      ? [{ type: 'self', value: inline(selfName) }]
+                      : []),
+                    ...(soulContent
+                      ? [
+                          {
+                            type: 'soul',
+                            fields: [field('content', soulContent, 'bot')],
+                          },
+                        ]
+                      : []),
                     {
                       type: 'known-tags',
                       fields: [

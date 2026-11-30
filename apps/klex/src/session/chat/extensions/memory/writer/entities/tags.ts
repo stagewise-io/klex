@@ -5,6 +5,7 @@ import type { MemoryEntity } from './entities';
  * tag yet. Plural, lowercase kebab-case; children nest with `/`.
  */
 export const DEFAULT_TAGS: readonly string[] = [
+  'self',
   'people',
   'people/coworkers',
   'people/contacts',

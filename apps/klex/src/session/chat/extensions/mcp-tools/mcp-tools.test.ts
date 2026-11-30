@@ -69,6 +69,82 @@ describe('direct MCP extension', () => {
     );
   });
 
+  it('runs concurrent calls sequentially across servers and continues after failure', async () => {
+    const { tools, provider } = setup();
+    const releases: Array<() => void> = [];
+    const started: string[] = [];
+    provider.invoke.mockImplementation((ref) => {
+      started.push(ref.namespace);
+      return new Promise((_resolve, reject) => {
+        releases.push(() => reject(new Error('remote failure')));
+      });
+    });
+    const pending = ['a', 'b', 'c'].map((mcpServer) =>
+      call(tools.runTool!, { mcpServer, toolName: 't', params: {} }),
+    );
+    expect(started).toEqual(['a']);
+    releases[0]!();
+    await pending[0];
+    expect(started).toEqual(['a', 'b']);
+    releases[1]!();
+    await pending[1];
+    expect(started).toEqual(['a', 'b', 'c']);
+    releases[2]!();
+    await pending[2];
+  });
+
+  it('skips remaining calls in a failed step but allows the next step', async () => {
+    const { tools, provider } = setup();
+    const makeExecutor = () =>
+      new ToolExecutor({
+        logger: testLogger,
+        tools,
+        modelMessages: [],
+        sessionId: 'session',
+      });
+    const executor = makeExecutor();
+    const request = (executionId: string) => ({
+      executionId,
+      name: 'runTool',
+      input: { mcpServer: 's', toolName: 't', params: {} },
+    });
+    const results = await Promise.all(
+      ['1', '2', '3'].map((id) => executor.execute(request(id))),
+    );
+    expect(provider.invoke).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(results[1])).toContain('Skipped because');
+    expect(JSON.stringify(results[2])).toContain('Skipped because');
+    await makeExecutor().execute(request('4'));
+    expect(provider.invoke).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not dispatch cancelled queued calls', async () => {
+    const { tools, provider } = setup();
+    let release = () => {};
+    provider.invoke.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          release = () => resolve({ content: [], isError: false });
+        }),
+    );
+    const first = call(tools.runTool!, {
+      mcpServer: 'a',
+      toolName: 't',
+      params: {},
+    });
+    const controller = new AbortController();
+    const second = call(
+      tools.runTool!,
+      { mcpServer: 'b', toolName: 't', params: {} },
+      controller.signal,
+    );
+    controller.abort();
+    release();
+    await first;
+    expect(await second).toMatchObject({ error: { code: 'cancelled' } });
+    expect(provider.invoke).toHaveBeenCalledTimes(1);
+  });
+
   it('serializes a generic params schema for model adapters and validates it', async () => {
     const { tools } = setup();
     const schema = asSchema(tools.runTool!.inputSchema);
@@ -190,6 +266,7 @@ describe('direct MCP extension', () => {
       toolName: 't',
       params: {},
     });
+    await vi.waitFor(() => expect(provider.invoke).toHaveBeenCalledTimes(2));
     await extension.onClose!();
     expect(await pending).toMatchObject({
       isError: true,

@@ -121,6 +121,7 @@ export class ToolExecutor implements SessionToolRuntime {
     Promise<InteractionToolResult>
   >();
   private readonly abortController = new AbortController();
+  private readonly mcpRunBatch = {};
 
   constructor(
     private readonly deps: {
@@ -353,7 +354,10 @@ export class ToolExecutor implements SessionToolRuntime {
             toolCallId: request.executionId,
             messages: [...this.deps.modelMessages],
             // biome-ignore lint/suspicious/noExplicitAny: AI SDK context is generic while Klex tools require ToolRequestContext
-            context: toolRequestContext as any,
+            context: {
+              ...toolRequestContext,
+              mcpRunBatch: this.mcpRunBatch,
+            } as any,
             abortSignal: signal,
           }),
         ).then((output) => ({ type: 'completed' as const, output }));

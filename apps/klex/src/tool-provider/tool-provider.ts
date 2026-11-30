@@ -53,6 +53,7 @@ export type ToolErrorCode =
   | 'catalog-too-large'
   | 'transport-failure'
   | 'cancelled'
+  | 'prior-call-failed'
   | 'invalid-output'
   | 'result-too-large'
   | 'tool-info-too-large';

@@ -19,6 +19,8 @@ class McpToolsExt implements Extension {
   private readonly provider: ToolProvider;
   private readonly sessionId: string;
   private readonly closing = new AbortController();
+  private runToolTail: Promise<void> | undefined;
+  private readonly failedBatches = new WeakSet<object>();
 
   constructor(deps: ExtensionDeps) {
     if (!deps.mcp) throw new Error('mcp-tools extension requires MCP access');
@@ -43,18 +45,21 @@ class McpToolsExt implements Extension {
     return {
       runTool: {
         description:
-          'Invoke an exact MCP tool with a JSON params object matching its current input schema. Discover with listTools and inspect the full contract with getToolInfo. Never automatically replay a mutation after uncertain completion.',
+          'Invoke an exact MCP tool with a JSON params object matching its current input schema. You may issue multiple runTool calls in one response; within this session they execute sequentially in arrival order, never overlapping, even across MCP servers. If a call fails, later runTool calls from the same step are skipped with errors. Batch calls when all arguments are already known; wait for results when later arguments depend on an earlier result. Discover with listTools and inspect the full contract with getToolInfo. Never automatically replay a mutation after uncertain completion.',
         inputSchema: z.strictObject({
           ...identity,
           params: z.record(z.string(), z.json()),
         }),
         execute: async ({ mcpServer, toolName, params }, options) =>
           this.execute(options, (context) =>
-            this.provider.invoke(
-              { namespace: mcpServer, name: toolName },
-              params as JsonObject,
-              context,
-            ),
+            this.enqueueRunTool(options.context, () => {
+              context.signal.throwIfAborted();
+              return this.provider.invoke(
+                { namespace: mcpServer, name: toolName },
+                params as JsonObject,
+                context,
+              );
+            }),
           ),
       },
       listTools: {
@@ -83,6 +88,52 @@ class McpToolsExt implements Extension {
           ),
       },
     };
+  }
+
+  private enqueueRunTool(
+    context: unknown,
+    operation: () => Promise<unknown>,
+  ): Promise<unknown> {
+    const batch =
+      context &&
+      typeof context === 'object' &&
+      'mcpRunBatch' in context &&
+      typeof context.mcpRunBatch === 'object' &&
+      context.mcpRunBatch !== null
+        ? context.mcpRunBatch
+        : undefined;
+    const run = async () => {
+      // Batch failure policy: skip subsequent calls from the same model step.
+      // Revisit here if we later prefer independent-call recovery within a step.
+      if (batch && this.failedBatches.has(batch)) {
+        throw new ToolGatewayError(
+          'prior-call-failed',
+          'Skipped because an earlier runTool call in this model step failed. Reassess the results before issuing new calls.',
+        );
+      }
+      try {
+        const output = await operation();
+        if (
+          batch &&
+          output &&
+          typeof output === 'object' &&
+          'isError' in output &&
+          output.isError === true
+        ) {
+          this.failedBatches.add(batch);
+        }
+        return output;
+      } catch (error) {
+        if (batch) this.failedBatches.add(batch);
+        throw error;
+      }
+    };
+    const result = this.runToolTail ? this.runToolTail.then(run) : run();
+    this.runToolTail = result.then(
+      () => {},
+      () => {},
+    );
+    return result;
   }
 
   private async execute(

@@ -23,10 +23,12 @@ import {
   validateSkill,
 } from './skill-format';
 import {
+  ADMIN_WRITABLE_SKILL_NAMESPACES,
   MAX_METADATA_BYTES,
   MAX_REFERENCES_PER_SKILL,
   RESERVED_SKILL_NAMESPACES,
   TEMPLATE_SKILL_NAMESPACE,
+  USER_SKILL_NAMESPACE,
 } from './skills-config';
 
 /** Rejected skill input; the message is safe to show to callers. */
@@ -82,6 +84,19 @@ export interface SkillPutOptions {
   durable?: boolean;
 }
 
+export interface SkillReplaceOptions {
+  /** Complete reference set by name; references missing from it are deleted. */
+  references?: Record<string, string>;
+  /** Replaces the metadata; omitted means empty. */
+  metadata?: Record<string, unknown>;
+}
+
+export interface SkillReplaceResult {
+  skill: Skill;
+  /** False when a skill of this id existed before. */
+  created: boolean;
+}
+
 /** Read/write access to one namespace, handed to its owning extension. */
 export interface SkillNamespaceHandle {
   readonly namespace: string;
@@ -134,6 +149,17 @@ export interface SkillRegistry {
   resolveName(name: string): readonly Skill[];
   /** Admin content change; sets `userEdited`. Null when unknown. */
   update(id: string, patch: SkillPatch): Promise<Skill | null>;
+  /**
+   * Admin create-or-replace of a whole skill in an
+   * {@link ADMIN_WRITABLE_SKILL_NAMESPACES} namespace. Validates all input
+   * before writing. Identical content keeps `updated*`. A content change marks
+   * `user` skills user-edited and other namespaces' skills not.
+   */
+  put(
+    id: string,
+    content: SkillContent,
+    options?: SkillReplaceOptions,
+  ): Promise<SkillReplaceResult>;
   delete(id: string): Promise<boolean>;
   /** Checks run before any managed deletion, including template replacement. */
   addDeletionGuard(guard: (id: string) => void): () => void;
@@ -289,6 +315,81 @@ class SkillRegistryModule implements SkillRegistry {
       record.userEdited = true;
       await this.persistSafely();
       return this.getSkill(parsed.namespace, parsed.name);
+    });
+  }
+
+  put(
+    id: string,
+    content: SkillContent,
+    options: SkillReplaceOptions = {},
+  ): Promise<SkillReplaceResult> {
+    return this.enqueue(async () => {
+      const parsed = parseSkillId(id);
+      if (!parsed) throw new SkillValidationError(`invalid skill id "${id}"`);
+      const { namespace, name } = parsed;
+      if (!ADMIN_WRITABLE_SKILL_NAMESPACES.includes(namespace)) {
+        throw new SkillValidationError(
+          `Skill namespace "${namespace}" is not writable`,
+        );
+      }
+      // Reject the entire skill before changing any file.
+      const next = normalize({ name, ...content });
+      const metadata = normalizeMetadata(options.metadata ?? {});
+      const references = new Map<string, string>();
+      for (const [reference, text] of Object.entries(
+        options.references ?? {},
+      )) {
+        const normalized = text.trim();
+        const problem = validateReference(reference, normalized);
+        if (problem) throw new SkillValidationError(problem);
+        references.set(reference, normalized);
+      }
+      if (references.size > MAX_REFERENCES_PER_SKILL) {
+        throw new SkillValidationError(
+          `A skill holds at most ${MAX_REFERENCES_PER_SKILL} references`,
+        );
+      }
+
+      const store = await this.storeFor(namespace);
+      const existing = store.get(name);
+      let changed = !existing || !sameContent(existing, next);
+      if (changed) await store.write(next);
+      // Deleting first keeps the reference count within the limit.
+      for (const reference of store.listReferences(name)) {
+        if (references.has(reference)) continue;
+        await store.deleteReference(name, reference);
+        changed = true;
+      }
+      for (const [reference, text] of references) {
+        if (store.readReference(name, reference) === text) continue;
+        await store.writeReference(name, reference, text);
+        changed = true;
+      }
+
+      const seeded =
+        !existing ||
+        !Object.hasOwn(this.records, id) ||
+        this.synthesized.has(id);
+      const userEdited = namespace === USER_SKILL_NAMESPACE;
+      const record = seeded
+        ? this.createRecord(id, new Date().toISOString(), { userEdited })
+        : this.materialize(id);
+      let dirty = seeded;
+      if (!seeded && changed) {
+        record.updatedAt = new Date().toISOString();
+        record.updatedTurn = this.turn;
+        record.userEdited = userEdited;
+        dirty = true;
+      }
+      if (!sameJson(record.metadata, metadata)) {
+        record.metadata = metadata;
+        dirty = true;
+      }
+      if (dirty) await this.persistSafely();
+      return {
+        skill: this.getSkill(namespace, name) as Skill,
+        created: !existing,
+      };
     });
   }
 

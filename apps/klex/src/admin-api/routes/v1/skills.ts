@@ -1,6 +1,7 @@
 import { createRoute, type RouteHandler } from '@hono/zod-openapi';
 
 import {
+  ADMIN_WRITABLE_SKILL_NAMESPACES,
   formatSkillId,
   type Skill,
   type SkillRegistry,
@@ -11,6 +12,7 @@ import {
   ambiguousSkillResponseSchema,
   deleteSkillResponseSchema,
   errorResponseSchema,
+  putSkillBodySchema,
   putSkillReferenceBodySchema,
   replaceTemplateSkillsBodySchema,
   skillDetailSchema,
@@ -141,6 +143,65 @@ export function updateSkill(
       const skill = await deps.skillRegistry.update(id, c.req.valid('json'));
       if (!skill) return c.json(notFound(id), 404);
       return c.json(toDetail(deps.skillRegistry, skill), 200);
+    } catch (error) {
+      if (error instanceof SkillValidationError)
+        return c.json({ error: error.message, code: 'validation_failed' }, 400);
+      throw error;
+    }
+  };
+}
+
+export const putSkillRoute = createRoute({
+  method: 'put',
+  path: '/v1/skills/{namespace}/{name}',
+  tags: ['Skills'],
+  summary: 'Create or replace a skill',
+  description:
+    'Writes a whole skill in the `user` or `learning` namespace: description, body, the complete reference set and metadata. References and metadata missing from the body are removed. Validates everything before writing. Identical content keeps `updated*`. A content change marks `user` skills user-edited and `learning` skills not, so the memory writer treats them as its own. Other namespaces answer 400 `namespace_not_writable`; bots without this route answer 404.',
+  request: {
+    params: skillIdParamsSchema,
+    body: {
+      required: true,
+      content: { 'application/json': { schema: putSkillBodySchema } },
+    },
+  },
+  responses: {
+    200: {
+      content: { 'application/json': { schema: skillDetailSchema } },
+      description: 'Skill replaced',
+    },
+    201: {
+      content: { 'application/json': { schema: skillDetailSchema } },
+      description: 'Skill created',
+    },
+    400: errorResponse('Invalid skill or namespace not writable'),
+    500: errorResponse('Internal server error'),
+  },
+});
+
+export function putSkill(
+  deps: SkillsRouteDependencies,
+): RouteHandler<typeof putSkillRoute> {
+  return async (c) => {
+    const { namespace, name } = c.req.valid('param');
+    if (!ADMIN_WRITABLE_SKILL_NAMESPACES.includes(namespace)) {
+      return c.json(
+        {
+          error: `Skill namespace "${namespace}" is not writable; use one of ${ADMIN_WRITABLE_SKILL_NAMESPACES.join(', ')}`,
+          code: 'namespace_not_writable',
+        },
+        400,
+      );
+    }
+    const { references, metadata, ...content } = c.req.valid('json');
+    try {
+      const { skill, created } = await deps.skillRegistry.put(
+        formatSkillId(namespace, name),
+        content,
+        { references, metadata },
+      );
+      const detail = toDetail(deps.skillRegistry, skill);
+      return created ? c.json(detail, 201) : c.json(detail, 200);
     } catch (error) {
       if (error instanceof SkillValidationError)
         return c.json({ error: error.message, code: 'validation_failed' }, 400);

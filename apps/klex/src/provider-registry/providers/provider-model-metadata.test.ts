@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { ModelKind, ProviderType } from '@/config';
 
+import { resolveOpenModelMetadata } from '../open-model-catalog';
 import { builtInProviderDefinitions } from './providers';
 
 const CASES: ReadonlyArray<{
@@ -53,6 +54,102 @@ const CASES: ReadonlyArray<{
 ];
 
 describe('built-in provider model catalogs', () => {
+  it.each([
+    ['mistral', 'deepseek-v4-1-flash-1017', 'DeepSeek V4.1 Flash 1017'],
+    ['mistral', 'zai-glm-5-3-flash', 'Z.ai GLM 5.3 Flash'],
+    ['mistral', 'mistral-large-4', 'Mistral Large 4'],
+    ['deepseek', 'deepseek-flash', 'DeepSeek V4.1 Flash'],
+    ['deepseek', 'deepseek-v4-1-flash-1017', 'DeepSeek V4.1 Flash 1017'],
+    ['deepseek', 'deepseek-v4-flash', 'DeepSeek-V4-Flash'],
+  ] as const)(
+    'declares exact vision metadata for %s / %s',
+    (type, modelId, displayName) => {
+      const definition = builtInProviderDefinitions.find(
+        (item) => item.type === type,
+      );
+      expect(definition?.resolveModelMetadata?.(modelId)).toMatchObject({
+        kind: 'language',
+        displayName,
+        contextSize: 1_000_000,
+        capabilities: { input: { image: expect.any(Object) } },
+        provenance: expect.arrayContaining([
+          expect.objectContaining({ source: 'provider-exact' }),
+        ]),
+      });
+    },
+  );
+
+  it.each([
+    'deepseek-flash-latest',
+    'deepseek-v4-1-flash-1017',
+    'deepseek-v4.1-flash-1017',
+  ])('resolves DeepSeek Flash family variant %s', (modelId) => {
+    const definition = builtInProviderDefinitions.find(
+      ({ type }) => type === 'deepseek',
+    );
+    expect(definition?.resolveModelMetadata?.(modelId)).toMatchObject({
+      kind: 'language',
+      contextSize: 1_000_000,
+      capabilities: { input: { image: expect.any(Object) } },
+    });
+  });
+
+  it.each([
+    'deepseek-flash',
+    'deepseek-v4-1-flash',
+    'deepseek-v4.1-flash',
+    'deepseek-v4-1-flash-1017',
+    'deepseek-v4.1-flash-1017',
+    'deepseek-ai/deepseek-v4.1-flash-1017:free',
+    'glm-5.3-flash',
+    'glm-5-3-flash',
+    'zai-glm-5-3-flash',
+    'zai-glm-5.3-flash',
+  ])('shares vision metadata for %s, including through Mistral', (modelId) => {
+    const expected = {
+      kind: 'language',
+      contextSize: 1_000_000,
+      capabilities: { input: { image: expect.any(Object) } },
+      provenance: expect.arrayContaining([
+        expect.objectContaining({ source: 'shared-catalog' }),
+      ]),
+    };
+    expect(resolveOpenModelMetadata(modelId)).toMatchObject(expected);
+    const mistral = builtInProviderDefinitions.find(
+      ({ type }) => type === 'mistral',
+    );
+    expect(mistral?.resolveModelMetadata?.(modelId)).toMatchObject(expected);
+  });
+
+  it.each(['glm-5.3', 'glm-5-3', 'zai-glm-5-3', 'zai-glm-5.3'])(
+    'keeps GLM 5.3 base model %s text-only',
+    (modelId) => {
+      const mistral = builtInProviderDefinitions.find(
+        ({ type }) => type === 'mistral',
+      );
+      for (const metadata of [
+        resolveOpenModelMetadata(modelId),
+        mistral?.resolveModelMetadata?.(modelId),
+      ]) {
+        expect(metadata).toMatchObject({
+          kind: 'language',
+          contextSize: 1_000_000,
+        });
+        expect(metadata?.capabilities?.input?.image).toBeUndefined();
+      }
+    },
+  );
+
+  it('does not extend Flash vision metadata to unreviewed shared models', () => {
+    for (const modelId of [
+      'deepseek-v4-pro',
+      'deepseek-v4.1-pro',
+      'glm-5.3-unreviewed',
+    ]) {
+      expect(resolveOpenModelMetadata(modelId)).toBeUndefined();
+    }
+  });
+
   it.each(['gpt-audio-1.5', 'gpt-audio-future'])(
     'declares supported Audio Listening media types for %s',
     (modelId) => {
@@ -98,7 +195,7 @@ describe('built-in provider model catalogs', () => {
     ['zai', 'glm-6v-flash', { image: {} }],
     ['minimax', 'MiniMax-M4', { image: {} }],
     ['xiaomi-mimo', 'mimo-v3-vl', { image: {} }],
-    ['mistral', 'mistral-large-4', { image: expect.any(Object) }],
+    ['mistral', 'mistral-large-5', { image: expect.any(Object) }],
     ['xai', 'grok-5-fast', { image: {} }],
   ] as const)(
     '%s applies provider-owned future-family capabilities to %s',

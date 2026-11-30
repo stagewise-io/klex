@@ -5,6 +5,7 @@ import type {
 import { resolveMetadataRules } from './model-metadata';
 
 const REVIEWED_AT = '2026-09-08';
+const IMAGE_CAPABILITY = {};
 
 function openExactModels(
   modelIds: readonly string[],
@@ -23,6 +24,40 @@ function openExactModels(
 }
 
 const OPEN_MODEL_RULES = [
+  ...openExactModels(
+    [
+      'deepseek-flash',
+      'deepseek-v4-1-flash',
+      'deepseek-v4.1-flash',
+      'deepseek-v4-1-flash-1017',
+      'deepseek-v4.1-flash-1017',
+    ],
+    {
+      kind: 'language',
+      contextSize: 1_000_000,
+      capabilities: { input: { image: IMAGE_CAPABILITY } },
+    },
+    'https://api-docs.deepseek.com/guides/vision/',
+  ),
+  ...openExactModels(
+    [
+      'glm-5.3-flash',
+      'glm-5-3-flash',
+      'zai-glm-5-3-flash',
+      'zai-glm-5.3-flash',
+    ],
+    {
+      kind: 'language',
+      contextSize: 1_000_000,
+      capabilities: { input: { image: IMAGE_CAPABILITY } },
+    },
+    'https://docs.mistral.ai/models/zai-glm-5-3-flash',
+  ),
+  ...openExactModels(
+    ['glm-5.3', 'glm-5-3', 'zai-glm-5-3', 'zai-glm-5.3'],
+    { kind: 'language', contextSize: 1_000_000 },
+    'https://docs.mistral.ai/models/zai-glm-5-3',
+  ),
   ...openExactModels(
     ['gpt-oss-120b', 'openai/gpt-oss-120b'],
     { kind: 'language', displayName: 'gpt-oss-120b', contextSize: 131_072 },

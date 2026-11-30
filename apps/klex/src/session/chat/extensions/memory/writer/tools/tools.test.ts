@@ -473,6 +473,54 @@ describe('memory writer tools', () => {
     expect(await update([])).toMatchObject({ status: 'updated' });
     expect(entities.get(target.id)?.frontmatter.RelatedTo).toEqual([]);
   });
+  it.each([
+    ['taughtAbout', 'learnedAboutFrom'],
+    ['introducedTo', 'introducedBy'],
+  ])(
+    'maintains %s provenance and its %s inverse, with one-way skill links',
+    async (forward, inverse) => {
+      const { tools, entities, registry } = await fixture();
+      const target = await entities.create(
+        { title: 'Bob Person', tags: ['people'] },
+        { General: [fact('Engineer')] },
+      );
+      await registry.replaceTemplateSkills([
+        {
+          name: 'deploy',
+          description: 'Deploy template',
+          body: 'Deploy safely.',
+        },
+      ]);
+      const skillBefore = registry.get('templates/deploy');
+      const relatedTo = [
+        { target: { kind: 'entity', id: target.id }, relationship: forward },
+        {
+          target: { kind: 'skill', id: 'templates/deploy' },
+          relationship: forward,
+        },
+      ];
+      const created = (await call(tools, 'createEntity', {
+        ...create(),
+        fields: { ...create().fields, relatedTo },
+      })) as { id: string };
+      expect(entities.get(created.id)?.frontmatter.RelatedTo).toEqual(
+        relatedTo,
+      );
+      expect(entities.get(target.id)?.frontmatter.RelatedTo).toEqual([
+        { target: { kind: 'entity', id: created.id }, relationship: inverse },
+      ]);
+      expect(registry.get('templates/deploy')).toEqual(skillBefore);
+      const current = entities.get(created.id)!;
+      await call(tools, 'updateEntity', {
+        id: current.id,
+        revision: entityRevision(current),
+        fields: { relatedTo: [] },
+        operations: [],
+      });
+      expect(entities.get(target.id)?.frontmatter.RelatedTo).toEqual([]);
+      expect(registry.get('templates/deploy')).toEqual(skillBefore);
+    },
+  );
   it('reads and relates all skill namespaces but only writes learning', async () => {
     const { tools, registry, entities } = await fixture();
     await registry.replaceTemplateSkills([

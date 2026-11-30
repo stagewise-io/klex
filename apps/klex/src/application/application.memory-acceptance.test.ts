@@ -230,7 +230,7 @@ it('migrates entity documents during application startup without a configured mo
   await expect(readFile(project, 'utf8')).rejects.toThrow('ENOENT');
   const flat = join(entitiesRoot, 'Ada.md');
   const converted = await readFile(flat, 'utf8');
-  expect(converted).toContain('FormatVersion: 7\nTags:\n  - person\n');
+  expect(converted).toContain('FormatVersion: 8\nTags:\n  - person\n');
   expect(converted).toContain('relatedTo:\n  - "[[Klex]]"');
   expect(converted).not.toContain('RelatedTo:');
   expect(converted).not.toContain('|works on (80)');

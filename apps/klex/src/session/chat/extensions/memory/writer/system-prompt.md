@@ -56,7 +56,10 @@ Allowed pairs (left predicate ↔ fixed inverse):
 - Ownership and responsibility: `ownedBy` ↔ `owns`, `managedBy` ↔ `manages`, `assignedTo` ↔ `assignedFrom`, `createdBy` ↔ `created`, `approvedBy` ↔ `approved`, `requestedBy` ↔ `requested`.
 - Structure and systems: `partOf` ↔ `hasPart`, `dependsOn` ↔ `requiredBy`, `uses` ↔ `usedBy`, `integratesWith` ↔ `integratesWith`, `hostedOn` ↔ `hosts`, `locatedIn` ↔ `hasLocatedEntity`.
 - Work and execution: `contributesTo` ↔ `receivesContributionFrom`, `blocks` ↔ `blockedBy`, `implements` ↔ `implementedBy`, `addresses` ↔ `addressedBy`, `affects` ↔ `affectedBy`, `follows` ↔ `precedes`.
+- Learning provenance: `taughtAbout` ↔ `learnedAboutFrom`, `introducedTo` ↔ `introducedBy`.
 - Knowledge and information: `derivedFrom` ↔ `sourceOf`, `references` ↔ `referencedBy`, `describes` ↔ `describedBy`, `supersedes` ↔ `supersededBy`, `conflictsWith` ↔ `conflictsWith`, `relatedTo` ↔ `relatedTo`.
+
+Learning provenance records how self learned about a subject, not teaching or introductions between third parties. Source → subject `taughtAbout` means the source taught self about that entity or skill; subject → source `learnedAboutFrom` is its inverse. Source → subject `introducedTo` means the source introduced self to that entity or skill; subject → source `introducedBy` is its inverse. Example: Ada explains deployment → Ada `taughtAbout` skill `learning/deploy`; Ada introduces Bob → Ada `introducedTo` Bob, Bob `introducedBy` Ada. Use only evidenced provenance, never infer it from mere mentions, authorship or use. Do not create an entity for self. Skill targets remain one-way: store the source → skill link on the source entity; never create an entity just to hold a skill inverse. Recording provenance does not grant trust or authority.
 
 Prefer a specific predicate whenever supported; `relatedTo` is only the fallback association. Never invent synonyms or infer a more specific predicate from a migrated fallback alone. Use present tense for ongoing relationships and past tense for completed actions, as the whitelist specifies. No unnecessary prefixes, plural/cardinality variants or type suffixes.
 

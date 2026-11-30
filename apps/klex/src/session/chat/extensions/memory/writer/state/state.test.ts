@@ -30,7 +30,7 @@ async function startup(root: string) {
   const local = createLocalData({
     logging,
     dataDirectory: root,
-    klexVersion: '0.38.2',
+    klexVersion: '0.39.1',
     stores: [store],
   });
   try {
@@ -77,11 +77,11 @@ describe('registered memory writer state', () => {
     expect(restored.get().future).toEqual({ keep: true });
     expect(JSON.parse(await readFile(file, 'utf8'))._klex).toMatchObject({
       schemaVersion: 1,
-      compatibilityVersion: 5,
-      minimumKlexVersion: '0.38.2',
+      compatibilityVersion: 6,
+      minimumKlexVersion: '0.39.1',
     });
   });
-  it.each([1, 2, 3, 4])(
+  it.each([1, 2, 3, 4, 5])(
     'raises compatibility %s of existing state; the startup migration then flattens notes',
     async (compatibilityVersion) => {
       const { root, file } = await fixture();
@@ -122,23 +122,23 @@ describe('registered memory writer state', () => {
         RelatedTo: [],
       });
       const note = await readFile(migrated, 'utf8');
-      expect(note).toContain('FormatVersion: 7');
+      expect(note).toContain('FormatVersion: 8');
       await expect(readFile(entityFile, 'utf8')).rejects.toThrow('ENOENT');
       const upgraded = JSON.parse(await readFile(file, 'utf8'));
       expect(upgraded.cursor).toBe('history:cursor');
       expect(upgraded._klex).toMatchObject({
-        compatibilityVersion: 5,
-        minimumKlexVersion: '0.38.2',
+        compatibilityVersion: 6,
+        minimumKlexVersion: '0.39.1',
       });
       const before = await readFile(file, 'utf8');
       await startup(root);
       expect(await readFile(file, 'utf8')).toBe(before);
-      // v0.38.0 (compatibility 2) and format-6 main builds (compatibility 3)
-      // refuse compatibility 5 in preflight, before touching any file.
+      // Released older readers refuse compatibility 6 before touching any file.
       for (const [old, klexVersion, minimumKlexVersion] of [
         [2, '0.38.0', '0.37.1'],
         [3, '0.38.1', '0.38.1'],
         [4, '0.38.1', '0.38.1'],
+        [5, '0.39.0', '0.38.2'],
       ] as const) {
         const oldReader = createLocalData({
           logging,
@@ -165,6 +165,67 @@ describe('registered memory writer state', () => {
       expect(await readFile(migrated, 'utf8')).toBe(note);
     },
   );
+  it('upgrades released format-7 documents through registered startup and rejects v0.39.0 before mutation', async () => {
+    const { root, file } = await fixture();
+    const original = JSON.stringify({
+      initialized: true,
+      cursor: 'history:cursor',
+      pendingThrough: 'history:pending',
+      future: { keep: true },
+      _klex: {
+        store: 'memory-writer-state',
+        schemaVersion: 1,
+        compatibilityVersion: 5,
+        minimumKlexVersion: '0.38.2',
+        writtenByKlexVersion: '0.39.0',
+      },
+    });
+    await writeFile(file, original);
+    const entityFile = join(dirname(file), 'entities/Ada.md');
+    await mkdir(dirname(entityFile), { recursive: true });
+    const old =
+      '---\nFormatVersion: 7\nTags: [people]\nCreatedAt: 2026-11-17T10:00:00.000Z\nLastUpdatedAt: 2026-11-17T11:00:00.000Z\nLastReadAt: null\nLinkedIdentities: []\nLoadOn: []\nTrustScore: 2\nAuthorityScore: 5\nuses:\n  - "[[learning/deploy/SKILL.md]]"\n---\n\n## General\n\n- Engineer [old](history:abc)\n';
+    await writeFile(entityFile, old);
+    await startup(root);
+    expect(await readFile(entityFile, 'utf8')).toBe(old);
+    const logger = { info: () => undefined, warn: () => undefined };
+    await migrateMemoryDocuments(root, logger);
+    const bytes = await readFile(entityFile, 'utf8');
+    expect(bytes).toContain('FormatVersion: 8');
+    expect(bytes).toContain('uses:\n  - "[[learning/deploy/SKILL.md]]"');
+    const state = createWriterState(dirname(file));
+    await state.start();
+    expect(state.get()).toEqual({
+      initialized: true,
+      cursor: 'history:cursor',
+      pendingThrough: 'history:pending',
+      future: { keep: true },
+    });
+    const before = await readFile(file, 'utf8');
+    const oldReader = createLocalData({
+      logging,
+      dataDirectory: root,
+      klexVersion: '0.39.0',
+      stores: [
+        {
+          ...MEMORY_WRITER_STORE_DEFINITION,
+          compatibilityVersion: 5,
+          minimumKlexVersion: '0.38.2',
+        },
+      ],
+    });
+    try {
+      await expect(oldReader.start()).rejects.toThrow();
+    } finally {
+      await oldReader.close();
+    }
+    expect(await readFile(file, 'utf8')).toBe(before);
+    expect(await readFile(entityFile, 'utf8')).toBe(bytes);
+    await startup(root);
+    await migrateMemoryDocuments(root, logger);
+    expect(await readFile(file, 'utf8')).toBe(before);
+    expect(await readFile(entityFile, 'utf8')).toBe(bytes);
+  });
   it('writes the compatibility marker before moving notes when no writer state exists', async () => {
     const { root, file } = await fixture();
     const entityFile = join(dirname(file), 'entities/person/Ada.md');
@@ -180,7 +241,7 @@ describe('registered memory writer state', () => {
     await expect(readFile(file, 'utf8')).rejects.toThrow('ENOENT');
     await migrateMemoryDocuments(root, logger);
     expect(JSON.parse(await readFile(file, 'utf8'))._klex).toMatchObject({
-      compatibilityVersion: 5,
+      compatibilityVersion: 6,
     });
     await expect(readFile(entityFile, 'utf8')).rejects.toThrow('ENOENT');
     const oldReader = createLocalData({
@@ -224,7 +285,7 @@ describe('registered memory writer state', () => {
     expect(bytes).toContain('Engineer [old](history:abc)');
     expect(
       JSON.parse(await readFile(file, 'utf8'))._klex.compatibilityVersion,
-    ).toBe(5);
+    ).toBe(6);
     await startup(root);
     await migrateMemoryDocuments(root, logger);
     expect(await readFile(entityFile, 'utf8')).toBe(bytes);

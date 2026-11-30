@@ -16,6 +16,7 @@ export {
   relationshipTypeSchema,
   renderEntity,
   sectionNameSchema,
+  serializeEntity,
 } from './entities';
 export {
   capSources,

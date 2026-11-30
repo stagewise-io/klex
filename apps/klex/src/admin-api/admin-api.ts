@@ -9,6 +9,7 @@ import type { Mcp } from '@/mcp';
 import type { ModelCallLogger } from '@/model-call-logger';
 import type { ProviderRegistry } from '@/provider-registry';
 import type { EpisodeSummaryLog } from '@/session/chat/extensions/episode-summary/summary-log';
+import type { EntityStore } from '@/session/chat/extensions/memory/writer/entities';
 import type { Soul } from '@/session/chat/extensions/soul';
 import type { TodoList } from '@/session/chat/extensions/todos/todo-list';
 import type { SessionHistory } from '@/session-history';
@@ -17,6 +18,7 @@ import type { SkillRegistry } from '@/skills';
 import { createAdminApp } from './server';
 
 export interface AdminApiDependencies {
+  entityStore?: EntityStore;
   logging: RootLogger;
   config: Config;
   mcp: Mcp;
@@ -47,6 +49,7 @@ class AdminApiModule implements AdminApi {
 
   constructor(
     private readonly deps: {
+      entityStore?: EntityStore;
       logger: ModuleLogger;
       config: Config;
       mcp: Mcp;
@@ -69,6 +72,7 @@ class AdminApiModule implements AdminApi {
     this.started = true;
 
     this.app = createAdminApp({
+      entityStore: this.deps.entityStore,
       config: this.deps.config,
       mcp: this.deps.mcp,
       introspector: this.deps.introspector,
@@ -135,6 +139,7 @@ class AdminApiModule implements AdminApi {
 
 export function createAdminApi(deps: AdminApiDependencies): AdminApi {
   return new AdminApiModule({
+    entityStore: deps.entityStore,
     logger: deps.logging.child({
       name: 'admin-api',
       bindings: { module: 'admin-api' },

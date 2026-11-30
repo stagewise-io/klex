@@ -131,6 +131,7 @@ export function firstRunStart(
 }
 
 export interface MemoryWriterExtOptions {
+  entities?: EntityStore;
   activities: ActivityHistory;
   recall?: Pick<MemoryRecall, 'attachSource'>;
   skillReader: Pick<
@@ -184,7 +185,9 @@ class MemoryWriterExtension implements Extension {
   ) {
     this.dataDirectory = deps.getDataDir(true);
     this.state = createWriterState(this.dataDirectory);
-    this.entities = createEntityStore(join(this.dataDirectory, 'entities'));
+    this.entities =
+      options.entities ??
+      createEntityStore(join(this.dataDirectory, 'entities'));
     this.consolidator = createConsolidator({
       deps,
       entities: this.entities,

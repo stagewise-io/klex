@@ -9,6 +9,7 @@ import type { Mcp } from '@/mcp';
 import type { ModelCallLogger } from '@/model-call-logger';
 import type { ProviderRegistry } from '@/provider-registry';
 import type { EpisodeSummaryLog } from '@/session/chat/extensions/episode-summary/summary-log';
+import type { EntityStore } from '@/session/chat/extensions/memory/writer/entities';
 import type { Soul } from '@/session/chat/extensions/soul';
 import type { TodoList } from '@/session/chat/extensions/todos/todo-list';
 import type { SessionHistory } from '@/session-history';
@@ -54,6 +55,16 @@ import {
   startAuthorization,
   startAuthorizationRoute,
 } from './routes/v1/mcp.authorization';
+import {
+  getMemoryEntity,
+  getMemoryEntityRoute,
+  getMemoryGraph,
+  getMemoryGraphRoute,
+  listMemoryEntities,
+  listMemoryEntitiesRoute,
+  listMemoryTags,
+  listMemoryTagsRoute,
+} from './routes/v1/memory';
 import {
   validateModel,
   validateModelRoute,
@@ -163,6 +174,7 @@ import {
 import { getUsage, getUsageRoute } from './routes/v1/usage';
 
 export interface AdminAppDependencies {
+  entityStore?: EntityStore;
   config: Config;
   mcp: Mcp;
   introspector: Introspector;
@@ -201,6 +213,10 @@ export function createAdminApp(deps: AdminAppDependencies) {
   app.notFound(notFoundHandler);
 
   const routedApp = app
+    .openapi(listMemoryEntitiesRoute, listMemoryEntities(deps))
+    .openapi(getMemoryEntityRoute, getMemoryEntity(deps))
+    .openapi(listMemoryTagsRoute, listMemoryTags(deps))
+    .openapi(getMemoryGraphRoute, getMemoryGraph(deps))
     .openapi(healthRoute, getHealth())
     .openapi(getSoulRoute, getSoul(deps))
     .openapi(getSoulStatusRoute, getSoulStatus(deps))

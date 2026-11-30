@@ -13,6 +13,29 @@ const client = hc<AdminApi>('https://agent.example');
 const health = await client.v1.health.$get();
 ```
 
+## Memory inspection
+
+The read-only `/v1/memory` endpoints inspect the live writer store without
+updating `LastReadAt`:
+
+- `GET /entities` searches titles, tags and linked identities, optionally current
+  facts, with tag/server/relation filters and deterministic sorting.
+- `GET /entities/{id}` returns facts, history, incoming/outgoing relations and
+  the exact Obsidian Markdown representation. URL-encode the title; matching is
+  case-insensitive and accepts a trailing `.md`.
+- `GET /tags` includes default tags and implied ancestors, with exact and distinct
+  descendant entity counts.
+- `GET /graph` returns topology, dangling targets and optional skill nodes. A
+  `centerId` selects an undirected neighborhood of up to three hops. Tag/search
+  filters optionally include one-hop neighbors; reciprocal inverse edges collapse
+  by default. Degree and omitted-neighbor counts use the full topology.
+
+List and global graph cursors are opaque and bound to the query and snapshot.
+Restart pagination on HTTP 400 after memory changes. Graph pages contain only
+edges whose endpoints are on that page; totals describe the selected graph before
+paging. Local graphs are capped by `maxNodes`, report `truncated`, and do not
+return a continuation cursor.
+
 ## Session activity
 
 Session info, returned for each entry of `state.sessions` in

@@ -30,6 +30,14 @@ Cloud enrollment is not a technical requirement for a self-hosted Bot. Klex reco
 
 Self-hosting the Klex Cloud service is available to Enterprise customers only.
 
+## Check where data goes
+
+Hosting determines where the Bot runs and stores its data. A self-hosted Bot can still communicate with other services. Review the connections and settings for your setup:
+
+- **Models:** Check which model providers and endpoints the Bot uses and review their data policies. Model requests can include information from the Bot’s work. See [Models](/bot/concepts/models).
+- **Connected services:** MCP servers and their connected apps can exchange data with the Bot. Review each connection, the account’s permissions, and the service’s policies. See [MCP and Klex Bots](/bot/concepts/mcp) and [Use Klex Bots securely](/guides/secure-bot-usage).
+- **Analytics and telemetry:** These are separate systems. For a self-hosted Bot, check the process flags and environment, including any configured telemetry endpoint. See [Data privacy](/cloud/data-privacy) for the controls and for Cloud processing.
+
 ## Manage access and stop a Bot
 
 In the Cloud dashboard, you can review Bot activity and connect or disconnect MCPs. For other apps and accounts the Bot uses, configure permissions in those apps or accounts. To stop a self-hosted Bot, close its app. To stop a Cloud-hosted Bot, use **Stop** in the Cloud dashboard.

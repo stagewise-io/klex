@@ -1,13 +1,22 @@
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
 import type { OpenAPIHono } from '@hono/zod-openapi';
 import { describe, expect, it, vi } from 'vitest';
 
-import type { ModuleLogger } from '@stagewise/logger';
+import type { ModuleLogger, RootLogger } from '@stagewise/logger';
 
 import type { Config, KlexConfig } from '@/config';
-import { ConfigValidationError } from '@/config';
+import { ConfigValidationError, createConfig } from '@/config';
+import { CONFIG_STORE_DEFINITION } from '@/config/storage-definition';
+import { createLocalData } from '@/local-data';
 import type { Mcp, McpServerInfo, McpToolCallRecord } from '@/mcp';
+import { createMcp } from '@/mcp';
 
 import {
+  approveMcpServer,
+  approveMcpServerRoute,
   createMcpServer,
   createMcpServerRoute,
   deleteMcpServer,
@@ -110,6 +119,7 @@ function makeDeps(
 
 function createApp(deps: McpRouteDependencies): OpenAPIHono {
   return setupTestApp((app) => {
+    app.openapi(approveMcpServerRoute, approveMcpServer(deps));
     app.openapi(getMcpServersRoute, getMcpServers(deps));
     app.openapi(getMcpServerRoute, getMcpServer(deps));
     app.openapi(createMcpServerRoute, createMcpServer(deps));
@@ -925,5 +935,201 @@ describe('GET /v1/mcp-servers/:name/tool-calls — filtered tool call history', 
     );
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ toolCalls: [] });
+  });
+});
+
+describe('MCP approval routes', () => {
+  it.each(['approve', 'patch', 'delete', 'create'])(
+    '%s reconciles persisted pending servers without connecting before approval',
+    async (action) => {
+      const directory = await mkdtemp(join(tmpdir(), 'klex-api-approval-'));
+      const logging = {
+        child: () => ({ debug() {}, info() {}, warn() {}, error() {} }),
+      } as unknown as RootLogger;
+      const config = createConfig({
+        logging,
+        dataDirectory: directory,
+        env: {
+          PRIMARY_API_KEY: 'fixture-key',
+          KLEX_CLOUD_TOKEN: 'fixture-cloud-token',
+        },
+      });
+      const local = createLocalData({
+        logging,
+        dataDirectory: directory,
+        klexVersion: '0.39.1',
+        stores: [CONFIG_STORE_DEFINITION],
+      });
+      const connect = vi.fn(async () => {
+        throw new Error('Controlled connection failure');
+      });
+      const mcp = createMcp({
+        config,
+        logging,
+        dataDirectory: directory,
+        connect,
+      });
+      const path = join(directory, 'config.json');
+      try {
+        await writeFile(
+          path,
+          await readFile(
+            new URL(
+              '../../../local-data-migration-fixtures/config-v14-klex-cloud.json',
+              import.meta.url,
+            ),
+          ),
+        );
+        await local.start();
+        await config.start();
+        await config.mutate((current) => ({
+          ...current,
+          allowAutonomousMcpServers: false,
+          mcpServers: {
+            pending: {
+              type: 'http',
+              url: 'https://pending.example/mcp',
+              approvalRequired: true,
+            },
+          },
+        }));
+        await mcp.start();
+        const app = createApp({ config, mcp, logger });
+        for (const route of ['/v1/mcp-servers', '/v1/mcp-servers/pending']) {
+          const response = await app.request(route);
+          expect(response.status).toBe(200);
+          const body = await response.json();
+          const server =
+            route === '/v1/mcp-servers'
+              ? mcpServersResponseSchema.parse(body).servers[0]
+              : mcpServerResponseSchema.parse(body).server;
+          expect(server).toMatchObject({
+            status: 'approval_required',
+            toolCount: 0,
+            resourceCount: 0,
+            promptCount: 0,
+            supportsEvents: false,
+          });
+        }
+        expect(connect).not.toHaveBeenCalled();
+        if (action === 'create') {
+          const response = await app.request('/v1/mcp-servers', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({
+              name: 'human',
+              type: 'http',
+              url: 'https://human.example/mcp',
+            }),
+          });
+          expect(response.status).toBe(201);
+          const stored = JSON.parse(await readFile(path, 'utf8'));
+          expect(stored.mcpServers.human).not.toHaveProperty(
+            'approvalRequired',
+          );
+          expect(stored.mcpServers.pending.approvalRequired).toBe(true);
+          await vi.waitFor(() => expect(connect).toHaveBeenCalledOnce());
+          return;
+        }
+        const response = await app.request(
+          '/v1/mcp-servers/pending' + (action === 'approve' ? '/approve' : ''),
+          {
+            method:
+              action === 'approve'
+                ? 'POST'
+                : action === 'patch'
+                  ? 'PATCH'
+                  : 'DELETE',
+            headers: { 'content-type': 'application/json' },
+            ...(action === 'patch'
+              ? { body: JSON.stringify({ url: 'https://updated.example/mcp' }) }
+              : {}),
+          },
+        );
+        expect(response.status).toBe(200);
+        const stored = JSON.parse(await readFile(path, 'utf8'));
+        if (action === 'delete') {
+          expect(stored.mcpServers).toEqual({});
+          expect(connect).not.toHaveBeenCalled();
+        } else {
+          expect(stored.mcpServers.pending).not.toHaveProperty(
+            'approvalRequired',
+          );
+          await vi.waitFor(() => expect(connect).toHaveBeenCalledOnce());
+          expect(mcp.getServerStatuses()[0]?.status).not.toBe(
+            'approval_required',
+          );
+        }
+      } finally {
+        await mcp.close();
+        await config.close();
+        await local.close();
+        await rm(directory, { recursive: true, force: true });
+      }
+    },
+  );
+  it.each(['approve', 'patch'])(
+    'clears pending approval with %s while preserving configuration',
+    async (action) => {
+      const update = vi.fn(async () => klexConfigStub);
+      const deps = makeDeps(
+        {
+          get: () =>
+            ({
+              mcpServers: {
+                existing: {
+                  type: 'http',
+                  url: 'https://pending.example/mcp',
+                  approvalRequired: true,
+                  headers: { Authorization: 'secret' },
+                },
+              },
+            }) as unknown as KlexConfig,
+          updateMcpServer: update,
+        },
+        {
+          getServerStatuses: () => [
+            makeServerInfo({ name: 'existing', status: 'connecting' }),
+          ],
+        },
+      );
+      const response = await createApp(deps).request(
+        '/v1/mcp-servers/existing' + (action === 'approve' ? '/approve' : ''),
+        {
+          method: action === 'approve' ? 'POST' : 'PATCH',
+          headers: { 'content-type': 'application/json' },
+          ...(action === 'patch'
+            ? { body: JSON.stringify({ approvalRequired: false }) }
+            : {}),
+        },
+      );
+      expect(response.status).toBe(200);
+      expect(update).toHaveBeenCalledWith('existing', {
+        type: 'http',
+        url: 'https://pending.example/mcp',
+        headers: { Authorization: 'secret' },
+      });
+      if (action === 'approve')
+        expect(await response.json()).toMatchObject({
+          server: { name: 'existing', status: 'connecting' },
+        });
+    },
+  );
+  it('rejects missing and stdio approvals', async () => {
+    const deps = makeDeps({
+      get: () =>
+        ({
+          mcpServers: { local: { command: 'test' } },
+        }) as unknown as KlexConfig,
+    });
+    const api = createApp(deps);
+    expect(
+      (await api.request('/v1/mcp-servers/missing/approve', { method: 'POST' }))
+        .status,
+    ).toBe(404);
+    expect(
+      (await api.request('/v1/mcp-servers/local/approve', { method: 'POST' }))
+        .status,
+    ).toBe(400);
   });
 });

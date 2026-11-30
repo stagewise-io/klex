@@ -404,7 +404,22 @@ the resource-specific token and retries once; a second 401 is returned without
 another retry. Tokens are attached only to requests for the validated canonical
 resource and never to metadata requests or foreign resources. Servers whose
 issuer is not Klex Cloud fall through to the generic flow described above. The
-Admin API exposes only sanitized lifecycle states (`authorization_required` and
+By default, `allowAutonomousMcpServers` is true and bot-added HTTP MCP servers
+connect immediately. Setting it to false saves future bot-added servers with
+`approvalRequired: true`. These entries report `approval_required` and do not
+create a transport or start OAuth until a human approves them in the Cloud UI.
+Changing the policy does not approve existing pending entries or disconnect
+already-approved servers.
+
+Read or update the policy through `GET/PATCH /v1/settings/mcp`; the same field is
+also available on `GET/PATCH /v1/settings/agent`. Approve a saved HTTP server with
+`POST /v1/mcp-servers/{name}/approve`, or reject it with
+`DELETE /v1/mcp-servers/{name}`. A human Admin API update also clears approval,
+including `PATCH` with `{ "approvalRequired": false }`. Human-created servers
+connect regardless of the autonomous policy. Approval is separate from OAuth
+consent: an approved server may subsequently require authorization.
+
+Admin API exposes only sanitized OAuth lifecycle states (`authorization_required` and
 `authorizing`), never authorization URLs, callback parameters, issuers, or
 credentials.
 

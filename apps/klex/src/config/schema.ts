@@ -581,6 +581,7 @@ const httpServerConfigSchema = z
   .object({
     type: z.enum(['http', 'streamable-http']).optional(),
     url: z.url(),
+    approvalRequired: z.boolean().optional(),
     headers: z.record(z.string(), z.string()).optional(),
     versionNegotiation: mcpVersionNegotiationSchema.optional(),
     events: z.array(mcpEventSubscriptionSchema).optional(),
@@ -728,8 +729,9 @@ const effortConfigSchema = z
     'Effort floor must not exceed ceiling',
   );
 
-/** Live application config, persisted schema version 14. */
+/** Live application config, persisted schema version 15. */
 const klexConfigSchema = z.object({
+  allowAutonomousMcpServers: z.boolean().default(true),
   configVersion: z.literal(2).default(2),
   officialName: z
     .string()

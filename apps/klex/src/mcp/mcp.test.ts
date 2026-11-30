@@ -2957,3 +2957,49 @@ describe('MCP Resource Subscriptions', () => {
     await mcp.close();
   });
 });
+
+describe('MCP approval gate', () => {
+  it.each([undefined, 'http', 'streamable-http'] as const)(
+    'never connects pending %s servers, including OAuth; connects after approval',
+    async (type) => {
+      const connect = vi.fn(async () => connection('pending'));
+      const server = {
+        type,
+        url: 'https://pending.example/mcp',
+        approvalRequired: true,
+      };
+      const { mcp, config } = setup({ pending: server }, connect);
+      await mcp.start();
+      try {
+        expect(connect).not.toHaveBeenCalled();
+        expect(mcp.getServerStatuses()).toEqual([
+          expect.objectContaining({
+            name: 'pending',
+            status: 'approval_required',
+            toolCount: 0,
+            resourceCount: 0,
+            promptCount: 0,
+            supportsEvents: false,
+            usesInteractiveOAuth: false,
+          }),
+        ]);
+        expect(await mcp.requestAuthorization('pending')).toEqual({
+          outcome: 'unavailable',
+        });
+        expect(connect).not.toHaveBeenCalled();
+        await config.publish({ pending: { type, url: server.url } });
+        await vi.waitFor(() =>
+          expect(mcp.getServerStatuses()[0]?.status).toBe('connected'),
+        );
+        expect(connect).toHaveBeenCalledTimes(1);
+        await config.publish({ pending: server });
+        expect(mcp.getServerStatuses()[0]?.status).toBe('approval_required');
+        await config.publish({});
+        expect(mcp.getServerStatuses()).toEqual([]);
+        expect(connect).toHaveBeenCalledTimes(1);
+      } finally {
+        await mcp.close();
+      }
+    },
+  );
+});

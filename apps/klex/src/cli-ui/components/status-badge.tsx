@@ -31,13 +31,15 @@ export function McpStatusBadge({ status }: { status: string }) {
       ? { status: 'ok' as const, label: 'connected' }
       : status === 'connecting'
         ? { status: 'warn' as const, label: 'connecting' }
-        : status === 'authorization_required'
-          ? { status: 'warn' as const, label: 'auth required' }
-          : status === 'authorizing'
-            ? { status: 'warn' as const, label: 'authorizing' }
-            : status === 'error'
-              ? { status: 'error' as const, label: 'error' }
-              : { status: 'idle' as const, label: 'disconnected' };
+        : status === 'approval_required'
+          ? { status: 'warn' as const, label: 'approval required' }
+          : status === 'authorization_required'
+            ? { status: 'warn' as const, label: 'auth required' }
+            : status === 'authorizing'
+              ? { status: 'warn' as const, label: 'authorizing' }
+              : status === 'error'
+                ? { status: 'error' as const, label: 'error' }
+                : { status: 'idle' as const, label: 'disconnected' };
 
   return <StatusBadge {...presentation} />;
 }

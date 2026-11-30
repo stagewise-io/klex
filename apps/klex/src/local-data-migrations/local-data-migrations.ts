@@ -24,6 +24,8 @@ import { configV12ToV13 } from './config/v12-to-v13/migration';
 import { configV13 } from './config/v12-to-v13/schemas';
 import { configV13ToV14 } from './config/v13-to-v14/migration';
 import { configV14 } from './config/v13-to-v14/schemas';
+import { configV14ToV15 } from './config/v14-to-v15/migration';
+import { configV15 } from './config/v14-to-v15/schemas';
 import { episodicSearchV1ToV2 } from './episodic-search-index/v1-to-v2/migration';
 import { learningStateV1ToV2 } from './learning-extension-state/v1-to-v2/migration';
 import {
@@ -61,6 +63,7 @@ export const LOCAL_DATA_MIGRATIONS = {
       configV12,
       configV13,
       configV14,
+      configV15,
     ],
     migrations: [
       configV1ToV2,
@@ -76,6 +79,7 @@ export const LOCAL_DATA_MIGRATIONS = {
       configV11ToV12,
       configV12ToV13,
       configV13ToV14,
+      configV14ToV15,
     ],
   },
   'learning-extension-state': {

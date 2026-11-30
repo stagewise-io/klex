@@ -10,10 +10,14 @@ import type { ProviderRegistry } from '@/provider-registry';
 import {
   getAgentIdentity,
   getAgentIdentityRoute,
+  getMcpSettings,
+  getMcpSettingsRoute,
   getModelSelection,
   getModelSelectionRoute,
   patchAgentIdentity,
   patchAgentIdentityRoute,
+  patchMcpSettings,
+  patchMcpSettingsRoute,
   patchModelSelection,
   patchModelSelectionRoute,
   type SettingsRouteDependencies,
@@ -24,6 +28,7 @@ const logger = { error: () => undefined } as unknown as ModuleLogger;
 const reference = { providerId: 'openai-main', modelId: 'org:model:v2' };
 const baseConfig: KlexConfig = {
   configVersion: 2,
+  allowAutonomousMcpServers: true,
   instinct: defaultInstinctConfig,
   officialName: 'Agent',
   providers: {
@@ -67,6 +72,8 @@ function app(
     providerRegistry: providerRegistry as ProviderRegistry,
   };
   return setupTestApp((route) => {
+    route.openapi(getMcpSettingsRoute, getMcpSettings(deps));
+    route.openapi(patchMcpSettingsRoute, patchMcpSettings(deps));
     route.openapi(getAgentIdentityRoute, getAgentIdentity(deps));
     route.openapi(patchAgentIdentityRoute, patchAgentIdentity(deps));
     route.openapi(getModelSelectionRoute, getModelSelection(deps));
@@ -83,14 +90,20 @@ describe('settings routes', () => {
     const settingsApp = app(config);
 
     const getResponse = await settingsApp.request('/v1/settings/agent');
-    expect(await getResponse.json()).toEqual({ officialName: 'Agent' });
+    expect(await getResponse.json()).toEqual({
+      officialName: 'Agent',
+      allowAutonomousMcpServers: true,
+    });
     const patchResponse = await settingsApp.request('/v1/settings/agent', {
       method: 'PATCH',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ officialName: 'Renamed' }),
     });
     expect(patchResponse.status).toBe(200);
-    expect(await patchResponse.json()).toEqual({ officialName: 'Renamed' });
+    expect(await patchResponse.json()).toEqual({
+      officialName: 'Renamed',
+      allowAutonomousMcpServers: true,
+    });
   });
 
   it('no longer exposes telemetry settings', async () => {
@@ -192,4 +205,41 @@ describe('settings routes', () => {
     });
     expect(response.status).toBe(400);
   });
+});
+
+it('shares MCP policy between dedicated and agent settings and validates input', async () => {
+  let state = structuredClone(baseConfig);
+  const config = {
+    get: () => state,
+    mutate: vi.fn(async (fn) => {
+      state = fn(state);
+      return state;
+    }),
+  } as unknown as Config;
+  const api = app(config);
+  expect(await (await api.request('/v1/settings/mcp')).json()).toEqual({
+    allowAutonomousMcpServers: true,
+  });
+  for (const path of ['/v1/settings/mcp', '/v1/settings/agent']) {
+    const response = await api.request(path, {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ allowAutonomousMcpServers: false }),
+    });
+    expect(response.status).toBe(200);
+    expect(state.allowAutonomousMcpServers).toBe(false);
+    expect(state.officialName).toBe('Agent');
+  }
+  expect(await (await api.request('/v1/settings/mcp')).json()).toEqual({
+    allowAutonomousMcpServers: false,
+  });
+  expect(
+    (
+      await api.request('/v1/settings/mcp', {
+        method: 'PATCH',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ allowAutonomousMcpServers: 'false' }),
+      })
+    ).status,
+  ).toBe(400);
 });

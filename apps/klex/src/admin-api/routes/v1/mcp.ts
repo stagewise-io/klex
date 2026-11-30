@@ -293,6 +293,8 @@ export function updateMcpServer(
           }
         }
 
+        if (!('command' in server)) delete server.approvalRequired;
+
         if (!latest.mcpServers[name])
           throw new ConfigValidationError('MCP server not found', {
             code: 'not_found',
@@ -418,4 +420,68 @@ export function getMcpToolCallHistory(
     const filtered = history.filter((record) => record.namespace === name);
     return c.json({ toolCalls: filtered }, 200);
   }) as RouteHandler<typeof getMcpToolCallHistoryRoute>;
+}
+
+export const approveMcpServerRoute = createRoute({
+  method: 'post',
+  path: '/v1/mcp-servers/{name}/approve',
+  tags: ['MCP Servers'],
+  summary: 'Approve a pending HTTP MCP server',
+  request: { params: mcpServerNameParamSchema },
+  responses: {
+    ...getMcpServerRoute.responses,
+    400: {
+      content: { 'application/json': { schema: errorResponseSchema } },
+      description: 'Not an HTTP server',
+    },
+  },
+});
+export function approveMcpServer(
+  deps: McpRouteDependencies,
+): RouteHandler<typeof approveMcpServerRoute> {
+  return async (c) => {
+    const { name } = c.req.valid('param');
+    try {
+      await deps.config.mutate((current) => {
+        const server = current.mcpServers[name];
+        if (!server)
+          throw new ConfigValidationError('MCP server not found', {
+            code: 'not_found',
+          });
+        if ('command' in server)
+          throw new ConfigValidationError('Only HTTP servers can be approved', {
+            code: 'validation',
+          });
+        const { approvalRequired: _approvalRequired, ...approved } = server;
+        return {
+          ...current,
+          mcpServers: { ...current.mcpServers, [name]: approved },
+        };
+      });
+      const server = deps.mcp
+        .getServerStatuses()
+        .find((server) => server.name === name);
+      if (!server)
+        return c.json(
+          { error: 'MCP server not found', code: 'server_not_found' },
+          404,
+        );
+      const body: z.infer<typeof mcpServerResponseSchema> = { server };
+      return c.json(body, 200);
+    } catch (error) {
+      if (error instanceof ConfigValidationError) {
+        if (error.code === 'not_found')
+          return c.json(
+            { error: error.message, code: 'server_not_found' },
+            404,
+          );
+        return c.json({ error: error.message, code: 'invalid_config' }, 400);
+      }
+      deps.logger.error({ error }, 'MCP server approval failed');
+      return c.json(
+        { error: 'Failed to approve MCP server', code: 'internal_error' },
+        500,
+      );
+    }
+  };
 }

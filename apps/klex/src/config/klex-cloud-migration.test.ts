@@ -70,8 +70,8 @@ it('migrates the frozen v13 managed payload unchanged through startup, and is id
     ...original,
     _klex: {
       ...original._klex,
-      schemaVersion: 14,
-      minimumKlexVersion: '0.36.0',
+      schemaVersion: CONFIG_STORE_DEFINITION.schemaVersion,
+      minimumKlexVersion: CONFIG_STORE_DEFINITION.minimumKlexVersion,
       writtenByKlexVersion: '0.38.2',
     },
   });
@@ -103,7 +103,9 @@ it('loads the frozen v14 Klex Cloud config with reserved realtime fields and env
   expect(() => configV13Schema.parse(payload)).toThrow();
   const { directory, path, start } = await setup(bytes);
   await start();
-  expect(await readFile(path, 'utf8')).toBe(bytes);
+  expect(JSON.parse(await readFile(path, 'utf8'))._klex.schemaVersion).toBe(
+    CONFIG_STORE_DEFINITION.schemaVersion,
+  );
   const config = createConfig({
     logging,
     dataDirectory: directory,
@@ -121,8 +123,11 @@ it('loads the frozen v14 Klex Cloud config with reserved realtime fields and env
   const stored = JSON.parse(await readFile(path, 'utf8'));
   expect(stored).toEqual({
     ...parsed,
+    allowAutonomousMcpServers: true,
     _klex: {
       ...parsed._klex,
+      schemaVersion: CONFIG_STORE_DEFINITION.schemaVersion,
+      minimumKlexVersion: CONFIG_STORE_DEFINITION.minimumKlexVersion,
       writtenByKlexVersion: stored._klex.writtenByKlexVersion,
     },
   });
@@ -151,7 +156,9 @@ it('restores failed v13 migration bytes and retries cleanly', async () => {
   ).rejects.toThrow(/restored/);
   expect(await readFile(path, 'utf8')).toBe(bytes);
   await start();
-  expect(JSON.parse(await readFile(path, 'utf8'))._klex.schemaVersion).toBe(14);
+  expect(JSON.parse(await readFile(path, 'utf8'))._klex.schemaVersion).toBe(
+    CONFIG_STORE_DEFINITION.schemaVersion,
+  );
 });
 
 it.each(['invalid', 'newer', 'klex-cloud-in-v13'])(

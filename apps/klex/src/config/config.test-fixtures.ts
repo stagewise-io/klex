@@ -24,6 +24,7 @@ export const defaultInstinctConfig: KlexConfig['instinct'] = {
 
 export const completeV2Config: KlexConfig = {
   configVersion: 2,
+  allowAutonomousMcpServers: true,
   officialName: 'Fixture Agent',
   providers: {
     'openai-primary': {
@@ -100,7 +101,11 @@ export const completeV2Config: KlexConfig = {
 const { instincts: _instincts, ...historicalModelSelection } =
   completeV2Config.modelSelection;
 
-const { instinct: _instinct, ...releasedConfig } = completeV2Config;
+const {
+  allowAutonomousMcpServers: _allowAutonomousMcpServers,
+  instinct: _instinct,
+  ...releasedConfig
+} = completeV2Config;
 const { extensions: _extensions, ...releasedV4Config } = releasedConfig;
 
 /** Frozen schema-6 shape from v0.26.0. Do not derive it from runtime defaults. */

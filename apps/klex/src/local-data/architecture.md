@@ -183,6 +183,20 @@ Config schema 9→10 adds optional effort policy (off/shadow/automatic, floor an
 
 ## Immutable migration history and CI
 
+KLEX-71 adds config schema 15 through the new 14→15 step, preserving the
+existing payload and all historical schemas and fixtures. Runtime parsing defaults
+`allowAutonomousMcpServers` to true; HTTP entries may carry `approvalRequired`.
+The baseline is release commit `54fd6498` (0.39.0, config schema 14), together
+with the latest local tag `v0.38.3-nightly20261125c001` (schema 13). Schema 14
+was introduced by `e1b982ab`; all merged contracts are treated as released,
+including releases whose deletion or withdrawal cannot be established locally.
+This is a schema migration from 14/8 to 15/8 (schema/compatibility), minimum
+Klex 0.39.1. The schema bump blocks older readers from discarding the approval
+flag and connecting prematurely. Config remains registered in local-data-registry.
+Registered-startup tests cover preservation, policy persistence, repeat startup,
+older-reader rejection, invalid/newer data, and rollback/retry. Valid installations
+need no manual recovery.
+
 `local-data-migrations/` groups frozen snapshots by store and transition:
 
 ```text

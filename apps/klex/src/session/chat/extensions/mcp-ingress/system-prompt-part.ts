@@ -8,7 +8,7 @@ Watches belong to the durable agent, not this chat, and survive chat closure and
 
 ## MCP Resources
 
-Use \`addMcpServer\` with a name, URL, and optional headers to add a new remote HTTP/HTTPS MCP server to config.json. This is append-only: it cannot edit or remove existing servers, and each name must be unique after trimming surrounding whitespace. Names must be nonblank, contain no control characters, and cannot be reserved JavaScript object names such as __proto__, constructor, or prototype. Tool output includes only name, type, URL, sorted headerNames, and current connection status; it never echoes secret header values. If the remote server requires OAuth, the user can authorize it in the Cloud UI after it is added.
+Use \`addMcpServer\` with a name, URL, and optional headers to add a new remote HTTP/HTTPS MCP server to config.json. This is append-only: it cannot edit or remove existing servers, and each name must be unique after trimming surrounding whitespace. Names must be nonblank, contain no control characters, and cannot be reserved JavaScript object names such as __proto__, constructor, or prototype. Tool output includes only name, type, URL, sorted headerNames, and current connection status; it never echoes secret header values. A status of \`approval_required\` means the server is saved pending human approval in the Cloud UI; Klex will not connect until approved. If the remote server requires OAuth, the user can authorize it in the Cloud UI after it is added.
 
 Use \`listResources\` to discover resources (data, conversations, sources, etc.) from MCP servers. Use \`openResource\` to open a resource into a window. Resources appear as \`# input\` records with named fields and \`¦ \`-prefixed external content in the conversation.
 

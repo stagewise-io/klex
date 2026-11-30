@@ -100,7 +100,11 @@ vi.mock('@/directory-lock', () => ({
 vi.mock('@/health-server', () => ({
   createHealthServer: () => mocks.healthServer,
 }));
-vi.mock('@/introspection', () => ({ createIntrospector: vi.fn() }));
+vi.mock('@/introspection', () => ({
+  createIntrospector: () => ({
+    child: () => ({ introspect: vi.fn() }),
+  }),
+}));
 vi.mock('@/local-data', () => ({ createLocalData: () => mocks.resource }));
 vi.mock('@/local-data-registry', () => ({ KLEX_LOCAL_DATA_STORES: [] }));
 vi.mock('@/log-store', () => ({ createLogStore: vi.fn() }));
@@ -166,6 +170,7 @@ vi.mock('@/session/chat/extensions/mcp-ingress', () => ({
 vi.mock('@/session/chat/extensions/memory', () => ({
   createMemoryExt: vi.fn(),
   createMemoryWriterExt: mocks.createMemoryWriterExt,
+  migrateMemoryDocuments: vi.fn(async () => undefined),
 }));
 vi.mock('@/session/chat/extensions/name-loader', () => ({
   createNameLoaderExt: vi.fn(),

@@ -23,6 +23,7 @@ import type {
 import type { ProviderModelResolver } from '@/provider-registry';
 import type { SessionInboxEvent } from '@/session/inbox';
 import {
+  ActiveToolCalls,
   appendExternalInteractionContext,
   assembleInferenceContext,
   describeInteractionTools,
@@ -56,6 +57,12 @@ import type { SessionHistory, SessionHistoryRecorder } from '@/session-history';
 import { summarizeGenerationFailure } from '@/session-history/generation-health';
 import type { SkillRegistry } from '@/skills';
 import type { TelemetryMetrics } from '@/telemetry-metrics';
+import {
+  type ConversationEpochOptions,
+  type ConversationEpochTracker,
+  createConversationEpochTracker,
+  isBackgroundHousekeepingExtension,
+} from '@/tracing';
 
 import { type CheckpointManager, createCheckpointManager } from './checkpoint';
 import {
@@ -68,7 +75,13 @@ import type {
   GenerateTextArgs,
   GenerateTextResult,
   InstinctClassificationOutcome,
+  MakeDecisionArgs,
+  MakeDecisionResult,
 } from './extensions/extension-api';
+import {
+  materializeMemories,
+  materializeSkills,
+} from './extensions/memory/loading';
 import { isMemoryResultMessage } from './extensions/memory/retrieval/memory-result';
 import {
   type ChatSessionInbox,
@@ -77,15 +90,20 @@ import {
   SessionInboxUrgency,
 } from './inbox';
 import {
+  compileInstinctClassificationBatch,
   createInstinctRunner,
   executeInstinctClassification,
+  frameInstinctEvidence,
   type InstinctClassificationArgs,
   type InstinctRunner,
   instinctFallbackMemory,
+  validateInstinctClassificationRequest,
 } from './instinct';
 import type { ExtendedUIMessage } from './message-types';
 import { createTurn, type Turn, type TurnResult } from './turn';
 import { BackoffManager } from './utils/backoff-manager';
+import { convertToModelMessagesExtended } from './utils/convert-to-model-messages';
+import { createTranscriptHistoryView } from './utils/history-view';
 import { ModelFallbackManager } from './utils/model-fallback-manager';
 import {
   getExtensionIdentifier,
@@ -154,6 +172,16 @@ export interface ChatSessionDependencies {
    * the session; `messages` stays the runtime source of truth.
    */
   sessionHistory?: SessionHistory;
+  /** Optional overrides for bounded conversation epoch rollover (primarily for tests). */
+  conversationEpochOptions?: ConversationEpochOptions;
+}
+
+function shouldBoundConversation(sessionContext: SessionContext): boolean {
+  return (
+    sessionContext.kind === 'default' ||
+    sessionContext.boundedConversation === true ||
+    sessionContext.name === 'memory-retrieval'
+  );
 }
 
 function runtimeStateValue(state: SessionRuntimeState): number {
@@ -243,6 +271,8 @@ class ChatSessionModule implements AgentSession {
 
   private readonly transcriptRecorder: SessionHistoryRecorder | undefined;
 
+  private readonly conversationEpoch: ConversationEpochTracker | undefined;
+
   private readonly checkpointManager: CheckpointManager;
 
   /** Checkpoint apply started while the loop was idle. Never rejects. */
@@ -264,6 +294,7 @@ class ChatSessionModule implements AgentSession {
   // --- Observability tracking ---
 
   private runtimeState: SessionRuntimeState = 'idle';
+  private readonly activeToolCalls = new ActiveToolCalls();
   /**
    * Whether every input since the session was last idle was a memory
    * result; `null` until the first input arrives.
@@ -318,6 +349,9 @@ class ChatSessionModule implements AgentSession {
 
   /** Tool set assembled for the active lease's bootstrap context. */
   private leaseTools: ToolSet | null = null;
+  private leaseModel:
+    | Parameters<ExtensionHandler['prepareHistoryAnnotations']>[1]
+    | null = null;
 
   private leaseToolExecutor: ToolExecutor | null = null;
 
@@ -354,9 +388,16 @@ class ChatSessionModule implements AgentSession {
       productAnalytics?: ProductAnalyticsRecorder;
       parentSpanContext?: SpanContext;
       sessionHistory?: SessionHistory;
+      conversationEpochOptions?: ConversationEpochOptions;
     },
   ) {
     this.sessionId = deps.sessionContext.sessionId;
+    this.conversationEpoch = shouldBoundConversation(deps.sessionContext)
+      ? createConversationEpochTracker({
+          initialEpochId: this.instanceId.replace(/-/g, '').slice(0, 12),
+          ...deps.conversationEpochOptions,
+        })
+      : undefined;
     this.transcriptRecorder = deps.sessionHistory?.openRecorder({
       instanceId: this.instanceId,
       sessionId: this.sessionId,
@@ -517,13 +558,32 @@ class ChatSessionModule implements AgentSession {
       messages: this.messages,
       extensionHandler: () => this.extensionHandler,
       recorder: this.transcriptRecorder,
-      onApplied: () => this.scheduleTranscriptSync(),
+      onApplied: (checkpointId) => {
+        this.conversationEpoch?.onCheckpointApplied(checkpointId);
+        this.scheduleTranscriptSync();
+      },
       isClosed: () => this._status === 'terminated',
       isAbandoned: () => this.checkpointApplyAbandoned,
     });
 
     const extensionDeps: BaseExtensionDeps = {
       getHistory: () => [...this.messages],
+      getDataPartTransformers: () =>
+        this.extensionHandler.getDataPartTransformers(),
+      prepareChildContext: async (history, budget, signal) => {
+        const prepared = await this.extensionHandler.prepareHistoryPresentation(
+          history,
+          signal,
+        );
+        const rendered = createTranscriptHistoryView(
+          budget,
+          this.extensionHandler.getDataPartTransformers(),
+        ).render(prepared.history);
+        return {
+          text: rendered.text,
+          tools: prepared.recoveryTools?.(new Set(rendered.messageIds)) ?? {},
+        };
+      },
       checkpoints: {
         commit: (request) => {
           if (this._status === 'terminated') {
@@ -555,6 +615,8 @@ class ChatSessionModule implements AgentSession {
       config: this.deps.config,
       modelResolver: this.deps.modelResolver,
       generateText: (args) => this.generateTextForExtension(args),
+      makeDecision: (args, identifier) =>
+        this.makeDecisionForExtension(args, identifier),
       logger: this.deps.logger,
       logging: this.deps.logging,
       mcp: this.deps.mcp,
@@ -589,12 +651,15 @@ class ChatSessionModule implements AgentSession {
     this.instinctRunner = createInstinctRunner({
       logger: this.deps.logger,
       extensionHandler: this.extensionHandler,
-      getConfig: () => this.deps.config.get().instinct,
+      // Automatic instincts are disabled, including for saved enabled configs.
+      // Keep the implementation and hooks for possible future reactivation.
+      getConfig: () => ({ ...this.deps.config.get().instinct, enabled: false }),
       execute: (args) => this.executeInstinctClassification(args),
     });
-    sessionScope
-      .child('instinct')
-      .introspect(() => ({ lastSummary: this.instinctRunner.lastSummary }));
+    sessionScope.child('instinct').introspect(() => ({
+      enabled: false,
+      lastSummary: this.instinctRunner.lastSummary,
+    }));
 
     this.leaseManager = new GenerationLaneLeaseManager({
       logger: this.deps.logger,
@@ -603,6 +668,44 @@ class ChatSessionModule implements AgentSession {
         quiesceGenerationLane: (reason) => this.quiesceGenerationLane(reason),
         resumeGenerationLane: () => this.resumeGenerationLane(),
         prepareContext: (request) => this.prepareLeaseContext(request),
+        prepareUpdate: async (update, signal) => {
+          signal?.throwIfAborted();
+          this.scheduleTranscriptSync();
+          const locator = update.source;
+          if (!locator) throw new Error('Realtime update source unavailable');
+          const source = this.messages.find(
+            (message) => message.id === locator.messageId,
+          );
+          const partIndex = locator.partIndex;
+          if (!source || source.parts[partIndex]?.type !== 'data-context')
+            throw new Error('Realtime update source unavailable');
+          const { history: projected } =
+            await this.extensionHandler.prepareHistoryPresentation(
+              [source],
+              signal,
+            );
+          const part = projected[0]?.parts[partIndex];
+          if (!part)
+            throw new Error('Realtime update presentation unavailable');
+          if (JSON.stringify(part) === JSON.stringify(source.parts[partIndex]))
+            return update;
+          const transformers = this.extensionHandler.getDataPartTransformers();
+          const messages = await convertToModelMessagesExtended(
+            [{ ...source, parts: [part] }],
+            transformers,
+          );
+          // Realtime adapters consume typed-block text, not SDK message envelopes.
+          const text = messages
+            .flatMap((message) =>
+              typeof message.content === 'string'
+                ? [message.content]
+                : message.content.flatMap((content) =>
+                    content.type === 'text' ? [content.text] : [],
+                  ),
+            )
+            .join('\n\n');
+          return { ...update, modelText: text };
+        },
         executeTool: (request) => this.executeLeaseTool(request),
         finalizeLease: () => this.finalizeLeaseState(),
         commit: (event) => this.commitLeaseEvent(event),
@@ -667,6 +770,7 @@ class ChatSessionModule implements AgentSession {
    */
   private async executeInstinctClassification(
     args: InstinctClassificationArgs,
+    identifier = INSTINCT_CLASSIFIER_IDENTIFIER,
   ): Promise<Map<string, InstinctClassificationOutcome>> {
     const configuredEntries =
       this.deps.config.getRuntime().modelSelection.instincts;
@@ -691,26 +795,68 @@ class ChatSessionModule implements AgentSession {
       memoryKey,
       instinctConfig.fallbackResetIdleMs,
     );
-    const ctx = withExtensionIdentifier(
-      context.active(),
-      INSTINCT_CLASSIFIER_IDENTIFIER,
-    );
+    const ctx = withExtensionIdentifier(context.active(), identifier);
     return context.with(ctx, () =>
       executeInstinctClassification(args, {
         candidates,
         sessionId: this.sessionId,
-        functionId: `extension:${INSTINCT_CLASSIFIER_IDENTIFIER}`,
+        functionId: `extension:${identifier}`,
         defaultAttemptTimeoutMs: instinctConfig.attemptTimeoutMs,
         startIndex,
         onSuccess: (index) =>
           instinctFallbackMemory.succeeded(memoryKey, index),
         onUsage: (usage) =>
-          this.recordExtensionUsage(
-            INSTINCT_CLASSIFIER_IDENTIFIER,
-            extractUsage(usage),
-          ),
+          this.recordExtensionUsage(identifier, extractUsage(usage)),
       }),
     );
+  }
+
+  private async makeDecisionForExtension(
+    args: MakeDecisionArgs,
+    identifier: string,
+  ): Promise<MakeDecisionResult> {
+    if (args.abortSignal?.aborted || this._status === 'terminated')
+      return { status: 'aborted' };
+    const timeoutMs =
+      args.timeoutMs ?? this.deps.config.get().instinct.classifierTimeoutMs;
+    if (
+      !Number.isSafeInteger(timeoutMs) ||
+      timeoutMs <= 0 ||
+      timeoutMs > 2_147_483_647
+    )
+      return { status: 'failed', reason: 'invalid decision timeout' };
+    const deadlineAt = performance.now() + timeoutMs;
+    const reason = validateInstinctClassificationRequest(args);
+    if (reason !== null || typeof args.context !== 'string')
+      return {
+        status: 'failed',
+        reason: reason ?? 'decision context must be a string',
+      };
+    try {
+      const entries = [{ extensionIdentifier: identifier, request: args }];
+      const prompt = frameInstinctEvidence('', [
+        { extension: identifier, content: args.context },
+      ]);
+      const outcomes = await this.executeInstinctClassification(
+        {
+          ...compileInstinctClassificationBatch(entries, prompt),
+          signal: args.abortSignal ?? new AbortController().signal,
+          deadlineAt,
+        },
+        identifier,
+      );
+      return (
+        outcomes.get(identifier) ?? {
+          status: 'failed',
+          reason: 'missing decision result',
+        }
+      );
+    } catch {
+      return {
+        status: args.abortSignal?.aborted ? 'aborted' : 'failed',
+        reason: 'decision resolution or inference failed',
+      };
+    }
   }
 
   /**
@@ -738,6 +884,12 @@ class ChatSessionModule implements AgentSession {
     // restored messages without knowing their rows.
     this.transcriptRecorder?.seed(window);
     this.messages.unshift(...window.entries.map((entry) => entry.message));
+    if (this.conversationEpoch) {
+      const checkpointId = window.hasCheckpoint
+        ? window.entries[0]?.message.id
+        : undefined;
+      this.conversationEpoch.restoreFromWindow(checkpointId);
+    }
     this.scheduleTranscriptSync();
     this.sessionSpan.addEvent('session.window_restored', {
       'klex.session.restored_count': window.entries.length,
@@ -837,6 +989,11 @@ class ChatSessionModule implements AgentSession {
               const providerOptions = resolved.providerOptions as
                 | Record<string, JSONObject>
                 | undefined;
+              const conversationEpoch = isBackgroundHousekeepingExtension(
+                extensionIdentifier,
+              )
+                ? undefined
+                : this.conversationEpoch?.beginGeneration();
               const result = await generateText({
                 model,
                 system: args.system,
@@ -866,6 +1023,9 @@ class ChatSessionModule implements AgentSession {
                   recordOutputs: true,
                   includeRuntimeContext: {
                     'conversation.id': true,
+                    ...(conversationEpoch !== undefined && {
+                      'conversation.epoch': true,
+                    }),
                     'conversation.providerType': true,
                     'conversation.providerId': true,
                     'conversation.modelId': true,
@@ -873,6 +1033,9 @@ class ChatSessionModule implements AgentSession {
                 },
                 runtimeContext: {
                   'conversation.id': this.sessionId,
+                  ...(conversationEpoch !== undefined && {
+                    'conversation.epoch': conversationEpoch,
+                  }),
                   'conversation.providerType': resolved.providerType,
                   'conversation.providerId': resolved.providerId,
                   'conversation.modelId': resolved.modelId,
@@ -1024,7 +1187,10 @@ class ChatSessionModule implements AgentSession {
     // tell a routine update from one worth speaking about, so a live call
     // never starts a reply because of one; the caller's speech still does.
     if (this.leaseManager.isLeased()) {
-      return this.leaseManager.forward(event, false);
+      return this.leaseManager.forward(event, false, {
+        messageId: message.id,
+        partIndex: 0,
+      });
     }
 
     return false;
@@ -1035,7 +1201,12 @@ class ChatSessionModule implements AgentSession {
     const message = this.inboxEventMessage(event);
     const historyIndex = this.messages.length;
     this.messages.push(message);
-    if (this.leaseManager.forward(event, false)) {
+    if (
+      this.leaseManager.forward(event, false, {
+        messageId: message.id,
+        partIndex: 0,
+      })
+    ) {
       this.scheduleTranscriptSync();
       return true;
     }
@@ -1071,7 +1242,6 @@ class ChatSessionModule implements AgentSession {
     this.scheduleTranscriptSync();
   };
 
-  /** Coalesced, non-throwing transcript persistence. */
   private scheduleTranscriptSync(): void {
     this.transcriptRecorder?.scheduleSync(() => this.messages);
   }
@@ -1212,6 +1382,11 @@ class ChatSessionModule implements AgentSession {
       contextSize: request.model.contextSize,
       inputCapabilities: request.model.inputCapabilities,
     };
+    await this.extensionHandler.prepareHistoryAnnotations(
+      this.messages,
+      model,
+      request.signal,
+    );
     // Capture history and the forwarded-update watermark as one synchronous
     // boundary. Events accepted after this point stay in the lease update
     // stream instead of being mistaken for bootstrap context.
@@ -1223,9 +1398,13 @@ class ChatSessionModule implements AgentSession {
       extensionHandler: this.extensionHandler,
       model,
       baseInstructions: voiceSystemPrompt,
+      signal: request.signal,
+      onMemoryMetrics: (metrics) =>
+        this.deps.logger.debug(metrics, 'Memory context rendered'),
     });
 
     this.leaseTools = assembled.tools;
+    this.leaseModel = model;
 
     return {
       context: {
@@ -1251,6 +1430,7 @@ class ChatSessionModule implements AgentSession {
   }
 
   private finalizeLeaseState(): void {
+    this.leaseModel = null;
     this.leaseToolExecutor?.abort();
     this.leaseTools = null;
     this.leaseToolExecutor = null;
@@ -1265,7 +1445,9 @@ class ChatSessionModule implements AgentSession {
         tools: this.leaseTools ?? {},
         modelMessages: [],
         sessionId: this.sessionId,
+        getConversationEpoch: () => this.conversationEpoch?.currentEpochId(),
         validateInput: true,
+        activeToolCalls: this.activeToolCalls,
         recordToolCall: (toolName, success, durationMs, errorType) =>
           this.deps.telemetryMetrics?.recordToolCall(
             this.sessionId,
@@ -1283,10 +1465,47 @@ class ChatSessionModule implements AgentSession {
     return context.with(this.sessionContext, () => executor.execute(request));
   }
 
-  private async commitLeaseEvent(event: RealtimeCommitEvent): Promise<void> {
+  private async commitLeaseEvent(
+    event: RealtimeCommitEvent,
+  ): Promise<void | { readonly contextText: string }> {
     if (this._status === 'terminated') return;
-    this.messages.push(toCanonicalMessage(event));
-    this.scheduleTranscriptSync();
+    const message = toCanonicalMessage(event);
+    this.messages.push(message);
+    try {
+      if (
+        this.leaseModel &&
+        event.type === 'tool-result' &&
+        event.result.status === 'success' &&
+        ['recallFromMemory', 'readMemorySection'].includes(
+          event.result.toolName ?? '',
+        )
+      ) {
+        await this.extensionHandler.prepareHistoryAnnotations(
+          this.messages,
+          this.leaseModel,
+        );
+        // Render against the complete history to preserve snapshot diffing and budgets,
+        // then expose only the newly committed context, never tool metadata.
+        const contextText = materializeMemories(
+          materializeSkills(structuredClone(this.messages)),
+        )
+          .filter(
+            (item) =>
+              item.id === `${message.id}/memory-context` ||
+              item.id === `${message.id}:skills` ||
+              item.id === `${message.id}:skills/memory-context`,
+          )
+          .flatMap((item) =>
+            item.parts
+              .filter((part) => part.type === 'text')
+              .map((part) => part.text),
+          )
+          .join('\n\n');
+        if (contextText) return { contextText };
+      }
+    } finally {
+      this.scheduleTranscriptSync();
+    }
   }
 
   private onNewInput = (
@@ -1453,6 +1672,8 @@ class ChatSessionModule implements AgentSession {
           !hasUnconsumedInput
         ) {
           this.setRuntimeState('idle');
+          this.extensionHandler.runIdleHooks(this.messages);
+          this.scheduleTranscriptSync();
           this.memoryOnlyInput = null;
           this.resolveIdleWaiters(true);
           this.sessionSpan.addEvent('session.idle', {
@@ -1483,10 +1704,18 @@ class ChatSessionModule implements AgentSession {
         // If needsCheckRetry is true, the turn injects a data-check message
         // prompting the model to review input that no clean step of the
         // previous turn consumed.
+        const conversationEpoch = this.conversationEpoch;
         const turn = createTurn({
           logger: this.deps.logger,
           sessionId: this.sessionId,
+          ...(conversationEpoch
+            ? {
+                beginConversationGeneration: () =>
+                  conversationEpoch.beginGeneration(),
+              }
+            : {}),
           telemetryMetrics: this.deps.telemetryMetrics,
+          activeToolCalls: this.activeToolCalls,
           sessionContext: this.sessionContext,
           sessionSpan: this.sessionSpan,
           messages: this.messages,
@@ -1841,6 +2070,7 @@ class ChatSessionModule implements AgentSession {
       },
       turns: this.turnCount,
       steps: this.stepCount,
+      activeTools: this.activeToolCalls.snapshot(),
       messageCount: this.messages.length,
       createdAt: this.createdAt,
       childSessions: this.getChildSessionSummaries(),
@@ -2150,6 +2380,9 @@ class ChatSessionModule implements AgentSession {
       parentId: this.sessionId,
       parentInstanceId: this.instanceId,
       extensionIdentifier: options.extensionIdentifier,
+      ...(options.boundedConversation !== undefined && {
+        boundedConversation: options.boundedConversation,
+      }),
     };
 
     // Create a child-sessions introspection scope lazily.
@@ -2259,5 +2492,8 @@ export function createChatSession(
     basePrompt: deps.basePrompt,
     parentSpanContext: deps.parentSpanContext,
     sessionHistory: deps.sessionHistory,
+    ...(deps.conversationEpochOptions !== undefined && {
+      conversationEpochOptions: deps.conversationEpochOptions,
+    }),
   });
 }

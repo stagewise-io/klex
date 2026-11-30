@@ -2,7 +2,9 @@ import { jsonSchema, type Tool } from 'ai';
 import { describe, expect, it, vi } from 'vitest';
 
 import { testLogger as logger } from '@/session/chat/test-helpers';
+import type { ToolRequestContext } from '@/tool-provider';
 
+import { ActiveToolCalls } from './active-tool-calls';
 import { ToolExecutor } from './tool-executor';
 
 function createExecutor(
@@ -35,6 +37,198 @@ function createExecutor(
 }
 
 describe('ToolExecutor', () => {
+  it('reports a call in flight, and the MCP call it waits on, until each settles', async () => {
+    const activeToolCalls = new ActiveToolCalls();
+    const mcp = Promise.withResolvers<void>();
+    const tool = Promise.withResolvers<string>();
+    let mcpSettled!: () => void;
+    const executor = new ToolExecutor({
+      logger,
+      tools: {
+        runInSandbox: {
+          inputSchema: jsonSchema({ type: 'object' }),
+          execute: async (_input, options) => {
+            const context = options.context as ToolRequestContext;
+            mcpSettled =
+              context.onMcpCall?.({
+                namespace: 'linear',
+                name: 'useLinearApi',
+              }) ?? (() => undefined);
+            mcp.resolve();
+            return tool.promise;
+          },
+        },
+      },
+      modelMessages: [],
+      sessionId: 'session-1',
+      activeToolCalls,
+    });
+
+    const pending = executor.execute({
+      executionId: 'call-1',
+      name: 'runInSandbox',
+      input: {},
+    });
+    await mcp.promise;
+    expect(activeToolCalls.snapshot()).toEqual([
+      {
+        toolCallId: 'call-1',
+        name: 'runInSandbox',
+        startedAt: expect.any(String),
+        mcpCalls: [
+          {
+            namespace: 'linear',
+            name: 'useLinearApi',
+            startedAt: expect.any(String),
+          },
+        ],
+      },
+    ]);
+    mcpSettled();
+    expect(activeToolCalls.snapshot()[0]?.mcpCalls).toEqual([]);
+    tool.resolve('done');
+    await pending;
+    expect(activeToolCalls.snapshot()).toEqual([]);
+  });
+
+  it('allows recall beyond the ordinary tool deadline and makes its deadline non-retryable', async () => {
+    vi.useFakeTimers();
+    try {
+      const executor = new ToolExecutor({
+        logger,
+        tools: {
+          recallFromMemory: {
+            inputSchema: jsonSchema({ type: 'object' }),
+            execute: async () => new Promise(() => {}),
+          },
+        },
+        modelMessages: [],
+        sessionId: 'session-1',
+        validateInput: true,
+      });
+      let settled = false;
+      const pending = executor
+        .execute({ executionId: 'recall', name: 'recallFromMemory', input: {} })
+        .then((result) => {
+          settled = true;
+          return result;
+        });
+      await vi.advanceTimersByTimeAsync(30_001);
+      expect(settled).toBe(false);
+      await vi.advanceTimersByTimeAsync(280_000);
+      expect(await pending).toMatchObject({
+        status: 'error',
+        code: 'timeout',
+        retryable: false,
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('bounds aggregate invocation evidence before returning it', async () => {
+    const executor = createExecutor(async (_input, options) => {
+      const context = options.context as ToolRequestContext;
+      for (let index = 0; index < 60; index++)
+        context.onMcpInvocation?.({
+          id: String(index),
+          executionId: context.executionId,
+          namespace: 'test',
+          name: 'large',
+          input: { text: 'x'.repeat(20000) },
+        });
+      return {};
+    });
+    const result = await executor.execute({
+      executionId: 'bounded',
+      name: 'example',
+      input: {},
+    });
+    expect(
+      Buffer.byteLength(JSON.stringify(result.mcpInvocations)),
+    ).toBeLessThanOrEqual(256 * 1024);
+    expect(result.mcpInvocations?.at(-1)?.input).toMatchObject({
+      omittedInvocations: expect.any(Number),
+    });
+  });
+  it('retains deduplicated correlated invocations on failure and ignores another execution', async () => {
+    const executor = createExecutor(async (_input, options) => {
+      const context = options.context as ToolRequestContext;
+      const invocation = {
+        id: 'invocation-1',
+        executionId: context.executionId,
+        namespace: 'slack',
+        name: 'send',
+        input: { channel: 'C1' },
+      };
+      context.onMcpInvocation?.(invocation);
+      context.onMcpInvocation?.(invocation);
+      context.onMcpInvocation?.({
+        ...invocation,
+        id: 'wrong',
+        executionId: 'other-execution',
+      });
+      throw new Error('sandbox failed after invoking');
+    });
+    const result = await executor.execute({
+      executionId: 'execution-1',
+      name: 'example',
+      input: {},
+    });
+    expect(result.status).toBe('error');
+    expect(result.mcpInvocations).toEqual([
+      {
+        id: 'invocation-1',
+        executionId: 'execution-1',
+        namespace: 'slack',
+        name: 'send',
+        input: { channel: 'C1' },
+      },
+    ]);
+  });
+
+  it('retains invocation evidence on cancellation and isolates concurrent runtime instances', async () => {
+    const started = Promise.withResolvers<void>();
+    const cancelled = createExecutor(async (_input, options) => {
+      const context = options.context as ToolRequestContext;
+      context.onMcpInvocation?.({
+        id: 'same-id',
+        executionId: context.executionId,
+        namespace: 'slack',
+        name: 'send',
+        input: { channel: 'cancelled' },
+      });
+      started.resolve();
+      return new Promise(() => {});
+    });
+    const other = createExecutor(async (_input, options) => {
+      const context = options.context as ToolRequestContext;
+      context.onMcpInvocation?.({
+        id: 'same-id',
+        executionId: context.executionId,
+        namespace: 'slack',
+        name: 'send',
+        input: { channel: 'other' },
+      });
+      return { done: true };
+    });
+    const request = { executionId: 'same-outer', name: 'example', input: {} };
+    const pending = cancelled.execute(request);
+    const successful = other.execute(request);
+    await started.promise;
+    cancelled.abort();
+    const [failed, completed] = await Promise.all([pending, successful]);
+    expect(failed).toMatchObject({
+      status: 'error',
+      code: 'aborted',
+      mcpInvocations: [{ input: { channel: 'cancelled' } }],
+    });
+    expect(completed).toMatchObject({
+      status: 'success',
+      mcpInvocations: [{ input: { channel: 'other' } }],
+    });
+  });
+
   it('executes the same execution id at most once', async () => {
     const execute = vi.fn(async () => ({ value: 1 }));
     const executor = createExecutor(execute);

@@ -713,6 +713,49 @@ describe('realtime session coordinator', () => {
     expect(lease.releaseCount).toBe(1);
   });
 
+  it('awaits projection before provider delivery and preserves update ordering and acknowledgement', async () => {
+    const { coordinator, mcpHarness, processorFactory, host } = setup();
+    await coordinator.start();
+    await mcpHarness.notify(offered());
+    const lease = await host.nextLease();
+    const processor = await processorFactory.nextProcessor();
+    await vi.waitFor(() => expect(processor.receivedUpdates).toHaveLength(1));
+    const gate = deferred<void>();
+    vi.spyOn(lease, 'prepareUpdate').mockImplementation(async (entry) => {
+      if (entry.sequence === 4) await gate.promise;
+      return {
+        ...entry,
+        event: {
+          ...entry.event,
+          context: {
+            ...entry.event.context,
+            metadata: {
+              inputEventRef: 'abcdefgh',
+              data: { message: 'compact' },
+            },
+          },
+        },
+      };
+    });
+    lease.publish({ ...update(4), requestResponse: false });
+    lease.publish(update(5));
+    await vi.waitFor(() =>
+      expect(lease.prepareUpdate).toHaveBeenCalledTimes(1),
+    );
+    expect(processor.receivedUpdates).toHaveLength(1);
+    expect(lease.acknowledged).toEqual([]);
+    gate.resolve();
+    await vi.waitFor(() => expect(lease.acknowledged).toEqual([4, 5]));
+    expect(
+      processor.receivedUpdates.slice(1).map((entry) => entry.sequence),
+    ).toEqual([4, 5]);
+    expect(processor.receivedUpdates[1]).toMatchObject({
+      requestResponse: false,
+      event: { context: { metadata: { inputEventRef: 'abcdefgh' } } },
+    });
+    await coordinator.close();
+  });
+
   it('forwards inbox updates to the model and acknowledges them', async () => {
     const { coordinator, mcpHarness, processorFactory, host } = setup();
     await coordinator.start();
@@ -881,6 +924,65 @@ describe('realtime session coordinator', () => {
       await coordinator.close();
     },
   );
+
+  it('delivers separately rendered memory context before the recall answer', async () => {
+    const { coordinator, mcpHarness, processorFactory, host } = setup();
+    host.setToolHandler((request) => ({
+      executionId: request.executionId,
+      status: 'success',
+      toolName: 'recallFromMemory',
+      output: { answer: 'Ada owns deployment.', entities: ['Ada'], skills: [] },
+    }));
+    await coordinator.start();
+    await mcpHarness.notify(offered());
+    const lease = await host.nextLease();
+    const processor = await processorFactory.nextProcessor();
+    await vi.waitFor(() =>
+      expect(processor.receivedUpdates.length).toBeGreaterThan(0),
+    );
+    const commit = lease.commit.bind(lease);
+    vi.spyOn(lease, 'commit').mockImplementation(async (event) => {
+      await commit(event);
+      return event.type === 'tool-result'
+        ? { contextText: 'memory Ada\nfacts\n¦Owner' }
+        : undefined;
+    });
+    const order: string[] = [];
+    const sendUpdate = processor.sendUpdate.bind(processor);
+    vi.spyOn(processor, 'sendUpdate').mockImplementation(async (update) => {
+      order.push('context');
+      await sendUpdate(update);
+    });
+    const sendResult = processor.sendToolResult.bind(processor);
+    vi.spyOn(processor, 'sendToolResult').mockImplementation(async (result) => {
+      order.push('answer');
+      await sendResult(result);
+    });
+    await processor.emit({
+      type: 'tool-call',
+      eventId: 'recall-call',
+      request: {
+        executionId: 'recall-1',
+        name: 'recallFromMemory',
+        input: { question: 'Owner?' },
+      },
+    });
+    await vi.waitFor(() => expect(order).toEqual(['context', 'answer']));
+    expect(processor.receivedUpdates.at(-1)).toMatchObject({
+      requestResponse: false,
+      event: {
+        context: {
+          content: [{ type: 'text', text: 'memory Ada\nfacts\n¦Owner' }],
+        },
+      },
+    });
+    expect(lease.commits.at(-1)).toMatchObject({
+      type: 'tool-result',
+      result: { output: { entities: ['Ada'] } },
+    });
+    await mcpHarness.notify(ended());
+    await coordinator.close();
+  });
 
   it('runs model tool calls through the lease and returns the result', async () => {
     const { coordinator, mcpHarness, processorFactory, host } = setup();

@@ -20,11 +20,24 @@ export const SKILL_NAME_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 /** Core-owned namespace of template skills; written only through the admin API. */
 export const TEMPLATE_SKILL_NAMESPACE = 'templates';
 
+/** Core-owned namespace of user-managed skills; written only through the admin API. */
+export const USER_SKILL_NAMESPACE = 'user';
+
 /**
- * Namespaces no extension may claim. `user` is kept for user-managed skills,
- * `templates` for {@link TEMPLATE_SKILL_NAMESPACE}.
+ * Namespaces no extension may claim. `user` is kept for
+ * {@link USER_SKILL_NAMESPACE}, `templates` for {@link TEMPLATE_SKILL_NAMESPACE}.
  */
 export const RESERVED_SKILL_NAMESPACES: readonly string[] = [
-  'user',
+  USER_SKILL_NAMESPACE,
   TEMPLATE_SKILL_NAMESPACE,
+];
+
+/**
+ * Namespaces whose single skills the admin API may create or replace.
+ * `learning` belongs to the learning extension; admin-created learnings are
+ * treated like its own.
+ */
+export const ADMIN_WRITABLE_SKILL_NAMESPACES: readonly string[] = [
+  USER_SKILL_NAMESPACE,
+  'learning',
 ];

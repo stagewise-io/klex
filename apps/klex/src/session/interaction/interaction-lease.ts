@@ -27,8 +27,14 @@ export interface SessionInteractionLeaseDependencies {
   sessionId: string;
   mode: InteractionMode;
   bootstrap(): Promise<PreparedInferenceContextHandle>;
+  prepareUpdate?: (
+    update: InteractionUpdateEnvelope,
+    signal?: AbortSignal,
+  ) => Promise<InteractionUpdateEnvelope>;
   executeTool(request: InteractionToolRequest): Promise<InteractionToolResult>;
-  commit(event: RealtimeCommitEvent): Promise<void>;
+  commit(
+    event: RealtimeCommitEvent,
+  ): Promise<void | { readonly contextText: string }>;
   onRelease(reason?: string): Promise<void> | void;
   maxPendingUpdates?: number;
 }
@@ -71,6 +77,16 @@ export class SessionInteractionLease implements InteractionLease {
     };
   }
 
+  async prepareUpdate(
+    update: InteractionUpdateEnvelope,
+    signal?: AbortSignal,
+  ): Promise<InteractionUpdateEnvelope> {
+    signal?.throwIfAborted();
+    const result = (await this.deps.prepareUpdate?.(update, signal)) ?? update;
+    signal?.throwIfAborted();
+    return result;
+  }
+
   async bootstrap(): Promise<PreparedInferenceContextHandle> {
     const handle = await this.deps.bootstrap();
     // Updates at or below the context watermark are already represented in
@@ -105,14 +121,19 @@ export class SessionInteractionLease implements InteractionLease {
     return this.deps.executeTool(request);
   }
 
-  commit(event: RealtimeCommitEvent): Promise<void> {
+  commit(
+    event: RealtimeCommitEvent,
+  ): Promise<void | { readonly contextText: string }> {
     if (!this.acceptingCommits || this.committedEventIds.has(event.eventId))
       return Promise.resolve();
     this.committedEventIds.add(event.eventId);
     const run = this.commitWork.then(() => this.deps.commit(event));
-    this.commitWork = run.catch(() => {
-      this.committedEventIds.delete(event.eventId);
-    });
+    this.commitWork = run.then(
+      () => undefined,
+      () => {
+        this.committedEventIds.delete(event.eventId);
+      },
+    );
     return run;
   }
 

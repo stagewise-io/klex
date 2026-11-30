@@ -9,26 +9,49 @@ import {
   activityOrdinal,
 } from '@/activity-history';
 import { createContextCompactionExt } from '@/session/chat/extensions/context-compaction';
-import type {
-  Extension,
-  ExtensionDeps,
-  ExtensionFactory,
-  StepCompleteEvent,
+import {
+  type Extension,
+  type ExtensionDeps,
+  type ExtensionFactory,
+  isDataPartOf,
+  type ResolvedModel,
 } from '@/session/chat/extensions/extension-api';
 import {
   createLearningState,
   importLegacySkills,
   LEARNING_SKILL_NAMESPACE,
 } from '@/session/chat/extensions/learning';
-import { LINES_FORMAT_PROMPT } from '@/session/chat/utils/history-view';
+import {
+  createMemoryLoader,
+  ENTITY_PREFIX,
+  type MemoryLoader,
+} from '@/session/chat/extensions/memory/loading';
+import type { MemoryRecall } from '@/session/chat/extensions/memory/recall';
+import type { ExtendedUIMessage } from '@/session/chat/message-types';
+import {
+  field,
+  inline,
+  joinDataBlocks,
+  LINES_FORMAT_PROMPT,
+  RECORD_SEPARATOR,
+  renderDataRecord,
+} from '@/session/chat/utils/history-view';
 import { SessionInboxUrgency } from '@/session/inbox';
 import type { ChildSessionHandle } from '@/session/types';
 import type { SkillRegistry } from '@/skills';
 
-import { createEntityStore, type EntityStore } from './entities';
+import memoryPrompt from '../system-prompt-part.md';
+import { childToolsExtension, settleChild } from './child-tools';
+import { type Consolidator, createConsolidator } from './consolidator';
+import {
+  createEntityStore,
+  type EntityStore,
+  knownTags,
+  renderKnownTags,
+} from './entities';
 import { createWriterState, type WriterState } from './state';
 import prompt from './system-prompt.md';
-import { createWriterTools } from './tools';
+import { createWriterTools, entityReadResult, skillReadResult } from './tools';
 import { writerView } from './view';
 
 // Enabling memory on an existing bot must not replay its whole history on the user's budget.
@@ -36,6 +59,61 @@ const FIRST_RUN_MAX_AGE_MS = 21 * 24 * 60 * 60_000;
 const FIRST_RUN_MAX_MESSAGES = 3_000;
 // New history per chunk; the fixed prompt and tools dominate smaller chunks.
 const CHUNK_CHARACTERS = 60_000;
+// Pre-opened memory is a shortcut, not a second history budget.
+const OPENED_MEMORY_CHARACTERS = 30_000;
+const SKILL_FILE = /^skills\/(.+)\/SKILL\.md$/;
+
+/**
+ * Memory currently loaded into the host session: the newest `loadedMemories`
+ * map (entities and skills) plus the sections opened via `readMemorySection`.
+ */
+export function loadedMemoryTargets(history: readonly ExtendedUIMessage[]): {
+  entities: Map<string, Set<string>>;
+  skills: string[];
+} {
+  let loaded: Record<string, unknown> | undefined;
+  let sections: Record<string, unknown> | undefined;
+  for (const message of history)
+    for (const part of message.parts) {
+      const data = (part as { data?: unknown }).data;
+      if (!data || typeof data !== 'object' || Array.isArray(data)) continue;
+      if (isDataPartOf('loadedMemories', part))
+        loaded = data as Record<string, unknown>;
+      else if (isDataPartOf('loadedMemorySections', part))
+        sections = data as Record<string, unknown>;
+    }
+  const entities = new Map<string, Set<string>>();
+  const skills: string[] = [];
+  for (const filename of Object.keys(loaded ?? {}).sort()) {
+    if (filename.startsWith(ENTITY_PREFIX) && filename.endsWith('.md'))
+      entities.set(filename.slice(ENTITY_PREFIX.length, -3), new Set());
+    else {
+      const skill = SKILL_FILE.exec(filename)?.[1];
+      if (skill && !skill.includes('/references/')) skills.push(skill);
+    }
+  }
+  for (const key of Object.keys(sections ?? {})) {
+    let filename: unknown;
+    let section: unknown;
+    try {
+      [filename, section] = JSON.parse(key) as unknown[];
+    } catch {
+      continue;
+    }
+    if (
+      typeof filename !== 'string' ||
+      typeof section !== 'string' ||
+      !filename.startsWith(ENTITY_PREFIX) ||
+      !filename.endsWith('.md')
+    )
+      continue;
+    const id = filename.slice(ENTITY_PREFIX.length, -3);
+    const opened = entities.get(id) ?? new Set<string>();
+    opened.add(section);
+    entities.set(id, opened);
+  }
+  return { entities, skills };
+}
 
 /** Starting cursor for a first activation: only the newest 21 days, at most 3,000 messages. */
 export function firstRunStart(
@@ -54,32 +132,26 @@ export function firstRunStart(
 
 export interface MemoryWriterExtOptions {
   activities: ActivityHistory;
+  recall?: Pick<MemoryRecall, 'attachSource'>;
   skillReader: Pick<
     SkillRegistry,
     'list' | 'get' | 'readReference' | 'addDeletionGuard'
   >;
   legacyLearningDirectory: string;
+  /** Default-session opt-in; child writers never inherit automatic loading. */
+  loadingSkills?: Pick<
+    SkillRegistry,
+    'snapshot' | 'readReference' | 'recordRead'
+  >;
   /** Bot's configured name, read per chunk. */
   selfName?: () => string | undefined;
 }
 
-class WriterToolsExtension implements Extension {
-  constructor(
-    private readonly get: () => ToolSet,
-    readonly onStepComplete: (event: StepCompleteEvent) => void,
-  ) {}
-  getTools(): ToolSet {
-    return this.get();
-  }
-}
-function toolsExtension(
-  get: () => ToolSet,
-  complete: (event: StepCompleteEvent) => void,
-): Extension {
-  return new WriterToolsExtension(get, complete);
-}
-
 class MemoryWriterExtension implements Extension {
+  getSystemPromptPart(): string {
+    return memoryPrompt;
+  }
+
   private closed = false;
   private ready = false;
   private child: ChildSessionHandle | undefined;
@@ -88,14 +160,23 @@ class MemoryWriterExtension implements Extension {
   private work = Promise.resolve();
   private running = false;
   private wakePending = false;
-  private parentActive = false;
-  private unsubscribe: (() => void) | undefined;
   private removeDeletionGuard: (() => void) | undefined;
   private retry: ReturnType<typeof setTimeout> | undefined;
   private childCompleted = false;
   private readonly dataDirectory: string;
   private readonly state: WriterState;
+  private readonly consolidator: Consolidator;
   private readonly entities: EntityStore;
+  private readonly loader: MemoryLoader | undefined;
+  private detachRecallSource: (() => void) | undefined;
+
+  readonly dataPartTransformers = {
+    availableSkills: () => [],
+    activeSkills: () => [],
+    loadedMemories: () => [],
+    loadedMemorySections: () => [],
+    memoryLoadingStatus: () => [],
+  };
 
   constructor(
     private readonly deps: ExtensionDeps,
@@ -104,6 +185,26 @@ class MemoryWriterExtension implements Extension {
     this.dataDirectory = deps.getDataDir(true);
     this.state = createWriterState(this.dataDirectory);
     this.entities = createEntityStore(join(this.dataDirectory, 'entities'));
+    this.consolidator = createConsolidator({
+      deps,
+      entities: this.entities,
+      activities: options.activities,
+      skillReader: options.skillReader,
+      selfName: options.selfName,
+    });
+    if (options.loadingSkills) {
+      this.loader = createMemoryLoader({
+        entities: {
+          snapshot: async () => {
+            if (!this.ready || this.closed)
+              throw new Error('Memory source unavailable');
+            return this.entities.snapshot();
+          },
+        },
+        skills: options.loadingSkills,
+        logger: deps.logger,
+      });
+    }
   }
 
   // Memory is not worth an outage: bad notes or a failed import pause the
@@ -125,6 +226,7 @@ class MemoryWriterExtension implements Extension {
       throw new Error('Memory writer requires the learning namespace');
     await this.state.start();
     await this.entities.start();
+    await this.consolidator.start();
     const legacy = createLearningState(this.options.legacyLearningDirectory);
     await legacy.start();
     // LEGACY(skill-registry): preserve pre-0.28 learned skills before allowing new writes.
@@ -159,32 +261,42 @@ class MemoryWriterExtension implements Extension {
         'Memory contains broken references; stop the bot before repairing files',
       );
     this.ready = true;
-    this.unsubscribe = this.options.activities.subscribe(() => {
-      if (!this.parentActive) this.wake();
+    this.detachRecallSource = this.options.recall?.attachSource({
+      snapshot: async () => {
+        if (!this.ready || this.closed)
+          throw new Error('Memory source unavailable');
+        return this.entities.snapshot();
+      },
+      getHistory: () => this.deps.getHistory(),
     });
     this.wake();
   }
 
-  onStepStart(): void {
-    this.parentActive = true;
+  prepareHistoryAnnotations(
+    history: readonly ExtendedUIMessage[],
+    model: ResolvedModel,
+    signal?: AbortSignal,
+  ): Promise<ExtendedUIMessage['parts']> {
+    return this.loader?.prepare(history, model, signal) ?? Promise.resolve([]);
   }
 
-  onStepComplete(event: StepCompleteEvent): void {
-    if (
-      event.shouldContinue ||
-      event.forceNextStep ||
-      event.modelFallbackOccurred
-    )
-      return;
-    this.parentActive = false;
-    if (
-      !event.generationFailed &&
-      !event.fatalError &&
-      !event.requestRejected &&
-      !event.instinctAborted &&
-      event.generation
-    )
-      this.wake();
+  getTools(): ToolSet {
+    return this.loader?.tools ?? {};
+  }
+
+  onHistoryAnnotationsCommitted(parts: ExtendedUIMessage['parts']): undefined {
+    this.loader?.commit(parts);
+    return undefined;
+  }
+
+  onIdle(
+    history: readonly ExtendedUIMessage[],
+  ): ExtendedUIMessage['parts'] | undefined {
+    return this.loader?.idle(history);
+  }
+
+  getCheckpointCarry(): Promise<ExtendedUIMessage['parts']> {
+    return this.loader?.carry(this.deps.getHistory()) ?? Promise.resolve([]);
   }
 
   onCheckpointApplied(): void {
@@ -193,15 +305,65 @@ class MemoryWriterExtension implements Extension {
 
   async onClose(): Promise<void> {
     this.closed = true;
-    this.unsubscribe?.();
+    this.detachRecallSource?.();
+    this.detachRecallSource = undefined;
     clearTimeout(this.retry);
     this.abort?.abort();
+    await this.consolidator.close();
     await this.child?.close();
     await this.work;
     await this.child?.close();
     this.child = undefined;
     this.removeDeletionGuard?.();
     this.removeDeletionGuard = undefined;
+  }
+
+  /**
+   * Fresh writer reads of everything the host session has loaded, in the
+   * exact readEntity/readSkill result shape, so the child can edit without
+   * re-reading. Read at chunk start, so revisions are current.
+   */
+  private openedMemory(): string {
+    const { entities, skills } = loadedMemoryTargets(this.deps.getHistory());
+    const blocks: string[] = [];
+    let remaining = OPENED_MEMORY_CHARACTERS;
+    let omitted = 0;
+    const add = (text: string) => {
+      const cost = text.length + (blocks.length ? 2 : 0);
+      if (cost > remaining) {
+        omitted++;
+        return;
+      }
+      remaining -= cost;
+      blocks.push(text);
+    };
+    for (const [id, sections] of entities) {
+      const entity = this.entities.get(id);
+      if (entity) add(entityReadResult(entity, [...sections].sort()));
+    }
+    for (const id of skills) {
+      const skill = this.options.skillReader.get(id);
+      if (skill) add(skillReadResult(skill));
+    }
+    if (omitted) {
+      const notice = () =>
+        renderDataRecord(
+          'omission',
+          {
+            reason: `${omitted} more loaded entries omitted for size; read them if needed.`,
+          },
+          'trusted',
+        );
+      // Keep entries intact, making room for the notice and its separator.
+      while (notice().length + (blocks.length ? 2 : 0) > remaining) {
+        const removed = blocks.pop();
+        if (removed === undefined) break;
+        remaining += removed.length + (blocks.length ? 2 : 0);
+        omitted++;
+      }
+      blocks.push(notice());
+    }
+    return blocks.join('\n\n');
   }
 
   private brokenReferences() {
@@ -231,20 +393,34 @@ class MemoryWriterExtension implements Extension {
   private wake(): void {
     if (!this.ready || this.closed) return;
     this.wakePending = true;
+    // Claim the worker synchronously, before any await. Compactions only queue
+    // another boundary check; writer children and consolidation stay serial.
     if (this.running || this.retry) return;
     this.running = true;
     this.work = (async () => {
       try {
         while (this.wakePending && !this.closed) {
           this.wakePending = false;
-          const latest = (await this.options.activities.latest(1))[0];
-          if (!latest || this.closed) continue;
+          // Only consume the persisted prefix that has left the live window.
+          // Recompute on retries too: older versions may have queued live history.
+          const manifest = await this.options.activities.manifest();
+          const activeIds = new Set(this.deps.getHistory().map(({ id }) => id));
+          const activeIndex = manifest.findIndex((source) =>
+            activeIds.has(activityMessageId(source.id) ?? ''),
+          );
+          const eligible =
+            activeIndex === -1 ? manifest : manifest.slice(0, activeIndex);
+          const latest = eligible.at(-1);
+          if (this.closed) continue;
+          if (!latest) {
+            await this.state.update((draft) => {
+              draft.pendingThrough = null;
+            });
+            continue;
+          }
           const first = this.state.get().initialized
             ? null
-            : firstRunStart(
-                await this.options.activities.manifest(),
-                Date.now(),
-              );
+            : firstRunStart(eligible, Date.now());
           if (first?.skipped)
             this.deps.logger.info(
               { skipped: first.skipped, cursor: first.cursor },
@@ -256,16 +432,23 @@ class MemoryWriterExtension implements Extension {
               draft.initialized = true;
               draft.cursor ??= first?.cursor ?? null;
             }
-            if (
-              !draft.pendingThrough ||
-              this.options.activities.compareIds(
-                latest.id,
-                draft.pendingThrough,
-              ) > 0
-            )
-              draft.pendingThrough = latest.id;
+            draft.pendingThrough = latest.id;
           });
           await this.drain();
+          if (
+            !this.closed &&
+            !this.wakePending &&
+            !this.state.get().pendingThrough
+          ) {
+            try {
+              await this.consolidator.run();
+            } catch (error) {
+              this.deps.logger.warn(
+                { error },
+                'Memory consolidator failed; changes remain pending for the next idle transition',
+              );
+            }
+          }
         }
       } catch (error) {
         this.deps.logger.warn(
@@ -376,10 +559,11 @@ class MemoryWriterExtension implements Extension {
           },
         );
         const selfName = this.options.selfName?.()?.trim() || undefined;
+        // Static for this session: defaults plus every tag in use right now.
+        const tagSnapshot = renderKnownTags(knownTags(this.entities.list()));
+        const opened = this.openedMemory();
         this.abort = new AbortController();
         this.tools = createWriterTools({
-          selfName,
-          evidenceText: `${previousText}\n${batch.text}`,
           entities: this.entities,
           skills,
           skillReader: this.options.skillReader,
@@ -401,25 +585,36 @@ class MemoryWriterExtension implements Extension {
               parts: [
                 {
                   type: 'text',
-                  text: `${selfName ? `<self name="${selfName}"/>\n\n` : ''}<previous-activities>\n${previousText}\n</previous-activities>\n\n<new-activities date="${date}">\n${newText}\n</new-activities>`,
+                  text: [
+                    joinDataBlocks([
+                      ...(selfName
+                        ? [
+                            {
+                              type: 'self',
+                              value: inline(selfName),
+                            },
+                          ]
+                        : []),
+                      {
+                        type: 'known-tags',
+                        fields: [field('tags', tagSnapshot, 'trusted')],
+                      },
+                    ]),
+                    ...(opened ? [opened] : []),
+                    `<previous-activities>\n${previousText}\n</previous-activities>`,
+                    `<new-activities date="${date}">\n${newText}\n</new-activities>`,
+                  ].join(RECORD_SEPARATOR),
                 },
               ],
             },
             SessionInboxUrgency.Default,
           );
-          while (!this.closed) {
-            if (child.getSessionInfo().status === 'terminated') {
-              throw new Error('Memory writer session terminated');
-            }
-            if (await child.waitForIdle(1_000)) {
-              if (child.getSessionInfo().status === 'terminated') {
-                throw new Error('Memory writer terminated before settling');
-              }
-              if (!this.childCompleted)
-                throw new Error('Memory writer did not complete successfully');
-              break;
-            }
-          }
+          await settleChild(
+            child,
+            'Memory writer',
+            () => this.closed,
+            () => this.childCompleted,
+          );
           if (this.closed) return;
         } finally {
           this.abort.abort();
@@ -447,24 +642,10 @@ class MemoryWriterExtension implements Extension {
         {
           identifier: 'io.stagewise/memory-writer-tools',
           create: () =>
-            toolsExtension(
+            childToolsExtension(
               () => this.tools,
-              (event) => {
-                if (
-                  event.forceNextStep ||
-                  event.generationFailed ||
-                  event.fatalError ||
-                  event.requestRejected ||
-                  event.modelFallbackOccurred ||
-                  event.instinctAborted
-                ) {
-                  this.childCompleted = false;
-                } else if (event.generation) {
-                  // Normal generations request another step; the following
-                  // no-generation decision step ends the turn. Preserve success
-                  // through that clean skip, but never through a later failure.
-                  this.childCompleted = true;
-                }
+              (completed) => {
+                this.childCompleted = completed;
               },
             ),
         },

@@ -12,6 +12,8 @@ import {
   type RealtimeEndpointClosure,
 } from '@/media-transport';
 import { BoundedAsyncQueue } from '@/media-transport/async-queue';
+import { recallAnswerText } from '@/session/chat/extensions/memory/recall';
+import { field, renderDataBlock } from '@/session/chat/utils/history-view';
 import {
   type InteractionToolResult,
   type InteractionUpdateEnvelope,
@@ -252,7 +254,9 @@ class OpenAIRealtimeSession implements RealtimeModelSession {
     if (this.settled) return;
     if (this.deliveredUpdates.has(update.eventId)) return;
     this.deliveredUpdates.add(update.eventId);
-    const item = userTextItem(renderInteractionUpdateText(update.event));
+    const item = userTextItem(
+      update.modelText ?? renderInteractionUpdateText(update.event),
+    );
     this.replayLog.push({
       kind: 'update',
       item,
@@ -273,7 +277,8 @@ class OpenAIRealtimeSession implements RealtimeModelSession {
     this.deliveredToolResults.add(result.executionId);
     const output =
       result.status === 'success'
-        ? safeStringify(result.output)
+        ? (recallAnswerText(result.toolName, result.output) ??
+          safeStringify(result.output))
         : JSON.stringify({
             error: result.error,
             code: result.code,
@@ -304,7 +309,10 @@ class OpenAIRealtimeSession implements RealtimeModelSession {
   private toolResultItem(callId: string, output: string): ConversationItem {
     if (this.liveCallIds.has(callId)) return functionOutputItem(callId, output);
     return userTextItem(
-      `<tool-result call-id="${callId}">${output}</tool-result>`,
+      renderDataBlock({
+        type: 'tool-result',
+        fields: [field('callId', callId), field('output', output)],
+      }),
     );
   }
 

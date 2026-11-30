@@ -27,6 +27,7 @@ export function applyBudget(
   const nonEmpty = toSelected(messages);
   if (!budget) {
     return {
+      messageIds: nonEmpty.map((message) => message.id),
       text: nonEmpty.map(({ text }) => text).join(RECORD_SEPARATOR),
       segments: joinSegments(nonEmpty),
       cursor: lastCursor,
@@ -34,8 +35,9 @@ export function applyBudget(
     };
   }
   if (budget.keep === 'newest') {
-    const { text, truncated } = keepNewest(nonEmpty, budget);
+    const { text, truncated, messageIds } = keepNewest(nonEmpty, budget);
     return {
+      messageIds,
       text,
       segments: text ? [{ type: 'text', text }] : [],
       cursor: lastCursor,
@@ -70,7 +72,7 @@ function joinSegments(messages: readonly Selected[]): HistorySegment[] {
 function keepNewest(
   messages: readonly Selected[],
   budget: Extract<HistoryBudget, { keep: 'newest' }>,
-): { text: string; truncated: boolean } {
+): { text: string; truncated: boolean; messageIds: string[] } {
   const marker = LINES_TRUNCATION_MARKER;
   const separator = RECORD_SEPARATOR;
   const latestSummaryPosition = messages.findLastIndex(
@@ -101,18 +103,28 @@ function keepNewest(
     : complete;
   const limit = budget.maxCharacters;
   if (limit === undefined || completeWithMarker.length <= limit) {
-    return { text: completeWithMarker, truncated: selectionTruncated };
+    return {
+      text: completeWithMarker,
+      truncated: selectionTruncated,
+      messageIds: selectedMessages.map((message) => message.id),
+    };
   }
 
   if (limit <= marker.length) {
-    return { text: marker.slice(0, Math.max(0, limit)), truncated: true };
+    return {
+      text: limit === marker.length ? marker : '',
+      truncated: true,
+      messageIds: [],
+    };
   }
 
+  const messageIds: string[] = [];
   const selected: string[] = [];
   let used = marker.length;
   const summary = latestSummary?.text;
   if (summary && used + summary.length + separator.length <= limit) {
     selected.push(summary);
+    messageIds.push(latestSummary!.id);
     used += summary.length + separator.length;
   }
 
@@ -122,10 +134,14 @@ function keepNewest(
     if (!message) continue;
     if (used + message.text.length + separator.length > limit) break;
     recent.unshift(message.text);
+    messageIds.push(message.id);
     used += message.text.length + separator.length;
   }
 
   return {
+    messageIds: selectedMessages
+      .filter((message) => messageIds.includes(message.id))
+      .map((message) => message.id),
     text: [marker, ...selected, ...recent].filter(Boolean).join(separator),
     truncated: true,
   };
@@ -168,6 +184,7 @@ function keepOldest(
   }
 
   return {
+    messageIds: included.map((message) => message.id),
     text: included.map((message) => message.text).join(separator),
     segments: joinSegments(included),
     cursor,

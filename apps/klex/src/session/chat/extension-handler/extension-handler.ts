@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 
 import { context, SpanStatusCode } from '@opentelemetry/api';
@@ -17,9 +18,11 @@ import type {
   ExtensionDeps,
   ExtensionFactory,
   GenerateTextResult,
+  HistoryTransformOptions,
   InstinctClassificationRequest,
   InstinctContext,
   InstinctInput,
+  PreparedHistoryPresentation,
   ProvisionalStepContext,
   ResolvedModel,
   StepCompleteEvent,
@@ -74,6 +77,11 @@ export interface InstinctReactionSettlement {
 }
 
 export interface ExtensionHandler {
+  prepareHistoryPresentation(
+    history: readonly ExtendedUIMessage[],
+    signal?: AbortSignal,
+  ): Promise<PreparedHistoryPresentation>;
+
   /** All instantiated extensions. */
   readonly extensions: readonly Extension[];
 
@@ -122,6 +130,8 @@ export interface ExtensionHandler {
    */
   runStepStartHooks: () => Promise<void>;
 
+  runIdleHooks(history?: ExtendedUIMessage[]): void;
+
   /**
    * Call `onStart` on all extensions that define it, sequentially in
    * factory order. Used during session startup to initialize owned
@@ -162,6 +172,13 @@ export interface ExtensionHandler {
    */
   getSystemPromptParts: () => string[];
 
+  /** Stage and atomically replace extension-owned annotations before cloning. */
+  prepareHistoryAnnotations: (
+    history: ExtendedUIMessage[],
+    model: ResolvedModel,
+    signal?: AbortSignal,
+  ) => Promise<void>;
+
   /**
    * Collect provisional context parts for one generation attempt. Providers
    * receive isolated history clones and run sequentially in factory order.
@@ -190,6 +207,7 @@ export interface ExtensionHandler {
   runHistoryTransformers: (
     history: ExtendedUIMessage[],
     model: ResolvedModel,
+    options?: HistoryTransformOptions,
   ) => Promise<{ history: ExtendedUIMessage[]; flags: TransformationFlags }>;
 
   /**
@@ -351,6 +369,16 @@ class ExtensionHandlerModule implements ExtensionHandler {
         // context (used for trace attribution as gen_ai.agent.name =
         // "extension:{identifier}") and to track per-extension token usage
         // on success.
+        makeDecision: (args) => {
+          const ctx = withExtensionIdentifier(
+            context.active(),
+            factory.identifier,
+          );
+          // The session accounts every settled decision attempt, including fallbacks.
+          return context.with(ctx, () =>
+            deps.extensionDeps.makeDecision(args, factory.identifier),
+          );
+        },
         generateText: async (args) => {
           const ctx = withExtensionIdentifier(
             context.active(),
@@ -513,6 +541,38 @@ class ExtensionHandlerModule implements ExtensionHandler {
     );
   }
 
+  runIdleHooks(history: ExtendedUIMessage[] = []): void {
+    for (const ext of this.extensions) {
+      try {
+        const parts = ext.onIdle?.(structuredClone(history));
+        const latest = history.at(-1);
+        if (parts?.length && latest) {
+          const owned = this.getOwnedDataPartKeys(
+            this.identifiersByExtension.get(ext)!,
+          );
+          if (
+            parts.some(
+              (part) =>
+                !part.type.startsWith('data-') ||
+                !owned.has(part.type.slice(5)),
+            )
+          )
+            throw new Error('Invalid idle annotation');
+          const keys = new Set(parts.map((part) => part.type));
+          latest.parts = [
+            ...latest.parts.filter((part) => !keys.has(part.type)),
+            ...structuredClone(parts),
+          ];
+        }
+      } catch (error) {
+        this.extensionDeps.logger.error(
+          { error, extensionIdentifier: this.identifiersByExtension.get(ext) },
+          'Extension onIdle hook failed',
+        );
+      }
+    }
+  }
+
   async runStepStartHooks(): Promise<void> {
     const extensions = this.extensions.filter((ext) => ext.onStepStart);
 
@@ -652,9 +712,116 @@ class ExtensionHandlerModule implements ExtensionHandler {
     return { parts };
   }
 
+  async prepareHistoryAnnotations(
+    history: ExtendedUIMessage[],
+    model: ResolvedModel,
+    signal?: AbortSignal,
+  ): Promise<void> {
+    const providers = this.extensions.filter(
+      (ext) => ext.prepareHistoryAnnotations,
+    );
+    if (!providers.length) return;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      signal?.throwIfAborted();
+      const captured = JSON.stringify(history);
+      const snapshot = structuredClone(history);
+      const staged: ExtendedUIMessage['parts'] = [];
+      const commits: (() => void)[] = [];
+      const keys = new Set<string>();
+      for (const ext of providers) {
+        const parts = await ext.prepareHistoryAnnotations!(
+          structuredClone(snapshot),
+          model,
+          signal,
+        );
+        commits.push(() => ext.onHistoryAnnotationsCommitted?.(parts));
+        const owner = this.identifiersByExtension.get(ext)!;
+        const owned = this.getOwnedDataPartKeys(owner);
+        for (const part of parts) {
+          if (
+            !part.type.startsWith('data-') ||
+            !owned.has(part.type.slice(5)) ||
+            keys.has(part.type)
+          ) {
+            throw new Error('Invalid or duplicate history annotation');
+          }
+          keys.add(part.type);
+          staged.push(part);
+        }
+      }
+      signal?.throwIfAborted();
+      if (captured !== JSON.stringify(history)) continue;
+      if (!staged.length) return;
+      let latest = history.at(-1);
+      if (!latest) {
+        latest = { id: randomUUID(), role: 'user', parts: [] };
+        history.push(latest);
+      }
+      latest.parts = [
+        ...latest.parts.filter((part) => !keys.has(part.type)),
+        ...structuredClone(staged),
+      ];
+      for (const commit of commits) commit();
+      return;
+    }
+    throw new Error('History changed repeatedly during annotation preparation');
+  }
+
+  async prepareHistoryPresentation(
+    history: readonly ExtendedUIMessage[],
+    signal?: AbortSignal,
+  ): Promise<PreparedHistoryPresentation> {
+    let current = structuredClone([...history]);
+    const providers: NonNullable<
+      PreparedHistoryPresentation['recoveryTools']
+    >[] = [];
+    for (const extension of this.extensions) {
+      signal?.throwIfAborted();
+      if (!extension.prepareHistoryPresentation) continue;
+      const occurrences = current.map((message) => ({
+        id: message.id,
+        parts: message.parts.length,
+      }));
+      const result = await extension.prepareHistoryPresentation(
+        current,
+        signal,
+      );
+      if (
+        result.history.length !== occurrences.length ||
+        result.history.some(
+          (message, index) =>
+            message.id !== occurrences[index]!.id ||
+            message.parts.length !== occurrences[index]!.parts,
+        )
+      ) {
+        throw new Error(
+          'Presentation preparation must preserve event occurrences',
+        );
+      }
+      current = result.history;
+      if (result.recoveryTools) providers.push(result.recoveryTools);
+    }
+    signal?.throwIfAborted();
+    return {
+      history: current,
+      recoveryTools: (ids) => {
+        const tools: ToolSet = {};
+        for (const provider of providers) {
+          for (const [name, tool] of Object.entries(provider(ids))) {
+            if (Object.hasOwn(tools, name))
+              throw new Error(`Duplicate recovery tool: ${name}`);
+            tools[name] = tool;
+          }
+        }
+        return tools;
+      },
+    };
+  }
+
   async runHistoryTransformers(
     history: ExtendedUIMessage[],
     model: ResolvedModel,
+    options: HistoryTransformOptions = { purpose: 'inference' },
   ): Promise<{ history: ExtendedUIMessage[]; flags: TransformationFlags }> {
     let currentHistory = history;
     let flags: TransformationFlags = {};
@@ -662,7 +829,11 @@ class ExtensionHandlerModule implements ExtensionHandler {
     for (const ext of this.extensions) {
       if (!ext.historyTransformer) continue;
       try {
-        const result = await ext.historyTransformer(currentHistory, model);
+        const result = await ext.historyTransformer(
+          currentHistory,
+          model,
+          options,
+        );
         const normalized = normalizeResult(result);
         currentHistory = normalized.history;
         flags = mergeFlags(flags, normalized.flags);

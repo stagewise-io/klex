@@ -11,7 +11,7 @@ import type { ActivityHistory } from '@/activity-history';
 import { createSkillRegistry } from '@/skills';
 
 import { createEntityStore, entityRevision } from '../entities';
-import { createWriterTools } from './tools';
+import { CURATION_TOOLS, createWriterTools, entityReadResult } from './tools';
 
 const directories: string[] = [];
 const source = 'message-1';
@@ -70,6 +70,11 @@ async function call(
     context: undefined,
   });
 }
+function revision(output: unknown): string {
+  const match = String(output).match(/\nrevision: ([a-f0-9]+)\n/);
+  if (!match?.[1]) throw new Error('Missing revision in memory block');
+  return match[1];
+}
 const fact = (text: string) => ({
   text,
   sources: [{ label: 'old', id: 'old' }],
@@ -83,81 +88,345 @@ const skillInput = (name: string, extra: object = {}) => ({
   ...extra,
 });
 const create = (id = source, text = 'Project owner') => ({
-  fields: { name: 'Alex Smith', entityType: 'person' },
+  fields: { title: 'Alex Smith', tags: ['people'] },
   sections: [{ name: 'General', facts: [{ text, sourceIds: [id] }] }],
 });
 
 describe('memory writer tools', () => {
-  it('creates, searches, reads, relates, renames and merges namespace-qualified memories through tool schemas', async () => {
+  it('restricts curation tools and inherits fact sources without conversation evidence', async () => {
+    const f = await fixture();
+    const entity = await f.entities.create(
+      { title: 'Project', tags: ['projects'] },
+      { General: [fact('Builds widgets')] },
+    );
+    const { tools } = createWriterTools({
+      ...f,
+      skillReader: f.registry,
+      mode: 'curation',
+      signal: f.controller.signal,
+      sourceIds: new Set(),
+    });
+    expect(Object.keys(tools)).toEqual([...CURATION_TOOLS]);
+    expect(
+      await call(tools, 'updateEntity', {
+        id: entity.id,
+        revision: entityRevision(entity),
+        fields: {},
+        operations: [
+          {
+            op: 'add',
+            section: 'Layout',
+            text: 'Builds widgets',
+            fromFacts: [{ entity: entity.id, fact: 'General#1' }],
+          },
+        ],
+      }),
+    ).toMatchObject({ status: 'updated' });
+    expect(f.entities.get(entity.id)?.sections.Layout?.[0]?.sources).toEqual(
+      fact('').sources,
+    );
+    expect(f.activities.readPage).not.toHaveBeenCalled();
+    const current = f.entities.get(entity.id);
+    if (!current) throw new Error('Missing curated entity');
+    expect(
+      await call(tools, 'updateEntity', {
+        id: entity.id,
+        revision: entityRevision(current),
+        fields: { loadOn: [{ type: 'contentPattern', pattern: 'xy' }] },
+      }),
+    ).toMatchObject({
+      status: 'rejected',
+      reason: expect.stringContaining('existing LoadOn'),
+    });
+  });
+  it('reuses escaped identities and triggers in curation without raw-text evidence checks', async () => {
+    const f = await fixture();
+    const loadOn = [
+      { type: 'contentPattern' as const, pattern: 'deploy\\\\s+"staging"' },
+    ];
+    const linkedIdentities = [
+      { server: 'slack', match: { userId: 'user"quoted\\\\id' } },
+    ];
+    const entity = await f.entities.create(
+      { title: 'Project', tags: ['projects'], loadOn, linkedIdentities },
+      { General: [fact('Builds widgets')] },
+    );
+    await call(f.tools, 'createLearnedSkill', skillInput('deploy'));
+    const { tools } = createWriterTools({
+      ...f,
+      skillReader: f.registry,
+      mode: 'curation',
+      signal: f.controller.signal,
+      sourceIds: new Set(),
+    });
+    expect(
+      await call(tools, 'updateEntity', {
+        id: entity.id,
+        revision: entityRevision(entity),
+        fields: { loadOn, linkedIdentities },
+      }),
+    ).toMatchObject({ status: 'updated' });
+    const read = await call(tools, 'readSkill', { id: 'learning/deploy' });
+    expect(
+      await call(tools, 'updateLearnedSkill', {
+        name: 'deploy',
+        revision: revision(read),
+        loadOn,
+      }),
+    ).toMatchObject({ status: 'updated' });
+    const updated = await call(tools, 'readSkill', { id: 'learning/deploy' });
+    expect(
+      await call(tools, 'updateLearnedSkill', {
+        name: 'deploy',
+        revision: revision(updated),
+        loadOn: [{ type: 'contentPattern', pattern: 'new-trigger' }],
+      }),
+    ).toMatchObject({
+      status: 'rejected',
+      reason: expect.stringContaining('existing LoadOn'),
+    });
+  });
+  it('exports only structural provider schemas while retaining full local validation', async () => {
+    const { tools } = await fixture();
+    const check = (value: unknown): void => {
+      if (value === null || typeof value !== 'object') return;
+      for (const [key, child] of Object.entries(value)) {
+        expect([
+          'pattern',
+          'patternProperties',
+          'propertyNames',
+          'format',
+          'minLength',
+          'maxLength',
+          'minimum',
+          'maximum',
+          'minItems',
+          'maxItems',
+          'default',
+          '$ref',
+        ]).not.toContain(key);
+        if (key === 'properties' && child && typeof child === 'object') {
+          // Property names (including a literal field named pattern) are data.
+          for (const property of Object.values(child)) check(property);
+        } else check(child);
+      }
+    };
+    for (const tool of Object.values(tools)) {
+      check(await asSchema(tool.inputSchema).jsonSchema);
+    }
+    const readEntity = tools.readEntity;
+    if (readEntity === undefined) throw new Error('Missing readEntity tool');
+    const schema = asSchema(readEntity.inputSchema);
+    for (const section of ['General', 'Known pitfalls', 'Preferences (work)']) {
+      expect(
+        (await schema.validate?.({ id: 'Ada', sections: [section] }))?.success,
+      ).toBe(true);
+    }
+    for (const section of [
+      'Bad[section',
+      'Bad]section',
+      'Bad#section',
+      'Bad<section',
+      'Bad>section',
+      'Bad\nsection',
+      'Bad\rsection',
+    ]) {
+      expect(
+        (await schema.validate?.({ id: 'Ada', sections: [section] }))?.success,
+      ).toBe(false);
+    }
+  });
+  it('preserves defaults, normalization, limits and strict predicates before execution', async () => {
+    const { tools, entities } = await fixture();
+    const list = tools.listEntities;
+    const createTool = tools.createEntity;
+    if (!list || !createTool) throw new Error('Missing writer tools');
+    expect(await asSchema(list.inputSchema).validate?.({})).toMatchObject({
+      success: true,
+      value: { query: '', offset: 0 },
+    });
+    const schema = asSchema(createTool.inputSchema);
+    const normalized = await schema.validate?.({
+      ...create(),
+      sections: [
+        {
+          name: ' General ',
+          facts: [{ text: 'Project owner', sourceIds: [source] }],
+        },
+      ],
+    });
+    expect(normalized).toMatchObject({
+      success: true,
+      value: { sections: [{ name: 'General' }] },
+    });
+    const invalidInputs = [
+      { ...create(), fields: { title: 'Ada', tags: ['Invalid Tag'] } },
+      { ...create(), fields: { title: 'Ada', tags: [] } },
+      {
+        ...create(),
+        sections: [
+          {
+            name: 'x'.repeat(101),
+            facts: [{ text: 'Owner', sourceIds: [source] }],
+          },
+        ],
+      },
+      {
+        ...create(),
+        fields: {
+          title: 'Ada',
+          tags: ['people'],
+          relatedTo: [
+            {
+              target: { kind: 'entity', id: 'Other' },
+              relationship: 'inventedPredicate',
+            },
+          ],
+        },
+      },
+      { ...create(), extra: 'unexpected' },
+    ];
+    for (const input of invalidInputs) {
+      expect((await schema.validate?.(input))?.success).toBe(false);
+      await expect(call(tools, 'createEntity', input)).rejects.toThrow(
+        'Invalid tool input',
+      );
+    }
+    expect(entities.list()).toEqual([]);
+    const provider = JSON.stringify(await schema.jsonSchema);
+    expect(provider).toContain('worksFor');
+    expect(provider).toContain('relatedTo');
+  });
+
+  it('creates, searches, reads, relates, renames and merges flat titled memories through tool schemas', async () => {
     const { tools, entities } = await fixture();
     const input = {
       ...create(),
-      fields: {
-        name: 'stagewise-io/products/backend/klex',
-        entityType: 'project',
-      },
+      fields: { title: 'Klex', tags: ['projects/stagewise-io'] },
     };
     const created = (await call(tools, 'createEntity', input)) as {
       id: string;
     };
     expect(created).toMatchObject({
       status: 'created',
-      id: 'project/stagewise-io/products/backend/klex',
+      id: 'Klex',
     });
     expect(
-      JSON.stringify(
-        await call(tools, 'listEntities', {
-          query: 'stagewise-io/products/backend/klex',
-        }),
-      ),
+      JSON.stringify(await call(tools, 'listEntities', { query: 'klex' })),
     ).toContain(created.id);
-    const read = (await call(tools, 'readEntity', { id: created.id })) as {
-      revision: string;
-    };
-    expect(read.revision).toBeTruthy();
+    expect(
+      await call(tools, 'createEntity', {
+        ...create(),
+        fields: { title: 'KLEX', tags: ['projects'] },
+      }),
+    ).toMatchObject({
+      status: 'rejected',
+      reason: expect.stringContaining('Klex'),
+    });
+    const read = await call(tools, 'readEntity', { id: created.id });
+    expect(revision(read)).toBeTruthy();
     const peer = (await call(tools, 'createEntity', {
       ...create(),
       fields: {
-        name: 'other-org/web',
-        entityType: 'project',
+        title: 'Web',
+        tags: ['projects/other-org'],
         relatedTo: [
           {
             target: { kind: 'entity', id: created.id },
             relationship: 'uses',
-            inverse: 'used by',
-            strength: 50,
           },
         ],
       },
     })) as { id: string };
-    const latest = (await call(tools, 'readEntity', { id: created.id })) as {
-      revision: string;
-    };
+    const latest = await call(tools, 'readEntity', { id: created.id });
     const moved = (await call(tools, 'updateEntity', {
       id: created.id,
-      revision: latest.revision,
-      fields: { name: 'stagewise-io/platform/klex' },
+      revision: revision(latest),
+      fields: { title: 'Klex Platform' },
       operations: [],
     })) as { id: string };
-    expect(moved.id).toBe('project/stagewise-io/platform/klex');
+    expect(moved.id).toBe('Klex Platform');
     expect(entities.get(peer.id)?.frontmatter.RelatedTo[0]?.target.id).toBe(
       moved.id,
     );
-    const keep = (await call(tools, 'readEntity', { id: moved.id })) as {
-      revision: string;
-    };
-    const drop = (await call(tools, 'readEntity', { id: peer.id })) as {
-      revision: string;
-    };
+    const keep = await call(tools, 'readEntity', { id: moved.id });
+    const drop = await call(tools, 'readEntity', { id: peer.id });
     expect(
       await call(tools, 'mergeEntities', {
         keepId: moved.id,
         dropId: peer.id,
-        keepRevision: keep.revision,
-        dropRevision: drop.revision,
+        keepRevision: revision(keep),
+        dropRevision: revision(drop),
       }),
     ).toMatchObject({ status: 'merged' });
     expect(entities.get(peer.id)).toBeNull();
+  });
+  it('maintains exact automatic inverses for multiple predicates, replacements and removals', async () => {
+    const { tools, entities } = await fixture();
+    const target = await entities.create(
+      { title: 'Target Project', tags: ['projects'] },
+      { General: [fact('Product')] },
+    );
+    const input = (relationship: string) => ({
+      target: { kind: 'entity', id: target.id },
+      relationship,
+    });
+    for (const relation of [
+      input('works on'),
+      { ...input('uses'), inverse: 'usedBy' },
+    ]) {
+      await expect(
+        call(tools, 'createEntity', {
+          ...create(),
+          fields: { ...create().fields, relatedTo: [relation] },
+        }),
+      ).rejects.toThrow('Invalid tool input');
+    }
+    const created = (await call(tools, 'createEntity', {
+      ...create(),
+      fields: {
+        ...create().fields,
+        relatedTo: [input('uses'), input('dependsOn'), input('uses')],
+      },
+    })) as { id: string };
+    expect(
+      entities
+        .get(target.id)
+        ?.frontmatter.RelatedTo.map(({ relationship }) => relationship)
+        .sort(),
+    ).toEqual(['requiredBy', 'usedBy']);
+    const update = async (relatedTo: unknown[]) => {
+      const entity = entities.get(created.id);
+      if (!entity) throw new Error('Missing created fixture');
+      return call(tools, 'updateEntity', {
+        id: entity.id,
+        revision: entityRevision(entity),
+        fields: { relatedTo },
+        operations: [],
+      });
+    };
+    expect(
+      await update([input('uses'), input('collaboratesWith')]),
+    ).toMatchObject({ status: 'updated' });
+    expect(
+      entities
+        .get(target.id)
+        ?.frontmatter.RelatedTo.map(({ relationship }) => relationship)
+        .sort(),
+    ).toEqual(['collaboratesWith', 'usedBy']);
+    const entity = entities.get(created.id);
+    if (!entity) throw new Error('Missing fixture');
+    await expect(
+      call(tools, 'updateEntity', {
+        id: entity.id,
+        revision: entityRevision(entity),
+        fields: { relatedTo: [input('Uses')] },
+        operations: [],
+      }),
+    ).rejects.toThrow('Invalid tool input');
+    expect(entities.get(created.id)).toEqual(entity);
+    expect(await update([])).toMatchObject({ status: 'updated' });
+    expect(entities.get(target.id)?.frontmatter.RelatedTo).toEqual([]);
   });
   it('reads and relates all skill namespaces but only writes learning', async () => {
     const { tools, registry, entities } = await fixture();
@@ -174,10 +443,10 @@ describe('memory writer tools', () => {
       id: 'templates/deploy',
       description: external.description,
     });
-    const read = (await call(tools, 'readSkill', {
-      id: 'templates/deploy',
-    })) as { revision: string };
-    expect(read).toMatchObject({ id: external.id, body: external.body });
+    const read = await call(tools, 'readSkill', { id: 'templates/deploy' });
+    expect(read).toContain(`# skill\nskill: ${external.id}\n`);
+    expect(read).toContain(`content: |\n~ ${external.body}`);
+    expect(revision(read)).toBeTruthy();
     expect(
       await call(tools, 'createEntity', {
         ...create(),
@@ -186,7 +455,6 @@ describe('memory writer tools', () => {
           relatedTo: [
             {
               target: { kind: 'skill', id: external.id },
-              strength: 80,
               relationship: 'uses',
             },
           ],
@@ -199,7 +467,7 @@ describe('memory writer tools', () => {
     await expect(
       call(tools, 'updateLearnedSkill', {
         ...skillInput(external.id),
-        revision: read.revision,
+        revision: revision(read),
       }),
     ).rejects.toThrow('Invalid tool input');
     await expect(
@@ -214,7 +482,6 @@ describe('memory writer tools', () => {
           relatedTo: [
             {
               target: { kind: 'skill', id: 'templates/missing' },
-              strength: 80,
               relationship: 'uses',
             },
           ],
@@ -223,13 +490,13 @@ describe('memory writer tools', () => {
     ).toMatchObject({ status: 'rejected' });
   });
   it.each([
-    { kind: 'entity', id: 'person/Missing' },
+    { kind: 'entity', id: 'Missing' },
     { kind: 'skill', id: 'templates/missing' },
   ])(
     'rejects invalid $kind references on create and update without writing',
     async (target) => {
       const { tools, entities } = await fixture();
-      const relatedTo = [{ target, strength: 80, relationship: 'uses' }];
+      const relatedTo = [{ target, relationship: 'uses' }];
       const rejected = {
         status: 'rejected',
         reason: `Invalid reference: ${target.kind} "${target.id}" does not exist`,
@@ -274,7 +541,6 @@ describe('memory writer tools', () => {
         relatedTo: [
           {
             target: { kind: 'skill', id: 'templates/deploy' },
-            strength: 80,
             relationship: 'uses',
           },
         ],
@@ -286,7 +552,7 @@ describe('memory writer tools', () => {
     const update = {
       id: entity.id,
       revision: entityRevision(entity),
-      fields: { name: 'New title' },
+      fields: { title: 'New title' },
     };
     expect(await call(tools, 'updateEntity', update)).toEqual({
       status: 'rejected',
@@ -340,17 +606,16 @@ describe('memory writer tools', () => {
     expect(await call(second, 'createEntity', create(source))).toMatchObject({
       status: 'rejected',
     });
-    const read = (await call(second, 'readEntity', { id: entity.id })) as {
-      revision: string;
-      sections: Record<string, string>;
-    };
-    expect(read.sections).toEqual({ General: '[General#1] Project owner' });
+    const read = await call(second, 'readEntity', { id: entity.id });
+    expect(read).toContain('section: General');
+    expect(read).toContain('facts: |\n~ 1. Project owner');
+    expect(read).not.toContain('[General#');
     expect(JSON.stringify(read)).not.toContain('history:');
     expect(
       await call(second, 'updateEntity', {
         id: entity.id,
-        revision: read.revision,
-        fields: { entityType: 'project' },
+        revision: revision(read),
+        fields: { tags: ['projects'] },
         operations: [
           {
             op: 'supersede',
@@ -361,8 +626,8 @@ describe('memory writer tools', () => {
         ],
       }),
     ).toMatchObject({ status: 'updated' });
-    const updated = entities.get('project/Alex Smith');
-    expect(updated?.entityType).toBe('project');
+    const updated = entities.get('Alex Smith');
+    expect(updated?.frontmatter.Tags).toEqual(['projects']);
     expect(updated?.sections.General?.[0]).toEqual({
       text: 'Former project owner',
       sources: [{ label: '2026-11-12 · slack', id: 'message-2' }],
@@ -373,13 +638,9 @@ describe('memory writer tools', () => {
         },
       ],
     });
-    expect(
-      (
-        (await call(second, 'readEntity', { id: 'project/Alex Smith' })) as {
-          sections: Record<string, string>;
-        }
-      ).sections.General,
-    ).toBe('[General#1] Former project owner\n  was 1: Project owner');
+    expect(await call(second, 'readEntity', { id: 'Alex Smith' })).toContain(
+      'facts: |\n~ 1. Former project owner\n~   was 1: Project owner',
+    );
     await call(
       second,
       'createLearnedSkill',
@@ -426,11 +687,11 @@ describe('memory writer tools', () => {
   it('merges entities without keeping the dropped name as an alias', async () => {
     const { tools, entities } = await fixture();
     const keep = await entities.create(
-      { name: 'Alex Smith', entityType: 'person' },
+      { title: 'Alex Smith', tags: ['people'] },
       { General: [fact('Engineer')] },
     );
     const drop = await entities.create(
-      { name: 'Alex S', entityType: 'person' },
+      { title: 'Alex S', tags: ['people'] },
       { General: [fact('Owns billing')] },
     );
     const input = {
@@ -453,14 +714,12 @@ describe('memory writer tools', () => {
     expect(entities.get(drop.id)).toBeNull();
     const created = (await call(tools, 'createEntity', {
       fields: {
-        name: 'Billing',
-        entityType: 'team',
+        title: 'Billing',
+        tags: ['teams'],
         relatedTo: [
           {
             target: { kind: 'entity', id: keep.id },
-            strength: 50,
-            relationship: 'member',
-            inverse: 'member of',
+            relationship: 'hasMember',
           },
         ],
       },
@@ -489,11 +748,11 @@ describe('memory writer tools', () => {
         ...[1, 2, 3].map((n) => [`${prefix} ${n}`, [fact('Detail')]]),
       ]);
     const keep = await entities.create(
-      { name: 'Alex Smith', entityType: 'person' },
+      { title: 'Alex Smith', tags: ['people'] },
       many('Keep'),
     );
     const drop = await entities.create(
-      { name: 'Alex S', entityType: 'person' },
+      { title: 'Alex S', tags: ['people'] },
       many('Drop'),
     );
     await expect(
@@ -506,6 +765,32 @@ describe('memory writer tools', () => {
     ).resolves.toMatchObject({
       status: 'rejected',
       reason: expect.stringContaining('sections besides General'),
+    });
+    expect(entities.list()).toHaveLength(2);
+  });
+
+  it('rejects a merge whose combined tags exceed the tag limit', async () => {
+    const { tools, entities } = await fixture();
+    const tags = (prefix: string) =>
+      Array.from({ length: 11 }, (_, n) => `${prefix}-${n}`);
+    const keep = await entities.create(
+      { title: 'Alex Smith', tags: tags('keep') },
+      { General: [fact('Engineer')] },
+    );
+    const drop = await entities.create(
+      { title: 'Alex S', tags: tags('drop') },
+      { General: [fact('Owns billing')] },
+    );
+    await expect(
+      call(tools, 'mergeEntities', {
+        keepId: keep.id,
+        keepRevision: entityRevision(keep),
+        dropId: drop.id,
+        dropRevision: entityRevision(drop),
+      }),
+    ).resolves.toMatchObject({
+      status: 'rejected',
+      reason: expect.stringContaining('tags 22/20'),
     });
     expect(entities.list()).toHaveLength(2);
   });
@@ -606,7 +891,7 @@ describe('memory writer tools', () => {
     expect(entities.get(id)).toEqual(before);
   });
 
-  it('enforces section count, size, identity repetition and matcher length', async () => {
+  it('enforces section count, size and matcher length', async () => {
     const { tools, entities } = await fixture();
     const section = (name: string, text = 'Fact') => ({
       name,
@@ -634,19 +919,6 @@ describe('memory writer tools', () => {
         },
       },
       'exceeds 60',
-    );
-    await reject(
-      {
-        ...create(),
-        fields: {
-          ...create().fields,
-          linkedIdentities: [
-            { server: 'slack', match: { user: 'U071HL78SDN' } },
-          ],
-        },
-        sections: [section('General', 'Slack user U071HL78SDN')],
-      },
-      'repeats linked identity',
     );
     expect(entities.list()).toHaveLength(0);
     const created = await call(tools, 'createEntity', {
@@ -678,7 +950,7 @@ describe('memory writer tools', () => {
       id: `old${i}`,
     }));
     const entity = await entities.create(
-      { name: 'Alex Smith', entityType: 'person' },
+      { title: 'Alex Smith', tags: ['people'] },
       { General: [{ text: 'Owns Atlas', sources: old, history: [] }] },
     );
     await call(tools, 'updateEntity', {
@@ -701,7 +973,7 @@ describe('memory writer tools', () => {
       ...create(),
       fields: {
         ...create().fields,
-        name: 'Other Person',
+        title: 'Other Person',
         linkedIdentities: [{ server: 'slack', match: { user: 'U1' } }],
       },
     });
@@ -719,7 +991,7 @@ describe('memory writer tools', () => {
     });
   });
 
-  it('renders structured skills, keeps omitted parts, and rejects stale, run-specific or duplicate input', async () => {
+  it('renders structured skills, keeps omitted parts, and rejects stale updates', async () => {
     const { tools, skills } = await fixture();
     const name = 'patch-workflow';
     await call(
@@ -733,20 +1005,16 @@ describe('memory writer tools', () => {
     expect(skills.get(name)?.body).toBe(
       '## Steps\n1. Push head branch first\n\n## Pitfalls\n- 422 head invalid: branch not pushed\n\n## Verify\nPR page opens',
     );
-    const revision = async () =>
-      (
-        (await call(tools, 'readSkill', { id: `learning/${name}` })) as {
-          revision: string;
-        }
-      ).revision;
+    const currentRevision = async () =>
+      revision(await call(tools, 'readSkill', { id: `learning/${name}` }));
     const update = async (extra: object, rev?: string) =>
       call(tools, 'updateLearnedSkill', {
         name,
-        revision: rev ?? (await revision()),
+        revision: rev ?? (await currentRevision()),
         sourceIds: [source],
         ...extra,
       });
-    const stale = await revision();
+    const stale = await currentRevision();
     expect(await update({ steps: ['Push, then open the PR'] })).toMatchObject({
       status: 'updated',
     });
@@ -756,40 +1024,12 @@ describe('memory writer tools', () => {
     expect(await update({ pitfalls: [] }, stale)).toMatchObject({
       status: 'rejected',
     });
-    const reject = async (extra: object, reason: string) =>
-      expect(await update(extra)).toMatchObject({
-        status: 'rejected',
-        reason: expect.stringContaining(reason),
-      });
-    await reject({ steps: ['Free disk space this run'] }, 'ties it to one run');
-    await reject({ steps: ['Push'], verify: 'Push' }, 'verify repeats a step');
-    await reject(
-      { when: 'Deploying acme/web, except on Fridays' },
-      '"except" is a negation',
-    );
-    await reject(
-      { when: "Deploying acme/web when CI can't run" },
-      `"can't" is a negation`,
-    );
-    await reject(
-      { when: 'Deploying acme/web if staging cannot start' },
-      '"cannot" is a negation',
-    );
-    expect(
-      await update({ when: 'Deploying acme/web. Keeps staging in sync.' }),
-    ).toMatchObject({ status: 'updated' });
-    expect(
-      await update({ when: 'Spotting a no-op deploy of acme/web.' }),
-    ).toMatchObject({ status: 'updated' });
-    expect(skills.get(name)?.body).toContain('Push, then open the PR');
     await skills.put('legacy', { description: 'Old', body: 'Prose body.' });
-    const legacy = (await call(tools, 'readSkill', {
-      id: 'learning/legacy',
-    })) as { revision: string };
+    const legacy = await call(tools, 'readSkill', { id: 'learning/legacy' });
     expect(
       await call(tools, 'updateLearnedSkill', {
         name: 'legacy',
-        revision: legacy.revision,
+        revision: revision(legacy),
         sourceIds: [source],
         verify: 'x',
       }),
@@ -799,7 +1039,7 @@ describe('memory writer tools', () => {
     });
     const concurrent = {
       name,
-      revision: await revision(),
+      revision: await currentRevision(),
       sourceIds: [source],
       steps: ['Once'],
     };
@@ -817,8 +1057,8 @@ describe('memory writer tools', () => {
     const { tools, entities } = await fixture();
     const detail = await entities.create(
       {
-        name: 'Other project',
-        entityType: 'project',
+        title: 'Other project',
+        tags: ['projects'],
         loadOn: [],
         relatedTo: [],
       },
@@ -833,8 +1073,8 @@ describe('memory writer tools', () => {
     );
     const title = await entities.create(
       {
-        name: 'Launch plan',
-        entityType: 'project',
+        title: 'Launch plan',
+        tags: ['projects'],
         loadOn: [],
         relatedTo: [],
       },
@@ -873,8 +1113,8 @@ describe('memory writer tools', () => {
     for (let index = 0; index < 19; index++)
       await entities.create(
         {
-          name: `Extra ${index}`,
-          entityType: 'topic',
+          title: `Extra ${index}`,
+          tags: ['topics'],
           loadOn: [],
           relatedTo: [],
         },
@@ -904,12 +1144,14 @@ describe('memory writer tools', () => {
     );
     expect(skills.get('pr-body')?.metadata.loadOn).toEqual([trigger]);
     const update = async (extra: object) => {
-      const { revision } = (await call(tools, 'readSkill', {
-        id: 'learning/pr-body',
-      })) as { revision: string };
+      const currentRevision = revision(
+        await call(tools, 'readSkill', {
+          id: 'learning/pr-body',
+        }),
+      );
       return call(tools, 'updateLearnedSkill', {
         name: 'pr-body',
-        revision,
+        revision: currentRevision,
         sourceIds: [source],
         steps: [`Step ${Math.random()}`],
         ...extra,
@@ -932,6 +1174,13 @@ describe('memory writer tools', () => {
         sourceIds: [source],
       }),
     ).toMatchObject({ status: 'written', references: ['flags'] });
+    const withReference = await call(tools, 'readSkill', {
+      id: 'learning/deploy',
+    });
+    expect(withReference).toContain(
+      'References (readSkill with reference): flags',
+    );
+    expect(withReference).not.toContain('loadSkill');
     expect(
       await call(tools, 'readSkill', {
         id: 'learning/deploy',
@@ -948,170 +1197,101 @@ describe('memory writer tools', () => {
         reference: 'flags',
       }),
     ).toEqual({ status: 'deleted' });
-    const read = (await call(tools, 'readSkill', {
-      id: 'learning/deploy',
-    })) as { revision: string };
+    const read = await call(tools, 'readSkill', { id: 'learning/deploy' });
     expect(
       await call(tools, 'deleteLearnedSkill', {
         name: 'deploy',
-        revision: read.revision,
+        revision: revision(read),
       }),
     ).toMatchObject({ status: 'deleted' });
     expect(skills.get('deploy')).toBeNull();
   });
-  it('rejects entity output a cheap model gets wrong, with a fix in the message', async () => {
-    const evidence =
-      'issue 0eff93ac-11f0-4da1-ac13-78d5697ca0e7 PR_kwDOT3Z8XM8AAAABO4mHbw';
-    const { entities, activities, skills, registry, controller } =
-      await fixture();
-    const strict = createWriterTools({
-      entities,
-      skills,
-      skillReader: registry,
-      activities,
-      signal: controller.signal,
-      sourceIds: new Set([source]),
-      selfName: 'Jonathan',
-      evidenceText: evidence,
-    }).tools;
-    const reject = async (input: unknown, reason: string) =>
-      expect(await call(strict, 'createEntity', input)).toMatchObject({
-        status: 'rejected',
-        reason: expect.stringContaining(reason),
-      });
-    const fields = (extra: object) => ({
-      ...create().fields,
-      ...extra,
-    });
-    await reject(
-      create(source, 'Alex Smith prefers short replies'),
-      'Drop the subject',
-    );
-    await reject(
-      create(source, 'Alex prefers short replies'),
-      'Drop the subject',
-    );
-    await reject(
-      create(source, 'Tests passed on the branch'),
-      'progress or status',
-    );
-    await reject(create(source, 'x'.repeat(161)), 'max 160');
-    await reject(
-      { ...create(), fields: fields({ name: 'Jonathan' }) },
-      'is self',
-    );
-    await reject(
-      {
-        ...create(),
-        fields: fields({
+  it.each(['writer', 'curation'] as const)(
+    'allows %s to clear resource identities without replacement triggers',
+    async (mode) => {
+      const f = await fixture();
+      const person = await f.entities.create(
+        { title: 'Alex Smith', tags: ['people'] },
+        { General: [fact('Owner')] },
+      );
+      const entity = await f.entities.create(
+        {
+          title: 'CLOUD-254',
+          tags: ['work-items/issues'],
           linkedIdentities: [
-            { server: 'slack', match: { user: 'U0C33JW11PS' } },
+            { server: 'linear', match: { issueId: 'issue-1' } },
           ],
-        }),
-      },
-      'not found in the activities',
-    );
-    await reject(
-      {
-        ...create(),
-        fields: fields({
-          name: 'CLOUD-254',
-          entityType: 'issue',
-          linkedIdentities: [
+          relatedTo: [
             {
-              server: 'github',
-              match: { subjectNodeId: 'PR_kwDOT3Z8XM8AAAABO4mHbw' },
+              target: { kind: 'entity', id: person.id },
+              relationship: 'requestedBy',
             },
           ],
+        },
+        { General: [fact('Keeps retries bounded')] },
+      );
+      const { tools } = createWriterTools({
+        ...f,
+        skillReader: f.registry,
+        mode,
+        signal: f.controller.signal,
+        sourceIds: new Set(),
+      });
+      expect(
+        await call(tools, 'updateEntity', {
+          id: entity.id,
+          revision: entityRevision(entity),
+          fields: { linkedIdentities: [] },
         }),
-      },
-      'pull-request',
-    );
-    await reject(
-      {
-        ...create(),
-        fields: fields({ name: 'PR 12', entityType: 'pull-request' }),
-      },
-      'Link who requested',
-    );
-    expect(entities.list()).toHaveLength(0);
-    // Copied exactly: accepted, and a truncated Linear ID is not.
-    const issue = (id: string) => ({
-      fields: {
-        name: 'CLOUD-254',
-        entityType: 'issue',
-        linkedIdentities: [{ server: 'linear', match: { issueId: id } }],
-        relatedTo: [
-          {
-            target: { kind: 'entity', id: 'person/Placeholder' },
-            strength: 50,
-            relationship: 'requested by',
-            inverse: 'requested',
-          },
-        ],
-      },
-      sections: create().sections,
-    });
-    await reject(
-      issue('0eff93ac-11f0-4da1-ac13-78d5697ca0'),
-      'not found in the activities',
-    );
-    const person = await entities.create(
-      { name: 'Alex Smith', entityType: 'person' },
+      ).toMatchObject({ status: 'updated' });
+      expect(f.entities.get(entity.id)?.frontmatter).toMatchObject({
+        Tags: ['work-items/issues'],
+        LinkedIdentities: [],
+        LoadOn: [],
+        RelatedTo: entity.frontmatter.RelatedTo,
+      });
+      expect(f.entities.get(entity.id)?.sections).toEqual(entity.sections);
+    },
+  );
+  it('groups relation targets under their predicates in memory reads', async () => {
+    const f = await fixture();
+    const entity = await f.entities.create(
+      { title: 'Ada', tags: ['people'] },
       { General: [fact('Owner')] },
     );
-    const linked = issue('0eff93ac-11f0-4da1-ac13-78d5697ca0e7');
-    const relation = linked.fields.relatedTo[0];
-    if (!relation) throw new Error('Missing relation');
-    relation.target.id = person.id;
-    const created = (await call(strict, 'createEntity', linked)) as {
-      status: string;
-      id: string;
-    };
-    expect(created.status).toBe('created');
-    // One call linked both sides.
-    expect(entities.get(person.id)?.frontmatter.RelatedTo).toEqual([
+    const text = entityReadResult(
       {
-        target: { kind: 'entity', id: created.id },
-        strength: 50,
-        relationship: 'requested',
+        ...entity,
+        frontmatter: {
+          ...entity.frontmatter,
+          RelatedTo: [
+            {
+              target: { kind: 'entity', id: 'CLOUD-220' },
+              relationship: 'requested',
+            },
+            {
+              target: { kind: 'entity', id: 'CLOUD-221' },
+              relationship: 'requested',
+            },
+            {
+              target: { kind: 'skill', id: 'learning/deploy' },
+              relationship: 'uses',
+            },
+          ],
+        },
       },
-    ]);
-    expect(entities.get(created.id)?.frontmatter.RelatedTo[0]).toEqual({
-      target: { kind: 'entity', id: person.id },
-      strength: 50,
-      relationship: 'requested by',
-    });
-  });
-  it('rejects a new skill that duplicates an existing one', async () => {
-    const { tools } = await fixture();
-    const trigger = {
-      type: 'toolCallPattern',
-      mcpServer: 'linear',
-      toolName: 'createLinearAgentActivity',
-      arguments: [],
-    };
-    await call(
-      tools,
-      'createLearnedSkill',
-      skillInput('linear-agent-session-response', { loadOn: [trigger] }),
+      ['General'],
     );
-    const duplicate = skillInput('linear-installation-context', {
-      loadOn: [trigger],
-    });
-    expect(await call(tools, 'createLearnedSkill', duplicate)).toMatchObject({
-      status: 'rejected',
-      reason: expect.stringContaining(
-        'Similar: learning/linear-agent-session-response',
-      ),
-    });
-    expect(
-      await call(tools, 'createLearnedSkill', {
-        ...duplicate,
-        notDuplicateOf: ['learning/linear-agent-session-response'],
-      }),
-    ).toMatchObject({ status: 'created' });
+    expect(text).toContain('requested: |\n  - CLOUD-220\n  - CLOUD-221');
+    expect(text).toContain('uses: |\n  - learning/deploy');
+    expect(text).not.toContain('target:');
+    expect(text).not.toContain('relatedTo:');
+    expect(text).not.toContain('.md');
+    expect(text).toContain('loadOn: []');
+    expect(text).not.toContain('loadOn: |\n~');
+    expect(text).not.toMatch(/^~ ~/m);
   });
+
   it('rejects credentials in entity and skill writes', async () => {
     const { tools, entities, skills } = await fixture();
     const token = 'ghs_abcdefghijklmnopqrstuvwxyz123456';
@@ -1149,8 +1329,8 @@ describe('memory writer tools', () => {
     expect(
       await call(tools, 'createEntity', {
         fields: {
-          name: 'acme/web',
-          entityType: 'repository',
+          title: 'acme web',
+          tags: ['repositories'],
           linkedIdentities: [
             {
               server: 'github',
@@ -1192,12 +1372,12 @@ describe('memory writer tools', () => {
     expect(await call(tools, 'createLearnedSkill', input)).toMatchObject({
       status: 'rejected',
     });
-    const read = (await call(tools, 'readSkill', {
+    const read = await call(tools, 'readSkill', {
       id: `learning/${input.name}`,
-    })) as { revision: string };
+    });
     await call(tools, 'updateLearnedSkill', {
       name: input.name,
-      revision: read.revision,
+      revision: revision(read),
       sourceIds: [source],
       steps: ['Updated workflow'],
     });
@@ -1224,10 +1404,9 @@ describe('memory writer tools', () => {
             {
               target: {
                 kind: 'entity',
-                id: 'person/Missing',
+                id: 'Missing',
               },
-              strength: 80,
-              relationship: 'colleague',
+              relationship: 'collaboratesWith',
             },
           ],
         },

@@ -1,0 +1,69 @@
+---
+title: Início rápido
+description: Crie um bot Klex no Cloud ou execute-o no seu computador.
+related:
+  - /cloud/hosted-vs-local
+  - /bot/concepts/brain-and-computers
+---
+
+Crie um bot Klex para trabalhar consigo. O Klex recomenda o alojamento no Cloud para a maioria dos utilizadores; também pode executar um bot no seu computador.
+
+<a id="creating-your-bot"></a>
+<a id="criar-o-seu-bot"></a>
+
+<div className="hosting-quickstart">
+<Tabs inline hash syncKey="hosting">
+<Tab title="Alojado no Cloud" id="alojamento-na-nuvem">
+
+<a id="criar-um-bot-alojado-na-nuvem"></a>
+
+## Configuração alojada no Cloud
+
+1. Inicie sessão no [Klex Cloud](https://cloud.klex.bot). Crie uma organização se solicitado. Pode adicionar o seu site para receber sugestões de trabalho.
+2. Comece a criar um bot. Escolha um trabalho ou modelo sugerido, ou selecione **Start from scratch** para descrever um. Selecione **Create Klex Bot**.
+3. Reveja o nome, o aspeto e os traços de caráter do bot proposto. Selecione **Create** com o nome dele.
+4. Depois de o bot se ligar, ligue um fornecedor de IA e escolha os modelos, ou importe a configuração de modelos de outro bot.
+5. Quando a configuração terminar, abra o chat do bot para começar.
+
+Para escolher um trabalho, explore os [modelos de Bot e casos de uso](/pt/guides/bot-templates) no [guia para empresas nativas de Bots](/pt/guides).
+
+Pode ligar as aplicações e os computadores de que o bot precisa para trabalhar. Os servidores MCP compatíveis também podem enviar mensagens e eventos das aplicações que levem o bot a trabalhar. Consulte [MCP e bots Klex](/bot/concepts/mcp) para mais detalhes.
+
+</Tab>
+<Tab title="Auto-hospedado" id="auto-hospedagem">
+
+<a id="installation"></a>
+<a id="instalação"></a>
+<a id="instalar-o-klex-para-auto-hospedagem"></a>
+<a id="configuração-com-apoio-do-cloud"></a>
+
+## Configuração auto-hospedada
+
+1. Inicie sessão no [Klex Cloud](https://cloud.klex.bot) e comece a criar um bot. Escolha um trabalho ou descreva um de raiz e selecione **Create Klex Bot**.
+2. Reveja o nome, o aspeto e os traços de caráter do bot proposto. Abra **More options** e selecione **Self-host instead**.
+3. Copie o comando fornecido pelo Klex Cloud, cole-o num terminal do computador onde o bot será executado e execute-o.
+4. Depois de o bot se ligar, siga as instruções do Cloud para ligar um fornecedor de IA e escolher os modelos.
+
+Mantenha o bot em execução no seu computador para que possa trabalhar. Para o reiniciar, execute o seguinte comando num terminal e selecione o bot:
+
+```sh
+klex
+```
+
+<a id="configuração-independente"></a>
+<a id="criar-um-bot-auto-hospedado-sem-o-menu-de-seleção"></a>
+
+### Executar sem o Cloud
+
+A inscrição no Cloud é opcional. Para configurar um bot diretamente na aplicação Klex, siga o [guia de configuração independente](/bot/guides/standalone-setup). O guia também explica como [criar um bot sem o menu de seleção](/bot/guides/standalone-setup#create-a-bot-without-the-picker).
+
+</Tab>
+</Tabs>
+</div>
+
+Se o bot não responder, consulte os [passos de resolução de problemas](/bot/guides/observability#if-a-bot-does-not-respond).
+
+<script src="/quickstart-tabs.js" defer></script>
+
+<noscript><link rel="stylesheet" href="/hosting-noscript.css" /></noscript>
+<script src="/hosting-tabs.js" defer></script>

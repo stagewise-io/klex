@@ -7,9 +7,16 @@ import {
   InMemorySpanExporter,
   SimpleSpanProcessor,
 } from '@opentelemetry/sdk-trace-base';
-import { experimental_evaluate as evaluate } from 'ai';
+import {
+  APICallError,
+  experimental_evaluate as evaluate,
+  generateText,
+  RetryError,
+  streamText,
+  tool,
+} from 'ai';
 import { MockLanguageModelV4 } from 'ai/test';
-import { describe, expect, it, vi } from 'vitest';
+import { assert, describe, expect, it, vi } from 'vitest';
 import z from 'zod';
 
 import type { ModelCallRecord } from '@/model-call-logger';
@@ -37,8 +44,6 @@ type AbortEvent = Parameters<ModelCallUsageTelemetry['onAbort']>[0];
 type CallEndEvent = Parameters<
   ModelCallUsageTelemetry['onLanguageModelCallEnd']
 >[0];
-type OtelStartEvent = Parameters<KlexOpenTelemetry['onStart']>[0];
-type OtelEndEvent = Parameters<KlexOpenTelemetry['onEnd']>[0];
 
 function makeStartEvent(event: Record<string, unknown>): StartEvent {
   return event as unknown as StartEvent;
@@ -46,20 +51,6 @@ function makeStartEvent(event: Record<string, unknown>): StartEvent {
 
 function makeEndEvent(event: Record<string, unknown>): EndEvent {
   return event as unknown as EndEvent;
-}
-
-function makeOtelStartEvent(event: Record<string, unknown>): OtelStartEvent {
-  return event as unknown as OtelStartEvent;
-}
-
-/** Fields `@ai-sdk/otel` reads from a generateText end event. */
-function makeOtelEndEvent(event: Record<string, unknown>): OtelEndEvent {
-  return {
-    finalStep: { reasoning: [] },
-    toolCalls: [],
-    files: [],
-    ...event,
-  } as unknown as OtelEndEvent;
 }
 
 function createSpanHarness(
@@ -76,7 +67,7 @@ function createSpanHarness(
     contentAllowed: () => level === 'debug',
     ...options,
   });
-  return { exporter, provider, telemetry };
+  return { exporter, provider, telemetry, spanProcessor };
 }
 
 function makeAbortEvent(event: Record<string, unknown>): AbortEvent {
@@ -87,33 +78,71 @@ function makeCallEndEvent(event: Record<string, unknown>): CallEndEvent {
   return event as unknown as CallEndEvent;
 }
 
-async function exportContentCall(options: { level: 'advanced' | 'debug' }) {
-  const { exporter, provider, telemetry } = createSpanHarness(options.level);
+function createMockLanguageModel(modelId = 'gpt-test') {
+  return new MockLanguageModelV4({
+    provider: 'openai.chat',
+    modelId,
+    doGenerate: async () => ({
+      content: [{ type: 'text', text: 'Model output' }],
+      usage: {
+        inputTokens: { total: 2, noCache: 2, cacheRead: 0, cacheWrite: 0 },
+        outputTokens: { total: 3, text: 3, reasoning: 0 },
+      },
+      finishReason: { unified: 'stop', raw: 'stop' },
+      warnings: [],
+    }),
+  });
+}
 
-  telemetry.onStart(
-    makeOtelStartEvent({
-      callId: 'content-call',
-      operationId: 'ai.generateText',
-      provider: 'openai',
-      modelId: 'gpt-test',
-      functionId: 'chat-session',
-      instructions: 'System instructions',
-      messages: [{ role: 'user', content: 'Model input' }],
-      runtimeContext: { 'conversation.id': 'session-1' },
-    }),
+async function exportContentCall(options: {
+  level: 'advanced' | 'debug';
+  telemetryOptions?: KlexOpenTelemetryOptions;
+  functionId?: string;
+  runtimeContext?: Record<string, unknown>;
+  recordInputs?: boolean;
+  recordOutputs?: boolean;
+}) {
+  const { exporter, provider, telemetry } = createSpanHarness(
+    options.level,
+    options.telemetryOptions,
   );
-  telemetry.onEnd(
-    makeOtelEndEvent({
-      callId: 'content-call',
-      finishReason: 'stop',
-      usage: { inputTokens: 2, outputTokens: 3 },
-      text: 'Model output',
-    }),
-  );
+  const runtimeContext = options.runtimeContext ?? {
+    'conversation.id': 'session-1',
+  };
+  await generateText({
+    model: createMockLanguageModel('gpt-test'),
+    system: 'System instructions',
+    prompt: 'Model input',
+    maxRetries: 0,
+    telemetry: {
+      isEnabled: true,
+      integrations: [telemetry],
+      functionId: options.functionId ?? 'chat-session',
+      ...(options.recordInputs !== undefined && {
+        recordInputs: options.recordInputs,
+      }),
+      ...(options.recordOutputs !== undefined && {
+        recordOutputs: options.recordOutputs,
+      }),
+      includeRuntimeContext: Object.fromEntries(
+        Object.keys(runtimeContext).map((key) => [key, true]),
+      ),
+    },
+    runtimeContext,
+  });
   await provider.forceFlush();
-  const span = exporter.getFinishedSpans()[0];
+  const spans = exporter.getFinishedSpans();
   await provider.shutdown();
-  return span?.attributes ?? {};
+  return spans;
+}
+
+function findSpanByOp(
+  spans: ReturnType<InMemorySpanExporter['getFinishedSpans']>,
+  operationName: string,
+) {
+  return spans.find(
+    (span) => span.attributes['gen_ai.operation.name'] === operationName,
+  );
 }
 
 function parseAttribute(value: unknown): unknown {
@@ -121,9 +150,373 @@ function parseAttribute(value: unknown): unknown {
   return JSON.parse(value as string);
 }
 
+describe('KlexOpenTelemetry — provider rejection privacy', () => {
+  const privateText =
+    'private message Bearer credential-token https://private.test/prompt';
+  it.each(['advanced', 'debug'] as const)(
+    'isolates overlapping calls during reentrant error handling at %s',
+    async (level) => {
+      const { exporter, provider, telemetry, spanProcessor } =
+        createSpanHarness(level);
+      const startCall = (callId: string, functionId: string) => {
+        telemetry.onStart({
+          callId,
+          operationId: 'ai.generateText',
+          provider: 'openai.chat',
+          modelId: callId,
+          functionId,
+          messages: [],
+        } as unknown as Parameters<KlexOpenTelemetry['onStart']>[0]);
+        telemetry.onStepStart({
+          callId,
+          steps: [],
+        } as unknown as Parameters<KlexOpenTelemetry['onStepStart']>[0]);
+        telemetry.onLanguageModelCallStart({
+          callId,
+          provider: 'openai.chat',
+          modelId: callId,
+          messages: [],
+        } as unknown as Parameters<
+          KlexOpenTelemetry['onLanguageModelCallStart']
+        >[0]);
+      };
+      const rejection = (code: string, statusCode: number) =>
+        new APICallError({
+          message: 'expected rejection',
+          url: 'https://example.test',
+          requestBodyValues: {},
+          statusCode,
+          data: { error: { code } },
+        });
+      const onEnd = spanProcessor.onEnd.bind(spanProcessor);
+      let reentered = false;
+      const endSpy = vi
+        .spyOn(spanProcessor, 'onEnd')
+        .mockImplementation((span) => {
+          onEnd(span);
+          if (reentered) return;
+          reentered = true;
+          telemetry.onError({
+            callId: 'extension',
+            error: rejection('rate_limit_exceeded', 429),
+          });
+          // End a third call while the outer onError is still on the stack.
+          telemetry.onAbort(makeAbortEvent({ callId: 'unrelated', steps: [] }));
+        });
+      try {
+        startCall('chat', 'chat-session');
+        startCall('extension', 'extension:test');
+        startCall('unrelated', 'extension:other');
+        telemetry.onError({
+          callId: 'chat',
+          error: rejection('context_length_exceeded', 400),
+        });
+        // A subsequent call must also be free of temporary diagnostics.
+        startCall('later', 'chat-session');
+        telemetry.onAbort(makeAbortEvent({ callId: 'later', steps: [] }));
+        await provider.forceFlush();
+        const spans = exporter.getFinishedSpans();
+        expect(reentered).toBe(true);
+        expect(spans).toHaveLength(12);
+        for (const span of spans) {
+          expect(span.attributes['klex.internal.call_id']).toBeUndefined();
+          const model = span.attributes['klex.model.model_id'];
+          expect(['chat', 'extension', 'unrelated', 'later']).toContain(model);
+          if (model === 'extension') {
+            expect(span.attributes['klex.provider.error.code']).toBe(
+              'rate_limit_exceeded',
+            );
+            expect(span.attributes['http.response.status_code']).toBe(429);
+          } else if (model === 'chat') {
+            expect(span.attributes['klex.provider.error.code']).toBe(
+              'context_length_exceeded',
+            );
+            expect(span.attributes['http.response.status_code']).toBe(400);
+          } else {
+            expect(span.attributes['error.type']).toBeUndefined();
+            expect(
+              span.attributes['http.response.status_code'],
+            ).toBeUndefined();
+            expect(span.attributes['klex.provider.error.code']).toBeUndefined();
+          }
+        }
+      } finally {
+        endSpy.mockRestore();
+        await provider.shutdown();
+      }
+    },
+  );
+
+  const cases = [
+    {
+      label: 'OpenAI',
+      data: {
+        error: {
+          code: 'context_length_exceeded',
+          type: 'invalid_request_error',
+          message: privateText,
+        },
+      },
+      expected: {
+        'klex.provider.error.code': 'context_length_exceeded',
+        'klex.provider.error.type': 'invalid_request_error',
+      },
+    },
+    {
+      label: 'Anthropic',
+      data: {
+        type: 'error',
+        error: { type: 'invalid_request_error', message: privateText },
+      },
+      expected: { 'klex.provider.error.type': 'invalid_request_error' },
+    },
+    {
+      label: 'Google',
+      data: {
+        error: {
+          code: 400,
+          status: 'INVALID_ARGUMENT',
+          message: privateText,
+          details: [{ reason: privateText }],
+        },
+      },
+      expected: { 'klex.provider.error.status': 'INVALID_ARGUMENT' },
+    },
+    ...[
+      privateText,
+      'sk-secret-token',
+      'x'.repeat(65),
+      'bad\nvalue',
+      'bad\n',
+      { reason: 'INVALID_ARGUMENT' },
+      123,
+    ].map((value) => ({
+      label: `unsafe ${typeof value}`,
+      data: { error: { code: value, type: value, status: value } },
+      expected: {},
+    })),
+    {
+      label: 'unrecognized payload',
+      data: {
+        code: 'DO_NOT_EXPORT',
+        reason: 'DO_NOT_EXPORT',
+        details: { error: { code: 'DO_NOT_EXPORT' } },
+      },
+      expected: {},
+    },
+  ];
+
+  describe.each(['chat', 'extension'] as const)('%s', (source) => {
+    it('unwraps SDK retry failures and clears diagnostics before the next call', async () => {
+      const { exporter, provider, telemetry } = createSpanHarness('advanced');
+      const error = new RetryError({
+        message: privateText,
+        reason: 'maxRetriesExceeded',
+        errors: [
+          new APICallError({
+            message: privateText,
+            url: 'https://private.test',
+            requestBodyValues: {},
+            statusCode: 429,
+            data: { error: { code: 'rate_limit_exceeded' } },
+          }),
+        ],
+      });
+      const model = new MockLanguageModelV4({
+        doGenerate: async () => {
+          throw error;
+        },
+        doStream: async () => {
+          throw error;
+        },
+      });
+      const options = {
+        model,
+        prompt: 'private-prompt',
+        maxRetries: 0,
+        telemetry: {
+          integrations: [telemetry],
+          functionId: source === 'chat' ? 'chat-session' : 'extension:test',
+        },
+      };
+      try {
+        if (source === 'chat') {
+          const onError = vi.fn();
+          await streamText({ ...options, onError }).consumeStream();
+          expect(onError).toHaveBeenCalledExactlyOnceWith({ error });
+        } else await expect(generateText(options)).rejects.toBe(error);
+        await generateText({ ...options, model: createMockLanguageModel() });
+        await provider.forceFlush();
+        const chats = exporter
+          .getFinishedSpans()
+          .filter(
+            (span) => span.attributes['gen_ai.operation.name'] === 'chat',
+          );
+        expect(chats).toHaveLength(2);
+        expect(chats[0]?.attributes).toMatchObject({
+          'error.type': 'AI_APICallError',
+          'http.response.status_code': 429,
+          'klex.provider.error.code': 'rate_limit_exceeded',
+        });
+        expect(chats[1]?.attributes['error.type']).toBeUndefined();
+        expect(
+          chats[1]?.attributes['http.response.status_code'],
+        ).toBeUndefined();
+        expect(
+          chats[1]?.attributes['klex.provider.error.code'],
+        ).toBeUndefined();
+      } finally {
+        await provider.shutdown();
+      }
+    });
+
+    it.each(cases)(
+      'exports only safe $label diagnostics',
+      async ({ data, expected }) => {
+        const { exporter, provider, telemetry } = createSpanHarness('advanced');
+        const usage = createTelemetry();
+        const records: ModelCallRecord[] = [];
+        usage.setModelCallSink((record) => records.push(record));
+        const rejection = new APICallError({
+          message: privateText,
+          statusCode: 400,
+          url: 'https://private.test/request',
+          requestBodyValues: { prompt: 'private-prompt' },
+          responseBody: 'private-body',
+          responseHeaders: { authorization: 'Bearer private-header-token' },
+          data,
+        });
+        const model = new MockLanguageModelV4({
+          provider: 'openai.chat',
+          modelId: 'test',
+          doGenerate: async () => {
+            throw rejection;
+          },
+          doStream: async () => {
+            throw rejection;
+          },
+        });
+        const options = {
+          model,
+          prompt: 'private-prompt',
+          maxRetries: 0,
+          telemetry: {
+            integrations: [telemetry, usage],
+            functionId: source === 'chat' ? 'chat-session' : 'extension:test',
+          },
+        };
+        try {
+          if (source === 'chat') {
+            const onError = vi.fn();
+            const result = streamText({ ...options, onError });
+            await result.consumeStream();
+            expect(onError).toHaveBeenCalledExactlyOnceWith({
+              error: rejection,
+            });
+          } else {
+            await expect(generateText(options)).rejects.toBe(rejection);
+          }
+          await provider.forceFlush();
+          const spans = exporter.getFinishedSpans();
+          for (const operation of ['chat', 'invoke_agent']) {
+            const span = findSpanByOp(spans, operation);
+            expect(span).toBeDefined();
+            expect(span?.attributes).toMatchObject({
+              'error.type': 'AI_APICallError',
+              'http.response.status_code': 400,
+              'klex.call.source': source,
+              ...expected,
+            });
+            expect(
+              Object.fromEntries(
+                Object.entries(span?.attributes ?? {}).filter(([key]) =>
+                  key.startsWith('klex.provider.error.'),
+                ),
+              ),
+            ).toEqual(expected);
+          }
+          for (const span of spans) {
+            expect(span.status.message).toBeUndefined();
+            const exported = JSON.stringify({
+              attributes: span.attributes,
+              events: span.events,
+              status: span.status,
+            });
+            for (const secret of [
+              'private',
+              'credential-token',
+              'DO_NOT_EXPORT',
+              'sk-secret-token',
+              'bad\\nvalue',
+              'x'.repeat(65),
+            ])
+              expect(exported).not.toContain(secret);
+          }
+          expect(records).toHaveLength(1);
+          expect(records[0]).toMatchObject({
+            source,
+            isError: true,
+            errorType: 'AI_APICallError',
+          });
+        } finally {
+          await provider.shutdown();
+        }
+      },
+    );
+
+    it('does not extract provider fields from unknown errors', async () => {
+      const { exporter, provider, telemetry } = createSpanHarness('advanced');
+      const error = Object.assign(new Error(privateText), {
+        statusCode: 400,
+        data: { error: { code: 'DO_NOT_EXPORT' } },
+      });
+      const model = new MockLanguageModelV4({
+        doGenerate: async () => {
+          throw error;
+        },
+        doStream: async () => {
+          throw error;
+        },
+      });
+      const options = {
+        model,
+        prompt: 'private-prompt',
+        maxRetries: 0,
+        telemetry: {
+          integrations: [telemetry],
+          functionId: source === 'chat' ? 'chat-session' : 'extension:test',
+        },
+      };
+      try {
+        if (source === 'chat') {
+          const onError = vi.fn();
+          await streamText({ ...options, onError }).consumeStream();
+          expect(onError).toHaveBeenCalledExactlyOnceWith({ error });
+        } else await expect(generateText(options)).rejects.toBe(error);
+        await provider.forceFlush();
+        const span = findSpanByOp(exporter.getFinishedSpans(), 'chat');
+        expect(span?.attributes['error.type']).toBe('Error');
+        expect(span?.attributes['http.response.status_code']).toBeUndefined();
+        expect(span?.attributes['klex.provider.error.code']).toBeUndefined();
+        expect(span?.status.message).toBeUndefined();
+        expect(
+          JSON.stringify({
+            attributes: span?.attributes,
+            events: span?.events,
+          }),
+        ).not.toContain('private');
+      } finally {
+        await provider.shutdown();
+      }
+    });
+  });
+});
+
 describe('KlexOpenTelemetry — model content', () => {
-  it('exports model content in the GenAI parts format at debug', async () => {
-    const attributes = await exportContentCall({ level: 'debug' });
+  it('exports model content in the GenAI parts format on chat spans at debug', async () => {
+    const spans = await exportContentCall({ level: 'debug' });
+    const chat = findSpanByOp(spans, 'chat');
+    const attributes = chat?.attributes ?? {};
 
     expect(parseAttribute(attributes['gen_ai.system_instructions'])).toEqual([
       { type: 'text', content: 'System instructions' },
@@ -141,96 +534,250 @@ describe('KlexOpenTelemetry — model content', () => {
   });
 
   it('exports no content at advanced', async () => {
-    const attributes = await exportContentCall({ level: 'advanced' });
+    const spans = await exportContentCall({ level: 'advanced' });
+    const chat = findSpanByOp(spans, 'chat');
+    const invokeAgent = findSpanByOp(spans, 'invoke_agent');
+    const attributes = chat?.attributes ?? {};
 
     expect(attributes['gen_ai.system_instructions']).toBeUndefined();
     expect(attributes['gen_ai.input.messages']).toBeUndefined();
     expect(attributes['gen_ai.output.messages']).toBeUndefined();
     expect(attributes['gen_ai.request.model']).toBe('gpt-test');
-    expect(attributes['gen_ai.operation.name']).toBe('invoke_agent');
+    expect(attributes['gen_ai.operation.name']).toBe('chat');
     expect(attributes['gen_ai.conversation.id']).toBe('session-1');
+    expect(invokeAgent?.attributes['gen_ai.conversation.id']).toBeUndefined();
   });
 
   it('does not record content the caller opted out of', async () => {
-    const { exporter, provider, telemetry } = createSpanHarness('debug');
-    telemetry.onStart(
-      makeOtelStartEvent({
-        callId: 'opt-out',
-        operationId: 'ai.generateText',
-        provider: 'openai',
-        modelId: 'gpt-test',
-        messages: [{ role: 'user', content: 'secret' }],
-        recordInputs: false,
-      }),
-    );
-    telemetry.onEnd(
-      makeOtelEndEvent({
-        callId: 'opt-out',
-        finishReason: 'stop',
-        usage: { inputTokens: 1, outputTokens: 1 },
-        text: 'visible',
-      }),
-    );
-    await provider.forceFlush();
-    const attributes = exporter.getFinishedSpans()[0]?.attributes ?? {};
-    await provider.shutdown();
+    const spans = await exportContentCall({
+      level: 'debug',
+      recordInputs: false,
+    });
+    const attributes = findSpanByOp(spans, 'chat')?.attributes ?? {};
 
     expect(attributes['gen_ai.input.messages']).toBeUndefined();
     expect(attributes['gen_ai.output.messages']).toBeDefined();
   });
 });
 
-describe('KlexOpenTelemetry — Agent Observability marker', () => {
-  it('marks every model span without exporting content at advanced', async () => {
-    const attributes = await exportContentCall({ level: 'advanced' });
+describe('KlexOpenTelemetry — Agent Observability spanType filtering', () => {
+  it('marks only chat (languageModel) spans as recordable and suppresses invoke_agent/step duplicates at advanced', async () => {
+    const spans = await exportContentCall({
+      level: 'advanced',
+      telemetryOptions: {
+        agentName: '  Knuth  ',
+        getAgentId: () => 'client-1',
+      },
+      runtimeContext: {
+        'conversation.id': 'default',
+        'conversation.epoch': 'cp-1',
+      },
+    });
+    const invokeAgent = findSpanByOp(spans, 'invoke_agent');
+    const step = findSpanByOp(spans, 'agent_step');
+    const chat = findSpanByOp(spans, 'chat');
 
-    expect(attributes['agento11y.record']).toBe(true);
-    expect(attributes['gen_ai.input.messages']).toBeUndefined();
+    expect(invokeAgent).toBeDefined();
+    expect(step).toBeDefined();
+    expect(chat).toBeDefined();
+
+    expect(invokeAgent?.attributes['agento11y.record']).toBe(false);
+    expect(invokeAgent?.attributes['gen_ai.conversation.id']).toBeUndefined();
+    expect(invokeAgent?.attributes['gen_ai.agent.id']).toBeUndefined();
+
+    expect(step?.attributes['agento11y.record']).toBe(false);
+    expect(step?.attributes['gen_ai.conversation.id']).toBeUndefined();
+    expect(step?.attributes['gen_ai.agent.id']).toBeUndefined();
+
+    expect(chat?.attributes['agento11y.record']).toBe(true);
+    expect(chat?.attributes['gen_ai.conversation.id']).toBe(
+      'default:client-1:cp-1',
+    );
+    expect(chat?.attributes['gen_ai.agent.id']).toBe('client-1');
+    expect(chat?.attributes['gen_ai.agent.name']).toBe('Knuth');
+    expect(chat?.attributes['gen_ai.input.messages']).toBeUndefined();
   });
 
-  it('keeps the marker next to content at debug', async () => {
-    const attributes = await exportContentCall({ level: 'debug' });
+  it('keeps the marker next to content on chat spans at debug while keeping wrappers non-recorded', async () => {
+    const spans = await exportContentCall({
+      level: 'debug',
+      telemetryOptions: {
+        agentName: 'Knuth',
+        getAgentId: () => 'client-1',
+      },
+    });
+    const invokeAgent = findSpanByOp(spans, 'invoke_agent');
+    const step = findSpanByOp(spans, 'agent_step');
+    const chat = findSpanByOp(spans, 'chat');
 
-    expect(attributes['agento11y.record']).toBe(true);
-    expect(attributes['gen_ai.input.messages']).toBeDefined();
+    expect(invokeAgent?.attributes['agento11y.record']).toBe(false);
+    expect(step?.attributes['agento11y.record']).toBe(false);
+    expect(chat?.attributes['agento11y.record']).toBe(true);
+    expect(chat?.attributes['gen_ai.agent.name']).toBe('Knuth');
+    expect(chat?.attributes['gen_ai.input.messages']).toBeDefined();
+  });
+
+  it.each([
+    'extension:io.stagewise/context-compaction',
+    'extension:io.stagewise/episode-summary',
+    'extension:core:instinct-classifier',
+  ])(
+    'excludes background housekeeping extension %s from Agent Observability',
+    async (functionId) => {
+      const spans = await exportContentCall({
+        level: 'debug',
+        functionId,
+        telemetryOptions: {
+          agentName: 'Knuth',
+          getAgentId: () => 'client-1',
+        },
+        runtimeContext: {
+          'conversation.id': 'default',
+          'conversation.epoch': 'cp-1',
+        },
+      });
+      const invokeAgent = findSpanByOp(spans, 'invoke_agent');
+      const step = findSpanByOp(spans, 'agent_step');
+      const chat = findSpanByOp(spans, 'chat');
+
+      for (const span of [invokeAgent, step, chat]) {
+        expect(span).toBeDefined();
+        expect(span?.attributes['agento11y.record']).toBe(false);
+        expect(span?.attributes['gen_ai.conversation.id']).toBeUndefined();
+        expect(span?.attributes['gen_ai.agent.id']).toBeUndefined();
+      }
+      expect(chat?.attributes['klex.call.source']).toBe('extension');
+      expect(chat?.attributes['klex.extension.id']).toBe(
+        functionId.slice('extension:'.length),
+      );
+    },
+  );
+
+  it('records AI SDK execute_tool spans on normal calls and excludes them on housekeeping calls', async () => {
+    const { exporter, provider, telemetry } = createSpanHarness('advanced', {
+      agentName: 'Knuth',
+      getAgentId: () => 'client-1',
+    });
+    const runToolCall = async (functionId: string) => {
+      const model = new MockLanguageModelV4({
+        provider: 'openai.chat',
+        modelId: 'gpt-test',
+        doGenerate: async () => ({
+          content: [
+            {
+              type: 'tool-call',
+              toolCallId: 'call-1',
+              toolName: 'lookup',
+              input: '{}',
+            },
+          ],
+          finishReason: { unified: 'tool-calls', raw: 'tool-calls' },
+          usage: {
+            inputTokens: {
+              total: 10,
+              noCache: 10,
+              cacheRead: 0,
+              cacheWrite: 0,
+            },
+            outputTokens: { total: 5, text: 5, reasoning: 0 },
+          },
+          warnings: [],
+        }),
+      });
+      await generateText({
+        model,
+        prompt: 'run tool',
+        maxRetries: 0,
+        tools: {
+          lookup: tool({
+            description: 'lookup',
+            inputSchema: z.object({}),
+            execute: async () => ({ ok: true }),
+          }),
+        },
+        telemetry: {
+          isEnabled: true,
+          integrations: [telemetry],
+          functionId,
+          includeRuntimeContext: {
+            'conversation.id': true,
+            'conversation.epoch': true,
+          },
+        },
+        runtimeContext: {
+          'conversation.id': 'default',
+          'conversation.epoch': 'cp-tool',
+        },
+      });
+    };
+
+    try {
+      await runToolCall('extension:memory');
+      await provider.forceFlush();
+      const recordedTool = findSpanByOp(
+        exporter.getFinishedSpans(),
+        'execute_tool',
+      );
+      expect(recordedTool).toBeDefined();
+      expect(recordedTool?.attributes['agento11y.record']).toBe(true);
+      expect(recordedTool?.attributes['gen_ai.conversation.id']).toBe(
+        'default:client-1:cp-tool',
+      );
+      expect(recordedTool?.attributes['gen_ai.agent.id']).toBe('client-1');
+      expect(recordedTool?.attributes['gen_ai.agent.name']).toBe('Knuth');
+
+      exporter.reset();
+      await runToolCall('extension:io.stagewise/episode-summary');
+      await provider.forceFlush();
+      const housekeepingTool = findSpanByOp(
+        exporter.getFinishedSpans(),
+        'execute_tool',
+      );
+      expect(housekeepingTool).toBeDefined();
+      expect(housekeepingTool?.attributes['agento11y.record']).toBe(false);
+      expect(
+        housekeepingTool?.attributes['gen_ai.conversation.id'],
+      ).toBeUndefined();
+    } finally {
+      await provider.shutdown();
+    }
   });
 });
 
 describe('KlexOpenTelemetry — agent identity', () => {
-  it('records the configured agent name and enrolled agent id', async () => {
+  it('records the configured agent name and enrolled agent id on chat spans', async () => {
     let agentId: string | null = null;
     const { exporter, provider, telemetry } = createSpanHarness('advanced', {
       agentName: '  Klex  ',
       getAgentId: () => agentId,
     });
-    const run = (callId: string, functionId: string) => {
-      telemetry.onStart(
-        makeOtelStartEvent({
-          callId,
-          operationId: 'ai.generateText',
-          provider: 'openai',
-          modelId: 'gpt-test',
+    const run = async (functionId: string) => {
+      await generateText({
+        model: createMockLanguageModel('gpt-test'),
+        prompt: 'hello',
+        maxRetries: 0,
+        telemetry: {
+          isEnabled: true,
+          integrations: [telemetry],
           functionId,
-        }),
-      );
-      telemetry.onEnd(
-        makeOtelEndEvent({
-          callId,
-          finishReason: 'stop',
-          usage: { inputTokens: 1, outputTokens: 1 },
-        }),
-      );
+        },
+      });
     };
 
-    run('before-enrollment', 'chat-session');
+    await run('chat-session');
     agentId = 'client-1';
-    run('after-enrollment', 'extension:vision');
+    await run('extension:vision');
     await provider.forceFlush();
 
-    const [first, second] = exporter.getFinishedSpans();
+    const chats = exporter
+      .getFinishedSpans()
+      .filter((span) => span.attributes['gen_ai.operation.name'] === 'chat');
+    const [first, second] = chats;
+    expect(first?.attributes['agento11y.record']).toBe(true);
     expect(first?.attributes['gen_ai.agent.name']).toBe('Klex');
     expect(first?.attributes['gen_ai.agent.id']).toBeUndefined();
     expect(first?.attributes['klex.call.source']).toBe('chat');
+    expect(second?.attributes['agento11y.record']).toBe(true);
     expect(second?.attributes['gen_ai.agent.id']).toBe('client-1');
     expect(second?.attributes['gen_ai.agent.name']).toBe('Klex');
     expect(second?.attributes['klex.call.source']).toBe('extension');
@@ -238,45 +785,60 @@ describe('KlexOpenTelemetry — agent identity', () => {
     await provider.shutdown();
   });
 
-  it('scopes the default conversation id by agent', async () => {
+  it('scopes the default conversation id by agent and epoch on chat spans only', async () => {
     let agentId: string | null = null;
     const { exporter, provider, telemetry } = createSpanHarness('advanced', {
       getAgentId: () => agentId,
       fallbackAgentId: 'instance-1',
     });
-    const run = (callId: string, conversationId: string) => {
-      telemetry.onStart(
-        makeOtelStartEvent({
-          callId,
-          operationId: 'ai.generateText',
-          provider: 'openai',
-          modelId: 'gpt-test',
-          runtimeContext: { 'conversation.id': conversationId },
-        }),
-      );
-      telemetry.onEnd(
-        makeOtelEndEvent({
-          callId,
-          finishReason: 'stop',
-          usage: { inputTokens: 1, outputTokens: 1 },
-        }),
-      );
+    const run = async (conversationId: string, conversationEpoch?: string) => {
+      await generateText({
+        model: createMockLanguageModel('gpt-test'),
+        prompt: 'hello',
+        maxRetries: 0,
+        telemetry: {
+          isEnabled: true,
+          integrations: [telemetry],
+          functionId: 'chat-session',
+          includeRuntimeContext: {
+            'conversation.id': true,
+            ...(conversationEpoch !== undefined && {
+              'conversation.epoch': true,
+            }),
+          },
+        },
+        runtimeContext: {
+          'conversation.id': conversationId,
+          ...(conversationEpoch !== undefined && {
+            'conversation.epoch': conversationEpoch,
+          }),
+        },
+      });
     };
 
-    run('unenrolled', 'default');
+    await run('default', 'boot-1');
     agentId = 'client-1';
-    run('enrolled', 'default');
-    run('child', 'child-uuid');
+    await run('default', 'cp-2');
+    await run('child-uuid');
+    await run('memory-uuid', 'ep-3');
     await provider.forceFlush();
 
-    const ids = exporter
-      .getFinishedSpans()
+    const spans = exporter.getFinishedSpans();
+    const chatIds = spans
+      .filter((span) => span.attributes['gen_ai.operation.name'] === 'chat')
       .map((span) => span.attributes['gen_ai.conversation.id']);
-    expect(ids).toEqual([
-      'default:instance-1',
-      'default:client-1',
+    expect(chatIds).toEqual([
+      'default:instance-1:boot-1',
+      'default:client-1:cp-2',
       'child-uuid',
+      'memory-uuid:ep-3',
     ]);
+    for (const wrapper of spans.filter(
+      (span) => span.attributes['gen_ai.operation.name'] !== 'chat',
+    )) {
+      expect(wrapper.attributes['agento11y.record']).toBe(false);
+      expect(wrapper.attributes['gen_ai.conversation.id']).toBeUndefined();
+    }
     await provider.shutdown();
   });
 });
@@ -285,11 +847,13 @@ describe('GenAiIdentitySpanProcessor', () => {
   function createIdentityHarness(
     agentId: string | null,
     fallbackAgentId?: string,
+    agentName?: string,
   ) {
     const exporter = new InMemorySpanExporter();
     const provider = new BasicTracerProvider({
       spanProcessors: [
         new GenAiIdentitySpanProcessor({
+          agentName,
           getAgentId: () => agentId,
           fallbackAgentId,
         }),
@@ -299,14 +863,19 @@ describe('GenAiIdentitySpanProcessor', () => {
     return { exporter, provider, tracer: provider.getTracer('test') };
   }
 
-  it('marks Klex tool spans with the Agent Observability identity', async () => {
-    const { exporter, provider, tracer } = createIdentityHarness('client-1');
+  it('marks Klex tool spans with Agent Observability identity and bounded epoch', async () => {
+    const { exporter, provider, tracer } = createIdentityHarness(
+      'client-1',
+      undefined,
+      '  Knuth  ',
+    );
     tracer
       .startSpan('execute_tool read_file', {
         attributes: {
           'gen_ai.operation.name': 'execute_tool',
           'gen_ai.tool.name': 'read_file',
           'klex.session.id': 'session-1',
+          'klex.conversation.epoch': 'ep-42',
         },
       })
       .end();
@@ -315,16 +884,30 @@ describe('GenAiIdentitySpanProcessor', () => {
     const attributes = exporter.getFinishedSpans()[0]?.attributes ?? {};
     expect(attributes['agento11y.record']).toBe(true);
     expect(attributes['gen_ai.agent.id']).toBe('client-1');
-    expect(attributes['gen_ai.conversation.id']).toBe('session-1');
+    expect(attributes['gen_ai.agent.name']).toBe('Knuth');
+    expect(attributes['gen_ai.conversation.id']).toBe('session-1:ep-42');
     await provider.shutdown();
   });
 
   it.each([
-    { agentId: 'client-1', expected: 'default:client-1' },
-    { agentId: null, expected: 'default:instance-1' },
+    {
+      agentId: 'client-1',
+      epoch: 'cp-9',
+      expected: 'default:client-1:cp-9',
+    },
+    {
+      agentId: null,
+      epoch: 'cp-9',
+      expected: 'default:instance-1:cp-9',
+    },
+    {
+      agentId: 'client-1',
+      epoch: undefined,
+      expected: 'default:client-1',
+    },
   ])(
-    'scopes default tool spans by agent ($expected)',
-    async ({ agentId, expected }) => {
+    'scopes default tool spans by agent and epoch ($expected)',
+    async ({ agentId, epoch, expected }) => {
       const { exporter, provider, tracer } = createIdentityHarness(
         agentId,
         'instance-1',
@@ -334,6 +917,7 @@ describe('GenAiIdentitySpanProcessor', () => {
           attributes: {
             'gen_ai.operation.name': 'execute_tool',
             'klex.session.id': 'default',
+            ...(epoch !== undefined && { 'klex.conversation.epoch': epoch }),
           },
         })
         .end();
@@ -362,7 +946,7 @@ describe('GenAiIdentitySpanProcessor', () => {
     await provider.shutdown();
   });
 
-  it('leaves AI SDK spans and non-GenAI spans unchanged', async () => {
+  it('leaves AI SDK spans (both true and false) and non-GenAI spans unchanged', async () => {
     const { exporter, provider, tracer } = createIdentityHarness('client-1');
     tracer
       .startSpan('chat gpt-test', {
@@ -374,13 +958,28 @@ describe('GenAiIdentitySpanProcessor', () => {
       })
       .end();
     tracer
+      .startSpan('invoke_agent gpt-test', {
+        attributes: {
+          'gen_ai.operation.name': 'invoke_agent',
+          'agento11y.record': false,
+          'klex.session.id': 'default',
+        },
+      })
+      .end();
+    tracer
       .startSpan('turn', { attributes: { 'klex.session.id': 'session-1' } })
       .end();
     await provider.forceFlush();
 
-    const [sdkSpan, turnSpan] = exporter.getFinishedSpans();
-    expect(sdkSpan?.attributes['gen_ai.agent.id']).toBeUndefined();
-    expect(sdkSpan?.attributes['gen_ai.conversation.id']).toBe('session-sdk');
+    const [sdkChatSpan, sdkWrapperSpan, turnSpan] = exporter.getFinishedSpans();
+    expect(sdkChatSpan?.attributes['gen_ai.agent.id']).toBeUndefined();
+    expect(sdkChatSpan?.attributes['gen_ai.conversation.id']).toBe(
+      'session-sdk',
+    );
+    expect(sdkWrapperSpan?.attributes['agento11y.record']).toBe(false);
+    expect(
+      sdkWrapperSpan?.attributes['gen_ai.conversation.id'],
+    ).toBeUndefined();
     expect(turnSpan?.attributes['agento11y.record']).toBeUndefined();
     expect(turnSpan?.attributes['gen_ai.conversation.id']).toBeUndefined();
     await provider.shutdown();
@@ -575,6 +1174,8 @@ describe('evaluation telemetry', () => {
           cacheUsageReported: false,
         });
         const span = exporter.getFinishedSpans()[0];
+        expect(span?.attributes['agento11y.record']).toBe(false);
+        expect(span?.attributes['gen_ai.conversation.id']).toBeUndefined();
         expect(span?.attributes['gen_ai.response.model']).toBe('returned');
         expect(span?.attributes['gen_ai.usage.input_tokens']).toBe(
           usage?.inputTokens,
@@ -730,7 +1331,8 @@ describe('ModelCallUsageTelemetry — model ID propagation', () => {
     );
 
     expect(records).toHaveLength(1);
-    const record = records[0]!;
+    const record = records[0];
+    assert(record);
     expect(record.providerType).toBe('openai');
     expect(record.providerId).toBe('work');
     expect(record.endpointId).toBeNull();
@@ -770,7 +1372,8 @@ describe('ModelCallUsageTelemetry — model ID propagation', () => {
     );
 
     expect(records).toHaveLength(1);
-    const record = records[0]!;
+    const record = records[0];
+    assert(record);
     expect(record.providerType).toBe('anthropic');
     expect(record.providerId).toBe('personal');
     expect(record.endpointId).toBeNull();
@@ -815,7 +1418,8 @@ describe('ModelCallUsageTelemetry — model ID propagation', () => {
     );
 
     expect(records).toHaveLength(1);
-    const record = records[0]!;
+    const record = records[0];
+    assert(record);
     expect(record.modelId).toBe('gpt-4o');
     expect(record.providerId).toBe('openai');
     expect(record.modelId).not.toBe('unknown');
@@ -847,7 +1451,8 @@ describe('ModelCallUsageTelemetry — model ID propagation', () => {
     );
 
     expect(records).toHaveLength(1);
-    const record = records[0]!;
+    const record = records[0];
+    assert(record);
     expect(record.modelId).toBe('claude-sonnet-4');
     expect(record.providerId).toBe('anthropic');
     expect(record.modelId).not.toBe('unknown');
@@ -885,7 +1490,8 @@ describe('ModelCallUsageTelemetry — model ID propagation', () => {
     );
 
     expect(records).toHaveLength(1);
-    const record = records[0]!;
+    const record = records[0];
+    assert(record);
     expect(record.providerType).toBe('openai');
     expect(record.providerId).toBe('local');
     expect(record.endpointId).toBeNull();
@@ -922,7 +1528,8 @@ describe('ModelCallUsageTelemetry — model ID propagation', () => {
     );
 
     expect(records).toHaveLength(1);
-    const record = records[0]!;
+    const record = records[0];
+    assert(record);
     expect(record.providerType).toBe('openai');
     expect(record.providerId).toBe('work');
     expect(record.modelId).toBe('gpt-4o');
@@ -959,7 +1566,8 @@ describe('ModelCallUsageTelemetry — model ID propagation', () => {
     });
 
     expect(records).toHaveLength(1);
-    const record = records[0]!;
+    const record = records[0];
+    assert(record);
     expect(record.providerType).toBe('openai');
     expect(record.providerId).toBe('custom');
     expect(record.endpointId).toBeNull();
@@ -1034,7 +1642,8 @@ describe('ModelCallUsageTelemetry — model ID propagation', () => {
     );
 
     expect(records).toHaveLength(1);
-    const record = records[0]!;
+    const record = records[0];
+    assert(record);
     expect(record.inputCacheWriteTokens).toBe(100);
     expect(record.inputCacheReadTokens).toBe(300);
   });
@@ -1087,7 +1696,8 @@ describe('ModelCallUsageTelemetry — model ID propagation', () => {
     );
 
     expect(records).toHaveLength(1);
-    const record = records[0]!;
+    const record = records[0];
+    assert(record);
     expect(record.ttftMs).toBe(250);
     expect(record.totalDurationMs).toBe(1500);
   });
@@ -1121,11 +1731,12 @@ describe('ModelCallUsageTelemetry — model ID propagation', () => {
     );
 
     expect(records).toHaveLength(1);
-    const record = records[0]!;
+    const record = records[0];
+    assert(record);
     expect(record.ttftMs).toBeNull();
     // totalDurationMs falls back to wall-clock (now - spanStartTime).
     expect(record.totalDurationMs).not.toBeNull();
-    expect(record.totalDurationMs!).toBeGreaterThanOrEqual(0);
+    expect(record.totalDurationMs).toBeGreaterThanOrEqual(0);
   });
 
   it('ttftMs is null when performance object lacks timeToFirstOutputMs', () => {
@@ -1171,7 +1782,8 @@ describe('ModelCallUsageTelemetry — model ID propagation', () => {
     );
 
     expect(records).toHaveLength(1);
-    const record = records[0]!;
+    const record = records[0];
+    assert(record);
     expect(record.ttftMs).toBeNull();
     expect(record.totalDurationMs).toBe(3000);
   });

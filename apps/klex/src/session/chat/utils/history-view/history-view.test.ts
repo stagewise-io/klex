@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 
 import type { ExtendedUIMessage } from '@/session/chat/message-types';
 
+import { dataBlock, field } from './blocks';
+import type { DataPartRegistry } from './data-parts';
 import { createHistoryView } from './history-view';
 import {
   createInstinctHistoryView,
@@ -40,7 +42,7 @@ it.each([
     ];
     for (const view of [
       createTranscriptHistoryView(),
-      createInstinctHistoryView({ data: {} }),
+      createInstinctHistoryView({}),
     ]) {
       const result = view.render(history);
       expect(result.text).toContain('incident.opened');
@@ -51,6 +53,45 @@ it.each([
     }
   },
 );
+
+it('limits consult and compaction transcripts to intended extension parts', () => {
+  const included = [
+    'time',
+    'timezone',
+    'todos',
+    'consult-report',
+    'filtered-input',
+  ];
+  const excluded = [
+    'loaded-memory',
+    'mcp-resource-state',
+    'mcp-events-catalog',
+  ];
+  const keys = [...included, ...excluded];
+  const transformers: DataPartRegistry = Object.fromEntries(
+    keys.map((key) => [
+      key,
+      () => [
+        { type: key, fields: [field('value', `marker-${key}`, 'trusted')] },
+      ],
+    ]),
+  );
+  const history: ExtendedUIMessage[] = [
+    {
+      id: 'extension-parts',
+      role: 'user',
+      parts: keys.map((key) => ({
+        type: `data-${key}`,
+        data: {},
+      })) as ExtendedUIMessage['parts'],
+    },
+  ];
+  const text = createTranscriptHistoryView(undefined, transformers).render(
+    history,
+  ).text;
+  for (const key of included) expect(text).toContain(`marker-${key}`);
+  for (const key of excluded) expect(text).not.toContain(`marker-${key}`);
+});
 
 const LIMIT = { max: 50, truncate: 'middle' } as const;
 
@@ -70,12 +111,7 @@ const FILTER: HistoryFilterOptions = {
     media: 'placeholder',
   },
   summary: false,
-  data: {
-    time: (data) =>
-      typeof data === 'object' && data !== null && 'label' in data
-        ? { label: 'time', value: String(data.label) }
-        : null,
-  },
+  dataParts: { keys: ['time'] },
 };
 
 const HISTORY: ExtendedUIMessage[] = [
@@ -131,27 +167,40 @@ describe('createHistoryView', () => {
   it('filters, projects, and renders the whole history as lines', () => {
     const view = createHistoryView({
       filter: { ...FILTER, skipMessage: (message) => message.id === 'm1' },
+      transformers: {
+        time: (data) =>
+          typeof data === 'object' && data !== null && 'label' in data
+            ? [dataBlock('time', String(data.label))]
+            : [],
+      },
     });
     const result = view.render(HISTORY);
 
     expect(result.text).toBe(
       [
-        'user',
-        '¦hello',
+        '# user',
+        'content: |',
+        '¦ hello',
         '',
-        'your_action search succeeded',
-        `¦{"query":"${'q'.repeat(19)}…`,
+        '# your_action',
+        'tool: search',
+        'status: succeeded',
+        'input: |',
+        `~ {"query":"${'q'.repeat(19)}…`,
         '',
-        'time',
-        '¦Friday',
+        '# time',
+        'content: |',
+        '¦ Friday',
         '',
-        'context chat',
-        '¦{"sourceId":"c-1"}',
-        'text',
-        '¦ping',
-        'link',
-        '¦uri: chat://1',
-        '¦name: Chat',
+        '# input',
+        'source: |',
+        '¦ chat',
+        'metadata: |',
+        '¦ {"sourceId":"c-1"}',
+        'content: |',
+        '¦ ping',
+        '¦ uri: chat://1',
+        '¦ name: Chat',
       ].join('\n'),
     );
     expect(result.cursor).toBe('c1');
@@ -164,7 +213,7 @@ describe('createHistoryView', () => {
     }).render(HISTORY, { kind: 'after-cursor', cursor: 'u1' });
 
     expect(result.text).toBe(
-      `your_action search succeeded\n¦{"query":"${'q'.repeat(19)}…`,
+      `# your_action\ntool: search\nstatus: succeeded\ninput: |\n~ {"query":"${'q'.repeat(19)}…`,
     );
     expect(result.cursor).toBe('c1');
   });
@@ -192,7 +241,9 @@ describe('createHistoryView', () => {
       },
     ]);
 
-    expect(result.text).toBe('context whatsapp\ntext\n¦look\nimage png');
+    expect(result.text).toBe(
+      '# input\nsource: |\n¦ whatsapp\ncontent: |\n¦ look\n¦ image png',
+    );
     expect(result.segments).toContainEqual({
       type: 'media',
       kind: 'image',
@@ -216,6 +267,7 @@ describe('createHistoryView', () => {
     }).render(HISTORY, { kind: 'after-cursor', cursor: 'm1' });
 
     expect(result).toEqual({
+      messageIds: [],
       text: '',
       segments: [],
       cursor: 'c1',
@@ -225,6 +277,7 @@ describe('createHistoryView', () => {
 
   it('returns an empty view for empty history', () => {
     expect(createHistoryView({ filter: FILTER }).render([])).toEqual({
+      messageIds: [],
       text: '',
       segments: [],
       cursor: null,

@@ -52,6 +52,23 @@ async function readRegistryFile(dir: string) {
 const content = { description: 'Fix the build.', body: 'Run pnpm build.' };
 
 describe('skill references', () => {
+  it('snapshots complete documents and metadata behind queued mutations', async () => {
+    const { registry } = await started();
+    registry.claimNamespace('memory', 'learning');
+    const learning = registry.forNamespace('learning');
+    const write = learning.put('deploy', content);
+    const read = registry.snapshot();
+    await write;
+    const captured = await read;
+    expect(captured[0]!.body).toBe(content.body);
+    const metadata = learning.setMetadata('deploy', {
+      loadOn: [{ type: 'contentPattern', pattern: 'deploy' }],
+    });
+    const next = registry.snapshot();
+    await metadata;
+    expect((await next)[0]!.metadata.loadOn).toHaveLength(1);
+    expect(captured[0]!.metadata.loadOn).toBeUndefined();
+  });
   it('writes, reloads, limits and deletes reference files with the skill', async () => {
     const { registry, dir } = await started();
     registry.claimNamespace('memory', 'learning');
@@ -167,6 +184,85 @@ describe('skill registry namespaces', () => {
       'templates/keep',
       'templates/new',
     ]);
+  });
+
+  it('puts whole admin skills with references after validating everything', async () => {
+    const { registry, dir } = await started();
+    const created = await registry.put('user/deploy', content, {
+      references: { examples: 'One.', notes: 'Two.' },
+      metadata: { importedFrom: 'hermes' },
+    });
+    expect(created.created).toBe(true);
+    expect(created.skill).toMatchObject({
+      id: 'user/deploy',
+      references: ['examples', 'notes'],
+      userEdited: true,
+      metadata: { importedFrom: 'hermes' },
+    });
+
+    for (const [id, options] of [
+      ['templates/deploy', {}],
+      ['notes/deploy', {}],
+      ['user/Bad_Name', {}],
+      ['user/deploy', { references: { '../escape': 'x' } }],
+      ['user/deploy', { references: { examples: ' ' } }],
+      ['user/deploy', { metadata: { blob: 'x'.repeat(MAX_METADATA_BYTES) } }],
+      [
+        'user/deploy',
+        {
+          references: Object.fromEntries(
+            ['a', 'b', 'c', 'd', 'e', 'f'].map((name) => [name, 'x']),
+          ),
+        },
+      ],
+    ] as const) {
+      await expect(
+        registry.put(id, { description: 'New.', body: 'New.' }, options),
+      ).rejects.toBeInstanceOf(SkillValidationError);
+    }
+    expect(registry.get('user/deploy')).toMatchObject({
+      description: content.description,
+      references: ['examples', 'notes'],
+    });
+    expect(registry.readReference('user/deploy', 'examples')).toBe('One.');
+
+    registry.tick();
+    const replaced = await registry.put('user/deploy', content, {
+      references: { examples: 'Changed.' },
+    });
+    expect(replaced.created).toBe(false);
+    expect(replaced.skill).toMatchObject({
+      references: ['examples'],
+      updatedTurn: 1,
+      metadata: {},
+    });
+    await expect(
+      readFile(join(dir, 'skills', 'user', 'deploy', 'references', 'notes.md')),
+    ).rejects.toMatchObject({ code: 'ENOENT' });
+
+    const reloaded = await started(dir);
+    expect(reloaded.registry.get('user/deploy')).toMatchObject({
+      userEdited: true,
+      references: ['examples'],
+    });
+  });
+
+  it('puts admin learnings like the namespace owner and skips no-ops', async () => {
+    const { registry } = await started();
+    registry.claimNamespace('memory', 'learning');
+    await registry.forNamespace('learning').put('deploy', content);
+    await registry.update('learning/deploy', { body: 'Edited.' });
+    expect(registry.get('learning/deploy')?.userEdited).toBe(true);
+
+    registry.tick();
+    const { skill } = await registry.put('learning/deploy', content);
+    expect(skill).toMatchObject({ userEdited: false, updatedTurn: 1 });
+
+    registry.tick();
+    const again = await registry.put('learning/deploy', content);
+    expect(again.created).toBe(false);
+    expect(again.skill.updatedTurn).toBe(1);
+    expect(again.skill.updatedAt).toBe(skill.updatedAt);
   });
 
   it('isolates handles by namespace and qualifies ids', async () => {

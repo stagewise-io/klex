@@ -8,7 +8,7 @@ import type { ExtensionFactory } from './chat/extensions/extension-api';
 import type { ChatSessionInbox } from './chat/inbox';
 import type { ExtendedUIMessage } from './chat/message-types';
 import type { SessionInboxEvent } from './inbox';
-import type { ConversationHost } from './interaction';
+import type { ActiveToolCall, ConversationHost } from './interaction';
 
 /** Stable identifier assigned to the default session. */
 export const DEFAULT_SESSION_ID = 'default';
@@ -97,6 +97,8 @@ export interface SessionInfo {
   turns: number;
   /** Total number of steps executed across all turns. */
   steps: number;
+  /** Tool calls running right now, oldest first. Names only, no inputs. */
+  activeTools?: ActiveToolCall[];
   /** Number of messages in the session history. */
   messageCount: number;
   /** ISO timestamp of session creation. */
@@ -265,6 +267,12 @@ export interface SessionContext {
   parentInstanceId?: string;
   /** Extension identifier that owns a child session. */
   extensionIdentifier?: string;
+  /**
+   * Rotate `gen_ai.conversation.id` across bounded epochs (compaction
+   * checkpoints, generation cap, and idle gap). Enabled automatically for
+   * `default` and `memory-retrieval` sessions.
+   */
+  boundedConversation?: boolean;
 }
 
 /**
@@ -292,6 +300,11 @@ export interface ChildSessionOptions {
   basePrompt: string;
   /** Lifecycle callbacks owned by the extension that spawned the child. */
   hooks?: SessionHooks;
+  /**
+   * Rotate exported `gen_ai.conversation.id` epochs for long-lived child
+   * sessions so telemetry stays well below backend conversation limits.
+   */
+  boundedConversation?: boolean;
 }
 
 /**

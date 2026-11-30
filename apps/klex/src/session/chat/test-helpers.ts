@@ -48,8 +48,15 @@ export function makeExtensionHandler() {
       Promise.resolve({ history: h, flags: {} }),
     ),
     runStepCompleteHooks: vi.fn(() => Promise.resolve()),
+
+    prepareHistoryPresentation: vi.fn(
+      async (history: readonly ExtendedUIMessage[]) => ({
+        history: structuredClone([...history]),
+      }),
+    ),
     getDataPartTransformers: vi.fn(() => ({})),
     getOwnedDataPartKeys: vi.fn(() => new Set<string>()),
+    prepareHistoryAnnotations: vi.fn(() => Promise.resolve()),
     getProvisionalStepContext: vi.fn(() => Promise.resolve({ parts: [] })),
     getTools: vi.fn(() => ({})),
     getSystemPromptParts: vi.fn(() => []),

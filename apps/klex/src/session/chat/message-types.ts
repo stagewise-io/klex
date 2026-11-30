@@ -1,6 +1,7 @@
 import type { UIMessage } from 'ai';
 
 import type { ContextDataUIPart } from '@/session/inbox';
+import type { McpInvocation } from '@/tool-provider';
 
 import type { AgentUITools } from './tools';
 
@@ -28,10 +29,11 @@ export type CheckDataUIPart = Record<string, never>;
  * session itself live here — extension-defined data parts are NOT
  * registered centrally. Extensions define their own part types locally
  * and use the helpers from `extension-api.ts` (`createDataPart`,
- * `isDataPartOf`, `dataPartTransformer`) for type-safe creation,
+ * `isDataPartOf`, `blockPartTransformer`) for type-safe creation,
  * consumption, and transformation.
  */
 export type CustomUIDataParts = {
+  mcpInvocations: McpInvocation[];
   context: ContextDataUIPart;
   continue: ContinueDataUIPart;
   check: CheckDataUIPart;

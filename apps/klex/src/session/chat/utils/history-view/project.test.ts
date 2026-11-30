@@ -67,6 +67,62 @@ describe('applyScope', () => {
 });
 
 describe('projectMessage', () => {
+  it.each(['events', 'push-notifications'])(
+    'preserves baseline %s rendering without mutating canonical data',
+    (origin) => {
+      const message = msg(
+        [
+          context({
+            metadata: { origin, data: { message: 'keep', traceId: 'hidden' } },
+            content: [{ type: 'text', text: 'native content' }],
+          }),
+        ],
+        'user',
+      );
+      const before = structuredClone(message);
+      const result = records(message, {
+        context: {
+          metadata: false,
+          text: { max: 2_000, truncate: 'end' },
+          media: 'placeholder',
+          resources: 'placeholder',
+        },
+      });
+      const rendered = JSON.stringify(result);
+      expect(rendered.includes('traceId')).toBe(origin === 'events');
+      expect(rendered).toContain('native content');
+      expect(rendered).not.toContain('abcdefgh');
+      expect(rendered.includes('hidden')).toBe(origin === 'events');
+      expect(message).toEqual(before);
+    },
+  );
+  it('does not promote raw metadata references into recovery headers or payload exposure', () => {
+    const message = msg(
+      [
+        context({
+          metadata: {
+            origin: 'push-notifications',
+            inputEventRef: 'abcdefgh',
+            data: { hidden: 'private payload' },
+          },
+          content: [],
+        }),
+      ],
+      'user',
+    );
+    const rendered = JSON.stringify(
+      records(message, {
+        context: {
+          metadata: false,
+          text: { max: 200, truncate: 'end' },
+          media: 'placeholder',
+          resources: 'placeholder',
+        },
+      }),
+    );
+    expect(rendered).not.toContain('inputEventRef:');
+    expect(rendered).not.toContain('private payload');
+  });
   it.each([
     'https://example.test/audio?token=SECRET',
     'file:///private/SECRET',
@@ -368,6 +424,7 @@ describe('projectMessage', () => {
       expect(records(message, { context: base })).toEqual([
         {
           kind: 'context',
+          type: 'input',
           source: 'whatsapp-server',
           items: [
             { kind: 'text', text: 'hello c…' },
@@ -396,6 +453,7 @@ describe('projectMessage', () => {
       ).toEqual([
         {
           kind: 'context',
+          type: 'input',
           source: 'what…',
           metadata: '{"sourceId":"c1"}',
           items: [
@@ -425,7 +483,9 @@ describe('projectMessage', () => {
             metadata: { max: 100, truncate: 'end', json: 'plain' },
           },
         }),
-      ).toEqual([{ kind: 'context', source: 'chat', items: [] }]);
+      ).toEqual([
+        { kind: 'context', type: 'input', source: 'chat', items: [] },
+      ]);
     });
 
     it('drops context parts when context is disabled', () => {
@@ -454,6 +514,7 @@ describe('projectMessage', () => {
       ).toEqual([
         {
           kind: 'context',
+          type: 'input',
           source: 'chat',
           metadata: 'sourceId: c1',
           items: [],
@@ -473,22 +534,10 @@ describe('projectMessage', () => {
       'user',
     );
     const summary = { key: 'context-summary', limit: LIMIT };
-    const projectors = {
-      time: (data: unknown) =>
-        typeof data === 'object' && data !== null && 'label' in data
-          ? { label: 'time', value: String(data.label) }
-          : null,
-    };
 
     it('projects summaries and drops unconfigured data parts', () => {
       expect(records(message, { summary })).toEqual([
         { kind: 'summary', text: 'durable…' },
-      ]);
-    });
-
-    it('uses projectors and drops rejected values', () => {
-      expect(records(message, { data: projectors })).toEqual([
-        { kind: 'data', label: 'time', value: 'Friday' },
       ]);
     });
 

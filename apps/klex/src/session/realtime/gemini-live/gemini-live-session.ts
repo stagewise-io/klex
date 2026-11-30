@@ -25,6 +25,8 @@ import {
 import { createPcmAudioMixer } from '@/media-transport/pcm-audio-mixer';
 import { createPcmResampler } from '@/media-transport/pcm-resampler';
 import { googleInputSchema } from '@/provider-registry/google-input-schema';
+import { recallAnswerText } from '@/session/chat/extensions/memory/recall';
+import { field, renderDataBlock } from '@/session/chat/utils/history-view';
 import {
   type InteractionToolResult,
   type InteractionUpdateEnvelope,
@@ -400,7 +402,7 @@ export class GeminiLiveSession implements RealtimeModelSession {
 
   async sendUpdate(update: InteractionUpdateEnvelope): Promise<void> {
     if (this.settled) return;
-    const text = renderInteractionUpdateText(update.event);
+    const text = update.modelText ?? renderInteractionUpdateText(update.event);
     if (!text.trim()) return;
     this.appendCallLog('user', 'context', text);
     this.trackUnconfirmed({
@@ -432,7 +434,12 @@ export class GeminiLiveSession implements RealtimeModelSession {
       this.functionNames.get(result.executionId) ?? result.executionId;
     const responsePayload =
       result.status === 'success'
-        ? { result: result.output ?? {} }
+        ? {
+            result:
+              recallAnswerText(result.toolName, result.output) ??
+              result.output ??
+              {},
+          }
         : { error: result.error ?? 'Tool execution failed', code: result.code };
     const text = toolResultText(result.executionId, name, responsePayload);
     this.appendCallLog('user', 'context', text);
@@ -643,7 +650,14 @@ export class GeminiLiveSession implements RealtimeModelSession {
             this.appendCallLog(
               'model',
               'context',
-              `<tool-call call-id="${call.callId}" name="${call.name}">${safeStringify(call.args)}</tool-call>`,
+              renderDataBlock({
+                type: 'tool-call',
+                fields: [
+                  field('callId', call.callId, 'bot'),
+                  field('name', call.name, 'bot'),
+                  field('input', call.args, 'bot'),
+                ],
+              }),
             );
             void this.eventQueue.push({
               type: 'tool-call',
@@ -1496,7 +1510,14 @@ function toolResultText(
   name: string,
   response: Record<string, unknown>,
 ): string {
-  return `<tool-result call-id="${callId}" name="${name}">${safeStringify(response)}</tool-result>`;
+  return renderDataBlock({
+    type: 'tool-result',
+    fields: [
+      field('callId', callId),
+      field('name', name),
+      field('output', response),
+    ],
+  });
 }
 
 function safeStringify(value: unknown): string {

@@ -20,6 +20,10 @@ import { configV10ToV11 } from './config/v10-to-v11/migration';
 import { configV11 } from './config/v10-to-v11/schemas';
 import { configV11ToV12 } from './config/v11-to-v12/migration';
 import { configV12 } from './config/v11-to-v12/schemas';
+import { configV12ToV13 } from './config/v12-to-v13/migration';
+import { configV13 } from './config/v12-to-v13/schemas';
+import { configV13ToV14 } from './config/v13-to-v14/migration';
+import { configV14 } from './config/v13-to-v14/schemas';
 import { episodicSearchV1ToV2 } from './episodic-search-index/v1-to-v2/migration';
 import { learningStateV1ToV2 } from './learning-extension-state/v1-to-v2/migration';
 import {
@@ -31,6 +35,13 @@ import { modelCallsV2ToV3 } from './model-calls/v2-to-v3/migration';
 import { sessionsV1ToV2 } from './sessions/v1-to-v2/migration';
 import { sessionsV2ToV3 } from './sessions/v2-to-v3/migration';
 import { sessionsV3ToV4 } from './sessions/v3-to-v4/migration';
+import { sessionsV4ToV5 } from './sessions/v4-to-v5/migration';
+import { sessionsV5ToV6 } from './sessions/v5-to-v6/migration';
+import { skillRegistryV1ToV2 } from './skill-registry/v1-to-v2/migration';
+import {
+  skillRegistryV1,
+  skillRegistryV2,
+} from './skill-registry/v1-to-v2/schemas';
 
 // Data-only and append-only: CI compares import identities and array prefixes.
 export const LOCAL_DATA_MIGRATIONS = {
@@ -48,6 +59,8 @@ export const LOCAL_DATA_MIGRATIONS = {
       configV10,
       configV11,
       configV12,
+      configV13,
+      configV14,
     ],
     migrations: [
       configV1ToV2,
@@ -61,6 +74,8 @@ export const LOCAL_DATA_MIGRATIONS = {
       configV9ToV10,
       configV10ToV11,
       configV11ToV12,
+      configV12ToV13,
+      configV13ToV14,
     ],
   },
   'learning-extension-state': {
@@ -68,6 +83,18 @@ export const LOCAL_DATA_MIGRATIONS = {
     migrations: [learningStateV1ToV2],
   },
   'model-calls': { migrations: [modelCallsV1ToV2, modelCallsV2ToV3] },
-  sessions: { migrations: [sessionsV1ToV2, sessionsV2ToV3, sessionsV3ToV4] },
+  sessions: {
+    migrations: [
+      sessionsV1ToV2,
+      sessionsV2ToV3,
+      sessionsV3ToV4,
+      sessionsV4ToV5,
+      sessionsV5ToV6,
+    ],
+  },
   'episodic-search-index': { migrations: [episodicSearchV1ToV2] },
+  'skill-registry': {
+    versions: [skillRegistryV1, skillRegistryV2],
+    migrations: [skillRegistryV1ToV2],
+  },
 };

@@ -2,6 +2,8 @@ import { dirname, join } from 'node:path';
 
 import { type ToolSet, tool } from 'ai';
 
+import type { ModuleLogger } from '@stagewise/logger';
+
 import type { ActivityHistory } from '@/activity-history';
 
 import type {
@@ -23,6 +25,50 @@ import {
   renderObservation,
 } from './retrieval';
 import systemPromptPart from './system-prompt-part.md';
+import { createEntityStore } from './writer/entities';
+import { createWriterState } from './writer/state';
+
+/**
+ * The only place old memory notes are converted (format 5/6 → flat format 7).
+ * Run under the application directory lock, after local-data preflight and
+ * compatibility upgrades, and before any session or memory extension starts:
+ * the writer's own store refuses unconverted notes, so it never migrates.
+ */
+export async function migrateMemoryDocuments(
+  dataDirectory: string,
+  logger: Pick<ModuleLogger, 'info' | 'warn'>,
+  options: { dryRun?: boolean } = {},
+): Promise<void> {
+  const memoryDirectory = join(dataDirectory, 'extensions/io.stagewise/memory');
+  const entities = createEntityStore(join(memoryDirectory, 'entities'), {
+    migrate: true,
+    dryRun: options.dryRun,
+    // Persist compatibility 5 before layout or matcher conversion, including
+    // installs without writer state, so older binaries refuse converted notes.
+    beforeConversionWrite: () =>
+      createWriterState(memoryDirectory).update(() => undefined),
+    onConversionPlanned: (summary) => {
+      logger.info(
+        {
+          dryRun: summary.dryRun,
+          moved: summary.moved,
+          renamed: summary.renamed,
+          collisions: summary.collisions,
+          addedInverses: summary.addedInverses,
+        },
+        summary.dryRun
+          ? 'Memory migration planned (dry run, nothing written)'
+          : 'Migrating memory notes to flat titles and tags',
+      );
+      if (summary.droppedLinks.length)
+        logger.warn(
+          { droppedLinks: summary.droppedLinks },
+          'Memory migration drops links to notes that do not exist',
+        );
+    },
+  });
+  await entities.start();
+}
 
 /** Observation batches sent per step; the rest drains on later steps. */
 const MAX_OBSERVATION_BATCHES_PER_STEP = 4;

@@ -9,10 +9,44 @@ on:
 permissions:
   contents: read
 
+# A new push to a pull request cancels its older run, which would otherwise
+# keep holding scarce macOS runners. Pushes to main get one group per commit
+# and are never cancelled.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 # Dependency setup lives in .github/actions/setup-workspace. Only pushes to main
 # write caches; pull requests read main's entries and never write their own.
 
 jobs:
+  # Pull requests run platform-matrix jobs only for the groups their changes
+  # can affect (scripts/ci-changes.mjs). Pushes to main run every group.
+  changes:
+    name: Detect Changes
+    runs-on: ubuntu-latest
+    outputs:
+      installer: ${{ steps.changes.outputs.installer }}
+      machine: ${{ steps.changes.outputs.machine }}
+      executable: ${{ steps.changes.outputs.executable }}
+      desktop: ${{ steps.changes.outputs.desktop }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          # The pull request merge commit and its base parent.
+          fetch-depth: 2
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version-file: .nvmrc
+      - run: node --test scripts/ci-changes.test.mjs
+      - id: changes
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            git diff --name-only --no-renames HEAD^1 HEAD | node scripts/ci-changes.mjs
+          else
+            node scripts/ci-changes.mjs --all
+          fi
+
   test:
     name: Unit Tests
     runs-on: ubuntu-latest
@@ -22,6 +56,9 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: ./.github/actions/setup-workspace
+      - uses: ./.github/actions/setup-rust
+        with:
+          parallel-codegen: ${{ github.event_name == 'pull_request' }}
       - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         env:
           # Same fail-fast bound as the pnpm store restore in setup-workspace.
@@ -48,6 +85,9 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: ./.github/actions/setup-workspace
+      - uses: ./.github/actions/setup-rust
+        with:
+          parallel-codegen: ${{ github.event_name == 'pull_request' }}
       - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         env:
           # Same fail-fast bound as the pnpm store restore in setup-workspace.
@@ -69,27 +109,168 @@ jobs:
           path: .turbo/cache
           key: turbo-v1-${{ github.job }}-${{ github.sha }}
 
+  rust:
+    name: Rust
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: ./.github/actions/setup-rust
+      - uses: ./.github/actions/setup-tauri-linux
+      - run: cargo fmt-check
+      - run: cargo lint
+      - run: cargo test --workspace --locked
+      - name: cargo deny
+        run: |
+          version=0.22.1
+          archive="cargo-deny-$version-x86_64-unknown-linux-musl"
+          curl --fail --silent --show-error --location --output "$RUNNER_TEMP/$archive.tar.gz" \
+            "https://github.com/EmbarkStudios/cargo-deny/releases/download/$version/$archive.tar.gz"
+          echo "13f7e825e9cb811c2f8de63f29b0f45851dfb53004029f0f2501af524728364d  $RUNNER_TEMP/$archive.tar.gz" | sha256sum --check
+          tar -xzf "$RUNNER_TEMP/$archive.tar.gz" -C "$RUNNER_TEMP"
+          "$RUNNER_TEMP/$archive/cargo-deny" check
+
+  # Builds and tests every release target, then installs the npm packages
+  # around each native build and runs them. Release builds come from
+  # release.yml with the same targets.
   klex-machine:
-    name: klex-machine (${{ matrix.os }})
+    name: klex-machine (${{ matrix.name }}${{ matrix.cross-name && format(' + {0}', matrix.cross-name) || '' }})
+    needs: changes
+    if: needs.changes.outputs.machine == 'true'
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        os:
-          - ubuntu-latest
-          - macos-latest
-          - windows-latest
+        include:
+          - name: linux-x64
+            os: ubuntu-24.04
+            target: x86_64-unknown-linux-musl
+          - name: linux-arm64
+            os: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-musl
+          # darwin-x64 is cross-compiled in the same job, so it is built but
+          # not run. Release builds dominate, so this uses a larger runner.
+          - name: darwin-arm64
+            os: macos-15-xlarge
+            target: aarch64-apple-darwin
+            cross-name: darwin-x64
+            cross-target: x86_64-apple-darwin
+          - name: win32-x64
+            os: windows-latest
+            target: x86_64-pc-windows-msvc
+          - name: win32-arm64
+            os: windows-11-arm
+            target: aarch64-pc-windows-msvc
+    defaults:
+      run:
+        shell: bash
+    env:
+      BINARY: target/${{ matrix.target }}/release/klex-machine${{ contains(matrix.target, 'windows') && '.exe' || '' }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-      # Installs only the root and @klex/machine's dependency closure.
+      - uses: ./.github/actions/setup-rust
+        with:
+          parallel-codegen: ${{ github.event_name == 'pull_request' }}
+          cache-key: ${{ matrix.target }}${{ matrix.cross-target && format('+{0}', matrix.cross-target) || '' }}
+      - uses: ./.github/actions/setup-target-cc
+        with:
+          target: ${{ matrix.target }}
+      - run: cargo test --locked --package klex-machine --target ${{ matrix.target }}
+      - run: cargo build --release --locked --package klex-machine --bin klex-machine --target ${{ matrix.target }}
+      - run: '"$BINARY" --version'
+      - if: matrix.cross-target
+        run: cargo build --release --locked --package klex-machine --bin klex-machine --target ${{ matrix.cross-target }}
+      - if: matrix.cross-target
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: klex-machine-${{ matrix.cross-name }}
+          path: target/${{ matrix.cross-target }}/release/klex-machine
+          retention-days: 14
+          if-no-files-found: error
+      - if: runner.os == 'Linux'
+        name: Verify the binary is fully static
+        run: |
+          file "$BINARY"
+          file "$BINARY" | grep -Eq '(static-pie|statically) linked'
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version-file: .nvmrc
+      - name: Install and run the npm packages
+        run: node mcp-servers/klex-machine/npm/verify.mjs --binary "$BINARY"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: klex-machine-${{ matrix.name }}
+          path: ${{ env.BINARY }}
+          retention-days: 14
+          if-no-files-found: error
+
+  # Unsigned debug bundles of Klex Desktop on every desktop OS, proving the
+  # app and its installers build. Signed releases: _release-klex-desktop.yml.
+  desktop:
+    name: Klex Desktop (${{ matrix.name }})
+    needs: changes
+    if: needs.changes.outputs.desktop == 'true'
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: linux-x64
+            os: ubuntu-22.04
+          # Tauri compilation dominates, so macOS uses a larger runner.
+          - name: darwin-arm64
+            os: macos-15-xlarge
+          - name: win32-x64
+            os: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: ./.github/actions/setup-workspace
         with:
-          install-scope: machine
-          install-filter: --filter klex --filter @klex/machine...
-      - run: pnpm --filter @klex/machine... build
-      - run: pnpm --filter @klex/machine typecheck
-      - run: pnpm --filter @klex/machine test
-      - run: pnpm --filter @klex/machine verify
+          install-scope: desktop
+          install-filter: --filter klex --filter @klex/desktop...
+      - uses: ./.github/actions/setup-rust
+        with:
+          cache-key: desktop
+      - if: runner.os == 'Linux'
+        uses: ./.github/actions/setup-tauri-linux
+      - run: pnpm --filter @klex/desktop typecheck
+      - run: pnpm --filter @klex/desktop test
+      - run: cargo test --locked --package klex-desktop
+      - run: pnpm --filter @klex/desktop tauri build --debug --ci
+        env:
+          # Builds the Windows app as a GUI-subsystem executable, like release.
+          KLEX_DESKTOP_GUI_SUBSYSTEM: '1'
+      # The release workflow's install checks, minus signatures.
+      - if: runner.os == 'Linux'
+        name: Run the AppImage and install the .deb in clean containers
+        run: |
+          version="$(node -p "require('./apps/desktop/package.json').version")"
+          apps/desktop/scripts/release/verify-linux.sh \
+            target/debug/bundle/appimage/*.AppImage target/debug/bundle/deb/*.deb "$version"
+      - if: runner.os == 'macOS'
+        name: Verify the disk image
+        run: |
+          version="$(node -p "require('./apps/desktop/package.json').version")"
+          apps/desktop/scripts/release/verify-macos.sh target/debug/bundle/dmg/*.dmg "$version"
+      - if: runner.os == 'Windows'
+        name: Install, verify, and uninstall
+        shell: pwsh
+        run: |
+          $installer = @(Get-ChildItem target/debug/bundle/nsis/*-setup.exe)
+          if ($installer.Count -ne 1) { throw "Expected one NSIS installer, found $($installer.Count)" }
+          ./apps/desktop/scripts/release/verify-windows.ps1 -Installer $installer[0].FullName
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: klex-desktop-${{ matrix.name }}
+          path: |
+            target/debug/bundle/nsis/*.exe
+            target/debug/bundle/dmg/*.dmg
+            target/debug/bundle/deb/*.deb
+            target/debug/bundle/appimage/*.AppImage
+          retention-days: 14
+          if-no-files-found: error
 
   package-release-scopes:
     name: Package Release Scopes
@@ -157,6 +338,8 @@ jobs:
 
   installer-lock-windows:
     name: Installer Lock End-to-End (Windows)
+    needs: changes
+    if: needs.changes.outputs.installer == 'true'
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -166,6 +349,8 @@ jobs:
 
   installer-e2e:
     name: Installer End-to-End (${{ matrix.os }})
+    needs: changes
+    if: needs.changes.outputs.installer == 'true'
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -182,6 +367,8 @@ jobs:
 
   executable:
     name: Packaged Executable
+    needs: changes
+    if: needs.changes.outputs.executable == 'true'
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -202,6 +389,8 @@ jobs:
 
   container:
     name: Container Image (${{ matrix.runner }})
+    needs: changes
+    if: needs.changes.outputs.executable == 'true'
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     strategy:
@@ -230,3 +419,31 @@ jobs:
             -f apps/klex/container/Dockerfile apps/klex/container/context
       - name: Smoke-test image
         run: sh apps/klex/container/smoke-image.sh klex:ci "$(node -p "require('./apps/klex/package.json').version")"
+
+  # One stable check for branch protection: skipped jobs count as passing, so
+  # path filtering never blocks a merge.
+  ci-result:
+    name: CI Result
+    if: ${{ !cancelled() }}
+    needs:
+      - changes
+      - test
+      - build
+      - rust
+      - klex-machine
+      - desktop
+      - package-release-scopes
+      - local-data-migrations
+      - installers
+      - installer-lock-windows
+      - installer-e2e
+      - executable
+      - container
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check job results
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          echo "$NEEDS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
+          echo "$NEEDS" | jq -e 'all(.[]; .result == "success" or .result == "skipped")' > /dev/null

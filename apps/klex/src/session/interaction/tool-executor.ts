@@ -6,8 +6,12 @@ import { z } from 'zod';
 import type { ModuleLogger } from '@stagewise/logger';
 
 import { isAlwaysForbiddenTelemetryAttribute } from '@/telemetry-policy';
-import type { ToolRequestContext } from '@/tool-provider';
+import {
+  createInvocationEvidence,
+  type ToolRequestContext,
+} from '@/tool-provider';
 
+import type { ActiveToolCalls } from './active-tool-calls';
 import {
   DEFAULT_TOOL_RESULT_MAX_BYTES,
   exceedsToolResultLimit,
@@ -124,6 +128,8 @@ export class ToolExecutor implements SessionToolRuntime {
       tools: ToolSet;
       modelMessages: readonly ModelMessage[];
       sessionId: string;
+      /** Active bounded conversation epoch for `execute_tool` spans. */
+      getConversationEpoch?: () => string | undefined;
       timeoutMs?: number;
       validateInput?: boolean;
       /** Maximum serialized JSON size of one tool result. */
@@ -134,6 +140,8 @@ export class ToolExecutor implements SessionToolRuntime {
         durationMs: number,
         errorType?: string,
       ) => void;
+      /** Session-wide record of the calls in flight. */
+      activeToolCalls?: ActiveToolCalls;
     },
   ) {}
 
@@ -161,7 +169,14 @@ export class ToolExecutor implements SessionToolRuntime {
   private async executeOnce(
     request: InteractionToolRequest,
   ): Promise<InteractionToolResult> {
+    const invocations = createInvocationEvidence();
+    const active = this.deps.activeToolCalls?.start(
+      request.executionId,
+      request.name,
+    );
+    let finished = false;
     const startedAt = performance.now();
+    const conversationEpoch = this.deps.getConversationEpoch?.();
     const toolSpan = trace
       .getTracer('klex')
       .startSpan(`execute_tool ${request.name}`, {
@@ -171,10 +186,14 @@ export class ToolExecutor implements SessionToolRuntime {
           'gen_ai.tool.call.id': request.executionId,
           'gen_ai.tool.type': 'function',
           'klex.session.id': this.deps.sessionId,
+          ...(conversationEpoch !== undefined
+            ? { 'klex.conversation.epoch': conversationEpoch }
+            : {}),
         },
       });
     const toolContext = trace.setSpan(context.active(), toolSpan);
     const finish = (result: InteractionToolResult): InteractionToolResult => {
+      finished = true;
       const durationMs = performance.now() - startedAt;
       const success = result.status === 'success';
       if (toolSpan.isRecording()) {
@@ -214,10 +233,19 @@ export class ToolExecutor implements SessionToolRuntime {
         'Tool call completed',
       );
       toolSpan.end();
-      return result;
+      return {
+        ...result,
+        ...(request.name === 'readMemorySection' ||
+        request.name === 'recallFromMemory'
+          ? { toolName: request.name }
+          : {}),
+        ...(invocations.values().length
+          ? { mcpInvocations: invocations.values() }
+          : {}),
+      };
     };
 
-    return context.with(toolContext, async () => {
+    const running = context.with(toolContext, async () => {
       const tool = (this.deps.tools as Record<string, Tool | undefined>)[
         request.name
       ];
@@ -276,7 +304,11 @@ export class ToolExecutor implements SessionToolRuntime {
         );
       }
 
-      const timeoutMs = this.deps.timeoutMs ?? DEFAULT_TOOL_TIMEOUT_MS;
+      const timeoutMs =
+        this.deps.timeoutMs ??
+        (request.name === 'recallFromMemory'
+          ? 130_000
+          : DEFAULT_TOOL_TIMEOUT_MS);
       const timeoutController = new AbortController();
       const timeoutTimer = setTimeout(
         () => timeoutController.abort(),
@@ -310,6 +342,11 @@ export class ToolExecutor implements SessionToolRuntime {
           executionId: request.executionId,
           signal,
           sessionId: this.deps.sessionId,
+          onMcpInvocation: (invocation) => {
+            if (!finished && invocation.executionId === request.executionId)
+              invocations.add(invocation);
+          },
+          ...(active && { onMcpCall: active.startMcp }),
         };
         const execution = Promise.resolve(
           tool.execute(validation.value, {
@@ -330,8 +367,8 @@ export class ToolExecutor implements SessionToolRuntime {
               ? errorResult(
                   request.executionId,
                   'timeout',
-                  `Tool execution timed out after ${timeoutMs}ms.`,
-                  true,
+                  `Tool execution timed out after ${timeoutMs}ms.${request.name === 'recallFromMemory' ? ' Recall exceeded its bounded budget; do not retry the same question.' : ''}`,
+                  request.name !== 'recallFromMemory',
                 )
               : errorResult(
                   request.executionId,
@@ -421,5 +458,8 @@ export class ToolExecutor implements SessionToolRuntime {
         signal.removeEventListener('abort', resolveCancellation);
       }
     });
+    // Ends with the call's result, not the tool's own promise: a tool still
+    // running after a timeout or abort must not stay listed.
+    return running.finally(() => active?.end());
   }
 }

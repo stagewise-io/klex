@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -13,6 +13,7 @@ import type { ChildSessionHandle } from '@/session/types';
 import { createSkillRegistry } from '@/skills';
 
 import { createEntityStore } from './entities';
+import { skillReadResult } from './tools';
 import { createMemoryWriterExt, firstRunStart } from './writer';
 
 vi.mock('./system-prompt.md', () => ({ default: 'Memory writer' }));
@@ -29,7 +30,10 @@ afterEach(async () => {
 });
 const id = (index: number) =>
   `history:${Buffer.from(JSON.stringify([index, 'test', String(index)])).toString('base64url')}`;
-async function fixture(completion: 'normal' | 'failed' | 'skip' = 'normal') {
+async function fixture(
+  completion: 'normal' | 'failed' | 'skip' = 'normal',
+  selfName?: string,
+) {
   const root = await mkdtemp(join(tmpdir(), 'memory-writer-'));
   directories.push(root);
   const logger = {
@@ -123,10 +127,14 @@ async function fixture(completion: 'normal' | 'failed' | 'skip' = 'normal') {
       for (const previous of children)
         expect(previous.close).toHaveBeenCalledOnce();
       terminated = false;
-      const toolsFactory = options.extensions?.find(
-        (factory) => factory.identifier === 'io.stagewise/memory-writer-tools',
+      const toolsFactory = options.extensions?.find((factory) =>
+        [
+          'io.stagewise/memory-writer-tools',
+          'io.stagewise/memory-consolidator-tools',
+        ].includes(factory.identifier),
       );
       const tools = toolsFactory?.create({} as ExtensionDeps);
+      expect(tools?.getSystemPromptPart).toBeUndefined();
       complete = async () => {
         if (completion !== 'skip') {
           await tools?.onStepComplete?.({
@@ -166,10 +174,15 @@ async function fixture(completion: 'normal' | 'failed' | 'skip' = 'normal') {
       return handle;
     },
   );
+  const hostHistory: ExtendedUIMessage[] = [];
+  const detachRecall = vi.fn();
+  const attachSource = vi.fn(() => detachRecall);
   const factory = createMemoryWriterExt({
     activities,
+    recall: { attachSource },
     skillReader: registry,
     legacyLearningDirectory: join(root, 'legacy'),
+    selfName: () => selfName,
   });
   const deps = {
     sessionId: 'default',
@@ -178,8 +191,12 @@ async function fixture(completion: 'normal' | 'failed' | 'skip' = 'normal') {
     logger,
     config: { getModelSelection: () => [] },
     createChildSession,
+    getHistory: () => hostHistory,
   } as unknown as ExtensionDeps;
   const extension = factory.create(deps);
+  expect(await extension.getSystemPromptPart?.()).toContain(
+    'readMemorySection',
+  );
   closers.push(async () => {
     await extension.onClose?.();
     await registry.close();
@@ -209,6 +226,10 @@ async function fixture(completion: 'normal' | 'failed' | 'skip' = 'normal') {
     child,
     children,
     activities,
+    attachSource,
+    detachRecall,
+    hostHistory,
+    notify: () => notify(),
     terminate: () => {
       terminated = true;
     },
@@ -216,6 +237,192 @@ async function fixture(completion: 'normal' | 'failed' | 'skip' = 'normal') {
 }
 
 describe('oldest-first memory writer', () => {
+  it('documents the emitted self, preloaded memory, and activity framing', async () => {
+    const prompt = await readFile(
+      new URL('./system-prompt.md', import.meta.url),
+      'utf8',
+    );
+    expect(prompt).toContain('`# self <name>`');
+    expect(prompt).toContain(
+      'optional bare `# memory`, `# memory-detail`, and `# skill` blocks',
+    );
+    expect(prompt).not.toContain('# opened-memory');
+    expect(prompt).not.toContain('with a `name` field');
+    expect(prompt).toContain('<previous-activities>');
+    expect(prompt).toContain('<new-activities date="YYYY-MM-DD">');
+    expect(prompt).toContain(
+      'repeat it only when the displayed minute or date changes',
+    );
+  });
+
+  it('does not write persisted messages still present in the active window', async () => {
+    const f = await fixture();
+    f.hostHistory.push(
+      ...['0', '1', '2', '3', '4'].map((id) => ({
+        id,
+        role: 'user' as const,
+        parts: [{ type: 'text' as const, text: id }],
+      })),
+    );
+    await f.extension.onStart?.();
+    await f.extension.onClose?.();
+    expect(f.createChildSession).not.toHaveBeenCalled();
+    expect(f.activities.readRange).not.toHaveBeenCalled();
+  });
+
+  it('catches up only before the oldest active message and waits for compaction', async () => {
+    const f = await fixture();
+    f.hostHistory.push(
+      ...['2', '3', '4'].map((id) => ({
+        id,
+        role: 'user' as const,
+        parts: [{ type: 'text' as const, text: id }],
+      })),
+    );
+    await f.extension.onStart?.();
+    await vi.waitFor(async () => expect((await f.state()).cursor).toBe(id(1)));
+    expect(f.createChildSession).toHaveBeenCalledTimes(1);
+
+    f.notify();
+    await f.extension.onStepStart?.();
+    await f.extension.onStepComplete?.({
+      generation: {},
+      shouldContinue: false,
+    } as never);
+    expect(f.createChildSession).toHaveBeenCalledTimes(1);
+    expect(f.extension.onStepComplete).toBeUndefined();
+
+    f.hostHistory.splice(0, 2);
+    f.compact(['2', '3']);
+    await vi.waitFor(async () => expect((await f.state()).cursor).toBe(id(3)));
+    expect(f.createChildSession).toHaveBeenCalledTimes(2);
+    expect(f.activities.readRange).toHaveBeenLastCalledWith(
+      id(1),
+      id(3),
+      60_000,
+      true,
+      expect.any(Function),
+    );
+    f.compact(['2', '3']);
+    await f.extension.onClose?.();
+    expect(f.createChildSession).toHaveBeenCalledTimes(2);
+  });
+
+  it('coalesces compactions during an active writer without overlapping children', async () => {
+    const f = await fixture();
+    let release!: () => void;
+    const blocked = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const settle = vi.mocked(f.child.waitForIdle).getMockImplementation();
+    if (!settle) throw new Error('Missing child completion mock');
+    vi.mocked(f.child.waitForIdle).mockImplementationOnce(async (...args) => {
+      await blocked;
+      return settle(...args);
+    });
+    try {
+      await f.extension.onStart?.();
+      await vi.waitFor(() =>
+        expect(f.child.waitForIdle).toHaveBeenCalledTimes(1),
+      );
+      f.compact(['5']);
+      f.compact(['6']);
+      f.compact(['6']);
+      expect(f.createChildSession).toHaveBeenCalledTimes(1);
+      expect(f.children[0]?.close).not.toHaveBeenCalled();
+    } finally {
+      release();
+    }
+    await vi.waitFor(async () => expect((await f.state()).cursor).toBe(id(6)));
+    await vi.waitFor(async () =>
+      expect((await f.state()).pendingThrough).toBeNull(),
+    );
+    // Three original chunks, then one coalesced chunk for messages 5 and 6.
+    expect(f.createChildSession).toHaveBeenCalledTimes(4);
+    for (const child of f.children) expect(child.close).toHaveBeenCalledOnce();
+    expect(f.activities.readRange).toHaveBeenLastCalledWith(
+      id(4),
+      id(6),
+      60_000,
+      true,
+      expect.any(Function),
+    );
+  });
+
+  it('consolidates once after all writer chunks settle, not after each chunk', async () => {
+    const f = await fixture();
+    const store = createEntityStore(
+      join(f.root, 'extensions/io.stagewise/memory/entities'),
+    );
+    await store.start();
+    await store.create(
+      { title: 'Project', tags: ['projects'] },
+      { General: [{ text: 'Builds widgets', sources: [], history: [] }] },
+    );
+    await f.extension.onStart?.();
+    await vi.waitFor(() =>
+      expect(
+        f.createChildSession.mock.calls.map(([options]) => options.name),
+      ).toEqual([
+        'memory-writer',
+        'memory-writer',
+        'memory-writer',
+        'memory-consolidator',
+      ]),
+    );
+    await vi.waitFor(() =>
+      expect(f.children.at(-1)?.close).toHaveBeenCalledOnce(),
+    );
+    const part = f.messages.at(-1)?.parts[0];
+    if (part?.type !== 'text') throw new Error('Missing consolidator input');
+    const input = part.text;
+    expect(input).toContain('\n\n# memory\nentity: Project');
+    expect(input).toContain('facts: |\n~ 1. Builds widgets');
+    expect(input).not.toMatch(/^~ (?:# memory|filename:|~ )/m);
+    expect(input).not.toContain('# changed-entities');
+    expect(input).toContain('revision');
+    expect(input).toContain('loadOn');
+    expect(input).toContain('# relationship-types');
+    expect(input).toContain('| worksFor | employs |');
+    expect(input).not.toContain('| employs | worksFor |');
+    expect(
+      input.match(/\| collaboratesWith \| collaboratesWith \|/g),
+    ).toHaveLength(1);
+    f.compact(['5']);
+    await vi.waitFor(async () => expect((await f.state()).cursor).toBe(id(5)));
+    expect(
+      f.createChildSession.mock.calls.map(([options]) => options.name),
+    ).toEqual([
+      'memory-writer',
+      'memory-writer',
+      'memory-writer',
+      'memory-consolidator',
+      'memory-writer',
+    ]);
+  });
+  it('renders the configured name as a trusted single value', async () => {
+    const f = await fixture('normal', '  Ada\nLovelace  ');
+    await f.extension.onStart?.();
+    await vi.waitFor(() => expect(f.messages.length).toBeGreaterThan(0));
+    const part = f.messages[0]?.parts[0];
+    if (part?.type !== 'text') throw new Error('Missing writer input');
+    const input = part.text;
+    expect(input).toMatch(/^# self Ada Lovelace\n\n# known-tags/);
+    expect(input).not.toContain('name: |');
+    await f.extension.onClose?.();
+  });
+
+  it('registers its managed read-only recall source on start and detaches it on close', async () => {
+    const h = await fixture();
+    expect(h.attachSource).not.toHaveBeenCalled();
+    await h.extension.onStart?.();
+    expect(h.attachSource).toHaveBeenCalledWith({
+      snapshot: expect.any(Function),
+      getHistory: expect.any(Function),
+    });
+    await h.extension.onClose?.();
+    expect(h.detachRecall).toHaveBeenCalledOnce();
+  });
   it('limits a first run to the newest 21 days and 3,000 messages', () => {
     const now = Date.parse('2026-11-16T12:00:00Z');
     const sources = (ages: number[]) =>
@@ -249,26 +456,23 @@ describe('oldest-first memory writer', () => {
       join(f.root, 'extensions/io.stagewise/memory/entities'),
     );
     await store.start();
-    const missing = 'project/Missing';
+    const missing = 'Missing';
     const entity = await store.create(
       {
-        name: 'Project',
-        entityType: 'project',
+        title: 'Project',
+        tags: ['projects'],
         loadOn: [],
         relatedTo: [
           {
             target: { kind: 'skill', id: 'templates/deploy' },
-            strength: 80,
             relationship: 'uses',
           },
           {
             target: { kind: 'entity', id: missing },
-            strength: 80,
             relationship: 'uses',
           },
           {
             target: { kind: 'skill', id: 'templates/missing' },
-            strength: 80,
             relationship: 'uses',
           },
         ],
@@ -344,9 +548,13 @@ describe('oldest-first memory writer', () => {
     ]);
     const input =
       (f.messages[0]?.parts[0] as { text: string } | undefined)?.text ?? '';
-    expect(input).toMatch(/^<previous-activities>\n/);
+    // Known tags open every writer session: defaults appear even when unused.
+    expect(input.startsWith('# known-tags\ntags: |\n')).toBe(true);
+    expect(input).toContain('\n  people (0)\n');
+    expect(input).toContain('\n    people/coworkers (0)\n');
+    expect(input).toContain('\n\n<previous-activities>\n');
     expect(input).toContain('message-0');
-    expect(input).not.toContain('history:');
+    expect(input).not.toContain('history: |');
     f.compact(['5']);
     await vi.waitFor(async () => expect((await f.state()).cursor).toBe(id(5)));
     expect(f.createChildSession).toHaveBeenCalledTimes(4);
@@ -371,7 +579,7 @@ describe('oldest-first memory writer', () => {
       expect.objectContaining({
         modelPurpose: 'memory',
         fallbackModelPurposes: ['chat'],
-        basePrompt: expect.stringContaining('History line format:'),
+        basePrompt: expect.stringContaining('Model data block format:'),
       }),
     );
     expect(options.extensions.map((extension) => extension.identifier)).toEqual(
@@ -440,7 +648,7 @@ describe('oldest-first memory writer', () => {
       offset: 0,
       nextOffset: null,
       scannedBytes: 100,
-      text: `Source ${id(4)} (2026-11-12)\nUser: "quoted" & <tag> 'text'\n\nSource ${id(5)} (2026-11-13T08:00:00.000Z)\nUser: next day`,
+      text: `Source ${id(4)} (2026-11-12)\nUser: "quoted" & <tag> 'text'\n\nSource ${id(5)} (2026-11-13T08:00:00.000Z)\nUser: next day\n\n# your_action\ntool: sendMessage\ninput: |\n~ text: sent\nresult: |\n¦ delivered </new-activities>`,
       truncated: false,
     });
     const neighbors = vi.spyOn(f.activities, 'listNeighbors');
@@ -466,6 +674,11 @@ describe('oldest-first memory writer', () => {
       `<new-activities date="2026-11-12">\n[4]\nUser: "quoted"`,
     );
     expect(input).toContain('[5] 2026-11-13\nUser: next day');
+    expect(input).toContain(
+      '# your_action\ntool: sendMessage\ninput: |\n~ text: sent\nresult: |\n¦ delivered </new-activities>\n</new-activities>',
+    );
+    expect(input).not.toContain('~ ~');
+    expect(input).not.toContain('~ ¦');
     expect(f.activities.readRange).toHaveBeenCalledWith(
       null,
       id(4),
@@ -479,6 +692,115 @@ describe('oldest-first memory writer', () => {
       expect.objectContaining({ limit: 1_200 }),
     );
   });
+  it('opens memory already loaded by the host session in the first input', async () => {
+    const f = await fixture();
+    await f.registry.replaceTemplateSkills([
+      { name: 'deploy', description: 'Deploy', body: 'Deploy safely.' },
+    ]);
+    const store = createEntityStore(
+      join(f.root, 'extensions/io.stagewise/memory/entities'),
+    );
+    await store.start();
+    await store.create(
+      { title: 'Ada', tags: ['people'], loadOn: [] },
+      {
+        General: [{ text: 'Ada leads design', sources: [], history: [] }],
+        'Role and work': [
+          { text: 'Owns the roadmap', sources: [], history: [] },
+        ],
+      },
+    );
+    const prefix = 'extensions/io.stagewise/memory/entities/';
+    f.hostHistory.push({
+      id: 'host',
+      role: 'user',
+      parts: [
+        {
+          type: 'data-loadedMemories',
+          data: {
+            [`${prefix}Ada.md`]: '{}',
+            'skills/templates/deploy/SKILL.md': '{}',
+          },
+        },
+        {
+          type: 'data-loadedMemorySections',
+          data: {
+            [JSON.stringify([`${prefix}Ada.md`, 'Role and work'])]: '{}',
+          },
+        },
+      ],
+    } as unknown as ExtendedUIMessage);
+    await f.extension.onStart?.();
+    await vi.waitFor(async () => expect((await f.state()).cursor).toBe(id(4)));
+    const input =
+      (f.messages[0]?.parts[0] as { text: string } | undefined)?.text ?? '';
+    const opened = input
+      .slice(input.indexOf('# memory\n'))
+      .split('\n\n<previous-activities>')[0];
+    expect(opened).toContain('# memory\nentity: Ada\n');
+    expect(opened).toContain('facts: |\n~ 1. Ada leads design');
+    expect(opened).toContain(
+      '# memory-detail\nentity: Ada\nsection: Role and work\n',
+    );
+    expect(opened).toContain('~ 1. Owns the roadmap');
+    expect(opened).toContain('# skill\nskill: templates/deploy\n');
+    expect(opened?.match(/\nrevision: [a-f0-9]+\n/g)).toHaveLength(2);
+  });
+  it.each(['separators', 'notice'] as const)(
+    'budgets preload %s without truncating memory entries',
+    async (boundary) => {
+      const f = await fixture();
+      await f.registry.replaceTemplateSkills([
+        { name: 'alpha', description: 'Alpha', body: 'A' },
+        { name: 'beta', description: 'Beta', body: 'B' },
+      ]);
+      const alpha = f.registry.get('templates/alpha');
+      const beta = f.registry.get('templates/beta');
+      if (!alpha || !beta) throw new Error('Missing template skills');
+      const target =
+        boundary === 'notice' ? 30_000 : 30_000 - skillReadResult(beta).length;
+      const padded = {
+        ...alpha,
+        body: `A${'x'.repeat(target - skillReadResult(alpha).length)}`,
+      };
+      const get = f.registry.get.bind(f.registry);
+      vi.spyOn(f.registry, 'get').mockImplementation((id) =>
+        id === 'templates/alpha' ? padded : get(id),
+      );
+      f.hostHistory.push({
+        id: 'host',
+        role: 'user',
+        parts: [
+          {
+            type: 'data-loadedMemories',
+            data: {
+              'skills/templates/alpha/SKILL.md': '{}',
+              'skills/templates/beta/SKILL.md': '{}',
+            },
+          },
+        ],
+      } as unknown as ExtendedUIMessage);
+      await f.extension.onStart?.();
+      await vi.waitFor(async () =>
+        expect((await f.state()).cursor).toBe(id(4)),
+      );
+      const input =
+        (f.messages[0]?.parts[0] as { text: string } | undefined)?.text ?? '';
+      const opened = input
+        .slice(input.search(/^# (?:skill|omission)\n/m))
+        .split('\n\n<previous-activities>')[0];
+      expect(opened).toBeDefined();
+      expect(opened?.length).toBeLessThanOrEqual(30_000);
+      const omitted = boundary === 'notice' ? 2 : 1;
+      expect(opened).toContain(
+        `${omitted} more loaded entries omitted for size; read them if needed.`,
+      );
+      if (boundary === 'separators')
+        expect(opened).toContain(skillReadResult(padded));
+      else expect(opened).not.toContain('~ templates/alpha');
+      expect(opened).not.toContain('~ templates/beta');
+    },
+  );
   it('does not create a child after shutdown', async () => {
     const f = await fixture();
     await f.extension.onStart?.();

@@ -3,6 +3,7 @@ import type { ModelMessage, ToolSet } from 'ai';
 
 import type { ModelInputCapabilities } from '@/config';
 import type { SessionInboxEvent } from '@/session/inbox';
+import type { McpInvocation } from '@/tool-provider';
 
 export type InteractionMode = 'realtime';
 
@@ -35,6 +36,8 @@ export interface PreparedInferenceContextHandle {
 }
 
 export interface InteractionUpdateEnvelope {
+  readonly modelText?: string;
+  readonly source?: { readonly messageId: string; readonly partIndex: number };
   readonly sequence: number;
   readonly eventId: string;
   readonly event: SessionInboxEvent;
@@ -47,7 +50,10 @@ export interface InteractionToolRequest {
   readonly input: JSONValue;
 }
 
-export type InteractionToolResult =
+export type InteractionToolResult = {
+  readonly mcpInvocations?: McpInvocation[];
+  readonly toolName?: string;
+} & (
   | {
       readonly executionId: string;
       readonly status: 'success';
@@ -67,7 +73,8 @@ export type InteractionToolResult =
         | 'result-too-large';
       readonly error: string;
       readonly retryable: boolean;
-    };
+    }
+);
 
 export type RealtimeCommitEvent =
   | {
@@ -117,6 +124,10 @@ export type InteractionLeaseClosure =
   | { readonly type: 'failed'; readonly error: unknown };
 
 export interface InteractionLease {
+  prepareUpdate?: (
+    update: InteractionUpdateEnvelope,
+    signal?: AbortSignal,
+  ) => Promise<InteractionUpdateEnvelope>;
   readonly id: string;
   readonly sessionId: string;
   readonly mode: InteractionMode;
@@ -125,7 +136,9 @@ export interface InteractionLease {
   bootstrap(): Promise<PreparedInferenceContextHandle>;
   acknowledgeUpdate(sequence: number): void;
   executeTool(request: InteractionToolRequest): Promise<InteractionToolResult>;
-  commit(event: RealtimeCommitEvent): Promise<void>;
+  commit(
+    event: RealtimeCommitEvent,
+  ): Promise<void | { readonly contextText: string }>;
   release(reason?: string, finalEvent?: RealtimeCommitEvent): Promise<void>;
 }
 

@@ -23,10 +23,17 @@ import {
   SESSION_HISTORY_RELATIVE_PATH,
   SESSION_HISTORY_STORE_DEFINITION,
 } from './schema';
+import {
+  decodeSnapshots,
+  encodeSnapshots,
+  pruneSnapshots,
+} from './snapshot-codec';
 import type {
   ActivityMessage,
   ActivityQuery,
   ActivitySource,
+  InputProjectionBinding,
+  InputProjectionPlanRecord,
   SessionHistoryListPage,
   SessionHistoryListQuery,
   SessionHistoryMessage,
@@ -48,7 +55,42 @@ export interface SessionHistoryDependencies {
   now?: () => Date;
 }
 
+export interface InputProjectionReview {
+  revision: string;
+  batch: number;
+  reasons: string[];
+  plan?: InputProjectionPlanRecord;
+}
+
 export interface SessionHistory {
+  recordInputProjectionFetch(revision: string, reason: string): Promise<void>;
+  pendingInputProjectionReviews(): Promise<InputProjectionReview[]>;
+  deferInputProjectionReview(review: InputProjectionReview): Promise<void>;
+  completeInputProjectionReview(
+    review: InputProjectionReview,
+    replacement?: InputProjectionPlanRecord,
+  ): Promise<void>;
+  saveInputProjectionPlan(
+    plan: InputProjectionPlanRecord,
+  ): Promise<InputProjectionPlanRecord>;
+  findInputProjectionPlan(
+    family: string,
+    shape: string,
+  ): Promise<InputProjectionPlanRecord | undefined>;
+  bindInputProjection(
+    binding: InputProjectionBinding,
+  ): Promise<InputProjectionBinding | undefined>;
+  readInputProjection(
+    sessionId: string,
+    reference: string,
+  ): Promise<
+    | {
+        binding: InputProjectionBinding;
+        plan: InputProjectionPlanRecord | undefined;
+        context: import('@/session/inbox').ContextDataUIPart;
+      }
+    | undefined
+  >;
   start(): Promise<void>;
   activityAvailable(): boolean;
   subscribeActivity(listener: () => void): () => void;
@@ -326,9 +368,10 @@ class SessionHistoryModule implements SessionHistory {
             sql: `SELECT content FROM messages WHERE session_id = 'default' AND ord = ?`,
             args: [source.ordinal],
           });
-          message = JSON.parse(
+          message = await decodeSnapshots(
+            client,
             toText(content.rows[0]?.content),
-          ) as ExtendedUIMessage;
+          );
           remaining -= source.bytes;
         }
         result.push({ ...source, message });
@@ -470,9 +513,12 @@ class SessionHistoryModule implements SessionHistory {
     const { meta } = recorder;
     const now = this.nowIso();
     const content = JSON.stringify(header);
+    const snapshotStatements: InStatement[] = [];
+    const storedContent = encodeSnapshots(content, snapshotStatements);
     const ord = await this.peekOrd(client, meta.sessionId);
     await client.batch(
       [
+        ...snapshotStatements,
         {
           sql: `INSERT INTO messages (
                   session_id, ord, instance_id, message_id, role, content,
@@ -484,7 +530,7 @@ class SessionHistoryModule implements SessionHistory {
             meta.instanceId,
             header.id,
             header.role,
-            content,
+            storedContent,
             Buffer.byteLength(content, 'utf8'),
             now,
             anchor.ord,
@@ -749,6 +795,7 @@ class SessionHistoryModule implements SessionHistory {
     // their `ord` and are excluded from the order check. Rows evicted by the
     // size cap stay known, so updates to them affect nothing and they are
     // never restored.
+    const interned = new Set<string>();
     const nextEntries = new Map<string, RecordedEntry>();
     const touched = new Set<string>([meta.instanceId]);
     const removedByInstance = new Map<string, number>();
@@ -757,10 +804,17 @@ class SessionHistoryModule implements SessionHistory {
     let messageCount = recorder.messageCount;
     for (const message of snapshot) {
       if (nextEntries.has(message.id)) continue;
-      const content = JSON.stringify(message);
-      const hash = hashContent(content);
-      const bytes = Buffer.byteLength(content, 'utf8');
+      const logicalContent = JSON.stringify(message);
+      const hash = hashContent(logicalContent);
+      const bytes = Buffer.byteLength(logicalContent, 'utf8');
       const previous = recorder.entries.get(message.id);
+      // Reordered unchanged messages are rewritten too. Budgets/revisions stay logical.
+      const unchanged =
+        previous?.hash === hash &&
+        (previous.isCheckpoint || previous.ord > lastOrd);
+      const content = unchanged
+        ? logicalContent
+        : encodeSnapshots(logicalContent, statements, interned);
       if (previous?.isCheckpoint) {
         nextEntries.set(message.id, { ...previous, hash, seen: true });
         if (previous.hash === hash) continue;
@@ -894,6 +948,7 @@ class SessionHistoryModule implements SessionHistory {
       ),
     );
 
+    statements.push(pruneSnapshots);
     await client.batch(statements, 'write');
     this.nextOrds.set(meta.sessionId, nextOrd);
     recorder.entries = nextEntries;
@@ -1092,6 +1147,7 @@ class SessionHistoryModule implements SessionHistory {
 
     // `execute` steps the pragma once and frees a single page;
     // `executeMultiple` runs it to completion.
+    await client.execute(pruneSnapshots);
     await client.executeMultiple('PRAGMA incremental_vacuum;');
     this.notifyActivity();
     this.deps.logger.info(
@@ -1167,23 +1223,30 @@ class SessionHistoryModule implements SessionHistory {
                 ORDER BY ord ASC`,
           args: [sessionId, checkpoint.coversThroughOrd],
         });
+        const tailEntries: SessionHistoryWindowEntry[] = [];
+        // Hydration can issue snapshot queries. Keep startup fan-out bounded.
+        for (const row of tail.rows) {
+          tailEntries.push(
+            await toWindowEntry(
+              client,
+              toNumber(row.ord),
+              toText(row.instance_id),
+              toText(row.content),
+              false,
+            ),
+          );
+        }
         return {
           hasCheckpoint: true,
           entries: [
-            toWindowEntry(
+            await toWindowEntry(
+              client,
               checkpoint.ord,
               checkpoint.instanceId,
               checkpoint.content,
               true,
             ),
-            ...tail.rows.map((row) =>
-              toWindowEntry(
-                toNumber(row.ord),
-                toText(row.instance_id),
-                toText(row.content),
-                false,
-              ),
-            ),
+            ...tailEntries,
           ],
         };
       }
@@ -1213,7 +1276,8 @@ class SessionHistoryModule implements SessionHistory {
           bytes += size;
           beforeOrd = toNumber(row.ord);
           entries.push(
-            toWindowEntry(
+            await toWindowEntry(
+              client,
               beforeOrd,
               toText(row.instance_id),
               toText(row.content),
@@ -1295,36 +1359,307 @@ class SessionHistoryModule implements SessionHistory {
     instanceId: string,
     query: SessionHistoryMessagesQuery,
   ): Promise<SessionHistoryMessagesPage | undefined> {
-    const session = await this.getSession(instanceId);
-    if (!session) return undefined;
-    const client = this.requireClient();
-    const result = await client.execute({
-      sql: `SELECT ord, content, persisted_at FROM messages
+    return this.enqueueResult(async () => {
+      const session = await this.getSession(instanceId);
+      if (!session) return undefined;
+      const client = this.requireClient();
+      const result = await client.execute({
+        sql: `SELECT ord, content, persisted_at FROM messages
             WHERE instance_id = ? AND (? IS NULL OR ord < ?)
             ORDER BY ord DESC
             LIMIT ?`,
-      args: [
-        instanceId,
-        query.beforeSeq ?? null,
-        query.beforeSeq ?? null,
-        query.limit + 1,
-      ],
+        args: [
+          instanceId,
+          query.beforeSeq ?? null,
+          query.beforeSeq ?? null,
+          query.limit + 1,
+        ],
+      });
+      const hasMore = result.rows.length > query.limit;
+      const messages: SessionHistoryMessage[] = await Promise.all(
+        result.rows
+          .slice(0, query.limit)
+          .reverse()
+          .map(async (row) => ({
+            seq: toNumber(row.ord),
+            persistedAt: toText(row.persisted_at),
+            message: await decodeSnapshots(client, toText(row.content)),
+          })),
+      );
+      return {
+        messages,
+        hasMore,
+        nextCursor: hasMore ? (messages[0]?.seq ?? null) : null,
+        trimmedMessageCount: session.trimmedMessageCount,
+      };
     });
-    const hasMore = result.rows.length > query.limit;
-    const messages: SessionHistoryMessage[] = result.rows
-      .slice(0, query.limit)
-      .reverse()
-      .map((row) => ({
-        seq: toNumber(row.ord),
-        persistedAt: toText(row.persisted_at),
-        message: parseMessage(toText(row.content)),
+  }
+
+  recordInputProjectionFetch(revision: string, reason: string): Promise<void> {
+    return this.enqueueResult(async () => {
+      const tx = await this.requireClient().transaction('write');
+      try {
+        const result = await tx.execute({
+          sql: 'SELECT count, reasons FROM input_projection_feedback WHERE revision = ?',
+          args: [revision],
+        });
+        const row = result.rows[0];
+        const count = (row ? toNumber(row.count) : 0) + 1;
+        const reasons = [
+          ...(row ? (JSON.parse(toText(row.reasons)) as string[]) : []),
+          reason,
+        ];
+        await tx.execute({
+          sql: 'INSERT INTO input_projection_feedback(revision, count, reasons) VALUES (?, ?, ?) ON CONFLICT(revision) DO UPDATE SET count = excluded.count, reasons = excluded.reasons',
+          args: [
+            revision,
+            count,
+            JSON.stringify(count % 10 === 0 ? [] : reasons),
+          ],
+        });
+        if (count % 10 === 0)
+          await tx.execute({
+            sql: 'INSERT INTO input_projection_reviews(revision, batch, reasons) VALUES (?, ?, ?)',
+            args: [revision, count / 10, JSON.stringify(reasons)],
+          });
+        // Bound queued feedback even when no helper/inference boundary runs.
+        await tx.execute(
+          'DELETE FROM input_projection_reviews WHERE completed = 1 OR rowid NOT IN (SELECT rowid FROM input_projection_reviews ORDER BY rowid DESC LIMIT 256)',
+        );
+        await tx.execute({
+          sql: 'DELETE FROM input_projection_feedback WHERE revision NOT IN (SELECT revision FROM input_projection_bindings) AND revision NOT IN (SELECT revision FROM input_projection_reviews WHERE completed = 0) AND revision <> ?',
+          args: [revision],
+        });
+        await tx.commit();
+      } finally {
+        await tx.close();
+      }
+    });
+  }
+  pendingInputProjectionReviews(): Promise<InputProjectionReview[]> {
+    return this.enqueueResult(async () => {
+      const client = this.requireClient();
+      await client.execute(
+        'DELETE FROM input_projection_reviews WHERE completed = 1',
+      );
+      await client.execute(
+        `DELETE FROM input_projection_reviews WHERE rowid NOT IN (SELECT rowid FROM input_projection_reviews ORDER BY rowid DESC LIMIT 256)`,
+      );
+      await client.execute(
+        `DELETE FROM input_projection_feedback WHERE revision NOT IN (SELECT revision FROM input_projection_bindings) AND revision NOT IN (SELECT revision FROM input_projection_reviews WHERE completed = 0)`,
+      );
+      const result = await client.execute({
+        sql: 'SELECT r.revision, r.batch, r.reasons, p.family, p.shape, p.body FROM input_projection_reviews r LEFT JOIN input_projection_plans p ON p.revision = r.revision WHERE r.completed = 0 AND r.retry_after <= ? ORDER BY r.rowid LIMIT 2',
+        args: [this.nowIso()],
+      });
+      return result.rows.map((row) => ({
+        revision: toText(row.revision),
+        batch: toNumber(row.batch),
+        reasons: JSON.parse(toText(row.reasons)) as string[],
+        plan: row.body
+          ? {
+              revision: toText(row.revision),
+              family: toText(row.family),
+              shape: toText(row.shape),
+              body: toText(row.body),
+            }
+          : undefined,
       }));
-    return {
-      messages,
-      hasMore,
-      nextCursor: hasMore ? (messages[0]?.seq ?? null) : null,
-      trimmedMessageCount: session.trimmedMessageCount,
-    };
+    });
+  }
+  deferInputProjectionReview(review: InputProjectionReview): Promise<void> {
+    return this.enqueueResult(async () => {
+      await this.requireClient().execute({
+        sql: `UPDATE input_projection_reviews SET attempts = attempts + 1, retry_after = ?, completed = CASE WHEN attempts >= 4 THEN 1 ELSE 0 END, reasons = CASE WHEN attempts >= 4 THEN '[]' ELSE reasons END WHERE revision = ? AND batch = ?`,
+        args: [
+          new Date(this.deps.now().getTime() + 60_000).toISOString(),
+          review.revision,
+          review.batch,
+        ],
+      });
+    });
+  }
+  completeInputProjectionReview(
+    review: InputProjectionReview,
+    replacement?: InputProjectionPlanRecord,
+  ): Promise<void> {
+    return this.enqueueResult(async () => {
+      const tx = await this.requireClient().transaction('write');
+      try {
+        // Compare-and-swap: delayed reviews must not overwrite a newer learned revision.
+        if (replacement)
+          await tx.execute({
+            sql: `INSERT OR IGNORE INTO input_projection_plans(revision, family, shape, body, created_at) SELECT ?, ?, ?, ?, ? WHERE (SELECT revision FROM input_projection_plans WHERE family = ? AND shape = ? ORDER BY created_at DESC, rowid DESC LIMIT 1) = ?`,
+            args: [
+              replacement.revision,
+              replacement.family,
+              replacement.shape,
+              replacement.body,
+              this.nowIso(),
+              replacement.family,
+              replacement.shape,
+              review.revision,
+            ],
+          });
+        await tx.execute({
+          sql: 'UPDATE input_projection_reviews SET completed = 1, reasons = ? WHERE revision = ? AND batch = ?',
+          args: ['[]', review.revision, review.batch],
+        });
+        await tx.commit();
+      } finally {
+        await tx.close();
+      }
+    });
+  }
+  saveInputProjectionPlan(
+    plan: InputProjectionPlanRecord,
+  ): Promise<InputProjectionPlanRecord> {
+    return this.enqueueResult(async () => {
+      const client = this.requireClient();
+      await client.execute({
+        sql: 'INSERT OR IGNORE INTO input_projection_plans(revision, family, shape, body, created_at) VALUES (?, ?, ?, ?, ?)',
+        args: [
+          plan.revision,
+          plan.family,
+          plan.shape,
+          plan.body,
+          this.nowIso(),
+        ],
+      });
+      // Bound reusable unreferenced definitions; live bindings always pin revisions.
+      await client.execute({
+        sql: `DELETE FROM input_projection_plans WHERE revision IN (
+          SELECT p.revision FROM input_projection_plans p
+          WHERE NOT EXISTS (SELECT 1 FROM input_projection_bindings b WHERE b.revision = p.revision)
+          AND NOT EXISTS (SELECT 1 FROM input_projection_feedback f WHERE f.revision = p.revision)
+          AND NOT EXISTS (SELECT 1 FROM input_projection_reviews r WHERE r.revision = p.revision AND r.completed = 0)
+          ORDER BY (p.revision = ?) DESC, p.created_at DESC, p.rowid DESC LIMIT -1 OFFSET 2048
+        )`,
+        args: [plan.revision],
+      });
+      const result = await client.execute({
+        sql: 'SELECT revision, family, shape, body FROM input_projection_plans WHERE revision = ?',
+        args: [plan.revision],
+      });
+      const row = result.rows[0];
+      if (!row) throw new Error('Projection plan collision');
+      return {
+        revision: toText(row.revision),
+        family: toText(row.family),
+        shape: toText(row.shape),
+        body: toText(row.body),
+      };
+    });
+  }
+  findInputProjectionPlan(
+    family: string,
+    shape: string,
+  ): Promise<InputProjectionPlanRecord | undefined> {
+    return this.enqueueResult(async () => {
+      const result = await this.requireClient().execute({
+        sql: 'SELECT revision, family, shape, body FROM input_projection_plans WHERE family = ? AND shape = ? ORDER BY created_at DESC, rowid DESC LIMIT 1',
+        args: [family, shape],
+      });
+      const row = result.rows[0];
+      return row
+        ? {
+            revision: toText(row.revision),
+            family: toText(row.family),
+            shape: toText(row.shape),
+            body: toText(row.body),
+          }
+        : undefined;
+    });
+  }
+  bindInputProjection(
+    binding: InputProjectionBinding,
+  ): Promise<InputProjectionBinding | undefined> {
+    return this.enqueueResult(async () => {
+      const client = this.requireClient();
+      const source = await client.execute({
+        sql: 'SELECT ord, content FROM messages WHERE session_id = ? AND message_id = ? LIMIT 1',
+        args: [binding.sessionId, binding.messageId],
+      });
+      const row = source.rows[0];
+      if (!row) return undefined;
+      const message = await decodeSnapshots(client, toText(row.content));
+      const part = message.parts[binding.part];
+      if (
+        part?.type !== 'data-context' ||
+        createHash('sha256').update(JSON.stringify(part.data)).digest('hex') !==
+          binding.contextHash
+      )
+        return undefined;
+      if (!/^[a-z0-9]{8}$/.test(binding.reference))
+        throw new Error('Invalid projection reference');
+      await client.execute({
+        sql: 'INSERT OR IGNORE INTO input_projection_bindings(reference, session_id, ord, part, context_hash, revision, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+        args: [
+          binding.reference,
+          binding.sessionId,
+          toNumber(row.ord),
+          binding.part,
+          binding.contextHash,
+          binding.revision,
+          this.nowIso(),
+        ],
+      });
+      const stored = await client.execute({
+        sql: 'SELECT reference, context_hash, revision FROM input_projection_bindings WHERE session_id = ? AND ord = ? AND part = ?',
+        args: [binding.sessionId, toNumber(row.ord), binding.part],
+      });
+      const bound = stored.rows[0];
+      return bound
+        ? {
+            ...binding,
+            reference: toText(bound.reference),
+            contextHash: toText(bound.context_hash),
+            revision: toText(bound.revision),
+          }
+        : undefined;
+    });
+  }
+  readInputProjection(
+    sessionId: string,
+    reference: string,
+  ): ReturnType<SessionHistory['readInputProjection']> {
+    return this.enqueueResult(async () => {
+      const client = this.requireClient();
+      const result = await client.execute({
+        sql: 'SELECT b.*, m.message_id, m.content, p.body, p.family, p.shape FROM input_projection_bindings b JOIN messages m ON m.session_id = b.session_id AND m.ord = b.ord LEFT JOIN input_projection_plans p ON p.revision = b.revision WHERE b.session_id = ? AND b.reference = ?',
+        args: [sessionId, reference],
+      });
+      const row = result.rows[0];
+      if (!row) return undefined;
+      const message = await decodeSnapshots(client, toText(row.content));
+      const part = message.parts[toNumber(row.part)];
+      if (
+        part?.type !== 'data-context' ||
+        createHash('sha256').update(JSON.stringify(part.data)).digest('hex') !==
+          toText(row.context_hash)
+      )
+        throw new Error('Projection source mismatch');
+      const revision = toText(row.revision);
+      return {
+        context: part.data,
+        binding: {
+          reference,
+          sessionId,
+          messageId: toText(row.message_id),
+          part: toNumber(row.part),
+          contextHash: toText(row.context_hash),
+          revision,
+        },
+        plan: row.body
+          ? {
+              revision,
+              family: toText(row.family),
+              shape: toText(row.shape),
+              body: toText(row.body),
+            }
+          : undefined,
+      };
+    });
   }
 
   private requireClient(): Client {
@@ -1337,27 +1672,24 @@ class SessionHistoryModule implements SessionHistory {
   }
 }
 
-function parseMessage(content: string): ExtendedUIMessage {
-  const message: ExtendedUIMessage = JSON.parse(content);
-  return message;
-}
-
 function hashContent(content: string): string {
   return createHash('sha1').update(content).digest('base64');
 }
 
-function toWindowEntry(
+async function toWindowEntry(
+  client: Client,
   ord: number,
   instanceId: string,
   content: string,
   isCheckpoint: boolean,
-): SessionHistoryWindowEntry {
+): Promise<SessionHistoryWindowEntry> {
+  const message = await decodeSnapshots(client, content);
   return {
-    message: parseMessage(content),
+    message,
     ord,
     instanceId,
     isCheckpoint,
-    hash: hashContent(content),
+    hash: hashContent(JSON.stringify(message)),
   };
 }
 

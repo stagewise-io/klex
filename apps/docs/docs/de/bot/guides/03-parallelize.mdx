@@ -1,0 +1,20 @@
+---
+title: Arbeit mit Klex Bots parallelisieren
+sidebar:
+  label: Arbeit parallelisieren
+description: Unabhängige Aufgaben auf mehrere Klex Bots verteilen und die Ergebnisse prüfen.
+related:
+  - /de/guides/bot-collaboration
+  - /de/bot/guides/observability
+  - /de/guides/limit-blast-radius
+---
+
+Unabhängige Aufgaben können Sie auf mehrere Bots verteilen. Lassen Sie zum Beispiel einen Bot die offenen Issues eines Projekts prüfen und einen anderen die Updates eines separaten Projekts zusammenfassen. Geben Sie jedem Bot eine eigene Aufgabe, die nötigen Verbindungen und Berechtigungen sowie einen klaren Ort für seine Ergebnisse.
+
+<a id="coordinate-and-review"></a>
+
+## Koordinieren und prüfen
+
+- Teilen Sie die Arbeit so auf, dass Bots nicht unbemerkt dieselbe Ressource bearbeiten. Wenn sich Aufgaben überschneiden, legen Sie fest, wer für welche Änderung zuständig ist und wie Konflikte gelöst werden.
+- Nutzen Sie für Übergaben ein gemeinsames Gespräch, wenn die Messaging-Konten der Bots darauf Zugriff haben. Siehe [Klex Bots zusammenarbeiten lassen](/de/guides/bot-collaboration).
+- Beginnen Sie mit einem kleinen Test. Prüfen Sie die Ergebnisse, doppelte Arbeit, Zugriffe und die Nutzung des Modellanbieters, bevor Sie die Arbeitslast erhöhen.

@@ -10,8 +10,10 @@ export {
   loadMatcherSchema,
   type MemoryEntity,
   mergedEntity,
+  RELATION_INVERSES,
   type Relation,
   relationSchema,
+  relationshipTypeSchema,
   renderEntity,
   sectionNameSchema,
 } from './entities';
@@ -25,3 +27,9 @@ export {
   MAX_FACT_HISTORY,
   parseFacts,
 } from './facts';
+export {
+  DEFAULT_TAGS,
+  type KnownTag,
+  knownTags,
+  renderKnownTags,
+} from './tags';

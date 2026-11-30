@@ -1,0 +1,51 @@
+---
+title: Modelle
+description: Einen Modellanbieter konfigurieren und Modelle für die verschiedenen Aufgaben eines Klex Bots auswählen.
+related:
+  - /bot/quickstart
+  - /bot/concepts/how-bots-work
+  - /cloud/hosted-vs-local
+---
+
+Ein Klex Bot nutzt Modelle der Anbieter, die Sie konfigurieren. Klex unterstützt verschiedene Anbietertypen, darunter OpenAI, Anthropic, Google Gemini, lokales Ollama und kompatible eigene Endpunkte. Welche Modelle verfügbar sind, hängt vom Anbieter und Ihrem Konto ab.
+
+Ein Anbieter ist der Dienst oder Endpunkt, mit dem sich Klex verbindet. Ein Modell ist ein bestimmtes Modell dieses Anbieters. Wenn Sie einen Anbieter konfigurieren, wird nicht automatisch für jede Aufgabe ein Modell ausgewählt.
+
+<a id="configure-models"></a>
+
+## Modelle konfigurieren
+
+<Tabs syncKey="hosting" hash={false}>
+<Tab title="In der Cloud gehostet">
+
+1. Öffnen Sie in Klex Cloud Ihren Bot und wählen Sie **Models**. Der Bot muss verbunden sein und Sie benötigen Administratorzugriff, um seine Modelle zu ändern.
+2. Wenn kein Anbieter verbunden ist, wählen Sie **Add a provider**, wählen Sie einen Anbieter und schließen Sie dessen Einrichtung ab. Die erforderlichen Einstellungen und Anmeldeschritte hängen vom Anbieter ab.
+3. Wählen Sie eine Modellvorgabe oder wählen Sie in der Modelltabelle für jeden Zweck ein Modell aus. Prüfen Sie die Auswahl, einschließlich der Modelle für Chat, Memory und Komprimierung.
+
+</Tab>
+<Tab title="Selbst gehostet">
+
+In der selbst gehosteten Klex-App:
+
+1. Öffnen Sie **Settings → Providers & Endpoints**, drücken Sie `a`, und wählen Sie einen Anbietertyp. Geben Sie die erforderlichen Einstellungen ein und melden Sie sich gegebenenfalls an.
+2. Öffnen Sie **Settings → Model Selection**, wählen Sie **Chat** und fügen Sie ein Modell eines konfigurierten Anbieters hinzu. Für reguläre Gespräche und die Erstellung der Soul ist ein Chatmodell nötig.
+3. Prüfen Sie die weiteren Zwecke und fügen Sie bei Bedarf kompatible Modelle hinzu. Die Auswahl umfasst Modelle für Memory, Beratung, Bild- und Audioeingaben sowie Sprache.
+
+</Tab>
+</Tabs>
+
+Einige Anbieter erkennen Modelle automatisch, bei anderen müssen Sie Modellinformationen manuell hinzufügen. Verfügbarkeit und unterstützte Funktionen hängen vom Anbieter und Modell ab.
+
+<a id="instincts-and-model-usage"></a>
+<a id="instincts-und-modellnutzung"></a>
+
+<a id="choosing-models-for-different-tasks"></a>
+
+## Modelle für verschiedene Aufgaben auswählen
+
+Sie können dasselbe Modell für mehrere Zwecke nutzen oder unterschiedliche Modelle für verschiedene Aufgaben auswählen. Berücksichtigen Sie, ob ein Modell die erforderlichen Eingaben unterstützt, und prüfen Sie Kosten und Latenz Ihres Anbieters. Lesen Sie vor der Nutzung die Bedingungen und Preise des Anbieters.
+
+Für Chats können Sie eine geordnete Liste von Modellen konfigurieren. Nach einem Modellfehler kann Klex auf ein anderes konfiguriertes Chatmodell zurückgreifen. Prüfen Sie die Reihenfolge in der Modellauswahl.
+
+<noscript><link rel="stylesheet" href="/hosting-noscript.css" /></noscript>
+<script src="/hosting-tabs.js" defer></script>

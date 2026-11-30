@@ -19,6 +19,8 @@ import {
   getSkillRoute,
   listSkills,
   listSkillsRoute,
+  putSkill,
+  putSkillRoute,
   replaceTemplateSkills,
   replaceTemplateSkillsRoute,
   updateLegacySkill,
@@ -73,6 +75,7 @@ function createApp(skillRegistry: SkillRegistry) {
     app.openapi(listSkillsRoute, listSkills(deps));
     app.openapi(getSkillRoute, getSkill(deps));
     app.openapi(updateSkillRoute, updateSkill(deps));
+    app.openapi(putSkillRoute, putSkill(deps));
     app.openapi(deleteSkillRoute, deleteSkill(deps));
     app.openapi(replaceTemplateSkillsRoute, replaceTemplateSkills(deps));
     app.openapi(getLegacySkillRoute, getLegacySkill(deps));
@@ -378,6 +381,137 @@ describe('skills routes', () => {
     expect(response.status).toBe(400);
   });
 
+  it('creates, replaces and no-ops whole skills', async () => {
+    const registry = await seededRegistry();
+    const app = createApp(registry);
+    const imported = {
+      description: 'Use to deploy.',
+      body: 'Run the deploy.',
+      references: { examples: 'One.', notes: 'Two.' },
+      metadata: { importedFrom: 'hermes' },
+    };
+    const created = await app.request('/v1/skills/user/deploy', put(imported));
+    expect(created.status).toBe(201);
+    expect(await created.json()).toMatchObject({
+      id: 'user/deploy',
+      namespace: 'user',
+      body: 'Run the deploy.',
+      references: ['examples', 'notes'],
+      userEdited: true,
+      metadata: { importedFrom: 'hermes' },
+    });
+
+    registry.tick();
+    const same = await app.request('/v1/skills/user/deploy', put(imported));
+    expect(same.status).toBe(200);
+    expect(await same.json()).toMatchObject({ updatedTurn: 0 });
+
+    const replaced = await app.request(
+      '/v1/skills/user/deploy',
+      put({ description: 'Use to deploy.', body: '  New.  ' }),
+    );
+    expect(replaced.status).toBe(200);
+    expect(await replaced.json()).toMatchObject({
+      body: 'New.',
+      references: [],
+      metadata: {},
+      updatedTurn: 1,
+    });
+    expect(registry.readReference('user/deploy', 'examples')).toBeNull();
+  });
+
+  it('writes learnings that the memory writer treats as its own', async () => {
+    const registry = await seededRegistry();
+    const app = createApp(registry);
+    const created = await app.request(
+      '/v1/skills/learning/fresh',
+      put({ description: 'Learned.', body: 'Do it.' }),
+    );
+    expect(created.status).toBe(201);
+    expect(await created.json()).toMatchObject({
+      origin: 'learned',
+      userEdited: false,
+    });
+
+    const replaced = await app.request(
+      '/v1/skills/learning/verify-node-version',
+      put({ description: 'Use before tests.', body: 'Run nvm use.' }),
+    );
+    expect(replaced.status).toBe(200);
+    expect(await replaced.json()).toMatchObject({
+      description: 'Use before tests.',
+      metadata: {},
+      sourceEpisodes: [],
+    });
+  });
+
+  it.each(['templates', 'notes', 'unknown', 'Bad_Namespace'])(
+    'rejects writes to the %s namespace',
+    async (namespace) => {
+      const registry = await seededRegistry();
+      const response = await createApp(registry).request(
+        `/v1/skills/${namespace}/shared`,
+        put({ description: 'D.', body: 'B.' }),
+      );
+      expect(response.status).toBe(400);
+      expect(await response.json()).toMatchObject({
+        code: 'namespace_not_writable',
+      });
+      expect(registry.get('notes/shared')?.body).toBe('T.');
+    },
+  );
+
+  it.each([
+    { body: 'B.' },
+    { description: 'D.' },
+    { description: 'two\nlines', body: 'B.' },
+    { description: 'x'.repeat(301), body: 'B.' },
+    { description: 'D.', body: 'x'.repeat(4001) },
+    { description: 'D.', body: 'B.', references: { Bad_Name: 'x' } },
+    { description: 'D.', body: 'B.', references: { examples: ' ' } },
+    {
+      description: 'D.',
+      body: 'B.',
+      references: { examples: 'x'.repeat(8001) },
+    },
+    {
+      description: 'D.',
+      body: 'B.',
+      references: Object.fromEntries(
+        ['a', 'b', 'c', 'd', 'e', 'f'].map((name) => [name, 'x']),
+      ),
+    },
+    { description: 'D.', body: 'B.', metadata: [] },
+    { description: 'D.', body: 'B.', metadata: { blob: 'x'.repeat(4096) } },
+  ])('rejects invalid skills without writing %#', async (body) => {
+    const registry = await seededRegistry();
+    const app = createApp(registry);
+    for (const path of [
+      '/v1/skills/user/fresh',
+      '/v1/skills/learning/verify-node-version',
+    ]) {
+      const response = await app.request(path, put(body));
+      expect(response.status).toBe(400);
+      expect(await response.json()).toMatchObject({
+        code: 'validation_failed',
+      });
+    }
+    expect(registry.get('user/fresh')).toBeNull();
+    expect(registry.get('learning/verify-node-version')).toMatchObject({
+      body: 'Run nvm use.',
+      metadata: { sourceEpisodes: ['episode-1'] },
+    });
+  });
+
+  it('rejects invalid skill names', async () => {
+    const response = await createApp(await seededRegistry()).request(
+      '/v1/skills/user/Bad_Name',
+      put({ description: 'D.', body: 'B.' }),
+    );
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({ code: 'validation_failed' });
+  });
+
   it('returns shared 500 errors for registry failures', async () => {
     const registry = await seededRegistry();
     registry.list = () => {
@@ -386,14 +520,18 @@ describe('skills routes', () => {
     registry.get = () => {
       throw new Error('registry failed');
     };
-    registry.update = registry.delete = async () => {
-      throw new Error('disk failed');
-    };
+    registry.update =
+      registry.delete =
+      registry.put =
+        async () => {
+          throw new Error('disk failed');
+        };
     const app = createApp(registry);
     for (const [path, init] of [
       ['/v1/skills', {}],
       ['/v1/skills/learning/shared', {}],
       ['/v1/skills/learning/shared', patch({ body: 'Edited.' })],
+      ['/v1/skills/learning/shared', put({ description: 'D.', body: 'B.' })],
       ['/v1/skills/learning/shared', { method: 'DELETE' }],
     ] as const) {
       const response = await app.request(path, init);

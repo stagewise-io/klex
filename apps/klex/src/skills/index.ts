@@ -23,11 +23,14 @@ export {
   type SkillPutOptions,
   type SkillRegistry,
   type SkillRegistryOptions,
+  type SkillReplaceOptions,
+  type SkillReplaceResult,
   type SkillSeed,
   type SkillUsage,
   SkillValidationError,
 } from './skills';
 export {
+  ADMIN_WRITABLE_SKILL_NAMESPACES,
   MAX_BODY_LENGTH,
   MAX_DESCRIPTION_LENGTH,
   MAX_METADATA_BYTES,
@@ -38,4 +41,5 @@ export {
   RESERVED_SKILL_NAMESPACES,
   SKILL_NAME_PATTERN,
   TEMPLATE_SKILL_NAMESPACE,
+  USER_SKILL_NAMESPACE,
 } from './skills-config';

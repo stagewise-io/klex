@@ -1,9 +1,15 @@
 import { createHash } from 'node:crypto';
 
-import type { ToolSet } from 'ai';
+import type { JSONSchema7 } from '@ai-sdk/provider';
+import { asSchema, jsonSchema, type ToolSet } from 'ai';
 import { z } from 'zod';
 
 import type { ActivityHistory, ActivityView } from '@/activity-history';
+import {
+  formatMemory,
+  formatSkill,
+} from '@/session/chat/extensions/memory/loading';
+import { field } from '@/session/chat/utils/history-view';
 import {
   MAX_BODY_LENGTH,
   MAX_DESCRIPTION_LENGTH,
@@ -28,33 +34,77 @@ import {
   MAX_FACT_HISTORY,
   type MemoryEntity,
   mergedEntity,
+  RELATION_INVERSES,
   type Relation,
   relationSchema,
   sectionNameSchema,
 } from '../entities';
 import {
-  checkCopied,
-  checkFact,
-  checkSkill,
-  checkSkillWhen,
-  copiedValues,
-  MAX_WRITER_FACT,
   parseSkillBody,
   renderSkillBody,
   type StructuredSkill,
-  similarSkills,
 } from './quality';
 import { rejectSecrets } from './secrets';
 
-// Writer input: a relation also names its reverse, so one call links both sides.
-const writerRelationSchema = relationSchema.extend({
-  // Same rules as `relationship`: the inverse is stored as a link label.
-  inverse: relationSchema.shape.relationship
-    .optional()
-    .describe(
-      'Entity targets: label from the target\'s side, e.g. relationship "requested" / inverse "requested by". Tool writes both sides.',
-    ),
-});
+// Providers receive structure and exact choices only. The original validator
+// remains authoritative, including defaults, transforms and detailed constraints.
+function providerSchema(schema: JSONSchema7): JSONSchema7 {
+  if (schema.$ref !== undefined)
+    throw new Error(
+      'Memory writer schemas must be inlined before provider export',
+    );
+  const result: JSONSchema7 = {};
+  for (const key of [
+    'type',
+    'enum',
+    'const',
+    'description',
+    'required',
+  ] as const) {
+    if (schema[key] !== undefined)
+      Object.assign(result, { [key]: schema[key] });
+  }
+  for (const key of ['properties', 'definitions', '$defs'] as const) {
+    const children = schema[key];
+    if (children && typeof children === 'object') {
+      Object.assign(result, {
+        [key]: Object.fromEntries(
+          Object.entries(children).map(([name, child]) => [
+            name,
+            typeof child === 'boolean'
+              ? child
+              : providerSchema(child as JSONSchema7),
+          ]),
+        ),
+      });
+    }
+  }
+  for (const key of ['additionalProperties', 'items'] as const) {
+    const child = schema[key];
+    if (child !== undefined)
+      Object.assign(result, {
+        [key]:
+          typeof child === 'boolean'
+            ? child
+            : Array.isArray(child)
+              ? child.map((item) =>
+                  typeof item === 'boolean' ? item : providerSchema(item),
+                )
+              : providerSchema(child),
+      });
+  }
+  for (const key of ['anyOf', 'oneOf', 'allOf'] as const) {
+    const children = schema[key];
+    if (children)
+      result[key] = children.map((child) =>
+        typeof child === 'boolean' ? child : providerSchema(child),
+      );
+  }
+  return result;
+}
+
+// Fixed inverses are maintained automatically; callers cannot invent labels.
+const writerRelationSchema = relationSchema;
 type WriterRelation = z.infer<typeof writerRelationSchema>;
 const writerFieldsSchema = entityFieldsSchema.extend({
   relatedTo: z.array(writerRelationSchema).max(100).default([]),
@@ -62,8 +112,6 @@ const writerFieldsSchema = entityFieldsSchema.extend({
 const writerPatchSchema = entityPatchSchema.extend({
   relatedTo: z.array(writerRelationSchema).max(100).optional(),
 });
-const stripInverse = (relations: readonly WriterRelation[]) =>
-  relations.map(({ inverse: _inverse, ...relation }) => relation);
 /** Resolve case-insensitive lookups to the exact stored path. */
 const canonical = (
   entities: EntityStore,
@@ -80,9 +128,6 @@ const canonical = (
         }
       : relation,
   );
-// `bot` stays for entities written before bots were filed as people.
-const PEOPLE = new Set(['person', 'bot', 'team']);
-const WORK_ITEMS = new Set(['issue', 'pull-request']);
 
 const sourceIdsSchema = z
   .array(z.string().min(1).max(4096))
@@ -95,7 +140,7 @@ const factInputSchema = z
     text: z
       .string()
       .min(1)
-      .max(MAX_WRITER_FACT * 2)
+      .max(320)
       .describe(
         'One fact, one line, caveman style, without the subject. No citations or IDs.',
       ),
@@ -165,7 +210,44 @@ const operationSchema = z
       ),
   })
   .strict();
-type Operation = z.infer<typeof operationSchema>;
+// Curation has no batch: new facts must name the existing facts they derive from.
+const curationOperationSchema = operationSchema.extend({
+  sourceIds: z
+    .array(z.string())
+    .max(0)
+    .default([])
+    .describe('Always empty: curation inherits sources.'),
+  fromFacts: z
+    .array(
+      z
+        .object({
+          entity: entityIdSchema,
+          fact: factRefSchema,
+        })
+        .strict(),
+    )
+    .max(10)
+    .default([])
+    .describe(
+      'Required for add: current facts (this or other entities, from latest reads) the new fact restates; their sources are copied.',
+    ),
+});
+type Operation = z.infer<typeof operationSchema> & {
+  fromFacts?: { entity: string; fact: string }[];
+};
+
+/** Tools of a curation session: no creation, no new evidence. */
+export const CURATION_TOOLS = [
+  'listEntities',
+  'readEntity',
+  'updateEntity',
+  'mergeEntities',
+  'listSkills',
+  'readSkill',
+  'updateLearnedSkill',
+  'deleteLearnedSkill',
+  'deleteSkillReference',
+] as const;
 
 // Shape limits for writer output; sizes count current fact text only.
 const SHAPE = {
@@ -181,7 +263,6 @@ function checkShape(
   sections: Record<string, Fact[]>,
   changed: readonly string[],
   loadOn: readonly { type: string; pattern?: string }[] = [],
-  identities: readonly { match: Record<string, string> }[] = [],
   previousCount = 0,
 ): void {
   const count = Object.keys(sections).length;
@@ -189,9 +270,6 @@ function checkShape(
     throw new Error(
       `Max ${SHAPE.detailSections} sections besides General; merge into existing sections`,
     );
-  const ids = identities
-    .flatMap((identity) => Object.values(identity.match))
-    .filter((value) => value.length >= 4);
   for (const name of changed) {
     const facts = sections[name];
     if (!facts) continue;
@@ -202,13 +280,6 @@ function checkShape(
       );
     if (facts.length > SHAPE.facts)
       throw new Error(`${name} exceeds ${SHAPE.facts} facts; merge facts`);
-    for (const fact of facts) {
-      const id = ids.find((value) => fact.text.includes(value));
-      if (id)
-        throw new Error(
-          `Fact repeats linked identity value "${id}"; IDs live in LinkedIdentities only`,
-        );
-    }
   }
   for (const matcher of loadOn)
     if (
@@ -242,7 +313,7 @@ function writerSections(
         name,
         facts
           .flatMap((fact, index) => [
-            `[${name}#${index + 1}] ${fact.text}`,
+            `${index + 1}. ${fact.text}`,
             ...fact.history.map(
               (version, offset) => `  was ${offset + 1}: ${version.text}`,
             ),
@@ -264,11 +335,12 @@ const searchableText = (value: string) =>
   value.replace(/\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b/gi, '');
 function searchEntity(entity: MemoryEntity, query: string) {
   const terms = [...new Set(query.toLowerCase().split(/\s+/).filter(Boolean))];
-  const { id, entityType } = entity;
-  const title = entity.name;
+  const { id } = entity;
+  const title = id;
+  const tags = entity.frontmatter.Tags;
   const lines = [
     { section: 'Title', line: 1, text: title, boost: searchWeights.title },
-    { section: 'Folder', line: 1, text: entityType, boost: 0 },
+    { section: 'Tags', line: 1, text: tags.join(' '), boost: 0 },
     ...entity.frontmatter.RelatedTo.map((relation, index) => ({
       section: 'RelatedTo',
       line: index + 1,
@@ -315,17 +387,16 @@ function searchEntity(entity: MemoryEntity, query: string) {
     (query && body.includes(query.toLowerCase()) ? searchWeights.phrase : 0);
   return {
     id,
-    name: title,
-    entityType,
+    tags,
     score,
     general,
     sections: Object.keys(entity.sections),
-    // Title, type and visible General text are already in the result.
+    // Title, tags and visible General text are already in the result.
     matches: matches
       .filter(
         ({ section, text }) =>
           section !== 'Title' &&
-          section !== 'Folder' &&
+          section !== 'Tags' &&
           !(section === 'General' && general.includes(text)),
       )
       .slice(0, 5)
@@ -348,6 +419,82 @@ function skillRevision(skill: { description: string; body: string }): string {
     .update(JSON.stringify([skill.description, skill.body]))
     .digest('hex')
     .slice(0, 16);
+}
+
+/** Exactly what readEntity returns; General is always included. */
+export function entityReadResult(
+  entity: MemoryEntity,
+  names: readonly string[],
+): string {
+  const { LinkedIdentities, LoadOn, RelatedTo, Tags } = entity.frontmatter;
+  const sections = writerSections(entity, names);
+  return [
+    formatMemory(
+      {
+        version: 1,
+        kind: 'entity',
+        title: entity.id,
+        section: 'General',
+        tags: Tags,
+        linkedIdentities: LinkedIdentities,
+        sections: Object.keys(entity.sections).filter(
+          (name) => name !== 'General',
+        ),
+        body: sections.General ?? '',
+      },
+      `${entity.id}.md`,
+      false,
+      [
+        field('revision', entityRevision(entity), 'trusted'),
+        field('loadOn', LoadOn, 'trusted'),
+        ...Object.entries(
+          Object.groupBy(RelatedTo, ({ relationship }) => relationship),
+        ).map(([relationship, relations]) =>
+          field(
+            relationship,
+            [...new Set((relations ?? []).map(({ target }) => target.id))],
+            'trusted',
+          ),
+        ),
+      ],
+    ),
+    ...Object.entries(sections)
+      .filter(([name]) => name !== 'General')
+      .map(([section, body]) =>
+        formatMemory(
+          {
+            version: 1,
+            kind: 'detail',
+            title: entity.id,
+            section,
+            sections: [],
+            body,
+          },
+          `${entity.id}.md`,
+        ),
+      ),
+  ].join('\n\n');
+}
+
+/** Exactly what readSkill returns without a reference. */
+export function skillReadResult(
+  skill: NonNullable<ReturnType<SkillRegistry['get']>>,
+): string {
+  return formatSkill(
+    {
+      title: skill.id,
+      description: skill.description,
+      body: skill.body,
+      references: skill.references,
+    },
+    {
+      referenceTool: 'readSkill',
+      extra: [
+        field('revision', skillRevision(skill), 'trusted'),
+        field('loadOn', skill.metadata.loadOn ?? [], 'trusted'),
+      ],
+    },
+  );
 }
 const referenceNameSchema = z
   .string()
@@ -413,11 +560,6 @@ const skillCreateSchema = z
       .max(6)
       .describe('SQLite message IDs from this batch.'),
     loadOn: skillLoadOnSchema.default([]),
-    notDuplicateOf: z
-      .array(z.string())
-      .max(10)
-      .default([])
-      .describe('Only after a Similar rejection: ids you checked that differ.'),
   })
   .strict();
 const skillUpdateSchema = z
@@ -482,10 +624,11 @@ export interface WriterToolsOptions {
   signal: AbortSignal;
   sourceIds: ReadonlySet<string>;
   view?: ActivityView;
-  /** The bot itself; never an entity. */
-  selfName?: string;
-  /** Batch text; identity and matcher values must be copied from it. */
-  evidenceText?: string;
+  /**
+   * `curation`: maintenance without a batch. Only `CURATION_TOOLS`; facts
+   * inherit sources of the facts they replace or restate. Default `writer`.
+   */
+  mode?: 'writer' | 'curation';
 }
 export interface WriterTools {
   tools: ToolSet;
@@ -496,6 +639,44 @@ class WriterToolsModule implements WriterTools {
   constructor(options: WriterToolsOptions) {
     if (options.skills.namespace !== 'learning')
       throw new Error('Writer requires learning namespace');
+    const curation = options.mode === 'curation';
+    const stable = (value: unknown): string =>
+      JSON.stringify(value, (_key, child) =>
+        child && typeof child === 'object' && !Array.isArray(child)
+          ? Object.fromEntries(
+              Object.entries(child).sort(([a], [b]) => a.localeCompare(b)),
+            )
+          : child,
+      );
+    const existingIdentities = new Set(
+      options.entities
+        .list()
+        .flatMap((entity) => entity.frontmatter.LinkedIdentities.map(stable)),
+    );
+    const existingMatchers = new Set(
+      [
+        ...options.entities
+          .list()
+          .flatMap((entity) => entity.frontmatter.LoadOn),
+        ...options.skillReader
+          .list()
+          .flatMap((skill) =>
+            Array.isArray(skill.metadata.loadOn) ? skill.metadata.loadOn : [],
+          ),
+      ].map(stable),
+    );
+    const checkExisting = (
+      identities: readonly unknown[] = [],
+      matchers: readonly unknown[] = [],
+    ) => {
+      if (!curation) return;
+      if (
+        identities.some((identity) => !existingIdentities.has(stable(identity)))
+      )
+        throw new Error('Curation may only reuse existing LinkedIdentities');
+      if (matchers.some((matcher) => !existingMatchers.has(stable(matcher))))
+        throw new Error('Curation may only reuse existing LoadOn triggers');
+    };
     const guarded =
       <T>(action: (input: T) => unknown | Promise<unknown>) =>
       async (input: T) => {
@@ -556,6 +737,23 @@ class WriterToolsModule implements WriterTools {
       if (!ids.length) throw new Error('This operation requires sourceIds');
       return sources(ids);
     };
+    /** Curation: sources of current facts, addressed per entity. */
+    const inherited = (refs: readonly { entity: string; fact: string }[]) => {
+      if (!refs.length)
+        throw new Error(
+          'add requires fromFacts: the existing facts this one restates',
+        );
+      return capSources(
+        refs.flatMap(({ entity: id, fact: ref }) => {
+          const entity = options.entities.get(id);
+          if (!entity) throw new Error(`Unknown entity ${id}`);
+          const [name = '', index = ''] = ref.split('#');
+          const fact = entity.sections[name]?.[Number(index) - 1];
+          if (!fact) throw new Error(`Unknown fact ${id} ${ref}`);
+          return fact.sources;
+        }),
+      );
+    };
     const sections = async (input: z.infer<typeof sectionSchema>[]) => {
       const result: Record<string, Fact[]> = Object.create(null);
       for (const section of input) {
@@ -586,55 +784,11 @@ class WriterToolsModule implements WriterTools {
           );
       }
     };
-    const entityType = (id: string) => options.entities.get(id)?.entityType;
-    /** Shape rules code can check; messages name the fix. */
-    const checkEntity = (
-      title: string,
-      type: string,
-      identities: readonly { server: string; match: Record<string, string> }[],
-      relations: readonly { target: { kind: string; id: string } }[],
-      facts: readonly string[],
-      copied: { identities: string[]; matchers: string[] },
-    ) => {
-      const self = options.selfName?.toLowerCase();
-      if (self && title.trim().toLowerCase() === self)
-        throw new Error(
-          `"${title}" is self. Never create or edit an entity for self; put facts on the people and things self works with`,
-        );
-      for (const fact of facts) checkFact(fact, title, type);
-      const evidence = options.evidenceText;
-      if (evidence !== undefined) {
-        checkCopied(copied.identities, evidence, 'Identity value');
-        checkCopied(copied.matchers, evidence, 'LoadOn value');
-      }
-      if (
-        type === 'issue' &&
-        !identities.some(
-          (identity) =>
-            identity.server === 'linear' && 'issueId' in identity.match,
-        )
-      )
-        throw new Error(
-          'No tracker ID. Use entityType "pull-request" until the Linear issueId appears; then retype to "issue"',
-        );
-      const people = relations.filter(
-        ({ target }) =>
-          target.kind === 'entity' && PEOPLE.has(entityType(target.id) ?? ''),
-      ).length;
-      if (WORK_ITEMS.has(type) && people < 1)
-        throw new Error(
-          'Link who requested, owns or reviews it: add a relatedTo person with inverse, e.g. relationship "requested by" / inverse "requested". Create the person first if missing',
-        );
-      if (type === 'event' && people < 2)
-        throw new Error(
-          'An event links everyone involved: add at least two relatedTo people with inverse "took part in"',
-        );
-    };
     /** Writes or removes the reverse side of entity relations of `id`. */
     const syncInverses = async (
       id: string,
       next: readonly WriterRelation[],
-      previous: readonly { target: { kind: string; id: string } }[],
+      previous: readonly Relation[],
     ) => {
       const targets = new Set(
         [...next, ...previous]
@@ -652,8 +806,15 @@ class WriterToolsModule implements WriterTools {
       try {
         for (const targetId of targets) {
           if (targetId === id) continue;
-          const relation = next.find(
+          const outgoing = next.filter(
             ({ target: t }) => t.kind === 'entity' && t.id === targetId,
+          );
+          const removedTypes = new Set(
+            previous
+              .filter(
+                ({ target: t }) => t.kind === 'entity' && t.id === targetId,
+              )
+              .map(({ relationship }) => RELATION_INVERSES[relationship]),
           );
           // Read and write the target inside the store queue, so a concurrent
           // edit of its relations is merged, never overwritten.
@@ -661,22 +822,20 @@ class WriterToolsModule implements WriterTools {
           await options.entities.mutateRelations(targetId, (relations) => {
             before = relations;
             const others = relations.filter(
-              ({ target: t }) => !(t.kind === 'entity' && t.id === id),
+              ({ target: t, relationship }) =>
+                !(
+                  t.kind === 'entity' &&
+                  t.id === id &&
+                  removedTypes.has(relationship)
+                ),
             );
-            const existing = relations.find(
-              ({ target: t }) => t.kind === 'entity' && t.id === id,
-            );
-            const label = relation?.inverse ?? existing?.relationship;
-            return relation && label
-              ? [
-                  ...others,
-                  {
-                    target: { kind: 'entity' as const, id },
-                    strength: relation.strength,
-                    relationship: label,
-                  },
-                ]
-              : others;
+            return [
+              ...others,
+              ...outgoing.map(({ relationship }) => ({
+                target: { kind: 'entity' as const, id },
+                relationship: RELATION_INVERSES[relationship],
+              })),
+            ];
           });
           written.push({ targetId, before });
         }
@@ -699,7 +858,7 @@ class WriterToolsModule implements WriterTools {
               .max(200)
               .default('')
               .describe(
-                'Literal terms, case-insensitive, any term matches. Empty lists all. Searches title, type, facts and relation labels.',
+                'Literal terms, case-insensitive, any term matches. Empty lists all. Searches title, type, facts and relationship types.',
               ),
             offset: z.number().int().min(0).default(0),
           })
@@ -712,7 +871,7 @@ class WriterToolsModule implements WriterTools {
             .sort(
               (a, b) =>
                 b.score - a.score ||
-                a.name.localeCompare(b.name) ||
+                a.id.localeCompare(b.id, undefined, { sensitivity: 'base' }) ||
                 a.id.localeCompare(b.id),
             );
           return {
@@ -741,20 +900,7 @@ class WriterToolsModule implements WriterTools {
         execute: guarded(({ id, sections: names }) => {
           const entity = options.entities.get(id);
           if (!entity) return { status: 'not-found' };
-          const { LinkedIdentities, LoadOn, RelatedTo } = entity.frontmatter;
-          return {
-            id: entity.id,
-            name: entity.name,
-            entityType: entity.entityType,
-            linkedIdentities: LinkedIdentities,
-            loadOn: LoadOn,
-            relatedTo: RelatedTo,
-            revision: entityRevision(entity),
-            sections: writerSections(entity, names),
-            otherSections: Object.keys(entity.sections).filter(
-              (name) => name !== 'General' && !names.includes(name),
-            ),
-          };
+          return entityReadResult(entity, names);
         }),
       },
       createEntity: {
@@ -775,26 +921,10 @@ class WriterToolsModule implements WriterTools {
             (section) => section.facts.map(({ text }) => text),
           );
           rejectSecrets([fields, input], texts);
-          checkEntity(
-            fields.name,
-            fields.entityType,
-            fields.linkedIdentities,
-            fields.relatedTo,
-            texts,
-            copiedValues(fields),
-          );
           const content = await sections(input);
-          checkShape(
-            content,
-            Object.keys(content),
-            fields.loadOn,
-            fields.linkedIdentities,
-          );
+          checkShape(content, Object.keys(content), fields.loadOn);
           checkRelations(fields.relatedTo);
-          const entity = await options.entities.create(
-            { ...fields, relatedTo: stripInverse(fields.relatedTo) },
-            content,
-          );
+          const entity = await options.entities.create(fields, content);
           try {
             await syncInverses(entity.id, fields.relatedTo, []);
           } catch (error) {
@@ -831,7 +961,10 @@ class WriterToolsModule implements WriterTools {
               .string()
               .regex(/^[a-f0-9]{16}$/)
               .describe('Revision from latest read. Conflict: read again.'),
-            operations: z.array(operationSchema).max(50).default([]),
+            operations: z
+              .array(curation ? curationOperationSchema : operationSchema)
+              .max(50)
+              .default([]),
           })
           .strict(),
         execute: guarded(async (input) => {
@@ -851,23 +984,9 @@ class WriterToolsModule implements WriterTools {
           const id = entity.id;
           if (entityRevision(entity) !== revision)
             throw new Error('Entity changed; read it again before editing');
+          checkExisting(fields.linkedIdentities, fields.loadOn);
           const nextRelations: WriterRelation[] =
             fields.relatedTo ?? entity.frontmatter.RelatedTo;
-          checkEntity(
-            fields.name ?? entity.name,
-            fields.entityType ?? entity.entityType,
-            fields.linkedIdentities ?? entity.frontmatter.LinkedIdentities,
-            nextRelations,
-            (operations as Operation[])
-              .filter(({ op }) =>
-                ['add', 'supersede', 'reword', 'merge'].includes(op),
-              )
-              .map(({ text }) => text),
-            copiedValues({
-              linkedIdentities: fields.linkedIdentities,
-              loadOn: fields.loadOn,
-            }),
-          );
           const draft: Record<string, Fact[]> = Object.assign(
             Object.create(null),
             structuredClone(entity.sections),
@@ -907,7 +1026,9 @@ class WriterToolsModule implements WriterTools {
               attach(
                 {
                   text: factText(text),
-                  sources: await evidence(sourceIds),
+                  sources: curation
+                    ? inherited(operation.fromFacts ?? [])
+                    : await evidence(sourceIds),
                   history: [],
                 },
                 operation.section,
@@ -946,7 +1067,9 @@ class WriterToolsModule implements WriterTools {
               const { fact, section } = locate(operation.fact);
               changed.add(section);
               if (op === 'supersede') {
-                const added = await evidence(sourceIds);
+                const added = curation
+                  ? fact.sources
+                  : await evidence(sourceIds);
                 fact.history = [
                   { text: fact.text, sources: fact.sources },
                   ...fact.history,
@@ -961,7 +1084,7 @@ class WriterToolsModule implements WriterTools {
                 const index = (operation.version ?? 0) - 1;
                 const version = fact.history[index];
                 if (!version) throw new Error('Unknown was: version');
-                const added = await evidence(sourceIds);
+                const added = curation ? [] : await evidence(sourceIds);
                 fact.history.splice(index, 1);
                 fact.history.unshift({
                   text: fact.text,
@@ -989,7 +1112,6 @@ class WriterToolsModule implements WriterTools {
             draft,
             [...changed],
             fields.loadOn,
-            fields.linkedIdentities ?? entity.frontmatter.LinkedIdentities,
             Object.keys(entity.sections).length,
           );
           checkRelations(fields.relatedTo ?? entity.frontmatter.RelatedTo);
@@ -997,9 +1119,7 @@ class WriterToolsModule implements WriterTools {
             id,
             {
               ...fields,
-              ...(fields.relatedTo
-                ? { relatedTo: stripInverse(fields.relatedTo) }
-                : {}),
+              ...(fields.relatedTo ? { relatedTo: fields.relatedTo } : {}),
             },
             draft,
             Object.keys(entity.sections).filter(
@@ -1059,20 +1179,16 @@ class WriterToolsModule implements WriterTools {
             if (!keep || !drop) throw new Error('Unknown entity');
             if (keep.id === drop.id)
               throw new Error('Both IDs are the same entity');
-            const self = options.selfName?.trim().toLowerCase();
-            if (
-              self &&
-              [keep, drop].some(
-                (entity) => entity.name.trim().toLowerCase() === self,
-              )
-            )
-              throw new Error('Never merge into or from self');
             const merged = mergedEntity(keep, drop);
-            checkShape(merged.sections, Object.keys(merged.sections), [], []);
-            const { RelatedTo, LinkedIdentities } = merged.frontmatter;
-            if (RelatedTo.length > 100 || LinkedIdentities.length > 30)
+            checkShape(merged.sections, Object.keys(merged.sections));
+            const { RelatedTo, LinkedIdentities, Tags } = merged.frontmatter;
+            if (
+              RelatedTo.length > 100 ||
+              LinkedIdentities.length > 30 ||
+              Tags.length > 20
+            )
               throw new Error(
-                `Merged entity would exceed limits (relations ${RelatedTo.length}/100, linked identities ${LinkedIdentities.length}/30). Remove weak relations or stale identities with updateEntity first`,
+                `Merged entity would exceed limits (relations ${RelatedTo.length}/100, linked identities ${LinkedIdentities.length}/30, tags ${Tags.length}/20). Remove weak relations, stale identities or redundant tags with updateEntity first`,
               );
             if (options.signal.aborted) throw new Error('Writer closed');
             const result = await options.entities.merge(
@@ -1117,8 +1233,7 @@ class WriterToolsModule implements WriterTools {
         execute: guarded(({ id, reference }) => {
           const skill = options.skillReader.get(id);
           if (!skill) return null;
-          if (reference === undefined)
-            return { ...skill, revision: skillRevision(skill) };
+          if (reference === undefined) return skillReadResult(skill);
           const content = options.skillReader.readReference(id, reference);
           if (content === null) throw new Error('Unknown reference');
           return { id, reference, content };
@@ -1230,29 +1345,10 @@ class WriterToolsModule implements WriterTools {
           async (input: z.infer<typeof skillCreateSchema>) => {
             const skill = structured(input);
             rejectSecrets(input, [input.when, ...skillTexts(skill)]);
-            checkSkillWhen(input.when);
-            checkSkill(skill);
             checkShape(Object.create(null), [], input.loadOn);
-            if (options.evidenceText !== undefined)
-              checkCopied(
-                copiedValues({ loadOn: input.loadOn }).matchers,
-                options.evidenceText,
-                'LoadOn value',
-              );
             await sources(input.sourceIds);
             if (options.skills.get(input.name))
               throw new Error('Skill already exists; read and update it');
-            const similar = similarSkills(
-              input.name,
-              input.loadOn,
-              options.skills
-                .list()
-                .filter((other) => !input.notDuplicateOf.includes(other.id)),
-            );
-            if (similar.length)
-              throw new Error(
-                `Similar: ${similar.join(', ')}. Read and extend it, or set notDuplicateOf: [ids] if it is a different procedure`,
-              );
             const created = await options.skills.put(
               input.name,
               { description: input.when, body: renderSkillBody(skill) },
@@ -1275,9 +1371,16 @@ class WriterToolsModule implements WriterTools {
       updateLearnedSkill: {
         description:
           'Improve learning skill. Read first. Given lists replace whole lists; omitted keep. Free-form legacy skill: give steps to rewrite it.',
-        inputSchema: skillUpdateSchema,
+        inputSchema: curation
+          ? skillUpdateSchema.omit({ sourceIds: true })
+          : skillUpdateSchema,
         execute: skillWrite(
-          async (input: z.infer<typeof skillUpdateSchema>) => {
+          async (
+            input: Omit<z.infer<typeof skillUpdateSchema>, 'sourceIds'> & {
+              sourceIds?: string[];
+            },
+          ) => {
+            const sourceIds = input.sourceIds ?? [];
             const existing = options.skills.get(input.name);
             if (!existing) throw new Error('Unknown learned skill');
             if (skillRevision(existing) !== input.revision)
@@ -1293,16 +1396,9 @@ class WriterToolsModule implements WriterTools {
               verify: input.verify ?? current?.verify ?? '',
             };
             rejectSecrets(input, [input.when ?? '', ...skillTexts(skill)]);
-            if (input.when !== undefined) checkSkillWhen(input.when);
-            checkSkill(skill);
             checkShape(Object.create(null), [], input.loadOn);
-            if (options.evidenceText !== undefined)
-              checkCopied(
-                copiedValues({ loadOn: input.loadOn }).matchers,
-                options.evidenceText,
-                'LoadOn value',
-              );
-            await sources(input.sourceIds);
+            checkExisting([], input.loadOn);
+            if (!curation) await evidence(sourceIds);
             if (options.signal.aborted) throw new Error('Writer closed');
             const updated = await options.skills.put(
               input.name,
@@ -1323,7 +1419,7 @@ class WriterToolsModule implements WriterTools {
                             (id): id is string => typeof id === 'string',
                           )
                         : []),
-                      ...input.sourceIds,
+                      ...sourceIds,
                     ]),
                   ].slice(-20),
                 },
@@ -1339,6 +1435,17 @@ class WriterToolsModule implements WriterTools {
         ),
       },
     };
+    if (curation)
+      this.tools = Object.fromEntries(
+        CURATION_TOOLS.map((name) => [name, this.tools[name]]),
+      ) as ToolSet;
+    for (const tool of Object.values(this.tools)) {
+      const local = asSchema(tool.inputSchema);
+      tool.inputSchema = jsonSchema(
+        async () => providerSchema(await local.jsonSchema),
+        { validate: local.validate },
+      );
+    }
   }
 }
 export function createWriterTools(options: WriterToolsOptions): WriterTools {

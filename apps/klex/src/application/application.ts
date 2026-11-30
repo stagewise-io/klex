@@ -63,9 +63,10 @@ import { createImageInputOptimizerExt } from '@/session/chat/extensions/image-in
 import { createJsReplSandboxExt } from '@/session/chat/extensions/js-repl-sandbox';
 import { createMcpIngressExt } from '@/session/chat/extensions/mcp-ingress';
 import {
-  createMemoryExt,
   createMemoryWriterExt,
+  migrateMemoryDocuments,
 } from '@/session/chat/extensions/memory';
+import { createMemoryRecall } from '@/session/chat/extensions/memory/recall';
 import { createNameLoaderExt } from '@/session/chat/extensions/name-loader';
 import { createReadAttachmentExt } from '@/session/chat/extensions/read-attachment/read-attachment';
 import { createSkillsExt } from '@/session/chat/extensions/skills';
@@ -374,6 +375,13 @@ class ApplicationModule implements Application {
             });
             interactiveLocalData = localData;
             await localData.start();
+            await migrateMemoryDocuments(
+              directory,
+              logging.child({
+                name: 'memory-migration',
+                bindings: { module: 'memory' },
+              }),
+            );
             if (!cli.cloudEnabled) return false;
 
             cloud = createCloudConnectivity({
@@ -475,7 +483,17 @@ class ApplicationModule implements Application {
         stores: KLEX_LOCAL_DATA_STORES,
       });
     this.own(localData);
-    if (!interactiveLocalData) await localData.start();
+    if (!interactiveLocalData) {
+      await localData.start();
+      // Finishes before config, sessions and the memory writer start.
+      await migrateMemoryDocuments(
+        dataDirectory,
+        logging.child({
+          name: 'memory-migration',
+          bindings: { module: 'memory' },
+        }),
+      );
+    }
     interactiveLocalData = undefined;
 
     const config = createConfig({
@@ -695,6 +713,14 @@ class ApplicationModule implements Application {
     // Shared canonical reader; grouping and progress belong to each consumer.
     const activities = createActivityHistory(sessionHistory);
     const episodeSummaryLog = createEpisodeSummaryLog();
+    const memoryRecall = createMemoryRecall({
+      time: {
+        timeUpdatePeriod: TIME_UPDATE_PERIOD_SECONDS,
+        timezone,
+      },
+      activities,
+      skills: skillRegistry,
+    });
     // Sessions and the admin API share the agent-wide todos file.
     const todoList = createTodoList();
     const todosExt = createTodosExt({ todoList });
@@ -712,15 +738,19 @@ class ApplicationModule implements Application {
       createReadAttachmentExt,
       todosExt,
       createSkillsExt(skillRegistry),
-      createMcpIngressExt(),
+      createMcpIngressExt(undefined, sessionHistory),
       createVoiceCapabilityExt({
         hasVoiceModel: () =>
           providerRegistry.resolveRealtimeProvider() !== undefined,
       }),
-      createMemoryExt({ activities }),
+      // Legacy proactive retrieval is disabled, not removed. Keep its code and
+      // persisted search index for now; on-demand recall replaces its session.
+      memoryRecall.extension,
       createMemoryWriterExt({
         activities,
+        recall: memoryRecall,
         skillReader: skillRegistry,
+        loadingSkills: skillRegistry,
         selfName: () => config.get().officialName,
         legacyLearningDirectory: join(
           dataDirectory,
@@ -733,7 +763,11 @@ class ApplicationModule implements Application {
         summaryLog: episodeSummaryLog,
       }),
       createConsultExt({
-        childExtensionFactories: [createSoulExt, defaultTimeExt],
+        childExtensionFactories: [
+          createSoulExt,
+          defaultTimeExt,
+          memoryRecall.extension,
+        ],
         maxActiveSessions: 2,
         maxReportsPerSession: 3,
         maxContextMessages: 5,

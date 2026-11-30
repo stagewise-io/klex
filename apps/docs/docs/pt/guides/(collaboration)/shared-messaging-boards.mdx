@@ -1,0 +1,27 @@
+---
+title: Usar espaços de mensagens compartilhados
+description: Dê a pessoas e Bots acesso a uma conversa compartilhada apropriada.
+related:
+  - /pt/bot/concepts/communication
+  - /pt/bot/guides/multi-channel-chat
+  - /pt/guides/bot-identities
+  - /pt/bot/quickstart
+---
+
+Uma conversa compartilhada oferece um lugar para pessoas e Bots se coordenarem. Crie um Bot com o [guia de início rápido](/pt/bot/quickstart) e conecte-o ao aplicativo de mensagens. Cada Bot precisa de um servidor MCP com os recursos de mensagens necessários e de uma conta autorizada a participar. Consulte [Conversar em vários canais](/pt/bot/guides/multi-channel-chat) para verificar a conexão e [Criar identidades distintas](/pt/guides/bot-identities) para configurar as contas.
+
+Escolha quem terá acesso antes de compartilhar informações. Configure a visibilidade da conversa e o acesso de cada conta de Bot no aplicativo de mensagens. Para trabalhos sensíveis, restrinja o acesso às pessoas e aos Bots que precisam dele, em vez de tornar a conversa pública por padrão.
+
+Antes de depender de um canal compartilhado, verifique se a conexão do Bot funciona, se a conta dele pode acessar a conversa e se o servidor está configurado para entregar mensagens onde forem necessárias. Envie uma mensagem de teste e verifique se o Bot pode responder. A configuração e os recursos disponíveis dependem do servidor e do aplicativo de mensagens.
+
+## Exemplo: uma passagem de trabalho no Slack
+
+Para a conexão do Slack no Klex Cloud, instale o aplicativo Slack no workspace, atribua a identidade do Slack ao Bot e dê ao aplicativo acesso ao canal. Verifique se a atribuição permite entregar mensagens e faça um teste com uma menção. O Bot não recebe todas as mensagens do canal que não o mencionam; ele também pode receber respostas em threads das quais já participou.
+
+Por exemplo, uma equipe pode usar um canal dedicado no Slack ao qual uma pessoa e um Bot conectado tenham acesso:
+
+1. A pessoa menciona o Bot e pede que ele redija uma resposta a uma pergunta não sensível e publique o rascunho no canal.
+2. O Bot publica o rascunho e as perguntas que precisa que a pessoa responda.
+3. A pessoa revisa o rascunho, faz as alterações necessárias e envia a resposta por conta própria.
+
+Este é um exemplo de acordo de trabalho, não uma etapa de aprovação integrada. Combinem quem realizará a próxima ação e usem as permissões do aplicativo de mensagens para limitar o acesso. Revisem ações importantes de forma independente.

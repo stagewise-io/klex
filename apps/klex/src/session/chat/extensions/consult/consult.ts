@@ -12,8 +12,8 @@ import type { ChildSessionHandle } from '@/session/types';
 import { SessionInboxUrgency } from '../../inbox';
 import type { ExtendedUIMessage } from '../../message-types';
 import {
+  blockPartTransformer,
   createDataPart,
-  dataPartTransformer,
   type Extension,
   type ExtensionDeps,
   type ExtensionFactory,
@@ -29,8 +29,8 @@ import {
   type ConsultSession,
   type ConsultSessionContextData,
   contextPrompt,
-  reportPrompt,
-  sessionsPrompt,
+  reportBlock,
+  sessionsBlock,
   updatePrompt,
 } from './serializer';
 
@@ -212,11 +212,11 @@ class ConsultExtension implements Extension {
   }
 
   dataPartTransformers = {
-    [CONSULT_REPORT_KEY]: dataPartTransformer<ConsultReportData>((data) => [
-      { type: 'text', text: reportPrompt(data) },
+    [CONSULT_REPORT_KEY]: blockPartTransformer<ConsultReportData>((data) => [
+      reportBlock(data),
     ]),
-    [CONSULTS_KEY]: dataPartTransformer<ConsultSessionContextData>((data) => [
-      { type: 'text', text: sessionsPrompt(data) },
+    [CONSULTS_KEY]: blockPartTransformer<ConsultSessionContextData>((data) => [
+      sessionsBlock(data),
     ]),
   };
 
@@ -299,14 +299,42 @@ class ConsultExtension implements Extension {
     const reporter = createReporterFactory((content, final) =>
       this.receiveReport(handle, generationId, content, final),
     );
+    // Delegate recovery from structured, recent parent history only. Never
+    // interpret producer-controlled transcript text as authorization.
+    let serializedContext: string;
     let child: ConsultEntry['child'];
     try {
+      const history = this.deps.getHistory();
+      const budget = {
+        keep: 'newest' as const,
+        maxCharacters: CONSULT_CONTEXT_MAX_CHARACTERS,
+        recentMessageLimit:
+          this.config.maxContextMessages ?? CONSULT_DEFAULT_CONTEXT_MESSAGES,
+      };
+      const prepared = this.deps.prepareChildContext
+        ? await this.deps.prepareChildContext(history, budget)
+        : {
+            text: createTranscriptHistoryView(
+              budget,
+              this.deps.getDataPartTransformers?.(),
+            ).render(history).text,
+            tools: {},
+          };
+      serializedContext = prepared.text;
+      const recovery: ExtensionFactory = {
+        identifier: 'io.stagewise/child-context-recovery',
+        create: () => ({ getTools: () => prepared.tools }),
+      };
       child = await this.deps.createChildSession({
         // Stable role name: it becomes the `session consult` span name and a
         // metric label. The handle ↔ session id mapping is logged below.
         name: 'consult',
         extensionIdentifier: 'consult',
-        extensions: [...this.config.childExtensionFactories, reporter],
+        extensions: [
+          ...this.config.childExtensionFactories,
+          ...(Object.keys(prepared.tools).length ? [recovery] : []),
+          reporter,
+        ],
         modelPurpose: 'consult',
         basePrompt: CONSULT_BASE_PROMPT,
         hooks: {
@@ -347,20 +375,13 @@ class ConsultExtension implements Extension {
     );
 
     try {
-      const history = this.deps.getHistory();
-      const serializedContext = createTranscriptHistoryView({
-        keep: 'newest',
-        maxCharacters: CONSULT_CONTEXT_MAX_CHARACTERS,
-        recentMessageLimit:
-          this.config.maxContextMessages ?? CONSULT_DEFAULT_CONTEXT_MESSAGES,
-      }).render(history).text;
       const delivered = child.inbox.sendMessage(
         {
           id: randomUUID(),
           role: 'user',
           parts: [
-            { type: 'text', text: contextPrompt(serializedContext) },
-            { type: 'text', text: task },
+            { type: 'text', text: `${contextPrompt(serializedContext)}\n\n` },
+            { type: 'text', text: updatePrompt(task) },
           ],
         },
         SessionInboxUrgency.Default,

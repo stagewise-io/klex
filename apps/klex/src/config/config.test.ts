@@ -19,7 +19,10 @@ import {
   CONFIG_FILE_NAME,
   type ConfigValidationError,
   createConfig,
+  geminiLiveWebSocketUrl,
   interpolateEnvironment,
+  openAILiveWebSocketUrl,
+  openAIRealtimeWebSocketUrl,
 } from './config';
 import {
   completeV2Config,
@@ -297,7 +300,7 @@ describe('config v2', () => {
     await prepareConfigStore(dataDirectory);
     const migrated = JSON.parse(await readFile(configPath, 'utf8'));
     expect(migrated._klex).toMatchObject({
-      schemaVersion: 12,
+      schemaVersion: CONFIG_STORE_DEFINITION.schemaVersion,
       compatibilityVersion: 8,
     });
     expect(migrated.modelSelection).toEqual(completeV2Config.modelSelection);
@@ -468,7 +471,7 @@ describe('config v2', () => {
     expect(persisted).not.toHaveProperty('telemetry');
     expect(persisted._klex).toMatchObject({
       store: 'config',
-      schemaVersion: 12,
+      schemaVersion: CONFIG_STORE_DEFINITION.schemaVersion,
     });
     expect(persisted.extensions).toEqual({
       memory: {
@@ -507,7 +510,9 @@ describe('config v2', () => {
       string,
       unknown
     >;
-    expect(persisted._klex).toMatchObject({ schemaVersion: 12 });
+    expect(persisted._klex).toMatchObject({
+      schemaVersion: CONFIG_STORE_DEFINITION.schemaVersion,
+    });
     expect(persisted).not.toHaveProperty('episodeFinishIdleTriggerTimeMs');
     expect(persisted).not.toHaveProperty('memoryWriteIntervalMs');
     expect(persisted).not.toHaveProperty('memoryWriteStepInterval');
@@ -601,7 +606,7 @@ describe('config v2', () => {
     });
     expect(migrated.extensions).toEqual(completeV5StoredConfig.extensions);
     expect(migrated._klex).toMatchObject({
-      schemaVersion: 12,
+      schemaVersion: CONFIG_STORE_DEFINITION.schemaVersion,
       compatibilityVersion: 8,
     });
     await prepareConfigStore(dataDirectory);
@@ -667,7 +672,7 @@ describe('config v2', () => {
         },
         _klex: {
           ...original._klex,
-          schemaVersion: 12,
+          schemaVersion: CONFIG_STORE_DEFINITION.schemaVersion,
           minimumKlexVersion: '0.36.0',
           writtenByKlexVersion: KLEX_VERSION,
         },
@@ -816,7 +821,7 @@ describe('config v2', () => {
     await prepareConfigStore(dataDirectory);
     expect(
       JSON.parse(await readFile(configPath, 'utf8'))._klex.schemaVersion,
-    ).toBe(12);
+    ).toBe(CONFIG_STORE_DEFINITION.schemaVersion);
   });
 
   it.each(['tts', 'stt'])(
@@ -1370,7 +1375,7 @@ describe('config v2', () => {
     );
     expect(persisted._klex).toMatchObject({
       store: 'config',
-      schemaVersion: 12,
+      schemaVersion: CONFIG_STORE_DEFINITION.schemaVersion,
     });
     expect(parseKlexConfig(persisted).configVersion).toBe(2);
     await config.close();
@@ -2037,5 +2042,57 @@ describe('providerSettingKeysForAuthMode', () => {
     expect(
       providerSettingKeysForAuthMode('amazon-bedrock', 'unknown'),
     ).toBeUndefined();
+  });
+});
+
+describe('realtime WebSocket URLs', () => {
+  it.each([
+    ['https://gateway.example/v1', 'wss://gateway.example/v1/live/sessions'],
+    ['https://gateway.example/v1/', 'wss://gateway.example/v1/live/sessions'],
+    ['wss://gateway.example/v1', 'wss://gateway.example/v1/live/sessions'],
+    ['http://127.0.0.1:3000/v1', 'ws://127.0.0.1:3000/v1/live/sessions'],
+    ['ws://127.0.0.1:3000/v1', 'ws://127.0.0.1:3000/v1/live/sessions'],
+    [
+      'wss://gateway.example/v1/live/sessions',
+      'wss://gateway.example/v1/live/sessions',
+    ],
+    [
+      'https://gateway.example/v1/live/sessions/',
+      'wss://gateway.example/v1/live/sessions',
+    ],
+  ])('resolves the gpt-live endpoint for %s', (root, expected) => {
+    expect(openAILiveWebSocketUrl(root)).toBe(expected);
+  });
+
+  it.each([
+    [
+      'https://gateway.example/v1',
+      'wss://gateway.example/v1/realtime?model=gpt-realtime-2',
+    ],
+    [
+      'wss://gateway.example/v1',
+      'wss://gateway.example/v1/realtime?model=gpt-realtime-2',
+    ],
+    [
+      'http://127.0.0.1:3000/v1',
+      'ws://127.0.0.1:3000/v1/realtime?model=gpt-realtime-2',
+    ],
+    [
+      'wss://gateway.example/v1/realtime?model=other',
+      'wss://gateway.example/v1/realtime?model=gpt-realtime-2',
+    ],
+  ])('resolves the OpenAI realtime endpoint for %s', (root, expected) => {
+    expect(openAIRealtimeWebSocketUrl(root, 'gpt-realtime-2')).toBe(expected);
+  });
+
+  it('keeps secure Gemini Live roots and does not repeat the service path', () => {
+    const path =
+      '/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent';
+    expect(geminiLiveWebSocketUrl('wss://gemini.example', 'key')).toBe(
+      `wss://gemini.example${path}?key=key`,
+    );
+    expect(geminiLiveWebSocketUrl(`https://gemini.example${path}`, 'key')).toBe(
+      `wss://gemini.example${path}?key=key`,
+    );
   });
 });

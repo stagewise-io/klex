@@ -9,6 +9,7 @@ import type { ModuleLogger } from '@stagewise/logger';
 import type { Config } from '@/config';
 import type { EffortIntent, ProviderModelResolver } from '@/provider-registry';
 import {
+  type ActiveToolCalls,
   convertInferenceHistory,
   runInferenceContextTransformers,
   runInferenceHistoryTransformers,
@@ -78,7 +79,11 @@ export interface StepDependencies {
    */
   turnInitialFallbackIndex: number;
   sessionId: string;
+  /** Advances and returns the bounded conversation epoch for each generation attempt. */
+  beginConversationGeneration?: () => string;
   telemetryMetrics?: TelemetryMetrics;
+  /** Session-wide record of the tool calls in flight. */
+  activeToolCalls?: ActiveToolCalls;
   /**
    * Base system prompt forwarded to the generation runner.
    */
@@ -292,6 +297,7 @@ class StepModule implements Step {
         // reactions. Runs after the decision (skipped steps never classify)
         // and before model resolution. Persistent parts are committed here
         // synchronously; provisional and ephemeral parts are applied below.
+        if (this.stepAbort.signal.aborted) return abortPreparation();
         const instinct = await this.runInstinct(stepSpan);
         instinctSummary =
           instinct.status !== 'skipped' ? instinct.summary : undefined;
@@ -537,6 +543,31 @@ class StepModule implements Step {
 
           // --- Stage 1: Copy ---
           transformSpan.addEvent('history_copy.start');
+          try {
+            await this.deps.extensionHandler.prepareHistoryAnnotations(
+              this.deps.messages,
+              resolvedModel,
+              this.stepAbort.signal,
+            );
+          } catch (error) {
+            transformSpan.end();
+            if (this.stepAbort.signal.aborted) return abortPreparation();
+            this.deps.logger.warn(
+              { error },
+              'History annotation preparation deferred; retrying with a fresh window',
+            );
+            return complete({
+              shouldContinue: true,
+              forceNextStep: false,
+              fatalError: false,
+              fatalErrorReason: null,
+              generationFailed: true,
+              generation: null,
+              toolCalls: [],
+              modelFallbackOccurred: false,
+              requestRejected: false,
+            });
+          }
           const messagesCopy = structuredClone(this.deps.messages);
           // Ephemeral instinct parts exist only in this attempt's clone.
           if (instinctEphemeral.length > 0) {
@@ -561,6 +592,7 @@ class StepModule implements Step {
               this.deps.extensionHandler,
               messagesCopy,
               resolvedModel,
+              this.stepAbort.signal,
             );
           } catch (error) {
             transformSpan.setAttribute('history_pre_process.error', true);
@@ -619,6 +651,8 @@ class StepModule implements Step {
           let modelMessages: ModelMessage[] = await convertInferenceHistory(
             this.deps.extensionHandler,
             preResult.history,
+            (metrics) =>
+              this.deps.logger.debug(metrics, 'Memory context rendered'),
           );
           if (this.stepAbort.signal.aborted) {
             transformSpan.end();
@@ -706,6 +740,10 @@ class StepModule implements Step {
             allowEmptyStop,
             logger: this.deps.logger,
             sessionId: this.deps.sessionId,
+            ...(this.deps.beginConversationGeneration !== undefined && {
+              beginConversationGeneration:
+                this.deps.beginConversationGeneration,
+            }),
             stepSpan,
             modelMessages,
             messages: this.deps.messages,
@@ -719,6 +757,9 @@ class StepModule implements Step {
             modelContext: telemetryModelContext,
             streamDeadlines,
             telemetryMetrics: this.deps.telemetryMetrics,
+            ...(this.deps.activeToolCalls !== undefined && {
+              activeToolCalls: this.deps.activeToolCalls,
+            }),
             ...(providerOptions !== undefined && { providerOptions }),
             ...(effortReasoning !== undefined && {
               reasoning: effortReasoning,

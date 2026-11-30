@@ -11,8 +11,10 @@ import { GenerationHealthErrorSchema } from '@/session-history/generation-health
 import {
   MAX_BODY_LENGTH,
   MAX_DESCRIPTION_LENGTH,
+  MAX_METADATA_BYTES,
   MAX_NAME_LENGTH,
   MAX_REFERENCE_LENGTH,
+  MAX_REFERENCES_PER_SKILL,
   SKILL_NAME_PATTERN,
 } from '@/skills';
 
@@ -1007,6 +1009,34 @@ export const replaceTemplateSkillsBodySchema = z
       ),
   })
   .openapi('ReplaceTemplateSkillsBody');
+
+export const putSkillBodySchema = z
+  .object({
+    description: skillDescriptionInputSchema.describe(
+      'One-line description of when the skill applies',
+    ),
+    body: skillBodyInputSchema.describe('Markdown body of the SKILL.md'),
+    references: z
+      .record(
+        z.string().max(MAX_NAME_LENGTH).regex(SKILL_NAME_PATTERN),
+        z.string().trim().min(1).max(MAX_REFERENCE_LENGTH),
+      )
+      .refine(
+        (value) => Object.keys(value).length <= MAX_REFERENCES_PER_SKILL,
+        `A skill holds at most ${MAX_REFERENCES_PER_SKILL} references`,
+      )
+      .optional()
+      .describe(
+        'Complete set of reference files by name without `.md`. References missing from it are deleted',
+      ),
+    metadata: z
+      .record(z.string(), z.unknown())
+      .optional()
+      .describe(
+        `Replaces the skill metadata, at most ${MAX_METADATA_BYTES} bytes as JSON. Omitted means empty`,
+      ),
+  })
+  .openapi('PutSkillBody');
 
 export const deleteSkillResponseSchema = z
   .object({ deleted: z.literal(true), id: z.string(), name: z.string() })

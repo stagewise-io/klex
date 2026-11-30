@@ -25,7 +25,7 @@ test('maps changes to each publishable package scope', () => {
     scopesForChangedFiles([
       'packages/agent-admin-api/src/index.ts',
       'packages/mcp-proxy-sdk/src/core/index.ts',
-      'mcp-servers/klex-machine/src/index.ts',
+      'mcp-servers/klex-machine/src/lib.rs',
       'README.md',
     ]),
     ['agent-admin-api', 'mcp-proxy-sdk', 'machine'],
@@ -91,7 +91,7 @@ test('reports missing scopes and rejects lookalikes', () => {
           message: 'fix(mcp-proxy-sdk-extra): repair proxy',
         },
         {
-          changedFiles: ['mcp-servers/klex-machine/src/index.ts'],
+          changedFiles: ['mcp-servers/klex-machine/src/lib.rs'],
           message: 'fix: repair machine',
         },
       ],

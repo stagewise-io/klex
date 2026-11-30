@@ -6,7 +6,10 @@ import WebSocket, { type ClientOptions, type RawData } from 'ws';
 
 import type { ModuleLogger, RootLogger } from '@stagewise/logger';
 
-import type { ResolvedOpenAILiveConfig } from '@/config';
+import {
+  openAILiveWebSocketUrl,
+  type ResolvedOpenAILiveConfig,
+} from '@/config';
 import {
   type AudioFrame,
   type AudioSource,
@@ -16,6 +19,7 @@ import {
   type RealtimeEndpointClosure,
 } from '@/media-transport';
 import { BoundedAsyncQueue } from '@/media-transport/async-queue';
+import { recallAnswerText } from '@/session/chat/extensions/memory/recall';
 import {
   type InteractionToolResult,
   type InteractionUpdateEnvelope,
@@ -178,7 +182,7 @@ class GPTLiveSession implements RealtimeModelSession {
     await this.ready.promise;
     if (!this.acceptingUpdates)
       throw new Error('GPT-Live session is no longer accepting updates');
-    const text = renderInteractionUpdateText(update.event);
+    const text = update.modelText ?? renderInteractionUpdateText(update.event);
     const item = {
       type: 'response.item.create',
       event_id: update.eventId,
@@ -233,15 +237,19 @@ class GPTLiveSession implements RealtimeModelSession {
       item: {
         type: 'function_call_output',
         call_id: result.executionId,
-        output: safeStringify(
-          result.status === 'success'
-            ? result.output
-            : {
-                error: result.error,
-                code: result.code,
-                retryable: result.retryable,
-              },
-        ),
+        output:
+          (result.status === 'success'
+            ? recallAnswerText(result.toolName, result.output)
+            : null) ??
+          safeStringify(
+            result.status === 'success'
+              ? result.output
+              : {
+                  error: result.error,
+                  code: result.code,
+                  retryable: result.retryable,
+                },
+          ),
       },
     };
     try {
@@ -884,7 +892,7 @@ class GPTLiveSessionFactory implements RealtimeModelSessionFactory {
     signal: AbortSignal;
     context?: PreparedInferenceContext;
   }): Promise<RealtimeModelSession> {
-    const endpoint = new URL(toWebSocketUrl(this.config.baseUrl));
+    const endpoint = new URL(openAILiveWebSocketUrl(this.config.baseUrl));
     const span = tracer.startSpan('gpt_live.session', {
       attributes: {
         'gpt_live.external_media_session_id': options.sessionId,
@@ -960,13 +968,6 @@ export function createGPTLiveProcessorFactory(options: {
       bindings: { module: 'gpt-live' },
     }),
   );
-}
-
-function toWebSocketUrl(baseUrl: string): string {
-  const url = new URL(baseUrl);
-  url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
-  url.pathname = `${url.pathname.replace(/\/$/, '')}/live/sessions`;
-  return url.toString();
 }
 
 function concat(left: Uint8Array, right: Uint8Array): Uint8Array {

@@ -11,6 +11,7 @@ import {
 
 import type { ModuleLogger } from '@stagewise/logger';
 
+import type { ActiveToolCalls } from '@/session/interaction';
 import {
   type GenerationFailure,
   summarizeGenerationFailure,
@@ -48,7 +49,11 @@ export interface GenerationRunnerDependencies {
   allowEmptyStop?: boolean;
   logger: ModuleLogger;
   sessionId: string;
+  /** Advances and returns the bounded conversation epoch for each generation attempt. */
+  beginConversationGeneration?: () => string;
   telemetryMetrics?: TelemetryMetrics;
+  /** Session-wide record of the tool calls in flight. */
+  activeToolCalls?: ActiveToolCalls;
   stepSpan: Span;
   modelMessages: ModelMessage[];
   messages: ExtendedUIMessage[];
@@ -145,11 +150,13 @@ export class GenerationRunner {
       this.deps.allowEmptyStop ?? this.isPostToolContinuation();
     let emptyStop = false;
 
+    let activeConversationEpoch: string | undefined;
     const toolDispatcher = new ToolDispatcher({
       logger: this.deps.logger,
       tools: this.deps.tools,
       modelMessages: this.deps.modelMessages,
       sessionId: this.deps.sessionId,
+      getConversationEpoch: () => activeConversationEpoch,
       recordToolCall: (toolName, success, durationMs, errorType) =>
         this.deps.telemetryMetrics?.recordToolCall(
           this.deps.sessionId,
@@ -158,6 +165,9 @@ export class GenerationRunner {
           durationMs,
           errorType,
         ),
+      ...(this.deps.activeToolCalls !== undefined && {
+        activeToolCalls: this.deps.activeToolCalls,
+      }),
     });
     this.toolDispatcher = toolDispatcher;
 
@@ -213,6 +223,7 @@ export class GenerationRunner {
         'generation.deadline.idleMs': deadlines.idleMs,
       });
       const watchdog = new StreamWatchdog(deadlines);
+      activeConversationEpoch = this.deps.beginConversationGeneration?.();
 
       try {
         const response = await runStreamedGeneration({
@@ -238,6 +249,9 @@ export class GenerationRunner {
             modelId: currentModelId,
           },
           sessionId: this.deps.sessionId,
+          ...(activeConversationEpoch !== undefined && {
+            conversationEpoch: activeConversationEpoch,
+          }),
           compacted: this.deps.compacted,
           extensionSystemPromptParts: this.deps.extensionSystemPromptParts,
           basePrompt: this.deps.basePrompt,

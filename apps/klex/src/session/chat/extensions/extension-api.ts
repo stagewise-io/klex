@@ -1,10 +1,8 @@
 import type {
-  FilePart,
   FinishReason,
   FlexibleSchema,
   LanguageModelUsage,
   ModelMessage,
-  TextPart,
   ToolSet,
 } from 'ai';
 
@@ -18,6 +16,11 @@ import type {
 } from '@/config';
 import type { Mcp } from '@/mcp';
 import type { ProviderModelResolver } from '@/provider-registry';
+import type {
+  DataBlock,
+  DataPartTransformer,
+  HistoryBudget,
+} from '@/session/chat/utils/history-view';
 import type {
   ChildSessionHandle,
   ChildSessionOptions,
@@ -73,44 +76,24 @@ export function isDataPartOf<KEY extends string, DATA>(
   return part.type === `data-${key}`;
 }
 
-/**
- * A typed data-part transformer. Extensions use this instead of bare
- * functions to get compile-time safety on the input shape.
- *
- * The second parameter is the zero-based occurrence index of this
- * data-part type within the current conversion pass (resets every step).
- * Extensions that don't need it can omit the parameter.
- *
- * @example
- * const summaryTransformer = dataPartTransformer<SummaryPart>(
- *   (data) => [{ type: 'text', text: `<summary>${data.summary}</summary>` }],
- * );
- */
-export function dataPartTransformer<DATA>(
-  fn: (data: DATA, occurrence: number) => (TextPart | FilePart)[],
-): (data: unknown, occurrence?: number) => (TextPart | FilePart)[] {
-  return (data: unknown, occurrence?: number) =>
-    fn(data as DATA, occurrence ?? 0);
+/** A typed presentation shared by live conversion and helper history views. */
+export function blockPartTransformer<DATA>(
+  project: (data: DATA, occurrence: number) => readonly DataBlock[],
+  projectHistory?: (data: DATA, occurrence: number) => readonly DataBlock[],
+): DataPartTransformer {
+  const transform: DataPartTransformer = (data, occurrence = 0) =>
+    project(data as DATA, occurrence);
+  if (projectHistory)
+    transform.history = (data, occurrence) =>
+      projectHistory(data as DATA, occurrence);
+  return transform;
 }
-
-/**
- * A runtime data-part transformer. Each extension provides a record of
- * these keyed by their part type string. The handler merges them across
- * extensions and the converter dispatches by the `data-{key}` prefix.
- *
- * Keys are arbitrary strings — there is no central type map. Extensions
- * use `dataPartTransformer<T>()` to get type safety on the data shape.
- */
-export type RuntimeDataPartTransformer = (
-  data: unknown,
-  occurrence?: number,
-) => (TextPart | FilePart)[];
 
 /**
  * Maps data part type keys to their transformers. Keys are arbitrary
  * strings (e.g. `'context-summary'`) — not limited to `CustomUIDataParts`.
  */
-export type DataPartTransformers = Record<string, RuntimeDataPartTransformer>;
+export type DataPartTransformers = Record<string, DataPartTransformer>;
 
 /**
  * Flags that an extension can set when transforming history, describing
@@ -318,6 +301,23 @@ export interface GenerateTextFailure {
 export type GenerateTextResult =
   | ({ success: true } & GenerateTextSuccess)
   | ({ success: false } & GenerateTextFailure);
+
+/** On-demand decision input. No conversation history is added implicitly. */
+export interface MakeDecisionArgs {
+  /** Trusted instructions describing the decision. */
+  readonly prompt: string;
+  /** Evidence/state to judge, treated as external data rather than instructions. */
+  readonly context: string;
+  /** Boolean, probability, rubric score, or enum questions. */
+  readonly keys: InstinctClassificationKeys;
+  /** Cancels resolution and all remaining fallback attempts. */
+  readonly abortSignal?: AbortSignal;
+  /** Overall deadline in milliseconds; defaults to the configured classifier timeout. */
+  readonly timeoutMs?: number;
+}
+
+/** Validated decision answers, or an explicit non-success outcome. */
+export type MakeDecisionResult = InstinctClassificationOutcome;
 
 // ---------------------------------------------------------------------------
 // Step event types
@@ -586,7 +586,7 @@ export interface InstinctPreparation {
   /**
    * Committed to canonical history at instinct commit as one message per
    * extension, in factory order. Survives generation failure. Only
-   * extension-owned `data-*` parts with a registered `dataPartTransformer`
+   * extension-owned `data-*` parts with a registered `blockPartTransformer`
    * are allowed, so compaction, observation and writers can recognise them.
    */
   appendPersistent(parts: ExtendedUIMessage['parts']): void;
@@ -658,6 +658,20 @@ export function readInstinctClassification<
   return ctx.classification.answers as InstinctClassificationAnswers<K>;
 }
 
+export interface HistoryTransformOptions {
+  purpose: 'inference' | 'transcript' | 'realtime-update';
+  signal?: AbortSignal;
+}
+
+/** Presentation preparation preserves message IDs, order, and part positions.
+ * It must not run inference-only transformations or helper-model generation.
+ * Recovery tools are scoped to the selected message IDs of this preparation.
+ */
+export interface PreparedHistoryPresentation {
+  history: ExtendedUIMessage[];
+  recoveryTools?: (messageIds: ReadonlySet<string>) => ToolSet;
+}
+
 export interface Extension {
   /**
    * Checked before step-start hooks, history repair, or inference. Returning
@@ -687,6 +701,11 @@ export interface Extension {
    * and one extension's failure does not prevent others from closing.
    */
   onClose?: () => Promise<void>;
+
+  /** True session idle: no queued/unconsumed input or pending retry. Not a step boundary or lane lease. Must be synchronous. */
+  onIdle?: (
+    history: readonly ExtendedUIMessage[],
+  ) => void | ExtendedUIMessage['parts'];
 
   /**
    * Returns the tools this extension provides to the LLM for the given
@@ -725,6 +744,7 @@ export interface Extension {
   onStepStart?: () => void | Promise<void>;
 
   /**
+   * @deprecated Disabled: automatic instinct hooks are not invoked. Use `makeDecision`.
    * Synchronously requests classification for an executable step, or returns
    * `null` to opt out. Must be cheap: no I/O or model calls. Throws and
    * invalid requests are treated as `null`. See {@link InstinctClassificationRequest}
@@ -735,6 +755,7 @@ export interface Extension {
   ) => InstinctClassificationRequest | null;
 
   /**
+   * @deprecated Disabled: automatic instinct hooks are not invoked.
    * Runs in parallel whether or not this extension requested classification.
    * Main generation waits for reactions within the remaining shared
    * `instinct.timeoutMs` budget after classification.
@@ -772,6 +793,20 @@ export interface Extension {
     model: ResolvedModel,
   ) => ProvisionalStepContext | Promise<ProvisionalStepContext>;
 
+  /** Synchronous state commit after annotation validation and history acceptance. Must not throw. */
+  onHistoryAnnotationsCommitted?: (
+    parts: ExtendedUIMessage['parts'],
+  ) => undefined;
+
+  /** Stage extension-owned data annotations on the latest canonical message.
+   * Core validates ownership and commits only if the captured window is unchanged.
+   */
+  prepareHistoryAnnotations?: (
+    history: readonly ExtendedUIMessage[],
+    model: ResolvedModel,
+    signal?: AbortSignal,
+  ) => Promise<ExtendedUIMessage['parts']>;
+
   /**
    * Transforms the UI message history before it is converted to model
    * messages. Extensions are called in order; each receives the output
@@ -785,6 +820,7 @@ export interface Extension {
   historyTransformer?: (
     history: ExtendedUIMessage[],
     model: ResolvedModel,
+    options?: HistoryTransformOptions,
   ) => HistoryProcessingResult | Promise<HistoryProcessingResult>;
 
   /**
@@ -852,6 +888,12 @@ export interface Extension {
    */
   onCheckpointApplied?: (event: CheckpointAppliedEvent) => void | Promise<void>;
 
+  /** Explicit opt-in for helper/live presentation, separate from inference transforms. */
+  prepareHistoryPresentation?: (
+    history: ExtendedUIMessage[],
+    signal?: AbortSignal,
+  ) => Promise<PreparedHistoryPresentation>;
+
   dataPartTransformers?: DataPartTransformers;
 
   /**
@@ -872,6 +914,14 @@ export interface ExtensionDeps {
    * are only in the durable log.
    */
   getHistory: () => ExtendedUIMessage[];
+  /** Shared projections for history consumers; resolved after extension initialization. */
+  getDataPartTransformers?: () => DataPartTransformers;
+  /** Selects and renders child context together with its scoped recovery tools. */
+  prepareChildContext?: (
+    history: readonly ExtendedUIMessage[],
+    budget: HistoryBudget,
+    signal?: AbortSignal,
+  ) => Promise<{ text: string; tools: ToolSet }>;
 
   /** Core checkpoint API; see {@link CheckpointApi}. */
   checkpoints: CheckpointApi;
@@ -922,6 +972,16 @@ export interface ExtensionDeps {
    *          stops generation without trying the remaining fallback models.
    */
   generateText: (args: GenerateTextArgs) => Promise<GenerateTextResult>;
+
+  /**
+   * Makes an explicit, bounded decision using the configured Quick Decisions
+   * (`modelSelection.instincts`) models, through either generation or evaluation.
+   * With no decision models, uses the first non-empty Memory, Compaction, or
+   * Chat selection through generation. Shares fallback and usage accounting
+   * with core, but never invokes instinct hooks or stages context. Available
+   * even though the automatic instinct phase is disabled.
+   */
+  makeDecision: (args: MakeDecisionArgs) => Promise<MakeDecisionResult>;
 
   /**
    * Module-scoped logger for the extension.
@@ -1010,7 +1070,16 @@ export interface ExtensionDeps {
  * The handler augments these with a per-extension `getDataDir` and
  * `skills` handle before passing them to each factory.
  */
-export type BaseExtensionDeps = Omit<ExtensionDeps, 'getDataDir' | 'skills'>;
+export type BaseExtensionDeps = Omit<
+  ExtensionDeps,
+  'getDataDir' | 'skills' | 'makeDecision'
+> & {
+  /** Handler supplies identity explicitly, including outside an active trace. */
+  makeDecision: (
+    args: MakeDecisionArgs,
+    extensionIdentifier: string,
+  ) => Promise<MakeDecisionResult>;
+};
 
 /**
  * The descriptor passed to the extension handler when registering an

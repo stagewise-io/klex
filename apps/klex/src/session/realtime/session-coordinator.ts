@@ -434,7 +434,12 @@ class RealtimeSessionCoordinatorModule implements RealtimeSessionCoordinator {
     try {
       for await (const update of lease.updates) {
         if (session.controller.signal.aborted) return;
-        await this.forwardUpdate(lease, processor, update);
+        await this.forwardUpdate(
+          lease,
+          processor,
+          update,
+          session.controller.signal,
+        );
       }
     } catch (error) {
       if (!session.controller.signal.aborted)
@@ -446,8 +451,13 @@ class RealtimeSessionCoordinatorModule implements RealtimeSessionCoordinator {
     lease: InteractionLease,
     processor: RealtimeModelSession,
     update: InteractionUpdateEnvelope,
+    signal: AbortSignal,
   ): Promise<void> {
-    await processor.sendUpdate(update);
+    // Shared awaited boundary covers all three provider adapters and replay logs.
+    signal.throwIfAborted();
+    const prepared = (await lease.prepareUpdate?.(update, signal)) ?? update;
+    signal.throwIfAborted();
+    await processor.sendUpdate(prepared);
     lease.acknowledgeUpdate(update.sequence);
     this.deps.logger.debug(
       {
@@ -525,12 +535,28 @@ class RealtimeSessionCoordinatorModule implements RealtimeSessionCoordinator {
       'Executing realtime tool call through canonical session',
     );
     const result = await lease.executeTool(event.request);
-    await lease.commit({
+    const committed = await lease.commit({
       type: 'tool-result',
       eventId: `${event.eventId}:result`,
       timestamp: this.timestamp(),
       result,
     });
+    if (committed?.contextText)
+      await processor.sendUpdate({
+        sequence: 0,
+        eventId: `${event.eventId}:memory-context`,
+        requestResponse: false,
+        event: {
+          eventId: `${event.eventId}:memory-context`,
+          sourceEnv: REALTIME_SOURCE_ENV,
+          urgency: SessionInboxUrgency.Default,
+          context: {
+            sourceEnv: REALTIME_SOURCE_ENV,
+            metadata: { kind: 'memory-context' },
+            content: [{ type: 'text', text: committed.contextText }],
+          },
+        },
+      });
     await processor.sendToolResult(result);
   }
 

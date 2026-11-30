@@ -3,7 +3,13 @@ import { type DynamicToolUIPart, getToolName, isToolUIPart } from 'ai';
 
 import type { ModuleLogger } from '@stagewise/logger';
 
-import { normalizeJsonValue, ToolExecutor } from '@/session/interaction';
+import { createDataPart } from '@/session/chat/extensions/extension-api';
+import {
+  type ActiveToolCalls,
+  normalizeJsonValue,
+  ToolExecutor,
+} from '@/session/interaction';
+import { createInvocationEvidence } from '@/tool-provider';
 
 import type { ExtendedUIMessage } from '../message-types';
 import type { AgentTools } from '../tools';
@@ -30,6 +36,7 @@ export class ToolDispatcher {
     | { state: 'output-error'; errorText: string }
   >();
   private readonly toolExecutor: ToolExecutor;
+  private readonly invocations = createInvocationEvidence();
 
   constructor(
     private readonly deps: {
@@ -40,12 +47,16 @@ export class ToolDispatcher {
       toolTimeoutMs?: number;
       /** UUID of the session that owns this dispatcher. */
       sessionId: string;
+      /** Active bounded conversation epoch for `execute_tool` spans. */
+      getConversationEpoch?: () => string | undefined;
       recordToolCall?: (
         toolName: string,
         success: boolean,
         durationMs: number,
         errorType?: string,
       ) => void;
+      /** Session-wide record of the calls in flight. */
+      activeToolCalls?: ActiveToolCalls;
     },
   ) {
     this.toolExecutor = new ToolExecutor({
@@ -53,6 +64,12 @@ export class ToolDispatcher {
       tools: deps.tools,
       modelMessages: deps.modelMessages,
       sessionId: deps.sessionId,
+      ...(deps.activeToolCalls !== undefined && {
+        activeToolCalls: deps.activeToolCalls,
+      }),
+      ...(deps.getConversationEpoch !== undefined && {
+        getConversationEpoch: deps.getConversationEpoch,
+      }),
       ...(deps.toolTimeoutMs !== undefined && {
         timeoutMs: deps.toolTimeoutMs,
       }),
@@ -88,6 +105,16 @@ export class ToolDispatcher {
    */
   reconcile(message: ExtendedUIMessage | null): void {
     if (!message) return;
+    if (this.invocations.values().length) {
+      message.parts = message.parts.filter(
+        (part) => part.type !== ('data-mcpInvocations' as string),
+      );
+      message.parts.push(
+        createDataPart('mcpInvocations', [
+          ...this.invocations.values(),
+        ]) as ExtendedUIMessage['parts'][number],
+      );
+    }
     for (const part of message.parts) {
       if (!isToolUIPart(part)) continue;
       const terminal = this.terminalParts.get(part.toolCallId);
@@ -208,6 +235,8 @@ export class ToolDispatcher {
       name: toolName,
       input,
     });
+    for (const invocation of result.mcpInvocations ?? [])
+      this.invocations.add(invocation);
     if (result.status === 'success') {
       const terminal = {
         output: result.output,

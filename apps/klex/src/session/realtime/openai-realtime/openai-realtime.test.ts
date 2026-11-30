@@ -504,6 +504,42 @@ describe('OpenAI realtime processor', () => {
     }
   });
 
+  it('sends recall answer text without canonical selections', async () => {
+    const { socket, processor } = await activate(preparedContext);
+    socket.message({
+      type: 'response.output_item.added',
+      item: {
+        type: 'function_call',
+        call_id: 'recall-1',
+        name: 'recallFromMemory',
+      },
+    });
+    socket.message({
+      type: 'response.function_call_arguments.done',
+      call_id: 'recall-1',
+      arguments: '{"question":"Owner?"}',
+    });
+    await processor.events[Symbol.asyncIterator]().next();
+    await processor.sendToolResult({
+      executionId: 'recall-1',
+      status: 'success',
+      toolName: 'recallFromMemory',
+      output: { answer: 'Ada owns deployment.', entities: ['Ada'], skills: [] },
+    });
+    expect(sent(socket).slice(-2)).toEqual([
+      {
+        type: 'conversation.item.create',
+        item: {
+          type: 'function_call_output',
+          call_id: 'recall-1',
+          output: 'Ada owns deployment.',
+        },
+      },
+      { type: 'response.create' },
+    ]);
+    await processor.close();
+  });
+
   it('surfaces tool calls and returns tool results to the conversation', async () => {
     const { socket, processor } = await activate(preparedContext);
     const events = processor.events[Symbol.asyncIterator]();
@@ -610,7 +646,7 @@ describe('OpenAI realtime processor', () => {
           content: [
             {
               type: 'input_text',
-              text: '<context source-env="telegram"><metadata>{"chatId":"7"}</metadata><content>Anna: are we live?</content></context>',
+              text: '# input\nsource: |\n¦ telegram\nmetadata: |\n¦ chatId: "7"\ncontent: |\n¦ Anna: are we live?',
             },
           ],
         },
@@ -1087,7 +1123,7 @@ describe('OpenAI realtime processor', () => {
         role: 'user',
         content: [
           {
-            text: '<tool-result call-id="call-1">{"ok":true}</tool-result>',
+            text: '# tool-result\ncallId: |\n¦ call-1\noutput: |\n¦ {"ok":true}',
           },
         ],
       },

@@ -33,7 +33,13 @@ import {
   type ChatSessionDependencies,
   createChatSession,
 } from './chat-session';
+import type {
+  HistoryTransformOptions,
+  ResolvedModel,
+} from './extensions/extension-api';
+import { createDataPart } from './extensions/extension-api';
 import { createSoulExt } from './extensions/soul';
+import type { ExtendedUIMessage } from './message-types';
 import type { Turn, TurnDependencies } from './turn';
 import { BackoffManager } from './utils/backoff-manager';
 
@@ -153,7 +159,21 @@ it.each(['standard', 'without-extension'] as const)(
       child: scope,
       removeChild: vi.fn(),
     });
+    const onIdle = vi.fn();
     const assemblePrompt = vi.fn(() => 'Additional instructions.');
+    const prepareMemory = vi.fn(
+      async (): Promise<ExtendedUIMessage['parts']> => [
+        createDataPart('loadedMemories', {
+          'skills/test/bootstrap/SKILL.md': JSON.stringify({
+            version: 1,
+            kind: 'skill',
+            title: 'Bootstrap',
+            sections: [],
+            body: 'Prepared lease memory',
+          }),
+        }) as unknown as ExtendedUIMessage['parts'][number],
+      ],
+    );
     const session = createChatSession({
       logging: createLogger({ name: 'soul-realtime' }),
       config: { get: () => value } as unknown as Config,
@@ -164,7 +184,12 @@ it.each(['standard', 'without-extension'] as const)(
         ...(mode === 'standard' ? [createSoulExt] : []),
         {
           identifier: 'test/context-assembly',
-          create: () => ({ getSystemPromptPart: assemblePrompt }),
+          create: () => ({
+            getSystemPromptPart: assemblePrompt,
+            onIdle,
+            dataPartTransformers: { loadedMemories: () => [] },
+            prepareHistoryAnnotations: prepareMemory,
+          }),
         },
       ],
       introspectionScope: scope(),
@@ -192,6 +217,7 @@ it.each(['standard', 'without-extension'] as const)(
               'Session extensions blocked interaction context preparation',
             );
             expect(assemblePrompt).not.toHaveBeenCalled();
+            expect(prepareMemory).not.toHaveBeenCalled();
           } finally {
             await lease.release('setup-failed');
           }
@@ -210,11 +236,183 @@ it.each(['standard', 'without-extension'] as const)(
           );
         }
         expect(assemblePrompt).toHaveBeenCalledOnce();
+        expect(prepareMemory).toHaveBeenCalledOnce();
+        expect(JSON.stringify(prepared.context.messages)).toContain(
+          'Prepared lease memory',
+        );
+        expect(
+          session
+            .getMessages()
+            .at(-1)
+            ?.parts.filter(
+              (part) => (part.type as string) === 'data-loadedMemories',
+            ),
+        ).toHaveLength(1);
         prepared.rollback();
       } finally {
         await lease.release();
       }
       await expect(session.waitForIdle(3_000)).resolves.toBe(true);
+      expect(onIdle).not.toHaveBeenCalled();
+    } finally {
+      await session.close();
+      await rm(directory, { recursive: true, force: true });
+    }
+  },
+);
+
+it.each([true, false])(
+  'projects realtime bootstrap and live updates only when registered (%s)',
+  async (enabled) => {
+    const directory = await mkdtemp(join(tmpdir(), 'klex-model-projection-'));
+    const value = klexConfigSchema.parse({});
+    const scope = (): IntrospectionScope => ({
+      path: [],
+      introspect: vi.fn(),
+      child: scope,
+      removeChild: vi.fn(),
+    });
+    const project = vi.fn(
+      async (
+        history: ExtendedUIMessage[],
+        _model: ResolvedModel,
+        _options?: HistoryTransformOptions,
+      ) => {
+        for (const message of history) {
+          for (const part of message.parts) {
+            if (part.type === 'data-context') {
+              part.data.metadata.secret = 'projected';
+              part.data.content = [
+                {
+                  type: 'text',
+                  text: `projected ${'x'.repeat(1_000)} tail-preserved`,
+                },
+              ];
+            }
+          }
+        }
+        return history;
+      },
+    );
+    const session = createChatSession({
+      logging: createLogger({ name: 'model-projection' }),
+      config: { get: () => value } as unknown as Config,
+      modelResolver: {} as never,
+      dataDirectory: directory,
+      mcp: null,
+      extensionFactories: enabled
+        ? [
+            {
+              identifier: 'test/projection',
+              create: () => ({
+                historyTransformer: project,
+                prepareHistoryPresentation: async (history) => ({
+                  history: (await project(history, {} as ResolvedModel)).map(
+                    (message) => ({
+                      ...message,
+                      parts: message.parts.map((part) =>
+                        part.type === 'data-context'
+                          ? {
+                              ...part,
+                              data: {
+                                ...part.data,
+                                metadata: {
+                                  ...part.data.metadata,
+                                  occurrence: message.id,
+                                },
+                              },
+                            }
+                          : part,
+                      ),
+                    }),
+                  ),
+                }),
+              }),
+            },
+          ]
+        : [],
+      introspectionScope: scope(),
+      sessionContext: { kind: 'default', name: 'main', sessionId: 'default' },
+      basePrompt: 'Test.',
+    });
+    try {
+      await session.start();
+      const lease = await session.acquireInteractionLease({
+        mode: 'realtime',
+        externalSessionId: 'test-call',
+        namespace: 'test',
+        signal: new AbortController().signal,
+        model: { modelId: 'test', contextSize: 32_000, inputCapabilities: {} },
+      });
+      try {
+        const send = (id: string) =>
+          session.inbox.send({
+            sourceEnv: 'fixture',
+            urgency: SessionInboxUrgency.Default,
+            context: {
+              sourceEnv: 'fixture',
+              metadata: { secret: id },
+              content: [{ type: 'text', text: id }],
+            },
+          });
+        send('bootstrap-secret');
+        const prepared = await lease.bootstrap();
+        const text = JSON.stringify(prepared.context.messages);
+        expect(text).toContain(enabled ? 'projected' : 'bootstrap-secret');
+        if (enabled) expect(text).not.toContain('bootstrap-secret');
+        prepared.commit();
+        send('live-secret');
+        const update = (await lease.updates[Symbol.asyncIterator]().next())
+          .value!;
+        // Identical payloads are distinct canonical occurrences. A cloned/reordered
+        // context must still resolve the first occurrence, not the newest match.
+        send('live-secret');
+        const duplicate = (await lease.updates[Symbol.asyncIterator]().next())
+          .value!;
+        expect(duplicate.source?.messageId).not.toBe(update.source?.messageId);
+        expect(update.source?.messageId).toBeDefined();
+        const clone = structuredClone(update);
+        const delivered = await lease.prepareUpdate!(clone);
+        expect(delivered.source).toEqual(update.source);
+        const controller = new AbortController();
+        controller.abort();
+        await expect(
+          lease.prepareUpdate!(clone, controller.signal),
+        ).rejects.toThrow();
+        await expect(
+          lease.prepareUpdate!({
+            ...update,
+            source: { messageId: 'missing-source', partIndex: 0 },
+          }),
+        ).rejects.toThrow('Realtime update source unavailable');
+        expect(delivered.event.context.metadata.secret).toBe('live-secret');
+        expect(delivered.sequence).toBe(update.sequence);
+        expect(delivered.eventId).toBe(update.eventId);
+        if (enabled) {
+          expect(delivered.modelText).toMatch(/^# input\n/);
+          expect(delivered.modelText).not.toContain('"role":');
+          expect(delivered.modelText).toContain('projected');
+          expect(delivered.modelText).toContain('tail-preserved');
+          expect(delivered.modelText).toContain(update.source?.messageId);
+          expect(delivered.modelText).not.toContain(
+            duplicate.source?.messageId,
+          );
+          expect(delivered.modelText).not.toContain('live-secret');
+          expect(
+            project.mock.calls.map(([, , options]) => options?.purpose),
+          ).toEqual(['inference', undefined]);
+        } else {
+          expect(delivered.modelText).toBeUndefined();
+          expect(project).not.toHaveBeenCalled();
+        }
+        expect(JSON.stringify(session.getMessages())).toContain('live-secret');
+        expect(JSON.stringify(session.getMessages())).not.toContain(
+          'projected',
+        );
+        lease.acknowledgeUpdate(update.sequence);
+      } finally {
+        await lease.release();
+      }
     } finally {
       await session.close();
       await rm(directory, { recursive: true, force: true });
@@ -303,6 +501,7 @@ it('exposes a sanitized zero-message provider failure through HTTP and clears it
     child: scope,
     removeChild: vi.fn(),
   });
+  const onIdle = vi.fn();
   let turnCount = 0;
   createTurnMock.mockImplementation((deps: TurnDependencies): Turn => {
     const number = ++turnCount;
@@ -326,7 +525,9 @@ it('exposes a sanitized zero-message provider failure through HTTP and clears it
     modelResolver: resolver,
     dataDirectory: directory,
     mcp: null,
-    extensionFactories: [],
+    extensionFactories: [
+      { identifier: 'test/idle-observer', create: () => ({ onIdle }) },
+    ],
     introspectionScope: scope(),
     sessionContext: { kind: 'default', name: 'main', sessionId: 'default' },
     basePrompt: 'Test.',
@@ -405,9 +606,11 @@ it('exposes a sanitized zero-message provider failure through HTTP and clears it
       record,
     );
 
+    expect(onIdle).not.toHaveBeenCalled();
     model = working;
     recovery.resolve();
     await expect(session.waitForIdle(5000)).resolves.toBe(true);
+    expect(onIdle).toHaveBeenCalledOnce();
     const recovered = await app.request('/v1/sessions');
     expect(recovered.status).toBe(200);
     const recoveredPage = sessionHistoryListResponseSchema.parse(

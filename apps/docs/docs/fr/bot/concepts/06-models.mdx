@@ -36,6 +36,9 @@ Dans l’application Klex auto-hébergée :
 
 Certains fournisseurs découvrent les modèles automatiquement ; d’autres nécessitent de saisir leurs informations manuellement. La disponibilité et les capacités prises en charge varient selon le fournisseur et le modèle.
 
+<a id="instincts-and-model-usage"></a>
+<a id="instincts-et-utilisation-des-modèles"></a>
+
 <a id="choosing-models-for-different-tasks"></a>
 
 ## Choisir des modèles selon les tâches
@@ -43,27 +46,6 @@ Certains fournisseurs découvrent les modèles automatiquement ; d’autres néc
 Vous pouvez utiliser le même modèle pour plusieurs usages ou choisir des modèles différents selon le travail. Vérifiez si le modèle accepte les entrées requises, ainsi que le coût et la latence du fournisseur. Consultez les conditions et les tarifs du fournisseur avant utilisation.
 
 Pour le chat, vous pouvez configurer une liste ordonnée de modèles. Après une erreur de modèle, Klex peut passer à un autre modèle de chat configuré. Utilisez les commandes des modèles pour vérifier leur ordre.
-
-<a id="instincts-and-model-usage"></a>
-
-## Instincts et utilisation des modèles
-
-Klex peut utiliser un modèle **Instincts** pour classifier le contexte avant une étape de génération. Si aucun modèle Instincts n’est configuré, il utilise les modèles Chat disponibles pour cette classification. Ces appels peuvent augmenter l’utilisation des modèles et les coûts. Vérifiez les tarifs et surveillez l’utilisation.
-
-<Tabs syncKey="hosting" hash={false}>
-<Tab title="Hébergé dans le Cloud">
-
-Ouvrez la section **Models** de votre Bot et sélectionnez un modèle pour **Quick Decisions** dans le tableau. Il s’agit du modèle Instincts.
-
-</Tab>
-<Tab title="Auto-hébergé">
-
-Sélectionnez un modèle Instincts dans **Settings → Model Selection**.
-
-</Tab>
-</Tabs>
-
-Par défaut, l’effort dynamique fonctionne en mode fantôme : il évalue un niveau d’effort de raisonnement suggéré sans modifier les paramètres du modèle principal. Cette classification peut tout de même utiliser un modèle et entraîner des coûts.
 
 <noscript><link rel="stylesheet" href="/hosting-noscript.css" /></noscript>
 <script src="/hosting-tabs.js" defer></script>

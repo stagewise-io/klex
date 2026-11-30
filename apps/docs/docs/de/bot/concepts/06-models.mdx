@@ -36,6 +36,9 @@ In der selbst gehosteten Klex-App:
 
 Einige Anbieter erkennen Modelle automatisch, bei anderen müssen Sie Modellinformationen manuell hinzufügen. Verfügbarkeit und unterstützte Funktionen hängen vom Anbieter und Modell ab.
 
+<a id="instincts-and-model-usage"></a>
+<a id="instincts-und-modellnutzung"></a>
+
 <a id="choosing-models-for-different-tasks"></a>
 
 ## Modelle für verschiedene Aufgaben auswählen
@@ -43,27 +46,6 @@ Einige Anbieter erkennen Modelle automatisch, bei anderen müssen Sie Modellinfo
 Sie können dasselbe Modell für mehrere Zwecke nutzen oder unterschiedliche Modelle für verschiedene Aufgaben auswählen. Berücksichtigen Sie, ob ein Modell die erforderlichen Eingaben unterstützt, und prüfen Sie Kosten und Latenz Ihres Anbieters. Lesen Sie vor der Nutzung die Bedingungen und Preise des Anbieters.
 
 Für Chats können Sie eine geordnete Liste von Modellen konfigurieren. Nach einem Modellfehler kann Klex auf ein anderes konfiguriertes Chatmodell zurückgreifen. Prüfen Sie die Reihenfolge in der Modellauswahl.
-
-<a id="instincts-and-model-usage"></a>
-
-## Instincts und Modellnutzung
-
-Klex kann ein **Instincts**-Modell nutzen, um vor einem Generierungsschritt den Kontext zu klassifizieren. Ist kein Instincts-Modell konfiguriert, nutzt Klex verfügbare Chatmodelle für die Klassifizierung. Diese Aufrufe können zusätzliche Modellnutzung und Kosten verursachen. Prüfen Sie dessen Preis und beobachten Sie die Nutzung.
-
-<Tabs syncKey="hosting" hash={false}>
-<Tab title="In der Cloud gehostet">
-
-Öffnen Sie den Bereich **Models** Ihres Bots und wählen Sie in der Modelltabelle ein Modell für **Quick Decisions**. Das ist das Instincts-Modell.
-
-</Tab>
-<Tab title="Selbst gehostet">
-
-Wählen Sie unter **Settings → Model Selection** ein Instincts-Modell aus.
-
-</Tab>
-</Tabs>
-
-Standardmäßig läuft Dynamic Effort im Shadow-Modus: Es bewertet einen vorgeschlagenen Reasoning-Aufwand, ohne die Einstellungen des Hauptmodells zu ändern. Auch diese Klassifizierung kann ein Modell nutzen und Kosten verursachen.
 
 <noscript><link rel="stylesheet" href="/hosting-noscript.css" /></noscript>
 <script src="/hosting-tabs.js" defer></script>

@@ -36,6 +36,9 @@ No aplicativo Klex auto-hospedado:
 
 Alguns provedores descobrem modelos automaticamente; outros exigem que você adicione as informações do modelo manualmente. A disponibilidade e os recursos compatíveis variam conforme o provedor e o modelo.
 
+<a id="instincts-and-model-usage"></a>
+<a id="instincts-e-uso-de-modelos"></a>
+
 <a id="choosing-models-for-different-tasks"></a>
 
 ## Escolher modelos para diferentes tarefas
@@ -43,27 +46,6 @@ Alguns provedores descobrem modelos automaticamente; outros exigem que você adi
 Você pode usar o mesmo modelo para mais de uma finalidade ou escolher modelos diferentes para cada tarefa. Verifique se o modelo aceita a entrada necessária e considere o custo e a latência do provedor. Consulte os termos e preços do provedor antes de usá-lo.
 
 Para o chat, você pode configurar uma lista ordenada de modelos. Se um modelo apresentar um erro, o Klex pode recorrer a outro modelo de chat configurado. Revise a ordem nos controles de modelos.
-
-<a id="instincts-and-model-usage"></a>
-
-## Instincts e uso de modelos
-
-O Klex pode usar um modelo de **Instincts** para classificar o contexto antes de uma etapa de geração. Se não houver um modelo de Instincts configurado, ele usa os modelos de Chat disponíveis para a classificação. Essas chamadas podem aumentar o uso de modelos e os custos. Consulte os preços e monitore o uso.
-
-<Tabs syncKey="hosting" hash={false}>
-<Tab title="Hospedado na nuvem">
-
-Abra a seção **Models** do seu Bot e selecione um modelo para **Quick Decisions** na tabela de modelos. Esse é o modelo de Instincts.
-
-</Tab>
-<Tab title="Auto-hospedado">
-
-Selecione um modelo de Instincts em **Settings → Model Selection**.
-
-</Tab>
-</Tabs>
-
-Por padrão, o Dynamic Effort funciona em modo shadow: ele avalia um esforço de raciocínio sugerido sem alterar as configurações do modelo principal. A classificação em modo shadow ainda pode usar um modelo e gerar custos.
 
 <noscript><link rel="stylesheet" href="/hosting-noscript.css" /></noscript>
 <script src="/hosting-tabs.js" defer></script>

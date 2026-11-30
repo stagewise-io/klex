@@ -320,8 +320,8 @@ const v5RelationSchema = v4RelationSchema.extend({
     ),
 });
 
-/** Curated predicates, paired with their fixed inverse. Symmetric pairs repeat. */
-export const RELATION_INVERSES = {
+/** Frozen format-6/7 vocabulary. Never extend historical document contracts. */
+const V6_RELATION_INVERSES = {
   worksFor: 'employs',
   employs: 'worksFor',
   memberOf: 'hasMember',
@@ -379,6 +379,20 @@ export const RELATION_INVERSES = {
   conflictsWith: 'conflictsWith',
   relatedTo: 'relatedTo',
 } as const;
+/** Curated predicates, paired with their fixed inverse. Symmetric pairs repeat. */
+export const RELATION_INVERSES = {
+  ...V6_RELATION_INVERSES,
+  taughtAbout: 'learnedAboutFrom',
+  learnedAboutFrom: 'taughtAbout',
+  introducedTo: 'introducedBy',
+  introducedBy: 'introducedTo',
+} as const;
+const v6RelationshipTypeSchema = z.enum(
+  Object.keys(V6_RELATION_INVERSES) as [
+    keyof typeof V6_RELATION_INVERSES,
+    ...(keyof typeof V6_RELATION_INVERSES)[],
+  ],
+);
 export const relationshipTypeSchema = z
   .enum(
     Object.keys(RELATION_INVERSES) as [
@@ -387,22 +401,26 @@ export const relationshipTypeSchema = z
     ],
   )
   .describe(
-    'Exact curated verb phrase from this entity to the target. Prefer a specific predicate; relatedTo is the fallback. Entity inverse is automatic.',
+    'Exact curated verb phrase from this entity to the target. Prefer a specific predicate; relatedTo is the fallback. Entity inverse is automatic. taughtAbout/introducedTo link the source who taught or introduced the bot to the subject; learnedAboutFrom/introducedBy point back to that source.',
   );
 // Format-6 relation contract: typed `type/Name` targets.
 const v6RelationSchema = v5RelationSchema
   .omit({ strength: true })
-  .extend({ relationship: relationshipTypeSchema });
-// Format 7: entity targets are flat titles.
-export const relationSchema = z
+  .extend({ relationship: v6RelationshipTypeSchema });
+// Format 7: entity targets are flat titles; retain its original predicates.
+const v7RelationSchema = z
   .object({
     target: z.discriminatedUnion('kind', [
       z.object({ kind: z.literal('entity'), id: entityIdSchema }).strict(),
       legacyRelationSchema.shape.target.options[1],
     ]),
-    relationship: relationshipTypeSchema,
+    relationship: v6RelationshipTypeSchema,
   })
   .strict();
+// Format 8 adds teaching and introduction provenance.
+export const relationSchema = v7RelationSchema.extend({
+  relationship: relationshipTypeSchema,
+});
 
 // Skill links name the skill file. Entity IDs never end in `.md`, so the
 // suffix distinguishes them from entities such as `project/SKILL`.
@@ -557,24 +575,42 @@ const v6FrontmatterSchema = v5FrontmatterSchema.extend({
   FormatVersion: z.literal(6),
   RelatedTo: z.array(v6RelationSchema).max(100),
 });
-const relationListsShape = Object.fromEntries(
-  relationshipTypeSchema.options.map((type) => [
+const v6RelationListsShape = Object.fromEntries(
+  v6RelationshipTypeSchema.options.map((type) => [
     type,
     z.array(z.string()).max(100).optional(),
   ]),
-) as Record<Relation['relationship'], z.ZodOptional<z.ZodArray<z.ZodString>>>;
+) as Record<
+  z.infer<typeof v6RelationshipTypeSchema>,
+  z.ZodOptional<z.ZodArray<z.ZodString>>
+>;
+const relationListsShape = {
+  ...v6RelationListsShape,
+  taughtAbout: z.array(z.string()).max(100).optional(),
+  learnedAboutFrom: z.array(z.string()).max(100).optional(),
+  introducedTo: z.array(z.string()).max(100).optional(),
+  introducedBy: z.array(z.string()).max(100).optional(),
+};
 const v6LinkFrontmatterSchema = v6FrontmatterSchema
   .omit({ RelatedTo: true })
-  .extend(relationListsShape)
+  .extend(v6RelationListsShape)
   .strict();
 // Format 7 flattens notes to `{Title}.md`; the ontology moves from the folder to Tags.
-const frontmatterSchema = v6FrontmatterSchema
+const v7FrontmatterSchema = v6FrontmatterSchema
   .omit({ FormatVersion: true, RelatedTo: true })
   .extend({
     FormatVersion: z.literal(7),
     Tags: z.array(tagSchema).min(1).max(20),
-    RelatedTo: z.array(relationSchema).max(100),
+    RelatedTo: z.array(v7RelationSchema).max(100),
   });
+const v7LinkFrontmatterSchema = v7FrontmatterSchema
+  .omit({ RelatedTo: true })
+  .extend(v6RelationListsShape)
+  .strict();
+const frontmatterSchema = v7FrontmatterSchema.extend({
+  FormatVersion: z.literal(8),
+  RelatedTo: z.array(relationSchema).max(100),
+});
 const linkFrontmatterSchema = frontmatterSchema
   .omit({ RelatedTo: true })
   .extend(relationListsShape)
@@ -840,6 +876,7 @@ function deserialize(
   outdated: boolean;
   old?: LegacyFields;
   matcherUpgrade: boolean;
+  formatUpgrade: boolean;
 } {
   const match = /^---\n([\s\S]*?)\n---\n([\s\S]*)$/.exec(content);
   if (!match?.[1] || match[2] === undefined)
@@ -878,10 +915,10 @@ function deserialize(
       ...fields
     } = legacy;
     old = fields;
-  } else if (raw?.FormatVersion === 7) {
+  } else if ([7, 8].includes(raw?.FormatVersion)) {
     if (folder !== undefined)
       throw new Error(
-        'Format 7 notes must sit directly in the memory root, not in a folder',
+        'Flat notes must sit directly in the memory root, not in a folder',
       );
   } else {
     if (folder === undefined)
@@ -905,7 +942,7 @@ function deserialize(
       ...v6FrontmatterSchema
         .omit({ RelatedTo: true })
         .parse({ ...old, FormatVersion: 6 }),
-      FormatVersion: 7,
+      FormatVersion: 8,
       Tags,
       // Legacy targets are repointed to titles before the note is written.
       RelatedTo: fallbackRelations(old.RelatedTo),
@@ -913,7 +950,7 @@ function deserialize(
   else if (v4)
     frontmatter = {
       ...v4,
-      FormatVersion: 7,
+      FormatVersion: 8,
       Tags,
       RelatedTo: fallbackRelations(v4.RelatedTo),
     };
@@ -921,28 +958,33 @@ function deserialize(
     const stored = v5LinkFrontmatterSchema.parse(raw);
     frontmatter = {
       ...stored,
-      FormatVersion: 7,
+      FormatVersion: 8,
       Tags,
       RelatedTo: fallbackRelations(stored.RelatedTo.map(parseV5RelationLink)),
     };
   } else if (raw?.FormatVersion === 6) {
     const stored = v6LinkFrontmatterSchema.parse(raw);
-    const relations = relationshipTypeSchema.options.flatMap((type) =>
+    const relations = v6RelationshipTypeSchema.options.flatMap((type) =>
       (stored[type] ?? []).map((link) => parseV6RelationLink(link, type)),
     );
     frontmatter = {
       ...v6FrontmatterSchema.omit({ RelatedTo: true }).parse(stored),
-      FormatVersion: 7,
+      FormatVersion: 8,
       Tags,
       RelatedTo: combineRelations(relations),
     };
   } else {
-    const stored = linkFrontmatterSchema.parse(raw);
+    const stored = linkFrontmatterSchema.parse(
+      raw?.FormatVersion === 7
+        ? { ...v7LinkFrontmatterSchema.parse(raw), FormatVersion: 8 }
+        : raw,
+    );
     const relations = relationshipTypeSchema.options.flatMap((type) =>
       (stored[type] ?? []).map((link) => parseRelationLink(link, type)),
     );
     frontmatter = frontmatterSchema.parse({
       ...stored,
+      FormatVersion: 8,
       RelatedTo: combineRelations(relations),
     });
   }
@@ -958,8 +1000,9 @@ function deserialize(
   return {
     entity: { id, frontmatter, sections },
     legacy: !!old,
-    outdated: raw?.FormatVersion !== 7,
+    outdated: ![7, 8].includes(raw?.FormatVersion),
     matcherUpgrade,
+    formatUpgrade: raw?.FormatVersion === 7,
     old,
   };
 }
@@ -1144,7 +1187,7 @@ class EntityStoreModule implements EntityStore {
       const entity: MemoryEntity = {
         id,
         frontmatter: {
-          FormatVersion: 7,
+          FormatVersion: 8,
           Tags: uniqueTags(input.tags),
           CreatedAt: at,
           LastUpdatedAt: at,
@@ -1517,7 +1560,7 @@ class EntityStoreModule implements EntityStore {
       this.entities.clear();
     }
     const documents: LoadedDocument[] = [];
-    let matcherUpgrade = false;
+    let documentUpgrade = false;
     const ids = new Set<string>();
     const readDocument = async (
       file: string,
@@ -1539,7 +1582,7 @@ class EntityStoreModule implements EntityStore {
         const content = await handle.readFile('utf8');
         const parsed = deserialize(content, id, folder);
         const { entity, legacy, outdated, old } = parsed;
-        matcherUpgrade ||= parsed.matcherUpgrade;
+        documentUpgrade ||= parsed.matcherUpgrade || parsed.formatUpgrade;
         if (legacy) legacyEntityIdSchema.parse(stem);
         else if (folder) typedEntityIdSchema.parse(id);
         else entityIdSchema.parse(id);
@@ -1620,7 +1663,7 @@ class EntityStoreModule implements EntityStore {
       .filter(({ outdated }) => outdated)
       .sort((a, b) => a.file.localeCompare(b.file));
     if (
-      (converting.length || merged.size || matcherUpgrade) &&
+      (converting.length || merged.size || documentUpgrade) &&
       !this.options.migrate &&
       !this.options.dryRun
     )
@@ -1733,7 +1776,7 @@ class EntityStoreModule implements EntityStore {
       id: entity.id,
       content: serialize(entity),
     }));
-    if (moves.length || matcherUpgrade) {
+    if (moves.length || documentUpgrade) {
       this.summary = {
         moved: converting.filter(({ folder }) => folder !== undefined).length,
         renamed,
@@ -1744,8 +1787,8 @@ class EntityStoreModule implements EntityStore {
       };
       this.options.onConversionPlanned?.(structuredClone(this.summary));
     }
-    // Persist the compatibility floor before changing either layout or matchers.
-    if ((moves.length || matcherUpgrade) && !this.options.dryRun) {
+    // Persist the compatibility floor before changing layout, matchers or format.
+    if ((moves.length || documentUpgrade) && !this.options.dryRun) {
       await this.options.beforeConversionWrite?.();
       await this.commit({ moves, documents: snapshots });
     }

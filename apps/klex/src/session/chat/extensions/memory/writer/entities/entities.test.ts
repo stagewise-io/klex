@@ -133,7 +133,7 @@ describe('flat titled entities', () => {
     await expect(readFile(file)).rejects.toMatchObject({ code: 'ENOENT' });
     await restart(root);
     expect(await readFile(destination, 'utf8')).toBe(bytes);
-    // Already-flat format-7 documents need the matcher-only conversion too.
+    // Already-flat documents need the matcher-only conversion too.
     await writeFile(
       destination,
       bytes.replace('eventDataPattern', 'pushNotificationMetadataPattern'),
@@ -144,6 +144,71 @@ describe('flat titled entities', () => {
     expect(await readFile(destination, 'utf8')).toBe(bytes);
   });
 
+  it('upgrades literal released format 7 without changing its content and restarts without writes', async () => {
+    const { root } = await fixture();
+    const original =
+      '---\nFormatVersion: 7\nTags: [people/coworkers]\nCreatedAt: 2026-11-17T10:00:00.000Z\nLastUpdatedAt: 2026-11-17T11:00:00.000Z\nLastReadAt: null\nLinkedIdentities: []\nLoadOn: []\nTrustScore: 2\nAuthorityScore: 5\nuses:\n  - "[[learning/deploy/SKILL.md]]"\n---\n\n## General\n\n- Engineer [old](history:abc)\n  - was: Intern [older](history:def)\n';
+    const file = await seed(root, 'Ada.md', original);
+    await expect(restart(root)).rejects.toThrow('not migrated');
+    await migrate(root, { dryRun: true });
+    expect(await readFile(file, 'utf8')).toBe(original);
+    const migrated = await migrate(root);
+    const entity = migrated.get('Ada');
+    expect(entity?.frontmatter).toMatchObject({
+      FormatVersion: 8,
+      Tags: ['people/coworkers'],
+      RelatedTo: [{ ...skill(), relationship: 'uses' }],
+    });
+    expect(entity?.sections.General?.[0]?.history[0]?.text).toBe('Intern');
+    const bytes = await readFile(file, 'utf8');
+    const before = await stat(file);
+    expect((await restart(root)).get('Ada')).toEqual(entity);
+    await migrate(root);
+    expect(await readFile(file, 'utf8')).toBe(bytes);
+    expect((await stat(file)).mtimeMs).toBe(before.mtimeMs);
+  });
+  it.each([6, 7])(
+    'keeps format %s predicates frozen and rejects new provenance without mutation',
+    async (version) => {
+      const { root } = await fixture();
+      let original = v6Note({ taughtAbout: ['[[learning/deploy/SKILL.md]]'] });
+      if (version === 7)
+        original = original.replace(
+          'FormatVersion: 6',
+          'FormatVersion: 7\nTags: [people]',
+        );
+      const file = await seed(
+        root,
+        version === 6 ? 'person/Ada.md' : 'Ada.md',
+        original,
+      );
+      await expect(migrate(root)).rejects.toThrow('Invalid entity');
+      expect(await readFile(file, 'utf8')).toBe(original);
+    },
+  );
+  it.each([
+    'taughtAbout',
+    'learnedAboutFrom',
+    'introducedTo',
+    'introducedBy',
+  ] as const)(
+    'round-trips %s entity and skill links in format 8',
+    async (relationship) => {
+      const { store, root } = await fixture();
+      const relatedTo = [
+        relation('Bob', relationship),
+        { ...skill(), relationship },
+      ];
+      const entity = await store.create({ ...fields(), relatedTo }, sections());
+      const bytes = await readFile(join(root, `${entity.id}.md`), 'utf8');
+      expect(bytes).toContain(
+        `${relationship}:\n  - "[[Bob]]"\n  - "[[learning/deploy/SKILL.md]]"`,
+      );
+      expect(
+        (await restart(root)).get(entity.id)?.frontmatter.RelatedTo,
+      ).toEqual(relatedTo);
+    },
+  );
   it('queues immutable snapshots behind managed creation and rename', async () => {
     const { store } = await fixture();
     const creation = store.create(fields(), sections());
@@ -167,7 +232,7 @@ describe('flat titled entities', () => {
     expect(await readdir(root)).toEqual(['Alex Smith.md']);
     const content = await readFile(join(root, 'Alex Smith.md'), 'utf8');
     expect(
-      content.startsWith('---\nFormatVersion: 7\nTags:\n  - people\n'),
+      content.startsWith('---\nFormatVersion: 8\nTags:\n  - people\n'),
     ).toBe(true);
     expect(content).not.toMatch(/^(Title|Id|EntityType|MergedFrom):/m);
     expect((await restart(root)).get(entity.id)).toEqual(entity);
@@ -838,7 +903,7 @@ describe('startup flattening', () => {
     const file = join(root, 'Ada Lovelace.md');
     const before = await readFile(file, 'utf8');
     const beforeStat = await stat(file);
-    expect(before).toContain('FormatVersion: 7');
+    expect(before).toContain('FormatVersion: 8');
     const restarted = await restart(root);
     expect(restarted.conversion()).toBeNull();
     expect(await readFile(file, 'utf8')).toBe(before);
@@ -867,7 +932,7 @@ describe('startup flattening', () => {
       ],
     ],
   ])(
-    'converts released v0.38.0 format 5 straight to format 7 fallback lists: %j',
+    'converts released v0.38.0 format 5 straight to format 8 fallback lists: %j',
     async (links) => {
       const { root } = await fixture();
       await seed(root, 'person/Alex Smith.md', v5Note(links));
@@ -881,7 +946,7 @@ describe('startup flattening', () => {
       );
       const file = join(root, 'Alex Smith.md');
       const converted = await readFile(file, 'utf8');
-      expect(converted).toContain('FormatVersion: 7\nTags:\n  - person\n');
+      expect(converted).toContain('FormatVersion: 8\nTags:\n  - person\n');
       expect(converted).not.toMatch(/\||^RelatedTo:|\((80|50|20)\)/m);
       expect(converted).toContain('- Engineer [old](history:abc)');
       expect((await readdir(root)).sort()).toEqual([
@@ -895,7 +960,7 @@ describe('startup flattening', () => {
     },
   );
   it.each([3, 4])(
-    'converts released format %s object relations to exact format 7 output',
+    'converts released format %s object relations to exact format 8 output',
     async (version) => {
       const { root } = await fixture();
       // Frozen released contracts: v3 (v0.37.1-nightly20261117c001) and v4
@@ -925,13 +990,13 @@ describe('startup flattening', () => {
       await expect(readFile(source)).rejects.toMatchObject({ code: 'ENOENT' });
       const target = join(root, 'Alex Smith.md');
       const converted = await readFile(target, 'utf8');
-      // Literal format 7 output: retain targets, discard labels and strength.
+      // Literal format 8 output: retain targets, discard labels and strength.
       expect(converted).toBe(
-        '---\nFormatVersion: 7\nTags:\n  - person\nCreatedAt: 2026-11-17T10:00:00.000Z\nLastUpdatedAt: 2026-11-17T11:00:00.000Z\nLastReadAt: null\nLinkedIdentities:\n  - server: slack\n    match:\n      user: U071HL78SDN\nLoadOn: []\nTrustScore: 2\nAuthorityScore: 5\nrelatedTo:\n  - "[[Klex]]"\n  - "[[learning/deploy/SKILL.md]]"\n---\n\n## General\n\n- Engineer [2026-11-17 · slack](history:abc)\n  - was: Intern [2026-11-01 · slack](history:def)\n',
+        '---\nFormatVersion: 8\nTags:\n  - person\nCreatedAt: 2026-11-17T10:00:00.000Z\nLastUpdatedAt: 2026-11-17T11:00:00.000Z\nLastReadAt: null\nLinkedIdentities:\n  - server: slack\n    match:\n      user: U071HL78SDN\nLoadOn: []\nTrustScore: 2\nAuthorityScore: 5\nrelatedTo:\n  - "[[Klex]]"\n  - "[[learning/deploy/SKILL.md]]"\n---\n\n## General\n\n- Engineer [2026-11-17 · slack](history:abc)\n  - was: Intern [2026-11-01 · slack](history:def)\n',
       );
       expect(store.get('Klex')?.frontmatter.Tags).toEqual(['project']);
       expect(await readFile(join(root, 'Klex.md'), 'utf8')).toContain(
-        'FormatVersion: 7',
+        'FormatVersion: 8',
       );
       const beforeStat = await stat(target);
       await restart(root);
@@ -1150,7 +1215,7 @@ describe('startup flattening', () => {
             path: 'person/Alex Smith.md',
           },
         ]);
-        expect(journal.documents[0].content).toContain('FormatVersion: 7');
+        expect(journal.documents[0].content).toContain('FormatVersion: 8');
         expect(journal.documents[0].content).toContain('relatedTo:');
         expect(journal.documents[0].content).not.toContain('|uses');
       } finally {

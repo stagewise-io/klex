@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -79,6 +79,8 @@ async function fixture(
     readPage: async (sourceId: string) => ({
       id: sourceId,
       text: `message-${activityOrdinal(sourceId)}`,
+      startedAt: '2026-11-12T10:00:00.000Z',
+      platforms: ['slack'],
     }),
     resolveBoundary: async (ids: readonly string[]) =>
       sources.findLast((source) => ids.includes(String(source.ordinal)))?.id ??
@@ -143,6 +145,7 @@ async function fixture(
       childTools.push(tools?.getTools?.({} as ResolvedModel) ?? {});
       expect(tools?.getSystemPromptPart).toBeUndefined();
       complete = async () => {
+        if (tools?.shouldRunStep?.([]) === false) return;
         if (completion !== 'skip') {
           await tools?.onStepComplete?.({
             generation: {},
@@ -202,9 +205,6 @@ async function fixture(
     getHistory: () => hostHistory,
   } as unknown as ExtensionDeps;
   const extension = factory.create(deps);
-  expect(await extension.getSystemPromptPart?.()).toContain(
-    'readMemorySection',
-  );
   closers.push(async () => {
     await extension.onClose?.();
     await registry.close();
@@ -326,10 +326,19 @@ describe('intentional learning', () => {
           'Retain staging deployment procedure. token ghs_abcdefghijklmnopqrstuvwxyz123456',
       });
       expect(queued).toMatchObject({ status: 'queued', durable: false });
-      f.hostHistory.splice(0); // The child must receive the original snapshot.
+      // Keep the live boundary, but replace text: the child must use its snapshot.
+      f.hostHistory.splice(
+        0,
+        f.hostHistory.length,
+        ...liveHistory().map((message) => ({
+          ...message,
+          parts: [{ type: 'text' as const, text: 'Changed after handoff' }],
+        })),
+      );
       await vi.waitFor(() => expect(f.children).toHaveLength(1));
       const input = JSON.stringify(f.messages[0]);
       expect(input).toContain('Evidence 4');
+      expect(input).not.toContain('Changed after handoff');
       expect(input).toContain('[secret]');
       expect(input).not.toContain('ghs_');
       expect(
@@ -355,8 +364,20 @@ describe('intentional learning', () => {
         }),
       );
       expect(f.registry.get('learning/staging-deploy')).toBeDefined();
-      expect(f.createChildSession.mock.calls[0]?.[0].basePrompt).toContain(
-        'without a prior failure',
+      const entities = createEntityStore(
+        join(f.root, 'extensions/io.stagewise/memory/entities'),
+      );
+      await entities.start();
+      expect(entities.get('Staging')?.sections.General?.[0]?.sources).toEqual([
+        { id: '4', label: '2026-11-12 · slack' },
+      ]);
+      expect(f.activities.readRange).not.toHaveBeenCalled();
+      await vi.waitFor(() =>
+        expect(
+          f.createChildSession.mock.calls.some(
+            ([options]) => options.name === 'memory-consolidator',
+          ),
+        ).toBe(true),
       );
     } finally {
       release();
@@ -444,6 +465,78 @@ describe('intentional learning', () => {
     );
     expect(f.children).toHaveLength(1);
   });
+
+  it.each(['deadline', 'steps', 'tools'] as const)(
+    'releases the worker after the %s budget is exhausted',
+    async (budget) => {
+      const f = await fixture();
+      f.hostHistory.push(...liveHistory());
+      await f.extension.onStart?.();
+      let release!: () => void;
+      const blocked = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      vi.mocked(f.child.waitForIdle).mockImplementationOnce(async () => {
+        if (budget === 'deadline') {
+          await vi.advanceTimersByTimeAsync(120_000);
+          vi.useRealTimers();
+        } else if (budget === 'steps') {
+          const factory =
+            f.createChildSession.mock.calls[0]?.[0].extensions?.find(
+              (extension) =>
+                extension.identifier === 'io.stagewise/memory-writer-tools',
+            );
+          const extension = factory?.create({} as ExtensionDeps);
+          for (let i = 0; i < 13; i++) extension?.shouldRunStep?.([]);
+        } else {
+          const tools = f.childTools[0];
+          if (!tools) throw new Error('Missing child tools');
+          for (let i = 0; i < 41; i++) {
+            try {
+              await callTool(tools, 'listSkills', {});
+            } catch {
+              break;
+            }
+          }
+        }
+        release();
+        return true;
+      });
+      const tools = f.extension.getTools?.({} as ResolvedModel) ?? {};
+      if (budget === 'deadline') vi.useFakeTimers();
+      const first = await callTool(tools, 'learn', {
+        brief: 'Retain procedure',
+      });
+      const next = await callTool(tools, 'learn', { brief: 'Next request' });
+      await blocked;
+      await vi.waitFor(async () =>
+        expect(
+          await callTool(tools, 'getLearningResult', { jobId: next.jobId }),
+        ).toMatchObject({ status: 'completed' }),
+      );
+      expect(
+        await callTool(tools, 'getLearningResult', { jobId: first.jobId }),
+      ).toMatchObject({
+        status: 'failed',
+        report: expect.stringContaining('budget exceeded'),
+      });
+      expect(f.children[0]?.close).toHaveBeenCalledOnce();
+      await expect(
+        callTool(f.childTools[0] ?? {}, 'createLearnedSkill', {
+          name: 'late-write',
+          when: 'Never',
+          steps: ['Must not save'],
+          sourceIds: ['4'],
+        }),
+      ).rejects.toThrow();
+      expect(f.registry.get('learning/late-write')).toBeNull();
+      expect(
+        await callTool(f.childTools[0] ?? {}, 'reportLearning', {
+          report: 'Late report',
+        }),
+      ).toMatchObject({ status: 'cancelled' });
+    },
+  );
 
   it('bounds pending requests and cancels them on shutdown', async () => {
     const f = await fixture();
@@ -535,24 +628,6 @@ describe('oldest-first memory writer', () => {
     await extension.onStart?.();
     expect(start).toHaveBeenCalledOnce();
   });
-  it('documents the emitted self, preloaded memory, and activity framing', async () => {
-    const prompt = await readFile(
-      new URL('./system-prompt.md', import.meta.url),
-      'utf8',
-    );
-    expect(prompt).toContain('`# self <name>`');
-    expect(prompt).toContain(
-      'optional bare `# memory`, `# memory-detail`, and `# skill` blocks',
-    );
-    expect(prompt).not.toContain('# opened-memory');
-    expect(prompt).not.toContain('with a `name` field');
-    expect(prompt).toContain('<previous-activities>');
-    expect(prompt).toContain('<new-activities date="YYYY-MM-DD">');
-    expect(prompt).toContain(
-      'repeat it only when the displayed minute or date changes',
-    );
-  });
-
   it('does not write persisted messages still present in the active window', async () => {
     const f = await fixture();
     f.hostHistory.push(

@@ -29,7 +29,7 @@ import { createEntityStore } from './writer/entities';
 import { createWriterState } from './writer/state';
 
 /**
- * The only place old memory notes are converted (legacy formats → flat format 8).
+ * The only place old memory notes are converted (legacy formats → flat format 9).
  * Run under the application directory lock, after local-data preflight and
  * compatibility upgrades, and before any session or memory extension starts:
  * the writer's own store refuses unconverted notes, so it never migrates.
@@ -43,7 +43,7 @@ export async function migrateMemoryDocuments(
   const entities = createEntityStore(join(memoryDirectory, 'entities'), {
     migrate: true,
     dryRun: options.dryRun,
-    // Persist compatibility 6 before layout, matcher or format conversion, including
+    // Persist compatibility 7 before layout, matcher or format conversion, including
     // installs without writer state, so older binaries refuse converted notes.
     beforeConversionWrite: () =>
       createWriterState(memoryDirectory).update(() => undefined),

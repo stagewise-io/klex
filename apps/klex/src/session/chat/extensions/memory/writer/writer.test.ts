@@ -757,7 +757,7 @@ describe('oldest-first memory writer', () => {
     expect(input).toContain('loadOn');
     expect(input).toContain('# relationship-types');
     expect(input).toContain('| worksFor | employs |');
-    expect(input).not.toContain('| employs | worksFor |');
+    expect(input).toContain('| employs | worksFor |');
     expect(
       input.match(/\| collaboratesWith \| collaboratesWith \|/g),
     ).toHaveLength(1);

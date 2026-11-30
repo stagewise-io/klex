@@ -16,12 +16,7 @@ import type { ChildSessionHandle } from '@/session/types';
 import type { SkillRegistry } from '@/skills';
 
 import { childToolsExtension, settleChild } from '../child-tools';
-import {
-  type EntityStore,
-  knownTags,
-  RELATION_INVERSES,
-  renderKnownTags,
-} from '../entities';
+import { type EntityStore, knownTags, renderKnownTags } from '../entities';
 import { createWriterTools } from '../tools';
 import { collectChanges } from './changes';
 import guidance from './guidance.md';
@@ -158,14 +153,15 @@ class ConsolidatorModule implements Consolidator {
                       fields: [
                         tableField(
                           'types',
-                          ['relationship', 'inverse'],
-                          Object.entries(RELATION_INVERSES).filter(
-                            ([relationship, inverse], index, pairs) =>
-                              !pairs
-                                .slice(0, index)
-                                .some(([previous]) => previous === inverse),
-                          ),
-                          'trusted',
+                          ['relationship', 'inverse', 'description'],
+                          entities
+                            .listRelationshipTypes()
+                            .map(({ name, inverse, description }) => [
+                              name,
+                              inverse,
+                              description,
+                            ]),
+                          'bot',
                         ),
                       ],
                     },

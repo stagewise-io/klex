@@ -21,6 +21,7 @@ The composition root in `local-data-registry` contains every structured Klex-own
 | `sessions` | `sessions.sqlite` | SQLite | Created when missing |
 | `skill-registry` | `skills/registry.json` | JSON | Optional |
 | `memory-writer-state` | `extensions/io.stagewise/memory/writer-state.json` | JSON | Optional |
+| `memory-relationships` | `extensions/io.stagewise/memory/relationships.json` | JSON | Optional |
 | `soul-extension-state` | `extensions/io.stagewise/soul/state.json` | JSON | Optional |
 
 Soul generation stores only the latest safe provider/model failure in the optional
@@ -80,6 +81,12 @@ Canonical activity cutover (minimum Klex 0.28.1): session history advances schem
 ## Learning provenance relationships (format 8)
 
 Released baselines `v0.38.2` (introducing format 7 and writer compatibility 5) and latest `v0.39.0` use the original curated vocabulary; their strict readers reject unknown predicates. Format 8 adds `taughtAbout` ↔ `learnedAboutFrom` and `introducedTo` ↔ `introducedBy`, recording who taught or introduced the bot to an entity or skill. Entity inverses remain automatic; skill links remain one-way. This is a plain-document schema migration plus a registered compatibility-floor increase: writer-state JSON schema stays 1, compatibility advances 5 → 6, minimum Klex 0.39.1. The store remains registered. Format-6/7 predicates are frozen separately, and startup validates and journal-converts format-7 notes to format 8 without changing facts, evidence, timestamps, tags or relations. Earlier formats still convert through their historical readers. The registered preflight raises the floor first; installations without writer state receive the marker before conversion writes. Repeated startup does not rewrite documents. Older binaries reject compatibility 6 before mutation. Historical migration files and fixtures remain unchanged; no manual recovery is required. Local and remote tags confirm `v0.39.0`; deleted or withdrawn release history cannot be established, so all prior contracts are treated as released.
+
+## Custom relationship registry (format 9)
+
+Both writer and consolidator can list and register immutable relationship pairs with names and descriptions for both directions (equal names/descriptions for symmetric types). Registration precedes use; built-ins cannot be redefined, case-insensitive collisions are rejected, and skill links remain one-way. Definitions are untrusted vocabulary, not evidence or authority. A new optional registered `memory-relationships` JSON store at `extensions/io.stagewise/memory/relationships.json` starts at schema/compatibility 1/1, minimum Klex 0.39.1, preserving unknown fields. Atomic registry writes complete before a type becomes usable. Registry validation and relationship resolution precede document conversion and journal replay.
+
+Relative to released v0.38.2/v0.39.0 (format 7, writer compatibility 5) and this unmerged PR's format 8/compatibility 6, this plain-document schema migration advances documents to format 9 and raises writer compatibility to 7; writer JSON schema stays 1, minimum Klex 0.39.1. Format-7/8 readers remain frozen. Startup converts old notes via the existing journal after the registered compatibility marker is raised, including when writer state was absent. Unknown predicates fail before mutation; newer registry versions fail registered preflight. Repeated startup preserves bytes. Existing migration history and historical fixtures are unchanged. No manual recovery is required for valid installations.
 
 ## Memory-loading persistence classification
 

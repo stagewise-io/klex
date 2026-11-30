@@ -10,3 +10,4 @@ export {
   MEMORY_WRITER_STORE_DEFINITION,
   type MemoryWriterExtOptions,
 } from './writer';
+export { MEMORY_RELATIONSHIPS_STORE_DEFINITION } from './writer/entities';

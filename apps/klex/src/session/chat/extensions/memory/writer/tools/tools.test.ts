@@ -138,6 +138,88 @@ describe('memory writer tools', () => {
       reason: expect.stringContaining('not supplied'),
     });
   });
+  it.each(['writer', 'curation'] as const)(
+    'registers and uses custom pairs in %s mode with automatic inverse removal',
+    async (mode) => {
+      const f = await fixture();
+      const first = await f.entities.create(
+        { title: 'Ada', tags: ['people'] },
+        { General: [fact('Engineer')] },
+      );
+      const second = await f.entities.create(
+        { title: 'Bob', tags: ['people'] },
+        { General: [fact('Engineer')] },
+      );
+      const { tools } = createWriterTools({
+        ...f,
+        mode,
+        skillReader: f.registry,
+        signal: f.controller.signal,
+        sourceIds: new Set([source]),
+      });
+      expect(
+        await call(tools, 'registerRelationshipType', {
+          name: 'mentors',
+          inverse: 'mentoredBy',
+          description: 'Subject mentors target.',
+          inverseDescription: 'Subject is mentored by target.',
+        }),
+      ).toMatchObject({ status: 'registered' });
+      expect(await call(tools, 'listRelationshipTypes', {})).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ name: 'mentors' }),
+          expect.objectContaining({ name: 'mentoredBy' }),
+        ]),
+      );
+      expect(
+        await call(tools, 'updateEntity', {
+          id: first.id,
+          revision: entityRevision(first),
+          fields: {
+            relatedTo: [
+              {
+                target: { kind: 'entity', id: second.id },
+                relationship: 'mentors',
+              },
+            ],
+          },
+        }),
+      ).toMatchObject({ status: 'updated' });
+      expect(f.entities.get(second.id)?.frontmatter.RelatedTo).toEqual([
+        {
+          target: { kind: 'entity', id: first.id },
+          relationship: 'mentoredBy',
+        },
+      ]);
+      const current = f.entities.get(first.id);
+      if (!current) throw new Error('Missing entity');
+      expect(
+        await call(tools, 'updateEntity', {
+          id: first.id,
+          revision: entityRevision(current),
+          fields: { relatedTo: [] },
+        }),
+      ).toMatchObject({ status: 'updated' });
+      expect(f.entities.get(second.id)?.frontmatter.RelatedTo).toEqual([]);
+      expect(
+        await call(tools, 'updateEntity', {
+          id: first.id,
+          revision: entityRevision(f.entities.get(first.id)!),
+          fields: {
+            relatedTo: [
+              {
+                target: { kind: 'entity', id: second.id },
+                relationship: 'unregistered',
+              },
+            ],
+          },
+        }),
+      ).toMatchObject({
+        status: 'rejected',
+        reason: expect.stringContaining('register it first'),
+      });
+    },
+  );
   it('restricts curation tools and inherits fact sources without conversation evidence', async () => {
     const f = await fixture();
     const entity = await f.entities.create(
@@ -324,7 +406,7 @@ describe('memory writer tools', () => {
           relatedTo: [
             {
               target: { kind: 'entity', id: 'Other' },
-              relationship: 'inventedPredicate',
+              relationship: 'invalid predicate',
             },
           ],
         },
@@ -339,7 +421,7 @@ describe('memory writer tools', () => {
     }
     expect(entities.list()).toEqual([]);
     const provider = JSON.stringify(await schema.jsonSchema);
-    expect(provider).toContain('worksFor');
+    expect(provider).toContain('Registered relationship name');
     expect(provider).toContain('relatedTo');
   });
 

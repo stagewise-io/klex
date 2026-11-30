@@ -77,11 +77,11 @@ describe('registered memory writer state', () => {
     expect(restored.get().future).toEqual({ keep: true });
     expect(JSON.parse(await readFile(file, 'utf8'))._klex).toMatchObject({
       schemaVersion: 1,
-      compatibilityVersion: 6,
+      compatibilityVersion: 7,
       minimumKlexVersion: '0.39.1',
     });
   });
-  it.each([1, 2, 3, 4, 5])(
+  it.each([1, 2, 3, 4, 5, 6])(
     'raises compatibility %s of existing state; the startup migration then flattens notes',
     async (compatibilityVersion) => {
       const { root, file } = await fixture();
@@ -122,12 +122,12 @@ describe('registered memory writer state', () => {
         RelatedTo: [],
       });
       const note = await readFile(migrated, 'utf8');
-      expect(note).toContain('FormatVersion: 8');
+      expect(note).toContain('FormatVersion: 9');
       await expect(readFile(entityFile, 'utf8')).rejects.toThrow('ENOENT');
       const upgraded = JSON.parse(await readFile(file, 'utf8'));
       expect(upgraded.cursor).toBe('history:cursor');
       expect(upgraded._klex).toMatchObject({
-        compatibilityVersion: 6,
+        compatibilityVersion: 7,
         minimumKlexVersion: '0.39.1',
       });
       const before = await readFile(file, 'utf8');
@@ -191,7 +191,7 @@ describe('registered memory writer state', () => {
     const logger = { info: () => undefined, warn: () => undefined };
     await migrateMemoryDocuments(root, logger);
     const bytes = await readFile(entityFile, 'utf8');
-    expect(bytes).toContain('FormatVersion: 8');
+    expect(bytes).toContain('FormatVersion: 9');
     expect(bytes).toContain('uses:\n  - "[[learning/deploy/SKILL.md]]"');
     const state = createWriterState(dirname(file));
     await state.start();
@@ -241,7 +241,7 @@ describe('registered memory writer state', () => {
     await expect(readFile(file, 'utf8')).rejects.toThrow('ENOENT');
     await migrateMemoryDocuments(root, logger);
     expect(JSON.parse(await readFile(file, 'utf8'))._klex).toMatchObject({
-      compatibilityVersion: 6,
+      compatibilityVersion: 7,
     });
     await expect(readFile(entityFile, 'utf8')).rejects.toThrow('ENOENT');
     const oldReader = createLocalData({
@@ -285,7 +285,7 @@ describe('registered memory writer state', () => {
     expect(bytes).toContain('Engineer [old](history:abc)');
     expect(
       JSON.parse(await readFile(file, 'utf8'))._klex.compatibilityVersion,
-    ).toBe(6);
+    ).toBe(7);
     await startup(root);
     await migrateMemoryDocuments(root, logger);
     expect(await readFile(entityFile, 'utf8')).toBe(bytes);

@@ -16,6 +16,12 @@ import { basename, dirname, join, relative, sep } from 'node:path';
 import { parse, stringify } from 'yaml';
 import { z } from 'zod';
 
+import {
+  type LocalDataMetadata,
+  readCurrentJsonStore,
+  writeJsonStoreDocument,
+} from '@/local-data';
+import { KLEX_VERSION } from '@/release';
 import { parseSkillId } from '@/skills';
 
 import {
@@ -26,6 +32,18 @@ import {
   MAX_FACT_HISTORY,
   parseFacts,
 } from './facts';
+import {
+  MEMORY_RELATIONSHIPS_STORE_DEFINITION,
+  type RelationshipDefinition,
+  relationshipDefinitionSchema,
+  relationshipNameSchema,
+  relationshipRegistrySchema,
+} from './relationships';
+
+export {
+  MEMORY_RELATIONSHIPS_STORE_DEFINITION,
+  relationshipDefinitionSchema,
+} from './relationships';
 
 const wordIdSchema = z
   .string()
@@ -393,7 +411,7 @@ const v6RelationshipTypeSchema = z.enum(
     ...(keyof typeof V6_RELATION_INVERSES)[],
   ],
 );
-export const relationshipTypeSchema = z
+const v8RelationshipTypeSchema = z
   .enum(
     Object.keys(RELATION_INVERSES) as [
       keyof typeof RELATION_INVERSES,
@@ -403,6 +421,9 @@ export const relationshipTypeSchema = z
   .describe(
     'Exact curated verb phrase from this entity to the target. Prefer a specific predicate; relatedTo is the fallback. Entity inverse is automatic. taughtAbout/introducedTo link the source who taught or introduced the bot to the subject; learnedAboutFrom/introducedBy point back to that source.',
   );
+export const relationshipTypeSchema = relationshipNameSchema.describe(
+  'Registered relationship name. Use listRelationshipTypes to discover types; registerRelationshipType before using a new one. Entity inverses are automatic.',
+);
 // Format-6 relation contract: typed `type/Name` targets.
 const v6RelationSchema = v5RelationSchema
   .omit({ strength: true })
@@ -417,7 +438,10 @@ const v7RelationSchema = z
     relationship: v6RelationshipTypeSchema,
   })
   .strict();
-// Format 8 adds teaching and introduction provenance.
+// Frozen format 8 adds teaching and introduction provenance.
+const v8RelationSchema = v7RelationSchema.extend({
+  relationship: v8RelationshipTypeSchema,
+});
 export const relationSchema = v7RelationSchema.extend({
   relationship: relationshipTypeSchema,
 });
@@ -607,14 +631,21 @@ const v7LinkFrontmatterSchema = v7FrontmatterSchema
   .omit({ RelatedTo: true })
   .extend(v6RelationListsShape)
   .strict();
-const frontmatterSchema = v7FrontmatterSchema.extend({
+const v8FrontmatterSchema = v7FrontmatterSchema.extend({
   FormatVersion: z.literal(8),
+  RelatedTo: z.array(v8RelationSchema).max(100),
+});
+const v8LinkFrontmatterSchema = v8FrontmatterSchema
+  .omit({ RelatedTo: true })
+  .extend(relationListsShape)
+  .strict();
+const frontmatterSchema = v7FrontmatterSchema.extend({
+  FormatVersion: z.literal(9),
   RelatedTo: z.array(relationSchema).max(100),
 });
 const linkFrontmatterSchema = frontmatterSchema
   .omit({ RelatedTo: true })
-  .extend(relationListsShape)
-  .strict();
+  .catchall(z.array(z.string()).max(100));
 
 // Retain the original document contract for forward conversion of flat notes.
 const legacyFrontmatterSchema = uuidFrontmatterSchema.extend({
@@ -646,6 +677,14 @@ export const sectionNameSchema = z
 
 export interface EntityStore {
   start(): Promise<void>;
+  listRelationshipTypes(): {
+    name: string;
+    inverse: string;
+    description: string;
+    builtin: boolean;
+  }[];
+  registerRelationshipType(definition: RelationshipDefinition): Promise<void>;
+  relationshipInverse(name: string): string;
   /** Coherent read serialized behind managed writes and journal recovery. */
   snapshot(): Promise<MemoryEntity[]>;
   list(): MemoryEntity[];
@@ -836,12 +875,21 @@ export function serializeEntity(entity: MemoryEntity): string {
     Tags,
     ...rest,
     ...Object.fromEntries(
-      relationshipTypeSchema.options.flatMap((type) => {
-        const links = relations
-          .filter(({ relationship }) => relationship === type)
-          .map(formatRelationLink);
-        return links.length ? [[type, links]] : [];
-      }),
+      [...new Set(relations.map(({ relationship }) => relationship))]
+        .sort((left, right) => {
+          const builtins = Object.keys(RELATION_INVERSES);
+          const a = builtins.indexOf(left);
+          const b = builtins.indexOf(right);
+          return a < 0 && b < 0
+            ? left.localeCompare(right)
+            : (a < 0 ? builtins.length : a) - (b < 0 ? builtins.length : b);
+        })
+        .flatMap((type) => {
+          const links = relations
+            .filter(({ relationship }) => relationship === type)
+            .map(formatRelationLink);
+          return links.length ? [[type, links]] : [];
+        }),
     ),
   };
   // No folding: a link must stay on one line.
@@ -915,7 +963,7 @@ function deserialize(
       ...fields
     } = legacy;
     old = fields;
-  } else if ([7, 8].includes(raw?.FormatVersion)) {
+  } else if ([7, 8, 9].includes(raw?.FormatVersion)) {
     if (folder !== undefined)
       throw new Error(
         'Flat notes must sit directly in the memory root, not in a folder',
@@ -942,7 +990,7 @@ function deserialize(
       ...v6FrontmatterSchema
         .omit({ RelatedTo: true })
         .parse({ ...old, FormatVersion: 6 }),
-      FormatVersion: 8,
+      FormatVersion: 9,
       Tags,
       // Legacy targets are repointed to titles before the note is written.
       RelatedTo: fallbackRelations(old.RelatedTo),
@@ -950,7 +998,7 @@ function deserialize(
   else if (v4)
     frontmatter = {
       ...v4,
-      FormatVersion: 8,
+      FormatVersion: 9,
       Tags,
       RelatedTo: fallbackRelations(v4.RelatedTo),
     };
@@ -958,7 +1006,7 @@ function deserialize(
     const stored = v5LinkFrontmatterSchema.parse(raw);
     frontmatter = {
       ...stored,
-      FormatVersion: 8,
+      FormatVersion: 9,
       Tags,
       RelatedTo: fallbackRelations(stored.RelatedTo.map(parseV5RelationLink)),
     };
@@ -969,22 +1017,35 @@ function deserialize(
     );
     frontmatter = {
       ...v6FrontmatterSchema.omit({ RelatedTo: true }).parse(stored),
-      FormatVersion: 8,
+      FormatVersion: 9,
       Tags,
       RelatedTo: combineRelations(relations),
     };
   } else {
-    const stored = linkFrontmatterSchema.parse(
+    const historical =
       raw?.FormatVersion === 7
-        ? { ...v7LinkFrontmatterSchema.parse(raw), FormatVersion: 8 }
+        ? v7LinkFrontmatterSchema.parse(raw)
+        : raw?.FormatVersion === 8
+          ? v8LinkFrontmatterSchema.parse(raw)
+          : raw;
+    const stored = linkFrontmatterSchema.parse(
+      [7, 8].includes(raw?.FormatVersion)
+        ? { ...historical, FormatVersion: 9 }
         : raw,
     );
-    const relations = relationshipTypeSchema.options.flatMap((type) =>
-      (stored[type] ?? []).map((link) => parseRelationLink(link, type)),
+    const baseKeys = new Set(
+      Object.keys(frontmatterSchema.omit({ RelatedTo: true }).shape),
     );
+    const relations = Object.entries(stored)
+      .filter(([key]) => !baseKeys.has(key))
+      .flatMap(([type, links]) =>
+        (links as string[]).map((link) =>
+          parseRelationLink(link, relationshipNameSchema.parse(type)),
+        ),
+      );
     frontmatter = frontmatterSchema.parse({
       ...stored,
-      FormatVersion: 8,
+      FormatVersion: 9,
       RelatedTo: combineRelations(relations),
     });
   }
@@ -1000,9 +1061,9 @@ function deserialize(
   return {
     entity: { id, frontmatter, sections },
     legacy: !!old,
-    outdated: ![7, 8].includes(raw?.FormatVersion),
+    outdated: ![7, 8, 9].includes(raw?.FormatVersion),
     matcherUpgrade,
-    formatUpgrade: raw?.FormatVersion === 7,
+    formatUpgrade: [7, 8].includes(raw?.FormatVersion),
     old,
   };
 }
@@ -1149,6 +1210,98 @@ class EntityStoreModule implements EntityStore {
   private work = Promise.resolve();
   private interrupted = false;
   private summary: FlatConversionSummary | null = null;
+  private registry: z.infer<typeof relationshipRegistrySchema> = {
+    definitions: [],
+  };
+  private registryMetadata: LocalDataMetadata | undefined;
+
+  listRelationshipTypes(): {
+    name: string;
+    inverse: string;
+    description: string;
+    builtin: boolean;
+  }[] {
+    return [
+      ...Object.entries(RELATION_INVERSES).map(([name, inverse]) => ({
+        name,
+        inverse,
+        description: `Subject ${name} target; inverse: ${inverse}.`,
+        builtin: true,
+      })),
+      ...this.registry.definitions.flatMap((definition) => [
+        {
+          name: definition.name,
+          inverse: definition.inverse,
+          description: definition.description,
+          builtin: false,
+        },
+        ...(definition.name === definition.inverse
+          ? []
+          : [
+              {
+                name: definition.inverse,
+                inverse: definition.name,
+                description: definition.inverseDescription,
+                builtin: false,
+              },
+            ]),
+      ]),
+    ];
+  }
+  relationshipInverse(name: string): string {
+    const found = this.listRelationshipTypes().find(
+      (type) => type.name === name,
+    );
+    if (!found)
+      throw new Error(`Unknown relationship ${name}; register it first`);
+    return found.inverse;
+  }
+  async registerRelationshipType(
+    definition: RelationshipDefinition,
+  ): Promise<void> {
+    const input = relationshipDefinitionSchema.parse(definition);
+    return this.enqueue(async () => {
+      const same = this.registry.definitions.find(
+        (value) =>
+          value.name === input.name &&
+          value.inverse === input.inverse &&
+          value.description === input.description &&
+          value.inverseDescription === input.inverseDescription,
+      );
+      if (same) return;
+      const names = new Set(
+        this.listRelationshipTypes().map(({ name }) => name.toLowerCase()),
+      );
+      if (
+        input.name !== input.inverse &&
+        input.name.toLowerCase() === input.inverse.toLowerCase()
+      )
+        throw new Error('Inverse names must differ by more than case');
+      if (
+        names.has(input.name.toLowerCase()) ||
+        names.has(input.inverse.toLowerCase())
+      )
+        throw new Error(
+          'Relationship definitions are immutable; a name is already registered',
+        );
+      const next = relationshipRegistrySchema.parse({
+        ...this.registry,
+        definitions: [...this.registry.definitions, input],
+      });
+      this.registryMetadata = await writeJsonStoreDocument(
+        join(dirname(this.directory), 'relationships.json'),
+        MEMORY_RELATIONSHIPS_STORE_DEFINITION,
+        next,
+        KLEX_VERSION,
+        this.registryMetadata,
+      );
+      this.registry = next;
+    });
+  }
+  private checkRelationships(entity: MemoryEntity): void {
+    for (const relation of entity.frontmatter.RelatedTo)
+      this.relationshipInverse(relation.relationship);
+  }
 
   constructor(
     private readonly directory: string,
@@ -1187,7 +1340,7 @@ class EntityStoreModule implements EntityStore {
       const entity: MemoryEntity = {
         id,
         frontmatter: {
-          FormatVersion: 8,
+          FormatVersion: 9,
           Tags: uniqueTags(input.tags),
           CreatedAt: at,
           LastUpdatedAt: at,
@@ -1410,6 +1563,7 @@ class EntityStoreModule implements EntityStore {
   }
 
   private async persist(entity: MemoryEntity): Promise<void> {
+    this.checkRelationships(entity);
     await this.writeDocument(
       `${entityIdSchema.parse(entity.id)}.md`,
       serialize(entity),
@@ -1442,6 +1596,10 @@ class EntityStoreModule implements EntityStore {
    * when one new name equals another old name or a merge stops mid-write. */
   private async commit(journal: MovesJournal): Promise<void> {
     validateJournal(journal);
+    for (const document of journal.documents)
+      this.checkRelationships(
+        deserialize(document.content, document.id).entity,
+      );
     const file = join(this.directory, '.moves.json');
     const temporary = `${file}.${randomUUID()}.tmp`;
     const handle = await open(temporary, 'wx', 0o600);
@@ -1465,6 +1623,10 @@ class EntityStoreModule implements EntityStore {
 
   private async applyMoves(journal: MovesJournal): Promise<void> {
     validateJournal(journal);
+    for (const document of journal.documents)
+      this.checkRelationships(
+        deserialize(document.content, document.id).entity,
+      );
     // Validate all ancestor chains before deleting any source.
     for (const move of journal.moves)
       if (move.path) await this.checkParents(move.path);
@@ -1525,8 +1687,11 @@ class EntityStoreModule implements EntityStore {
     );
     const next = new Map(this.entities);
     for (const { from } of journal.moves) next.delete(entityKey(from));
-    for (const { id, content } of journal.documents)
-      next.set(entityKey(id), deserialize(content, id).entity);
+    for (const { id, content } of journal.documents) {
+      const entity = deserialize(content, id).entity;
+      this.checkRelationships(entity);
+      next.set(entityKey(id), entity);
+    }
     const documents: MovesJournal['documents'] = [];
     for (const entity of next.values()) {
       // Relations only: prose mentions of a plain title may mean someone else.
@@ -1541,6 +1706,27 @@ class EntityStoreModule implements EntityStore {
   }
 
   private async load(): Promise<void> {
+    const document = await readCurrentJsonStore<
+      z.infer<typeof relationshipRegistrySchema>
+    >(
+      join(dirname(this.directory), 'relationships.json'),
+      MEMORY_RELATIONSHIPS_STORE_DEFINITION,
+      dirname(this.directory),
+    );
+    if (document) {
+      this.registry = relationshipRegistrySchema.parse(document.payload);
+      this.registryMetadata = document.metadata;
+      const builtins = new Set(
+        Object.keys(RELATION_INVERSES).map((name) => name.toLowerCase()),
+      );
+      const used = new Set<string>();
+      for (const definition of this.registry.definitions)
+        for (const name of new Set([definition.name, definition.inverse])) {
+          if (builtins.has(name.toLowerCase()) || used.has(name.toLowerCase()))
+            throw new Error('Conflicting registered relationship');
+          used.add(name.toLowerCase());
+        }
+    }
     await this.ensureDirectory();
     let pending: MovesJournal | undefined;
     try {
@@ -1582,6 +1768,7 @@ class EntityStoreModule implements EntityStore {
         const content = await handle.readFile('utf8');
         const parsed = deserialize(content, id, folder);
         const { entity, legacy, outdated, old } = parsed;
+        this.checkRelationships(entity);
         documentUpgrade ||= parsed.matcherUpgrade || parsed.formatUpgrade;
         if (legacy) legacyEntityIdSchema.parse(stem);
         else if (folder) typedEntityIdSchema.parse(id);
@@ -1748,7 +1935,7 @@ class EntityStoreModule implements EntityStore {
           if (target.kind !== 'entity') continue;
           const other = byTitle.get(entityKey(target.id));
           if (!other || other === entity) continue;
-          const inverse = RELATION_INVERSES[relationship];
+          const inverse = this.relationshipInverse(relationship);
           const relations = other.frontmatter.RelatedTo;
           if (
             relations.length >= 100 ||
@@ -1772,6 +1959,7 @@ class EntityStoreModule implements EntityStore {
     }
     // Serialize everything before publishing the journal: invalid inputs leave
     // every original file untouched. Snapshots make replay independent of names.
+    for (const entity of final) this.checkRelationships(entity);
     const snapshots = final.map((entity) => ({
       id: entity.id,
       content: serialize(entity),

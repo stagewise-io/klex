@@ -15,7 +15,7 @@ const entity = (id: string, writtenAt = at): MemoryEntity => ({
     LastReadAt: null,
     TrustScore: 2,
     AuthorityScore: 5,
-    FormatVersion: 8,
+    FormatVersion: 9,
     Tags: [],
     LinkedIdentities: [],
     LoadOn: [],

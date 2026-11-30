@@ -205,6 +205,30 @@ return `404` with code `todo_not_found`. All routes return `503` with code
 on its next step, and reminders are rescheduled immediately. Bots before this
 release return `404` for these routes.
 
+## Skills
+
+`PUT /v1/skills/{namespace}/{name}` creates or replaces one whole skill in the
+`user` or `learning` namespace from `{ description, body, references?,
+metadata? }`. It returns the skill detail with `201` when created and `200`
+when replaced:
+
+- `references` is the complete set of reference files by name (same slug rules
+  as skill names, at most 5, each up to 8,000 characters). References missing
+  from it are deleted.
+- `metadata` replaces the skill's metadata (a JSON object, at most 4,096 bytes
+  serialized); omitting it clears the metadata.
+- Everything is validated before anything is written. Invalid input returns
+  `400` with code `validation_failed`.
+- Identical content is a no-op and keeps `updatedAt` and `updatedTurn`.
+- A content change marks `user` skills `userEdited: true` and `learning` skills
+  `userEdited: false`, so the memory writer treats admin-written learnings as
+  its own and may later rewrite or delete them.
+
+Other namespaces return `400` with code `namespace_not_writable`; the
+`templates` namespace keeps its set-replace route `PUT /v1/skills/templates`.
+Bots before this release return `404` for this route, which clients can record
+as unsupported.
+
 ## Session history
 
 The agent persists the transcript of every default and child chat session instance

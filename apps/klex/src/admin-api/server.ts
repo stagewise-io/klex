@@ -129,8 +129,10 @@ import {
   getSkillRoute,
   listSkills,
   listSkillsRoute,
+  putSkill,
   putSkillReference,
   putSkillReferenceRoute,
+  putSkillRoute,
   replaceTemplateSkills,
   replaceTemplateSkillsRoute,
   updateLegacySkill,
@@ -231,6 +233,7 @@ export function createAdminApp(deps: AdminAppDependencies) {
     .openapi(listSkillsRoute, listSkills(deps))
     .openapi(getSkillRoute, getSkill(deps))
     .openapi(updateSkillRoute, updateSkill(deps))
+    .openapi(putSkillRoute, putSkill(deps))
     .openapi(deleteSkillRoute, deleteSkill(deps))
     .openapi(getSkillReferenceRoute, getSkillReference(deps))
     .openapi(putSkillReferenceRoute, putSkillReference(deps))

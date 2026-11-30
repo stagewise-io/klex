@@ -34,7 +34,7 @@ You need Node.js 24 or later on the computer. An organization administrator can 
 
 The process connects outbound to Cloud. The computer appears offline when the process stops. Enrollment does not install a background service: closing the terminal or restarting the computer stops it. After enrollment, run `klex-machine` as the same operating-system user to start it again with its saved identity. Keep the identity directory, `~/.klex-machine` by default, private.
 
-A compatible desktop may also be available on your own computer. On macOS, desktop use requires a logged-in session and Screen Recording and Accessibility permissions. On Windows, it requires an interactive signed-in session. Linux desktop support depends on a working display and the required desktop tools. A headless computer can still provide file and shell tools.
+A compatible desktop may also be available on your own computer. On macOS, desktop use requires a logged-in session and Screen Recording and Accessibility permissions. On Windows, it requires an interactive signed-in session. If an administrator app has focus, Windows can block remote input across the desktop. Close the app or switch focus to another window. The lock screen and User Account Control (UAC) prompts cannot be controlled through the desktop. Linux desktop support depends on a working display and the required desktop tools. A headless computer can still provide file and shell tools.
 
 ### Keep a Linux computer connected
 

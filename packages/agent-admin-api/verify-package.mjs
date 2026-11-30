@@ -68,6 +68,40 @@ void client.v1.providers.$get;
 void client.v1.providers[':id'].$patch;
 void client.v1['mcp-servers'].$get;
 void client.v1.introspect.$path;
+async function validateMemory() {
+  const response = await client.v1.memory.entities.$get({ query: {
+    q: 'Ada', searchFacts: 'true', sortBy: 'title', limit: '25',
+  } });
+  if (response.status === 200) {
+    const page = await response.json();
+    const cursor: string | null = page.nextCursor;
+    const preview: string | null | undefined = page.entities[0]?.preview;
+    void [cursor, preview];
+  }
+  const detail = await client.v1.memory.entities[':id'].$get({ param: { id: 'Ada' } });
+  if (detail.status === 200) {
+    const entity = await detail.json();
+    const version: 7 = entity.formatVersion;
+    const markdown: string = entity.markdown;
+    const history: string | undefined = entity.sections.General?.[0]?.history[0]?.text;
+    void [version, markdown, history];
+  }
+  const tags = await client.v1.memory.tags.$get();
+  if (tags.status === 200) {
+    const count: number | undefined = (await tags.json()).tags[0]?.totalCount;
+    void count;
+  }
+  const graph = await client.v1.memory.graph.$get({ query: { centerId: 'Ada', depth: '2' } });
+  if (graph.status === 200) {
+    const body = await graph.json();
+    const kind: 'entity' | 'skill' | undefined = body.nodes[0]?.kind;
+    const reciprocal: boolean | undefined = body.edges[0]?.reciprocal;
+    void [kind, reciprocal];
+  }
+}
+void validateMemory;
+// @ts-expect-error Memory introspection has no write endpoint.
+void client.v1.memory.entities.$post;
 async function validateMcpMetadata() {
   const response = await client.v1['mcp-servers'].$get();
   if (response.status === 200) {

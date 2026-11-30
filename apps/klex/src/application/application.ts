@@ -67,6 +67,7 @@ import {
   migrateMemoryDocuments,
 } from '@/session/chat/extensions/memory';
 import { createMemoryRecall } from '@/session/chat/extensions/memory/recall';
+import { createEntityStore } from '@/session/chat/extensions/memory/writer/entities';
 import { createNameLoaderExt } from '@/session/chat/extensions/name-loader';
 import { createReadAttachmentExt } from '@/session/chat/extensions/read-attachment/read-attachment';
 import { createSkillsExt } from '@/session/chat/extensions/skills';
@@ -495,6 +496,9 @@ class ApplicationModule implements Application {
       );
     }
     interactiveLocalData = undefined;
+    const entityStore = createEntityStore(
+      join(dataDirectory, 'extensions/io.stagewise/memory/entities'),
+    );
 
     const config = createConfig({
       logging,
@@ -747,6 +751,7 @@ class ApplicationModule implements Application {
       // persisted search index for now; on-demand recall replaces its session.
       memoryRecall.extension,
       createMemoryWriterExt({
+        entities: entityStore,
         activities,
         recall: memoryRecall,
         skillReader: skillRegistry,
@@ -793,6 +798,7 @@ class ApplicationModule implements Application {
       ),
     });
     const adminApi = createAdminApi({
+      entityStore,
       logging,
       config,
       mcp,
@@ -836,6 +842,7 @@ class ApplicationModule implements Application {
         skillRegistry,
         adminApi: {
           start: async () => {
+            await entityStore.start();
             await adminApi.start();
             // A bound local listener can accept work before sessions start.
             if (cli.dangerousLocalAdminApiPort !== undefined)

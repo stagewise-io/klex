@@ -12,7 +12,7 @@ import type { ExtendedUIMessage } from '@/session/chat/message-types';
 import type { ChildSessionHandle } from '@/session/types';
 import { createSkillRegistry } from '@/skills';
 
-import { createEntityStore } from './entities';
+import { createEntityStore, type EntityStore } from './entities';
 import { skillReadResult } from './tools';
 import { createMemoryWriterExt, firstRunStart } from './writer';
 
@@ -33,6 +33,7 @@ const id = (index: number) =>
 async function fixture(
   completion: 'normal' | 'failed' | 'skip' = 'normal',
   selfName?: string,
+  entities?: EntityStore,
 ) {
   const root = await mkdtemp(join(tmpdir(), 'memory-writer-'));
   directories.push(root);
@@ -178,6 +179,7 @@ async function fixture(
   const detachRecall = vi.fn();
   const attachSource = vi.fn(() => detachRecall);
   const factory = createMemoryWriterExt({
+    entities,
     activities,
     recall: { attachSource },
     skillReader: registry,
@@ -237,6 +239,16 @@ async function fixture(
 }
 
 describe('oldest-first memory writer', () => {
+  it('starts the injected application store instead of creating a private store', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'shared-memory-'));
+    directories.push(root);
+    const entities = createEntityStore(root);
+    await entities.start();
+    const start = vi.spyOn(entities, 'start');
+    const { extension } = await fixture('normal', undefined, entities);
+    await extension.onStart?.();
+    expect(start).toHaveBeenCalledOnce();
+  });
   it('documents the emitted self, preloaded memory, and activity framing', async () => {
     const prompt = await readFile(
       new URL('./system-prompt.md', import.meta.url),

@@ -321,6 +321,14 @@ export interface ProviderDefinition {
   resolveModelMetadata?(
     modelId: string,
   ): Omit<ProviderModel, 'modelId'> | undefined;
+  /**
+   * Metadata that outranks `knownModels`, for providers whose config is
+   * written by a managed service that should send only model IDs. Merged
+   * field by field above every other layer.
+   */
+  resolveAuthoritativeModelMetadata?(
+    modelId: string,
+  ): Omit<ProviderModel, 'modelId'> | undefined;
   testConnection(
     instance: ProviderInstance,
     signal: AbortSignal,
@@ -1280,6 +1288,7 @@ class ProviderRegistryModule implements ProviderRegistry {
           ...definition.resolveModelMetadata?.(model.modelId),
         },
         model,
+        authoritativeModel(definition, model.modelId),
       ) ?? model;
     if (!definition.discoverModels) {
       return success(
@@ -1682,6 +1691,7 @@ class ProviderRegistryModule implements ProviderRegistry {
       { modelId, ...definition.resolveModelMetadata?.(modelId) },
       discovered,
       user ? { modelId, ...user } : undefined,
+      authoritativeModel(definition, modelId),
     );
   }
 
@@ -1955,6 +1965,14 @@ function settingsErrorMessage(error: unknown): string {
         : issue.message,
     );
   return `Invalid provider settings: ${issues.join('; ')}`;
+}
+
+function authoritativeModel(
+  definition: ProviderDefinition,
+  modelId: string,
+): ProviderModel | undefined {
+  const metadata = definition.resolveAuthoritativeModelMetadata?.(modelId);
+  return metadata && { modelId, ...metadata };
 }
 
 function hasTrustedModelMetadata(

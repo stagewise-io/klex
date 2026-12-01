@@ -383,6 +383,74 @@ describe('Klex Cloud discovery', () => {
     expect(provider.resolveModelMetadata(modelId)?.kind).toBe(kind);
   });
 
+  it.each([
+    ['openai/gpt-6-luna', 'GPT-6 Luna'],
+    ['openai/gpt-6.1-sol', 'GPT-6.1 Sol'],
+    ['openai/gpt-6.1-terra', 'GPT-6.1 Terra'],
+    ['openai/gpt-6-astra', 'GPT-6 Astra'],
+  ])('resolves exact catalog metadata for managed %s', (modelId, name) => {
+    const metadata = {
+      kind: 'language',
+      displayName: name,
+      contextSize: 1_050_000,
+      capabilities: {
+        input: {
+          image: {
+            mediaTypes: ['image/png', 'image/jpeg', 'image/webp', 'image/gif'],
+          },
+        },
+        tools: true,
+        reasoning: true,
+      },
+      provenance: [expect.objectContaining({ source: 'provider-exact' })],
+    };
+    expect(provider.resolveModelMetadata(modelId)).toEqual(metadata);
+    expect(provider.resolveAuthoritativeModelMetadata(modelId)).toEqual(
+      metadata,
+    );
+  });
+
+  it('resolves exact catalog metadata for managed openai/gpt-audio-mini', () => {
+    expect(
+      provider.resolveAuthoritativeModelMetadata('openai/gpt-audio-mini'),
+    ).toEqual({
+      kind: 'language',
+      displayName: 'GPT-Audio Mini',
+      contextSize: 128_000,
+      capabilities: {
+        input: { audio: { mediaTypes: ['audio/mpeg', 'audio/wav'] } },
+        tools: true,
+        reasoning: false,
+      },
+      provenance: [expect.objectContaining({ source: 'provider-exact' })],
+    });
+  });
+
+  it.each([
+    'openai/gpt-7-preview',
+    'openai/gpt-audio-2',
+    'claude-unreleased',
+    'vendor/unknown-model',
+  ])(
+    'does not let family rules or unknown IDs outrank knownModels for %s',
+    (modelId) => {
+      expect(
+        provider.resolveAuthoritativeModelMetadata(modelId),
+      ).toBeUndefined();
+    },
+  );
+
+  it('treats exact shared and Anthropic catalog entries as authoritative', () => {
+    expect(
+      provider.resolveAuthoritativeModelMetadata('openai/gpt-oss-120b')
+        ?.contextSize,
+    ).toBe(131_072);
+    expect(
+      provider.resolveAuthoritativeModelMetadata('anthropic/claude-sonnet-5')
+        ?.displayName,
+    ).toBe('Claude Sonnet 5');
+  });
+
   it('declares audio input for gateway audio models', () => {
     expect(
       provider.resolveModelMetadata('openai/gpt-audio-mini')?.capabilities

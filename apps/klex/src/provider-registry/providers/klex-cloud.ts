@@ -76,6 +76,16 @@ function resolveModelMetadata(modelId: string) {
   );
 }
 
+// Family fallbacks are guesses, so only exact entries outrank knownModels.
+function resolveExactModelMetadata(modelId: string) {
+  const metadata = resolveModelMetadata(modelId);
+  return metadata?.provenance?.some(
+    ({ source }) => source === 'provider-exact' || source === 'shared-catalog',
+  )
+    ? metadata
+    : undefined;
+}
+
 function createLanguageModel(
   instance: ProviderInstance,
   modelId: string,
@@ -165,6 +175,7 @@ export const klexCloudProviderDefinition = {
     description: 'Managed models routed through the Klex Cloud AI gateway.',
   },
   resolveModelMetadata,
+  resolveAuthoritativeModelMetadata: resolveExactModelMetadata,
   createLanguageModel,
   discoverModels,
   testConnection: (instance, signal) =>

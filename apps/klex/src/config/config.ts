@@ -708,18 +708,22 @@ function resolveOpenAILiveResponsesModel(
     | undefined,
   namespace: keyof typeof OPENAI_LIVE_RESPONSES_DEFAULTS,
 ): string {
-  const fallback = OPENAI_LIVE_RESPONSES_DEFAULTS[namespace];
-  const live =
-    providerOptions?.[namespace]?.live ??
-    (namespace === 'openai' ? undefined : providerOptions?.openai?.live);
-  if (live === undefined) return fallback;
-  if (typeof live !== 'object' || live === null || Array.isArray(live)) {
-    throw new ConfigValidationError(
-      'OpenAI Live provider option must be an object',
-    );
+  const namespaces =
+    namespace === 'openai' ? ['openai'] : [namespace, 'openai'];
+  let responsesModelId: unknown;
+  for (const name of namespaces) {
+    const live = providerOptions?.[name]?.live;
+    if (live === undefined) continue;
+    if (typeof live !== 'object' || live === null || Array.isArray(live)) {
+      throw new ConfigValidationError(
+        'OpenAI Live provider option must be an object',
+      );
+    }
+    responsesModelId = (live as Record<string, unknown>).responsesModelId;
+    if (responsesModelId !== undefined) break;
   }
-  const responsesModelId = (live as Record<string, unknown>).responsesModelId;
-  if (responsesModelId === undefined) return fallback;
+  if (responsesModelId === undefined)
+    return OPENAI_LIVE_RESPONSES_DEFAULTS[namespace];
   if (
     typeof responsesModelId !== 'string' ||
     responsesModelId.trim().length === 0 ||

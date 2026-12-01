@@ -106,7 +106,8 @@ order in `config/README.md`.
 
 Models on the `openai-live` protocol are listed only when the catalog knows
 them as speech-to-speech: `gpt-live-1` and its dated snapshots (which resolve
-to the `gpt-live-1` entry), with or without the `openai/` prefix. They carry
+to the `gpt-live-1` entry), with or without the `openai/` prefix. IDs are sent
+unchanged, so a prefixed ID works only if the gateway token allows it. They carry
 `kind: "speech-to-speech"` and `voice.sts`, so they appear as voice models, not
 language models. Other `openai-live` IDs, such as `gpt-live-transcribe` or
 `gpt-live-*` IDs the catalog does not know yet, are left out. For other
@@ -161,7 +162,9 @@ Gateway closes map as follows:
 Voices come from the public OpenAI schema, as for the `openai` type, and
 previews use the same endpoint and token. A preview speaks commentary written
 by the first chat model in client delegation mode (`delegation.type:
-"client"`).
+"client"`). A gateway that accepts only `responses` delegation rejects the
+preview with a `model_not_allowed` error, which the preview reports as a
+failure; no call is affected.
 
 ## Config storage
 

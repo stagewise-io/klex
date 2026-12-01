@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import type { ModuleLogger } from '@stagewise/logger';
 
+import { parseKlexConfig } from '@/config/schema';
 import type { McpServerInfo } from '@/mcp';
 import { SessionInboxUrgency } from '@/session/chat/inbox';
 import type { ExtendedUIMessage } from '@/session/chat/message-types';
@@ -4019,18 +4020,21 @@ it.each([false, true, undefined])(
     vi.mocked(deps.mcp.getServerStatuses).mockReturnValue([
       { name: 'pending', status: 'connecting' } as McpServerInfo,
     ]);
-    vi.mocked(deps.config.addMcpServer).mockResolvedValue({
-      mcpServers: {
-        pending: {
-          type: 'http',
-          url: 'https://pending.example/mcp',
-          headers: { Authorization: 'secret' },
-          ...(allowAutonomousMcpServers === false
-            ? { approvalRequired: true }
-            : {}),
+    vi.mocked(deps.config.addMcpServer).mockResolvedValue(
+      parseKlexConfig({
+        allowAutonomousMcpServers,
+        mcpServers: {
+          pending: {
+            type: 'http',
+            url: 'https://pending.example/mcp',
+            headers: { Authorization: 'secret' },
+            ...(allowAutonomousMcpServers === false
+              ? { approvalRequired: true }
+              : {}),
+          },
         },
-      },
-    });
+      }),
+    );
     const ext = createMcpIngressExt().create(deps);
     const result = await callTool(ext, 'addMcpServer', {
       name: 'pending',

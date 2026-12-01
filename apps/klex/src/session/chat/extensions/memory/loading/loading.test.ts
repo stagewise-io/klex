@@ -108,6 +108,35 @@ function base(id: string, body: string): ExtendedUIMessage {
 }
 
 describe('memory loading snapshots', () => {
+  it('admits closed-section update notices from the reserved notice budget', () => {
+    const history = [
+      message('first', [{ type: 'text', text: 'Ada' }]),
+      message('second', [
+        { type: 'text', text: 'later' },
+        createDataPart('memoryLoadingStatus', {
+          version: 1,
+          budget: 150,
+          ranked: [],
+          removed: [],
+          unavailable: [],
+        }),
+      ]),
+    ];
+    history[0]!.parts.push(
+      createDataPart('memoryUpdates', [
+        { entity: 'Ada', updatedSections: ['Notes'] },
+      ]) as never,
+    );
+    const rendered = materializeMemories(history);
+    expect(rendered.map((item) => item.id)).toEqual([
+      'first',
+      'first/memory-context',
+      'second',
+    ]);
+    expect(texts(rendered)).toContain(
+      '# memory-update\nentity: Ada\nupdatedSections: |\n  - Notes',
+    );
+  });
   it('loads recalled detail selections separately and refreshes their immutable snapshots', async () => {
     const current = entity();
     const instance = loader(async () => [current]);

@@ -394,12 +394,6 @@ export function materializeMemories(
       add(item.index, item.text, chain[0]!.filename);
     }
   }
-  for (const update of updates) {
-    const cost = tokenCost(update.text);
-    if (cost > remaining) continue;
-    remaining -= cost;
-    add(update.index, update.text);
-  }
   // Notices share the same hard token budget as facts; a large deletion set
   // must not bypass admission or crowd out an explicitly requested section.
   const omissionCount = renderDataBlock({
@@ -454,26 +448,32 @@ export function materializeMemories(
           ),
         ]
       : []),
-  ];
+  ].map((text) => ({ index: messages.length - 1, text }));
+  notices.push(...updates);
   if (notices.length && messages.length) {
-    const admitted: string[] = [];
+    const admitted = new Map<number, string[]>();
+    const admit = (index: number, text: string) =>
+      admitted.set(index, [...(admitted.get(index) ?? []), text]);
     let noticeBudget = remaining + reserve;
+    let admittedCount = 0;
     for (const notice of notices) {
-      const cost = tokenCost(notice);
+      const cost = tokenCost(notice.text);
       if (cost <= noticeBudget) {
-        admitted.push(notice);
+        admit(notice.index, notice.text);
+        admittedCount++;
         noticeBudget -= cost;
       }
     }
-    if (admitted.length < notices.length) {
+    if (admittedCount < notices.length) {
       const summary = renderDataRecord(
         'memory-omission',
         { reason: 'Additional memory notices omitted by context budget.' },
         'trusted',
       );
-      if (tokenCost(summary) <= noticeBudget) admitted.push(summary);
+      if (tokenCost(summary) <= noticeBudget)
+        admit(messages.length - 1, summary);
     }
-    if (admitted.length) add(messages.length - 1, admitted.join('\n\n'));
+    for (const [index, texts] of admitted) add(index, texts.join('\n\n'));
   }
   // Do not acknowledge a detail as loaded if budget admission rejected it.
   for (let index = 0; index < stripped.length; index++) {

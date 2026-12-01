@@ -5,7 +5,11 @@ import {
 } from '@opentelemetry/sdk-metrics';
 import { describe, expect, it, vi } from 'vitest';
 
-import { interactionQueueOverflowed, recordRealtimeAudio } from './activity';
+import {
+  interactionQueueOverflowed,
+  recordRealtimeAudio,
+  recordTransportAudioDiscarded,
+} from './activity';
 import { createTelemetryMetrics } from './telemetry-metrics';
 
 class FakeExporter implements PushMetricExporter {
@@ -598,6 +602,7 @@ describe('TelemetryMetrics', () => {
       outputTrimmedMs: 60,
       outputUnderruns: 1,
     });
+    recordTransportAudioDiscarded(20);
     metrics.recordModelCall({
       inputTokens: 1,
       outputTokens: 1,
@@ -672,6 +677,15 @@ describe('TelemetryMetrics', () => {
     for (const [name, type] of expectedTypes) {
       expect(metricsNamed(exporter, name)[0]?.dataPointType, name).toBe(type);
     }
+    const discardedStages = new Set(
+      metricsNamed(exporter, 'klex.realtime.audio.discarded').flatMap(
+        (metric) =>
+          (metric.dataPoints ?? []).map(
+            (point) => point.attributes?.['klex.realtime.audio.stage'],
+          ),
+      ),
+    );
+    expect(discardedStages).toEqual(new Set(['mixer', 'playout', 'transport']));
     await metrics.close();
     vi.useRealTimers();
   });

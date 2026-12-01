@@ -33,6 +33,7 @@ import {
   type RealtimeAudioSample,
   setQueueOverflowRecorder,
   setRealtimeAudioRecorder,
+  setTransportAudioDiscardRecorder,
   setTelemetryActivityEnabled,
 } from './activity';
 
@@ -904,6 +905,13 @@ class TelemetryMetricsModule implements TelemetryMetrics {
       if (this.started && this.enabled) this.queueOverflow?.add(1);
     });
     setRealtimeAudioRecorder((sample) => this.recordRealtimeAudio(sample));
+    setTransportAudioDiscardRecorder((durationMs) => {
+      if (this.started && this.enabled)
+        this.realtimeAudioDiscarded?.add(durationMs, {
+          'klex.realtime.audio.direction': 'input',
+          'klex.realtime.audio.stage': 'transport',
+        });
+    });
     this.eventLoopDelay = monitorEventLoopDelay({ resolution: 10 });
     this.eventLoopDelay.enable();
     this.resetCpuBaseline();
@@ -1205,6 +1213,7 @@ class TelemetryMetricsModule implements TelemetryMetrics {
     setTelemetryActivityEnabled(false);
     setQueueOverflowRecorder(null);
     setRealtimeAudioRecorder(null);
+    setTransportAudioDiscardRecorder(null);
     this.eventLoopDelay?.disable();
     this.eventLoopDelay = null;
     if (this.performanceTimer) clearInterval(this.performanceTimer);
@@ -1299,6 +1308,7 @@ class TelemetryMetricsModule implements TelemetryMetrics {
       this.realtimeAudioDiscarded?.add(sample.inputDroppedMs, {
         ...provider,
         'klex.realtime.audio.direction': 'input',
+        'klex.realtime.audio.stage': 'mixer',
       });
     if (sample.outputBufferedMs !== undefined)
       this.realtimeOutputBuffered?.record(sample.outputBufferedMs, provider);
@@ -1306,6 +1316,7 @@ class TelemetryMetricsModule implements TelemetryMetrics {
       this.realtimeAudioDiscarded?.add(sample.outputTrimmedMs, {
         ...provider,
         'klex.realtime.audio.direction': 'output',
+        'klex.realtime.audio.stage': 'playout',
       });
     if (sample.outputUnderruns !== undefined && sample.outputUnderruns > 0)
       this.realtimeOutputUnderruns?.add(sample.outputUnderruns, provider);

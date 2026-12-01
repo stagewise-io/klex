@@ -6,7 +6,7 @@ import { expect, it, vi } from 'vitest';
 
 import type { RootLogger } from '@stagewise/logger';
 
-import { CONFIG_STORE_DEFINITION, createConfig } from '@/config';
+import { CONFIG_STORE_DEFINITION, type Config, createConfig } from '@/config';
 import { createLocalData } from '@/local-data';
 
 import {
@@ -20,7 +20,11 @@ import { responsesProviderDefinition } from './responses';
 
 async function withMigratedRegistry(
   gatewayModels: readonly Record<string, unknown>[],
-  test: (registry: ProviderRegistry, path: string) => Promise<void>,
+  test: (
+    registry: ProviderRegistry,
+    path: string,
+    config: Config,
+  ) => Promise<void>,
 ) {
   const logging = {
     child: () => ({ error() {}, info() {}, warn() {} }),
@@ -66,7 +70,7 @@ async function withMigratedRegistry(
     await localData.start();
     await config.start();
     await registry.start();
-    await test(registry, path);
+    await test(registry, path, config);
   } finally {
     vi.unstubAllGlobals();
     await registry.close();
@@ -81,14 +85,14 @@ const MANAGED_SETTINGS = {
   apiKey: 'sk_sw_token',
 };
 
-it('adds a Klex Cloud provider to a migrated managed config with deterministic routing and unchanged STS gates', async () => {
+it('adds a Klex Cloud provider to a migrated managed config with deterministic routing and gpt-live voice', async () => {
   await withMigratedRegistry(
     [
       { id: 'openai/gpt-6-luna', object: 'model', owned_by: 'openai' },
       { id: 'openai/gpt-audio-mini', object: 'model', owned_by: 'openai' },
       { id: 'anthropic/claude-sonnet-5', object: 'model' },
     ],
-    async (registry, path) => {
+    async (registry, path, config) => {
       expect(
         await registry.addInstance({
           id: 'stagewise-managed-env',
@@ -164,16 +168,35 @@ it('adds a Klex Cloud provider to a migrated managed config with deterministic r
             sts: [
               {
                 providerId: 'stagewise-managed-cloud',
-                modelId: 'openai/gpt-live-1',
+                modelId: 'vendor/custom-audio',
               },
             ],
           },
         }),
-      ).toMatchObject({
-        ok: false,
-        message: expect.stringContaining(
-          "Realtime speech requires an 'openai' or 'google-gemini' provider",
-        ),
+      ).toMatchObject({ ok: false });
+      expect(
+        await registry.updateModelSelection({
+          voice: {
+            sts: [
+              {
+                providerId: 'stagewise-managed-cloud',
+                modelId: 'openai/gpt-live-1',
+                providerOptions: {
+                  'klex-cloud': { live: { responsesModelId: 'gpt-6-luna' } },
+                },
+              },
+            ],
+          },
+        }),
+      ).toMatchObject({ ok: true });
+      expect(config.resolveRealtimeProvider()).toMatchObject({
+        kind: 'openai-live',
+        config: {
+          modelId: 'openai/gpt-live-1',
+          apiKey: 'sk_sw_token',
+          baseUrl: 'https://gateway.example/v1',
+          responsesModelId: 'gpt-6-luna',
+        },
       });
 
       const stored = JSON.parse(await readFile(path, 'utf8'));
@@ -189,7 +212,13 @@ it('adds a Klex Cloud provider to a migrated managed config with deterministic r
         realtimeBaseUrl: 'https://gateway.example/v1',
       });
       expect(stored.modelSelection.voice.sts).toEqual([
-        { providerId: 'primary', modelId: 'gpt-realtime' },
+        {
+          providerId: 'stagewise-managed-cloud',
+          modelId: 'openai/gpt-live-1',
+          providerOptions: {
+            'klex-cloud': { live: { responsesModelId: 'gpt-6-luna' } },
+          },
+        },
       ]);
       expect(stored.providers['stagewise-managed-openai'].type).toBe(
         'responses',

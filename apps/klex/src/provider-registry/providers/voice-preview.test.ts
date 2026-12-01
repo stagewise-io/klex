@@ -517,6 +517,116 @@ describe('isolated voice previews', () => {
     expect((await h.result).ok).toBe(false);
   });
 
+  it.each([
+    [{}, 'wss://gateway.example/v1/live/sessions'],
+    [
+      { realtimeBaseUrl: 'wss://live.example/v1' },
+      'wss://live.example/v1/live/sessions',
+    ],
+  ])(
+    'previews Klex Cloud gpt-live through the gateway with %j',
+    async (settings, url) => {
+      vi.useFakeTimers();
+      const h = setup('klex-cloud', 'gpt-live-1', 'quartz', {
+        baseUrl: 'https://gateway.example/v1',
+        apiKey: 'sk_sw_synthetic',
+        ...settings,
+      });
+      await Promise.resolve();
+      expect(h.connect).toHaveBeenCalledWith(
+        url,
+        expect.objectContaining({
+          headers: { Authorization: 'Bearer sk_sw_synthetic' },
+          followRedirects: false,
+        }),
+      );
+      h.socket.emit('open');
+      expect(h.socket.sent[0]).toMatchObject({
+        type: 'session.start',
+        session: {
+          model: 'gpt-live-1',
+          delegation: { type: 'client' },
+          audio: { output: { voice: 'quartz' } },
+        },
+      });
+      h.socket.message({ type: 'session.started' });
+      expect(h.socket.sent[1]?.type).toBe('session.commentary.append');
+      h.socket.message({
+        type: 'session.output_audio.delta',
+        delta: pcm.toString('base64'),
+      });
+      await vi.advanceTimersByTimeAsync(750);
+      expect(await h.result).toMatchObject({
+        ok: true,
+        value: { sourceModelId: 'gpt-live-1' },
+      });
+    },
+  );
+
+  it('previews only openai-live voices on Klex Cloud', async () => {
+    const settings = {
+      baseUrl: 'https://gateway.example/v1',
+      apiKey: 'sk_sw_synthetic',
+      protocols: { 'gpt-live-1-2026-10-01': 'responses' },
+    };
+    for (const modelId of [
+      'gpt-realtime',
+      'openai/gpt-6-luna',
+      'gpt-live-1-2026-10-01',
+    ]) {
+      const h = setup('klex-cloud', modelId, 'marin', settings);
+      expect(await h.result).toMatchObject({
+        ok: false,
+        code: 'invalid_configuration',
+      });
+      expect(h.connect).not.toHaveBeenCalled();
+    }
+    const prefixed = setup(
+      'klex-cloud',
+      'openai/gpt-live-1',
+      'marin',
+      settings,
+    );
+    await Promise.resolve();
+    prefixed.socket.emit('open');
+    expect(prefixed.socket.sent[0]?.session.model).toBe('openai/gpt-live-1');
+    prefixed.controller.abort();
+    expect((await prefixed.result).ok).toBe(false);
+  });
+
+  it('reports Klex Cloud gateway policy and credit rejections', async () => {
+    const settings = {
+      baseUrl: 'https://gateway.example/v1',
+      apiKey: 'sk_sw_synthetic',
+    };
+    const policy = setup('klex-cloud', 'gpt-live-1', 'marin', settings);
+    await Promise.resolve();
+    policy.socket.message({
+      type: 'error',
+      error: {
+        type: 'invalid_request_error',
+        code: 'model_not_allowed',
+        message: 'Model "gpt-live-1" is not allowed for this token',
+      },
+    });
+    expect(await policy.result).toMatchObject({
+      ok: false,
+      code: 'preview_failed',
+      message: 'Provider rejected the voice preview request: model_not_allowed',
+    });
+    const credits = setup('klex-cloud', 'gpt-live-1', 'marin', settings);
+    await Promise.resolve();
+    const request = { destroy: vi.fn() };
+    credits.socket.emit('unexpected-response', request, {
+      statusCode: 402,
+      resume: vi.fn(),
+    });
+    expect(await credits.result).toMatchObject({
+      ok: false,
+      code: 'rate_limited',
+    });
+  });
+
   it('reports known provider error codes and parameters without exposing arbitrary upstream text', async () => {
     const h = setup('openai', 'gpt-live-1', 'meridian');
     await Promise.resolve();

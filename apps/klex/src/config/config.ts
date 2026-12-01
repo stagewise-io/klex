@@ -12,6 +12,8 @@ import {
 import { KLEX_VERSION } from '@/release';
 
 import {
+  KLEX_CLOUD_PROTOCOLS,
+  type KlexCloudProtocol,
   type KlexConfig,
   type McpServerConfig,
   type ModelCapabilities,
@@ -330,12 +332,9 @@ class ConfigModule implements Config {
     );
     if (!reference) return undefined;
     const resolved = this.resolveModel(reference);
-    if (
-      resolved.providerType !== 'openai' &&
-      resolved.providerType !== 'google-gemini'
-    ) {
+    if (!isRealtimeProviderType(resolved.providerType)) {
       throw new ConfigValidationError(
-        `Realtime speech requires an 'openai' or 'google-gemini' provider, received '${resolved.providerType}'`,
+        `Realtime speech requires an 'openai', 'google-gemini' or 'klex-cloud' provider, received '${resolved.providerType}'`,
         { code: 'type_mismatch' },
       );
     }
@@ -344,7 +343,9 @@ class ConfigModule implements Config {
       throw new ConfigValidationError(
         resolved.providerType === 'google-gemini'
           ? 'Realtime Google Gemini provider requires an API key'
-          : 'Realtime OpenAI provider requires an API key',
+          : resolved.providerType === 'klex-cloud'
+            ? 'Realtime Klex Cloud provider requires an API key'
+            : 'Realtime OpenAI provider requires an API key',
       );
     }
     const baseUrl =
@@ -358,6 +359,33 @@ class ConfigModule implements Config {
       contextSize: resolved.contextSize,
       inputCapabilities: resolved.inputCapabilities,
     };
+    if (resolved.providerType === 'klex-cloud') {
+      if (
+        resolveKlexCloudProtocol(resolved.settings, resolved.modelId) !==
+        'openai-live'
+      ) {
+        throw new ConfigValidationError(
+          `Klex Cloud realtime speech requires a model on the 'openai-live' protocol, received '${resolved.modelId}'`,
+          { code: 'type_mismatch' },
+        );
+      }
+      return {
+        kind: 'openai-live',
+        model,
+        config: {
+          ...(reference.voiceId !== undefined && {
+            voiceId: reference.voiceId,
+          }),
+          modelId: resolved.modelId,
+          apiKey,
+          baseUrl: klexCloudRealtimeBaseUrl(resolved.settings),
+          responsesModelId: resolveOpenAILiveResponsesModel(
+            resolved.providerOptions,
+            'klex-cloud',
+          ),
+        },
+      };
+    }
     if (resolved.providerType === 'google-gemini') {
       const baseUrl =
         stringSetting(resolved.settings, 'baseUrl') ??
@@ -388,6 +416,7 @@ class ConfigModule implements Config {
           baseUrl,
           responsesModelId: resolveOpenAILiveResponsesModel(
             resolved.providerOptions,
+            'openai',
           ),
         },
       };
@@ -619,20 +648,78 @@ function safeErrorMessage(error: unknown): string {
   return error instanceof Error ? error.message : 'Invalid configuration';
 }
 
+const REALTIME_PROVIDER_TYPES = ['openai', 'google-gemini', 'klex-cloud'];
+
+function isRealtimeProviderType(type: string): boolean {
+  return REALTIME_PROVIDER_TYPES.includes(type);
+}
+
+/**
+ * Per-model Klex Cloud protocol: the `protocols` setting, then name rules,
+ * then Responses. Never derived from discovery, which is lost on restart; a
+ * model must not change wire format mid-session.
+ */
+export function resolveKlexCloudProtocol(
+  settings: Readonly<Record<string, unknown>>,
+  modelId: string,
+): KlexCloudProtocol {
+  const protocols = settings.protocols;
+  const configured =
+    typeof protocols === 'object' &&
+    protocols !== null &&
+    !Array.isArray(protocols)
+      ? (protocols as Record<string, unknown>)[modelId]
+      : undefined;
+  const match = KLEX_CLOUD_PROTOCOLS.find(
+    (protocol) => protocol === configured,
+  );
+  if (match) return match;
+  if (/^(?:[^/]+\/)?gpt-live-/i.test(modelId)) return 'openai-live';
+  if (/^(?:[^/]+\/)?gpt-audio-/i.test(modelId)) return 'chat-completions';
+  if (/^(?:anthropic\/|claude-)/i.test(modelId)) return 'anthropic-messages';
+  return 'responses';
+}
+
+/** Realtime API root for Klex Cloud: `realtimeBaseUrl`, else `baseUrl`. */
+export function klexCloudRealtimeBaseUrl(
+  settings: Readonly<Record<string, unknown>>,
+): string {
+  const root =
+    stringSetting(settings, 'realtimeBaseUrl') ??
+    stringSetting(settings, 'baseUrl');
+  if (!root)
+    throw new ConfigValidationError(
+      'Realtime Klex Cloud provider requires a baseUrl',
+    );
+  return root;
+}
+
+// Klex Cloud reads its own provider-options namespace first and accepts the
+// `openai` namespace written for `openai` providers. Its default is the
+// gateway's default delegation model.
+const OPENAI_LIVE_RESPONSES_DEFAULTS = {
+  openai: 'gpt-5.6-luna',
+  'klex-cloud': 'gpt-6-luna',
+} as const;
+
 function resolveOpenAILiveResponsesModel(
   providerOptions:
     | Readonly<Record<string, Record<string, unknown>>>
     | undefined,
+  namespace: keyof typeof OPENAI_LIVE_RESPONSES_DEFAULTS,
 ): string {
-  const live = providerOptions?.openai?.live;
-  if (live === undefined) return 'gpt-5.6-luna';
+  const fallback = OPENAI_LIVE_RESPONSES_DEFAULTS[namespace];
+  const live =
+    providerOptions?.[namespace]?.live ??
+    (namespace === 'openai' ? undefined : providerOptions?.openai?.live);
+  if (live === undefined) return fallback;
   if (typeof live !== 'object' || live === null || Array.isArray(live)) {
     throw new ConfigValidationError(
       'OpenAI Live provider option must be an object',
     );
   }
   const responsesModelId = (live as Record<string, unknown>).responsesModelId;
-  if (responsesModelId === undefined) return 'gpt-5.6-luna';
+  if (responsesModelId === undefined) return fallback;
   if (
     typeof responsesModelId !== 'string' ||
     responsesModelId.trim().length === 0 ||

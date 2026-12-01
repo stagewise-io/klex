@@ -47,7 +47,7 @@ afterEach(() => {
 });
 
 describe('Klex Cloud settings', () => {
-  it('accepts gateway settings, the protocol map and reserved realtime fields', () => {
+  it('accepts gateway settings, the protocol map and realtime fields', () => {
     const settings = {
       baseUrl: 'https://gateway.example/v1',
       apiKey: '${env:KLEX_CLOUD_TOKEN}',
@@ -119,7 +119,7 @@ describe('Klex Cloud settings', () => {
     expect(() => parseProviderSettings('klex-cloud', settings)).toThrow();
   });
 
-  it('marks the token secret and the reserved realtime URL read-only', () => {
+  it('marks the token secret and the realtime URL read-only', () => {
     expect(getProviderSettingsJsonSchema('klex-cloud')).toMatchObject({
       required: ['baseUrl', 'apiKey'],
       properties: {
@@ -135,7 +135,6 @@ describe('Klex Cloud routing', () => {
     ['openai/gpt-6-luna', 'klex-cloud.responses'],
     ['gpt-6-luna', 'klex-cloud.responses'],
     ['google/gemini-3-pro', 'klex-cloud.responses'],
-    ['openai/gpt-live-1', 'klex-cloud.responses'],
     ['openai/gpt-audiobook', 'klex-cloud.responses'],
     ['openai/claude-compatible', 'klex-cloud.responses'],
     ['openai/gpt-audio-mini', 'klex-cloud.chat'],
@@ -203,13 +202,32 @@ describe('Klex Cloud routing', () => {
     ).toBe('klex-cloud.responses');
   });
 
-  it('refuses the reserved openai-live protocol', () => {
-    expect(() =>
-      provider.createLanguageModel(
-        withProtocols({ 'openai/gpt-live-1': 'openai-live' }),
-        'openai/gpt-live-1',
-      ),
-    ).toThrow(/reserved 'openai-live' protocol/);
+  it.each([
+    'gpt-live-1',
+    'openai/gpt-live-1',
+    'gpt-live-1-2026-11-01',
+    'GPT-LIVE-2',
+  ])('routes %s by name to openai-live', (modelId) => {
+    expect(klexCloudProtocol(instance, modelId)).toBe('openai-live');
+  });
+
+  it('lets the protocols setting move models on or off openai-live', () => {
+    const configured = withProtocols({
+      'gpt-live-1': 'responses',
+      'vendor/voice': 'openai-live',
+    });
+    expect(klexCloudProtocol(configured, 'gpt-live-1')).toBe('responses');
+    expect(klexCloudProtocol(configured, 'vendor/voice')).toBe('openai-live');
+  });
+
+  it('refuses language generation on the openai-live protocol', () => {
+    for (const [settings, modelId] of [
+      [instance, 'gpt-live-1'],
+      [withProtocols({ 'vendor/voice': 'openai-live' }), 'vendor/voice'],
+    ] as const)
+      expect(() => provider.createLanguageModel(settings, modelId)).toThrow(
+        /'openai-live' protocol, which serves realtime voice only/,
+      );
   });
 });
 
@@ -310,6 +328,8 @@ describe('Klex Cloud discovery', () => {
             { id: 'openai/gpt-live-1', object: 'model' },
             { id: 'openai/gpt-live-1-2026-11-01', object: 'model' },
             { id: 'openai/gpt-live-2', object: 'model' },
+            { id: 'gpt-live-1', object: 'model' },
+            { id: 'gpt-live-transcribe', object: 'model' },
             { id: 'openai/gpt-transcribe', object: 'model' },
             { id: 'vendor/uncatalogued', object: 'model' },
             { id: 42 },
@@ -329,6 +349,9 @@ describe('Klex Cloud discovery', () => {
           createdAt: new Date(1764000000 * 1000).toISOString(),
         },
         { modelId: 'anthropic/claude-sonnet-5' },
+        { modelId: 'openai/gpt-live-1' },
+        { modelId: 'openai/gpt-live-1-2026-11-01' },
+        { modelId: 'gpt-live-1' },
         { modelId: 'vendor/uncatalogued' },
       ],
     });
@@ -459,5 +482,49 @@ describe('Klex Cloud discovery', () => {
     expect(
       provider.resolveModelMetadata('anthropic/claude-sonnet-5')?.contextSize,
     ).toBeGreaterThan(0);
+  });
+});
+
+describe('Klex Cloud voices', () => {
+  const schema = {
+    openapi: '3.1.0',
+    components: {
+      schemas: {
+        VoiceIdsShared: { enum: ['alloy'] },
+        LiveInitialSessionAudioOutputParam: {
+          properties: { voice: { enum: ['marin', 'quartz'] } },
+        },
+      },
+    },
+  };
+
+  it.each(['gpt-live-1', 'openai/gpt-live-1', 'gpt-live-1-2026-11-01'])(
+    'lists GPT-Live voices for %s from the public OpenAI schema',
+    async (modelId) => {
+      const fetch = vi.fn(async () => Response.json(schema));
+      vi.stubGlobal('fetch', fetch);
+      const result = await provider.listVoices(instance, modelId, signal());
+      expect(result).toMatchObject({ ok: true });
+      if (!result.ok) throw new Error('voices unavailable');
+      expect(result.value.voices.map(({ voiceId }) => voiceId)).toEqual([
+        'marin',
+        'quartz',
+      ]);
+      expect(String(fetch.mock.calls[0]?.at(0))).not.toContain('gateway');
+    },
+  );
+
+  it('lists no voices for models off the openai-live protocol', async () => {
+    const fetch = vi.fn();
+    vi.stubGlobal('fetch', fetch);
+    for (const [settings, modelId] of [
+      [instance, 'openai/gpt-6-luna'],
+      [instance, 'gpt-realtime'],
+      [withProtocols({ 'gpt-live-1': 'responses' }), 'gpt-live-1'],
+    ] as const)
+      expect(
+        await provider.listVoices(settings, modelId, signal()),
+      ).toMatchObject({ ok: true, value: { voices: [] } });
+    expect(fetch).not.toHaveBeenCalled();
   });
 });

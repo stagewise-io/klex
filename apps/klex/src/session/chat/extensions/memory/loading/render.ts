@@ -394,7 +394,12 @@ export function materializeMemories(
       add(item.index, item.text, chain[0]!.filename);
     }
   }
-  for (const update of updates) add(update.index, update.text);
+  for (const update of updates) {
+    const cost = tokenCost(update.text);
+    if (cost > remaining) continue;
+    remaining -= cost;
+    add(update.index, update.text);
+  }
   // Notices share the same hard token budget as facts; a large deletion set
   // must not bypass admission or crowd out an explicitly requested section.
   const omissionCount = renderDataBlock({

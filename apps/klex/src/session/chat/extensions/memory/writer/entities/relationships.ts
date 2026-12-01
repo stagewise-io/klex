@@ -39,12 +39,13 @@ export const relationshipRegistrySchema = z
     const names = new Set<string>();
     for (const definition of definitions) {
       for (const name of new Set([definition.name, definition.inverse])) {
-        if (names.has(name))
+        const key = name.toLowerCase();
+        if (names.has(key))
           context.addIssue({
             code: 'custom',
             message: `Duplicate relationship ${name}`,
           });
-        names.add(name);
+        names.add(key);
       }
     }
   });

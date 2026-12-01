@@ -918,6 +918,7 @@ function deserialize(
   content: string,
   id: string,
   folder: string | undefined = folderOf(id),
+  validateRelationship?: (name: string) => unknown,
 ): {
   entity: MemoryEntity;
   legacy: boolean;
@@ -1038,11 +1039,11 @@ function deserialize(
     );
     const relations = Object.entries(stored)
       .filter(([key]) => !baseKeys.has(key))
-      .flatMap(([type, links]) =>
-        (links as string[]).map((link) =>
-          parseRelationLink(link, relationshipNameSchema.parse(type)),
-        ),
-      );
+      .flatMap(([type, links]) => {
+        const name = relationshipNameSchema.parse(type);
+        validateRelationship?.(name);
+        return (links as string[]).map((link) => parseRelationLink(link, name));
+      });
     frontmatter = frontmatterSchema.parse({
       ...stored,
       FormatVersion: 9,
@@ -1598,7 +1599,12 @@ class EntityStoreModule implements EntityStore {
     validateJournal(journal);
     for (const document of journal.documents)
       this.checkRelationships(
-        deserialize(document.content, document.id).entity,
+        deserialize(
+          document.content,
+          document.id,
+          folderOf(document.id),
+          (name) => this.relationshipInverse(name),
+        ).entity,
       );
     const file = join(this.directory, '.moves.json');
     const temporary = `${file}.${randomUUID()}.tmp`;
@@ -1625,7 +1631,12 @@ class EntityStoreModule implements EntityStore {
     validateJournal(journal);
     for (const document of journal.documents)
       this.checkRelationships(
-        deserialize(document.content, document.id).entity,
+        deserialize(
+          document.content,
+          document.id,
+          folderOf(document.id),
+          (name) => this.relationshipInverse(name),
+        ).entity,
       );
     // Validate all ancestor chains before deleting any source.
     for (const move of journal.moves)
@@ -1766,7 +1777,9 @@ class EntityStoreModule implements EntityStore {
         if (!stat.isFile() || stat.size > 500_000)
           throw new Error('Invalid entity file');
         const content = await handle.readFile('utf8');
-        const parsed = deserialize(content, id, folder);
+        const parsed = deserialize(content, id, folder, (name) =>
+          this.relationshipInverse(name),
+        );
         const { entity, legacy, outdated, old } = parsed;
         this.checkRelationships(entity);
         documentUpgrade ||= parsed.matcherUpgrade || parsed.formatUpgrade;

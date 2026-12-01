@@ -101,6 +101,26 @@ it.each([{ schemaVersion: 2 }, { compatibilityVersion: 2 }])(
     expect(await readFile(file, 'utf8')).toBe(before);
   },
 );
+it.each([
+  [{ ...definition, inverse: 'mentOrs' }],
+  [
+    definition,
+    {
+      name: 'mentOrs',
+      inverse: 'coachedBy',
+      description: 'Coaches.',
+      inverseDescription: 'Coached by.',
+    },
+  ],
+])(
+  'rejects case-insensitive registry collisions in preflight: %j',
+  async (...definitions) => {
+    const { root, file } = await fixture({ definitions });
+    const before = await readFile(file, 'utf8');
+    await expect(startup(root)).rejects.toThrow();
+    expect(await readFile(file, 'utf8')).toBe(before);
+  },
+);
 it('rejects malformed definitions in registered preflight without mutation', async () => {
   const { root, file } = await fixture({
     definitions: [{ ...definition, inverse: 'invalid name' }],

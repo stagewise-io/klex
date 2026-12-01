@@ -1762,36 +1762,113 @@ describe('config v2', () => {
     await config.close();
   });
 
-  it('evaluates autonomous MCP approval against the serialized current config', async () => {
-    const config = createConfig({
-      logging,
-      dataDirectory: await directory(true),
-      env: {},
-    });
-    await config.start();
-    const policyUpdate = config.mutate((current) => ({
-      ...current,
-      allowAutonomousMcpServers: false,
-    }));
+  it.each([undefined, 'http', 'streamable-http'] as const)(
+    'evaluates autonomous MCP approval for %s against the serialized current config',
+    async (type) => {
+      const config = createConfig({
+        logging,
+        dataDirectory: await directory(true),
+        env: {},
+      });
+      await config.start();
+      const policyUpdate = config.mutate((current) => ({
+        ...current,
+        allowAutonomousMcpServers: false,
+      }));
 
-    const serverUpdate = config.addMcpServer(
-      'pending',
-      {
-        type: 'http',
+      const serverUpdate = config.addMcpServer(
+        'pending',
+        {
+          ...(type === undefined ? {} : { type }),
+          url: 'https://pending.example/mcp',
+        },
+        { requireApprovalForAutonomousHttp: true },
+      );
+      await policyUpdate;
+      const updated = await serverUpdate;
+
+      expect(updated.mcpServers.pending).toEqual({
+        ...(type === undefined ? {} : { type }),
         url: 'https://pending.example/mcp',
-      },
-      { requireApprovalForAutonomousHttp: true },
-    );
-    await policyUpdate;
-    const updated = await serverUpdate;
+        approvalRequired: true,
+      });
+      await config.close();
+    },
+  );
 
-    expect(updated.mcpServers.pending).toEqual({
-      type: 'http',
-      url: 'https://pending.example/mcp',
-      approvalRequired: true,
-    });
-    await config.close();
-  });
+  it.each([undefined, 'stdio'] as const)(
+    'does not require autonomous MCP approval for %s command servers',
+    async (type) => {
+      const config = createConfig({
+        logging,
+        dataDirectory: await directory(true),
+        env: {},
+      });
+      await config.start();
+      await config.mutate((current) => ({
+        ...current,
+        allowAutonomousMcpServers: false,
+      }));
+      const server = {
+        ...(type === undefined ? {} : { type }),
+        command: 'node',
+        args: ['server.js'],
+      };
+
+      const updated = await config.addMcpServer('local', server, {
+        requireApprovalForAutonomousHttp: true,
+      });
+
+      expect(updated.mcpServers.local).toEqual(server);
+      await config.close();
+    },
+  );
+
+  it.each([undefined, 'http', 'streamable-http'] as const)(
+    'preserves autonomous MCP policy and explicit approval for %s servers',
+    async (type) => {
+      const config = createConfig({
+        logging,
+        dataDirectory: await directory(true),
+        env: {},
+      });
+      await config.start();
+      const server = {
+        ...(type === undefined ? {} : { type }),
+        url: 'https://example.com/mcp',
+      };
+
+      for (const allowAutonomousMcpServers of [false, true]) {
+        await config.mutate((current) => ({
+          ...current,
+          allowAutonomousMcpServers,
+        }));
+        for (const requireApprovalForAutonomousHttp of [
+          undefined,
+          false,
+          true,
+        ]) {
+          for (const approvalRequired of [undefined, false, true]) {
+            const name = `server-${allowAutonomousMcpServers}-${requireApprovalForAutonomousHttp}-${approvalRequired}`;
+            const input = {
+              ...server,
+              ...(approvalRequired === undefined ? {} : { approvalRequired }),
+            };
+            const updated = await config.addMcpServer(name, input, {
+              requireApprovalForAutonomousHttp,
+            });
+
+            expect(updated.mcpServers[name]).toEqual(
+              requireApprovalForAutonomousHttp && !allowAutonomousMcpServers
+                ? { ...input, approvalRequired: true }
+                : input,
+            );
+          }
+        }
+      }
+      await config.close();
+    },
+  );
 
   it('resolves realtime providers with non-secret model metadata separated from credentials', async () => {
     const dataDirectory = await directory(true);

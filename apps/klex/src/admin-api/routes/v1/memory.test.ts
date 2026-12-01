@@ -18,6 +18,8 @@ import {
   getMemoryGraphRoute,
   listMemoryEntities,
   listMemoryEntitiesRoute,
+  listMemoryRelationshipTypes,
+  listMemoryRelationshipTypesRoute,
   listMemoryTags,
   listMemoryTagsRoute,
 } from './memory';
@@ -25,6 +27,7 @@ import {
   memoryEntityDetailSchema,
   memoryEntityListResponseSchema,
   memoryGraphResponseSchema,
+  memoryRelationshipTypeListResponseSchema,
   memoryTagListResponseSchema,
 } from './schemas';
 import { setupTestApp } from './test-utils';
@@ -41,6 +44,10 @@ function appFor(entityStore?: EntityStore) {
     app.openapi(listMemoryEntitiesRoute, listMemoryEntities(deps));
     app.openapi(getMemoryEntityRoute, getMemoryEntity(deps));
     app.openapi(listMemoryTagsRoute, listMemoryTags(deps));
+    app.openapi(
+      listMemoryRelationshipTypesRoute,
+      listMemoryRelationshipTypes(deps),
+    );
     app.openapi(getMemoryGraphRoute, getMemoryGraph(deps));
   });
   async function parse<T>(
@@ -58,6 +65,8 @@ function appFor(entityStore?: EntityStore) {
     detail: (id: string) =>
       parse(`entities/${encodeURIComponent(id)}`, memoryEntityDetailSchema),
     tags: () => parse('tags', memoryTagListResponseSchema),
+    relationshipTypes: () =>
+      parse('relationship-types', memoryRelationshipTypeListResponseSchema),
     graph: (query = '') => parse(`graph?${query}`, memoryGraphResponseSchema),
   };
 }
@@ -97,6 +106,7 @@ describe('memory inspection', () => {
     expect((await app.entities()).entities).toEqual([]);
     expect((await app.graph()).nodes).toEqual([]);
     expect((await app.tags()).totalEntities).toBe(0);
+    expect((await app.relationshipTypes()).relationshipTypes).toEqual([]);
     expect((await app.request('entities/unknown')).status).toBe(404);
   });
 
@@ -151,6 +161,122 @@ describe('memory inspection', () => {
     await app.graph();
     expect(recordRead).not.toHaveBeenCalled();
     expect((await app.request('entities/unknown')).status).toBe(404);
+  });
+
+  it('discovers and resolves custom inverse pairs without recording reads', async () => {
+    const { app, store } = await fixture();
+    const recordRead = vi.spyOn(store, 'recordRead');
+    const before = await store.snapshot();
+    expect((await app.relationshipTypes()).relationshipTypes).toContainEqual(
+      expect.objectContaining({
+        name: 'taughtAbout',
+        inverse: 'learnedAboutFrom',
+        builtin: true,
+      }),
+    );
+    await store.registerRelationshipType({
+      name: 'mentors',
+      inverse: 'mentoredBy',
+      description: 'Subject mentors target.',
+      inverseDescription: 'Subject is mentored by target.',
+    });
+    await store.mutateRelations('Ada', (relations) => [
+      ...relations,
+      { target: { kind: 'entity', id: 'Babbage' }, relationship: 'mentors' },
+      {
+        target: { kind: 'skill', id: 'learning/deploy' },
+        relationship: 'mentors',
+      },
+    ]);
+    await store.mutateRelations('Babbage', (relations) => [
+      ...relations,
+      { target: { kind: 'entity', id: 'Ada' }, relationship: 'mentoredBy' },
+    ]);
+    const types = (await app.relationshipTypes()).relationshipTypes;
+    expect(types).toEqual(
+      expect.arrayContaining([
+        {
+          name: 'mentors',
+          inverse: 'mentoredBy',
+          description: 'Subject mentors target.',
+          builtin: false,
+        },
+        {
+          name: 'mentoredBy',
+          inverse: 'mentors',
+          description: 'Subject is mentored by target.',
+          builtin: false,
+        },
+      ]),
+    );
+    const detail = await app.detail('Ada');
+    expect(detail.formatVersion).toBe(9);
+    expect(
+      detail.relations.outgoing.filter((r) => r.relationship === 'mentors'),
+    ).toHaveLength(2);
+    expect(
+      detail.relations.outgoing
+        .filter((r) => r.relationship === 'mentors')
+        .every((r) => r.inverseRelationship === 'mentoredBy'),
+    ).toBe(true);
+    expect(detail.relations.incoming).toContainEqual(
+      expect.objectContaining({
+        relationship: 'mentoredBy',
+        inverseRelationship: 'mentors',
+      }),
+    );
+    const graph = await app.graph();
+    expect(
+      graph.edges.filter(
+        (e) => e.relationship === 'mentors' || e.relationship === 'mentoredBy',
+      ),
+    ).toHaveLength(2);
+    expect(
+      graph.edges
+        .filter(
+          (e) =>
+            e.relationship === 'mentors' || e.relationship === 'mentoredBy',
+        )
+        .filter((e) => e.reciprocal),
+    ).toHaveLength(1);
+    expect((await app.graph('dedupeInverses=false')).totalEdges).toBe(
+      graph.totalEdges + 2,
+    );
+    expect(recordRead).not.toHaveBeenCalled();
+    expect(
+      (await store.snapshot()).map((e) => e.frontmatter.LastReadAt),
+    ).toEqual(before.map((e) => e.frontmatter.LastReadAt));
+  });
+
+  it('lists symmetric custom types once and deduplicates their entity edges', async () => {
+    const { app, store } = await fixture();
+    await store.registerRelationshipType({
+      name: 'peersWith',
+      inverse: 'peersWith',
+      description: 'Peers.',
+      inverseDescription: 'Peers.',
+    });
+    await store.mutateRelations('Ada', (relations) => [
+      ...relations,
+      { target: { kind: 'entity', id: 'Babbage' }, relationship: 'peersWith' },
+    ]);
+    await store.mutateRelations('Babbage', (relations) => [
+      ...relations,
+      { target: { kind: 'entity', id: 'Ada' }, relationship: 'peersWith' },
+    ]);
+    expect(
+      (await app.relationshipTypes()).relationshipTypes.filter(
+        (t) => t.name === 'peersWith',
+      ),
+    ).toHaveLength(1);
+    expect(
+      (await app.graph()).edges.filter((e) => e.relationship === 'peersWith'),
+    ).toEqual([
+      expect.objectContaining({
+        inverseRelationship: 'peersWith',
+        reciprocal: true,
+      }),
+    ]);
   });
 
   it('counts distinct descendants and includes implied ancestor tags', async () => {

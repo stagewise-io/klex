@@ -81,10 +81,22 @@ async function validateMemory() {
   const detail = await client.v1.memory.entities[':id'].$get({ param: { id: 'Ada' } });
   if (detail.status === 200) {
     const entity = await detail.json();
-    const version: 7 = entity.formatVersion;
+    const version: number = entity.formatVersion;
+    const relationship: string | undefined = entity.relations.outgoing[0]?.relationship;
+    const inverse: string | undefined = entity.relations.incoming[0]?.inverseRelationship;
+    void [relationship, inverse];
     const markdown: string = entity.markdown;
     const history: string | undefined = entity.sections.General?.[0]?.history[0]?.text;
     void [version, markdown, history];
+  }
+  const types = await client.v1.memory['relationship-types'].$get();
+  if (types.status === 200) {
+    const definitions = (await types.json()).relationshipTypes;
+    const name: string | undefined = definitions[0]?.name;
+    const inverse: string | undefined = definitions[0]?.inverse;
+    const description: string | undefined = definitions[0]?.description;
+    const builtin: boolean | undefined = definitions[0]?.builtin;
+    void [name, inverse, description, builtin];
   }
   const tags = await client.v1.memory.tags.$get();
   if (tags.status === 200) {
@@ -102,6 +114,8 @@ async function validateMemory() {
 void validateMemory;
 // @ts-expect-error Memory introspection has no write endpoint.
 void client.v1.memory.entities.$post;
+// @ts-expect-error Relationship registration is not an admin API operation.
+void client.v1.memory['relationship-types'].$post;
 async function validateMcpMetadata() {
   const response = await client.v1['mcp-servers'].$get();
   if (response.status === 200) {

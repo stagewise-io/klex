@@ -9,7 +9,6 @@ import {
   entityRevision,
   knownTags,
   type MemoryEntity,
-  RELATION_INVERSES,
   serializeEntity,
 } from '@/session/chat/extensions/memory/writer/entities';
 import type { SkillRegistry } from '@/skills';
@@ -22,6 +21,7 @@ import {
   memoryEntityListResponseSchema,
   memoryGraphQuerySchema,
   memoryGraphResponseSchema,
+  memoryRelationshipTypeListResponseSchema,
   memoryTagListResponseSchema,
 } from './schemas';
 
@@ -57,6 +57,12 @@ export const listMemoryTagsRoute = createRoute({
   tags: ['Memory'],
   responses: { 200: json(memoryTagListResponseSchema) },
 });
+export const listMemoryRelationshipTypesRoute = createRoute({
+  method: 'get',
+  path: '/v1/memory/relationship-types',
+  tags: ['Memory'],
+  responses: { 200: json(memoryRelationshipTypeListResponseSchema) },
+});
 export const getMemoryGraphRoute = createRoute({
   method: 'get',
   path: '/v1/memory/graph',
@@ -64,6 +70,10 @@ export const getMemoryGraphRoute = createRoute({
   request: { query: memoryGraphQuerySchema },
   responses: { 200: json(memoryGraphResponseSchema), ...errors },
 });
+function relationshipInverse(deps: Dependencies, name: string): string {
+  if (!deps.entityStore) throw new Error('Memory store unavailable');
+  return deps.entityStore.relationshipInverse(name);
+}
 const key = (id: string) => id.normalize('NFC').toLowerCase();
 const title = (id: string) => id.replace(/\.md$/i, '');
 const compare = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
@@ -247,7 +257,7 @@ export function getMemoryEntity(
               : skillTags(r.target.id),
         },
         relationship: r.relationship,
-        inverseRelationship: RELATION_INVERSES[r.relationship],
+        inverseRelationship: relationshipInverse(deps, r.relationship),
       };
     });
     const incoming = all.flatMap((e) =>
@@ -257,7 +267,7 @@ export function getMemoryEntity(
       ).map((r) => ({
         source: { kind: 'entity' as const, id: e.id, tags: e.frontmatter.Tags },
         relationship: r.relationship,
-        inverseRelationship: RELATION_INVERSES[r.relationship],
+        inverseRelationship: relationshipInverse(deps, r.relationship),
       })),
     );
     return c.json(
@@ -274,6 +284,15 @@ export function getMemoryEntity(
       200,
     );
   };
+}
+export function listMemoryRelationshipTypes(
+  deps: Dependencies,
+): RouteHandler<typeof listMemoryRelationshipTypesRoute> {
+  return async (c) =>
+    c.json(
+      { relationshipTypes: deps.entityStore?.listRelationshipTypes() ?? [] },
+      200,
+    );
 }
 export function listMemoryTags(
   deps: Dependencies,
@@ -345,7 +364,7 @@ export function getMemoryGraph(
         const sourceKey = add('entity', e.id);
         const targetKey = add(r.target.kind, r.target.id);
         const target = node(targetKey);
-        const inverse = RELATION_INVERSES[r.relationship];
+        const inverse = relationshipInverse(deps, r.relationship);
         const reverse = edgeMap.get(
           JSON.stringify([targetKey, inverse, sourceKey]),
         );

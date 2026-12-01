@@ -62,6 +62,8 @@ import {
   getMemoryGraphRoute,
   listMemoryEntities,
   listMemoryEntitiesRoute,
+  listMemoryRelationshipTypes,
+  listMemoryRelationshipTypesRoute,
   listMemoryTags,
   listMemoryTagsRoute,
 } from './routes/v1/memory';
@@ -216,6 +218,10 @@ export function createAdminApp(deps: AdminAppDependencies) {
     .openapi(listMemoryEntitiesRoute, listMemoryEntities(deps))
     .openapi(getMemoryEntityRoute, getMemoryEntity(deps))
     .openapi(listMemoryTagsRoute, listMemoryTags(deps))
+    .openapi(
+      listMemoryRelationshipTypesRoute,
+      listMemoryRelationshipTypes(deps),
+    )
     .openapi(getMemoryGraphRoute, getMemoryGraph(deps))
     .openapi(healthRoute, getHealth())
     .openapi(getSoulRoute, getSoul(deps))

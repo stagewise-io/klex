@@ -22,64 +22,24 @@ import {
 extendZodWithOpenApi(z);
 
 // Public memory contracts deliberately do not import persisted entity schemas.
-const memoryRelationshipSchema = z.enum([
-  'worksFor',
-  'employs',
-  'memberOf',
-  'hasMember',
-  'reportsTo',
-  'supervises',
-  'collaboratesWith',
-  'represents',
-  'representedBy',
-  'providesTo',
-  'receivesFrom',
-  'ownedBy',
-  'owns',
-  'managedBy',
-  'manages',
-  'assignedTo',
-  'assignedFrom',
-  'createdBy',
-  'created',
-  'approvedBy',
-  'approved',
-  'requestedBy',
-  'requested',
-  'partOf',
-  'hasPart',
-  'dependsOn',
-  'requiredBy',
-  'uses',
-  'usedBy',
-  'integratesWith',
-  'hostedOn',
-  'hosts',
-  'locatedIn',
-  'hasLocatedEntity',
-  'contributesTo',
-  'receivesContributionFrom',
-  'blocks',
-  'blockedBy',
-  'implements',
-  'implementedBy',
-  'addresses',
-  'addressedBy',
-  'affects',
-  'affectedBy',
-  'follows',
-  'precedes',
-  'derivedFrom',
-  'sourceOf',
-  'references',
-  'referencedBy',
-  'describes',
-  'describedBy',
-  'supersedes',
-  'supersededBy',
-  'conflictsWith',
-  'relatedTo',
-]);
+const memoryRelationshipSchema = z
+  .string()
+  .min(1)
+  .describe(
+    'Registered relationship name, including custom types. Discover names and inverses through GET /v1/memory/relationship-types.',
+  );
+export const memoryRelationshipTypeListResponseSchema = z
+  .object({
+    relationshipTypes: z.array(
+      z.object({
+        name: memoryRelationshipSchema,
+        inverse: memoryRelationshipSchema,
+        description: z.string(),
+        builtin: z.boolean(),
+      }),
+    ),
+  })
+  .openapi('MemoryRelationshipTypes');
 const memoryIdentitySchema = z.object({
   server: z.string(),
   match: z.record(z.string(), z.string()),
@@ -144,7 +104,7 @@ const memoryRelationFields = {
 export const memoryEntityDetailSchema = memorySummarySchema
   .omit({ preview: true })
   .extend({
-    formatVersion: z.literal(7),
+    formatVersion: z.number().int().positive(),
     trustScore: z.number(),
     authorityScore: z.number(),
     loadOn: z.array(

@@ -20,6 +20,12 @@ Klex offers built-in MCP servers and supports other MCP servers. The capabilitie
 
 These MCP capabilities can prompt the Bot to work when a message arrives or something changes in an app. They depend on the connected server's support and setup; no separate Klex-specific gateway is required.
 
+## Event details and model use
+
+In Klex 0.39.0 and later, the Bot may filter structured metadata from MCP events and push notifications before presenting it to the model. To select fields, Klex may send field names, types, and short sample values to your configured Memory model, or the Chat model if no Memory model is configured. Samples can include sensitive information, and these requests may incur provider charges.
+
+Filtering does not delete the original event from session history. The Bot can request the complete event while it remains in that session’s retained history.
+
 ## Adding a server
 
 You can manage a Bot’s MCP connections in the Cloud dashboard. A Bot can also add a new remote HTTP or HTTPS MCP server itself. The add-server capability cannot edit or remove existing server configurations. If the new server requires OAuth, a user can authorize it in the Cloud interface.

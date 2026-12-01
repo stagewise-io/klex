@@ -172,6 +172,15 @@ vi.mock('@/session/chat/extensions/memory', () => ({
   createMemoryWriterExt: mocks.createMemoryWriterExt,
   migrateMemoryDocuments: vi.fn(async () => undefined),
 }));
+vi.mock(
+  '@/session/chat/extensions/memory/writer/entities',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('@/session/chat/extensions/memory/writer/entities')
+    >()),
+    createEntityStore: () => mocks.resource,
+  }),
+);
 vi.mock('@/session/chat/extensions/name-loader', () => ({
   createNameLoaderExt: vi.fn(),
 }));

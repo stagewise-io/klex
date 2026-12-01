@@ -66,7 +66,6 @@ function createMockDeps(
       close: vi.fn(),
     },
     config: {
-      get: () => ({}),
       getMcpServers: vi.fn(() => ({})),
       addMcpServer: vi.fn().mockResolvedValue({}),
     } as unknown as ExtensionDeps['config'],
@@ -389,6 +388,7 @@ describe('MCP Ingress extension', () => {
           url,
           ...(headers && Object.keys(headers).length ? { headers } : {}),
         },
+        { requireApprovalForAutonomousHttp: true },
       );
       expect(result).toEqual({
         name: 'remote',
@@ -4019,9 +4019,18 @@ it.each([false, true, undefined])(
     vi.mocked(deps.mcp.getServerStatuses).mockReturnValue([
       { name: 'pending', status: 'connecting' } as McpServerInfo,
     ]);
-    deps.config.get = (() => ({
-      allowAutonomousMcpServers,
-    })) as typeof deps.config.get;
+    vi.mocked(deps.config.addMcpServer).mockResolvedValue({
+      mcpServers: {
+        pending: {
+          type: 'http',
+          url: 'https://pending.example/mcp',
+          headers: { Authorization: 'secret' },
+          ...(allowAutonomousMcpServers === false
+            ? { approvalRequired: true }
+            : {}),
+        },
+      },
+    });
     const ext = createMcpIngressExt().create(deps);
     const result = await callTool(ext, 'addMcpServer', {
       name: 'pending',
@@ -4034,10 +4043,8 @@ it.each([false, true, undefined])(
         type: 'http',
         url: 'https://pending.example/mcp',
         headers: { Authorization: 'secret' },
-        ...(allowAutonomousMcpServers === false
-          ? { approvalRequired: true }
-          : {}),
       },
+      { requireApprovalForAutonomousHttp: true },
     );
     expect(result).toEqual({
       name: 'pending',

@@ -16,6 +16,7 @@ export interface GeminiFunctionCall {
 
 export type GeminiLiveServerEvent =
   | { readonly type: 'setup-complete' }
+  | { readonly type: 'model-thought' }
   | {
       readonly type: 'provider-error';
       readonly error: GeminiProviderErrorDetails;
@@ -136,6 +137,10 @@ export function parseGeminiLiveServerEvents(
       for (const part of modelTurn.parts) {
         const partRecord = asRecord(part);
         if (!partRecord) continue;
+
+        if (partRecord.thought === true) {
+          events.push({ type: 'model-thought' });
+        }
 
         const inlineData = asRecord(partRecord.inlineData);
         if (

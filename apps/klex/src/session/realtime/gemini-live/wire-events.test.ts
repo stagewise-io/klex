@@ -28,6 +28,8 @@ describe('parseGeminiLiveServerEvents', () => {
 
     expect(events).toEqual([
       { type: 'output-transcript', transcript: 'Hey everyone!' },
+      { type: 'model-thought' },
+      { type: 'model-thought' },
       { type: 'output-audio-delta', delta: audio },
       { type: 'output-transcript', transcript: 'Welcome!' },
       { type: 'output-transcript', transcript: 'How are you?' },
@@ -35,7 +37,7 @@ describe('parseGeminiLiveServerEvents', () => {
     ]);
   });
 
-  it('emits no transcript for a thought-only message', () => {
+  it('tracks model activity without a transcript for a thought-only message', () => {
     expect(
       parseGeminiLiveServerEvents(
         JSON.stringify({
@@ -46,6 +48,6 @@ describe('parseGeminiLiveServerEvents', () => {
           },
         }),
       ),
-    ).toEqual([{ type: 'ignored' }]);
+    ).toEqual([{ type: 'model-thought' }]);
   });
 });

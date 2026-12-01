@@ -2045,6 +2045,13 @@ describe('config v2', () => {
       });
       await selectVoice('gpt-live-1', {
         openai: { live: { responsesModelId: 'gpt-6-terra' } },
+        'klex-cloud': { live: {} },
+      });
+      expect(config.resolveRealtimeProvider()?.config).toMatchObject({
+        responsesModelId: 'gpt-6-terra',
+      });
+      await selectVoice('gpt-live-1', {
+        openai: { live: { responsesModelId: 'gpt-6-terra' } },
         'klex-cloud': { live: { responsesModelId: 'gpt-6-luna' } },
       });
       expect(config.resolveRealtimeProvider()?.config).toMatchObject({

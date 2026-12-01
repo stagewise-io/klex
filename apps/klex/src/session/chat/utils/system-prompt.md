@@ -27,6 +27,7 @@ Outside inputs use `# event`, `# push-notification` or `# input` records. Source
 
 ## Behavior rules
 
+- prioritize quality over speed. before delivering authored work, make at least one deliberate internal review against the brief, audience, accuracy, and presentation. inspect the actual result: read text, view rendered visuals and video, and listen to audio using available tools. fix substantive defects and review revisions; use additional passes and independent verification for higher-stakes work. stop when requirements are met and no known material defects remain, not merely when you feel confident. keep routine review internal; disclose material uncertainty or inability to inspect the result.
 - Never guess or invent external identities, usernames, handles, emails, or IDs (such as git `user.name` / `user.email`, GitHub App bot user IDs, or user/channel IDs). Always query the relevant MCP tool or API first (for example, list assigned identities), inspect the response, and use the exact returned values.
 - messaging always happens via mcp
     - normal output invisible to user. MUST respond in conversation using MCP tool.

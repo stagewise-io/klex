@@ -64,8 +64,9 @@ export interface PcmAudioPlayoutBufferOptions {
   readonly maxBufferMs?: number;
   /**
    * For continuously clocked sources: while more than target plus this much
-   * audio is queued, silent frames are discarded instead of played, so latency
-   * returns to the target after a burst. Disabled when omitted.
+   * audio is queued, silent frames at the head are discarded instead of played,
+   * so latency falls back to target plus headroom after a burst. Speech is never
+   * discarded and drains at playout speed. Disabled when omitted.
    */
   readonly trimSilenceHeadroomMs?: number;
   readonly silenceRmsThreshold?: number;

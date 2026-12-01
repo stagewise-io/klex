@@ -49,6 +49,19 @@ export function recordRealtimeAudio(sample: RealtimeAudioSample): void {
   if (active) realtimeAudioRecorder?.(sample);
 }
 
+let transportAudioDiscardRecorder: ((durationMs: number) => void) | null = null;
+
+export function setTransportAudioDiscardRecorder(
+  recorder: ((durationMs: number) => void) | null,
+): void {
+  transportAudioDiscardRecorder = recorder;
+}
+
+/** Inbound call audio dropped by a media transport before any session sees it. */
+export function recordTransportAudioDiscarded(durationMs: number): void {
+  if (active && durationMs > 0) transportAudioDiscardRecorder?.(durationMs);
+}
+
 export function registerActivityStateProviders(
   providers: ActivityStateProvider,
 ): () => void {

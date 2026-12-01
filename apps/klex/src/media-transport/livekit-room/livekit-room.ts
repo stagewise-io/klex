@@ -3,6 +3,8 @@ import {
   LiveKitRoomTransportDescriptorSchema,
 } from '@stagewise/mcp-extension-realtime-media';
 
+import { recordTransportAudioDiscarded } from '@/telemetry-metrics/activity';
+
 import { BoundedAsyncQueue } from '../async-queue';
 
 export { loadLiveKitSdk } from './sdk-loader';
@@ -146,6 +148,11 @@ class LiveKitAudioSourceModule implements AudioSource {
     this.metadata = Object.freeze({ participantId, trackId: id });
     this.queue = new BoundedAsyncQueue<AudioFrame>(INCOMING_QUEUE_CAPACITY, {
       overflow: 'drop-oldest',
+      onDrop: (frame) =>
+        recordTransportAudioDiscarded(
+          (frame.data.byteLength / (2 * frame.channels) / frame.sampleRateHz) *
+            1000,
+        ),
     });
     // Stays drop-oldest after a consumer attaches: backpressure here only moves
     // the backlog into the SDK's unbounded AudioStream, which grows call delay.

@@ -2,6 +2,26 @@
 
 All notable Klex changes are documented here.
 
+## 0.41.0 (2026-12-01)
+
+### Features
+
+- serve gpt-live realtime voice through klex-cloud (8f05177)
+- add memory introspection admin API endpoints (KLEX-98) (b9321c8)
+
+### Bug Fixes
+
+- admit memory update notices from the notice reserve (ff3c1bf)
+- charge memory update notices to the memory budget (d0ba490)
+- keep memory update notices across re-preparation (22aa31c)
+- stage memory section updates as owned annotations (86e6fa8)
+- resolve gpt-live delegation model per namespace field (edec4ef)
+- type and simplify memory admin API tests (KLEX-98) (69a741d)
+
+### Other Changes
+
+- note gateway accepts client delegation for previews (b626e75)
+
 ## 0.40.0 (2026-12-01)
 
 ### Features

@@ -162,9 +162,7 @@ Gateway closes map as follows:
 Voices come from the public OpenAI schema, as for the `openai` type, and
 previews use the same endpoint and token. A preview speaks commentary written
 by the first chat model in client delegation mode (`delegation.type:
-"client"`). A gateway that accepts only `responses` delegation rejects the
-preview with a `model_not_allowed` error, which the preview reports as a
-failure; no call is affected.
+"client"`), which the gateway accepts alongside `responses` delegation.
 
 ## Config storage
 

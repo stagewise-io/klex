@@ -185,6 +185,7 @@ test('covers every public workspace package and excludes private packages', asyn
           `Private package has release scope: ${manifest.name}`,
         );
         assert.ok(!workflow.includes(`--extends ./${path}.releaserc.js`));
+        assert.ok(!workflow.includes(`--filter=./${path.slice(0, -1)}\n`));
       } else {
         actual.push(path);
         assert.ok(declared, `Missing release scope: ${manifest.name}`);
@@ -192,6 +193,10 @@ test('covers every public workspace package and excludes private packages', asyn
         assert.ok(
           workflow.includes(`--extends ./${path}.releaserc.js`),
           `Missing workflow release: ${manifest.name}`,
+        );
+        assert.ok(
+          workflow.includes(`--filter=./${path.slice(0, -1)}\n`),
+          `Missing workflow test: ${manifest.name}`,
         );
       }
     }

@@ -142,8 +142,17 @@ jobs:
         run: pnpm build
       - name: Typecheck workspace
         run: pnpm typecheck
-      - name: Test workspace
-        run: pnpm test
+      # Test only what this workflow publishes. CI runs the full workspace suite;
+      # app test flakes must not block package releases.
+      - name: Test publishable packages
+        run: >-
+          pnpm exec turbo run test
+          --filter=./packages/agent-admin-api
+          --filter=./packages/mcp-proxy-sdk
+          --filter=./mcp-servers/klex-machine
+          --filter=./packages/mcp-extension-client
+          --filter=./packages/mcp-extension-push-notifications
+          --filter=./packages/mcp-extension-realtime-media
       # Run sequentially; each verification builds its package first.
       - name: Verify publishable packages
         run: |

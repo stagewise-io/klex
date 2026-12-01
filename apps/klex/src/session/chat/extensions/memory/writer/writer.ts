@@ -10,6 +10,7 @@ import {
 } from '@/activity-history';
 import { createContextCompactionExt } from '@/session/chat/extensions/context-compaction';
 import {
+  type DataPartTransformers,
   type Extension,
   type ExtensionDeps,
   type ExtensionFactory,
@@ -148,6 +149,19 @@ export interface MemoryWriterExtOptions {
   selfName?: () => string | undefined;
 }
 
+/**
+ * Every annotation the memory loader stages must be listed here; core rejects
+ * unowned annotations. `materializeMemories` renders them before these run.
+ */
+export const MEMORY_DATA_PART_TRANSFORMERS = {
+  availableSkills: () => [],
+  activeSkills: () => [],
+  loadedMemories: () => [],
+  loadedMemorySections: () => [],
+  memoryLoadingStatus: () => [],
+  memoryUpdates: () => [],
+} satisfies DataPartTransformers;
+
 class MemoryWriterExtension implements Extension {
   getSystemPromptPart(): string {
     return memoryPrompt;
@@ -171,13 +185,7 @@ class MemoryWriterExtension implements Extension {
   private readonly loader: MemoryLoader | undefined;
   private detachRecallSource: (() => void) | undefined;
 
-  readonly dataPartTransformers = {
-    availableSkills: () => [],
-    activeSkills: () => [],
-    loadedMemories: () => [],
-    loadedMemorySections: () => [],
-    memoryLoadingStatus: () => [],
-  };
+  readonly dataPartTransformers = MEMORY_DATA_PART_TRANSFORMERS;
 
   constructor(
     private readonly deps: ExtensionDeps,

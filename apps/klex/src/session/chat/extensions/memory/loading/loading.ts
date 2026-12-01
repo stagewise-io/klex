@@ -13,7 +13,6 @@ import {
 import { parseRecallAnswer } from '@/session/chat/extensions/memory/recall';
 import type { MemoryEntity } from '@/session/chat/extensions/memory/writer/entities';
 import type { ExtendedUIMessage } from '@/session/chat/message-types';
-import { dataBlock, joinDataBlocks } from '@/session/chat/utils/history-view';
 
 import {
   createMatcherEngine,
@@ -35,6 +34,7 @@ import {
   entitySnapshot,
   type LoadingStatus,
   lexical,
+  type MemoryUpdate,
   parseSnapshot,
   type SnapshotMap,
   sectionSnapshot,
@@ -294,6 +294,7 @@ class MemoryLoaderModule implements MemoryLoader {
                   'data-loadedMemories',
                   'data-loadedMemorySections',
                   'data-memoryLoadingStatus',
+                  'data-memoryUpdates',
                   'data-availableSkills',
                   'data-activeSkills',
                 ].includes(part.type),
@@ -585,18 +586,13 @@ class MemoryLoaderModule implements MemoryLoader {
       ...(skills ? skillContext.parts(skills) : []),
       ...(changedSections.size
         ? [
-            {
-              type: 'text',
-              text: joinDataBlocks(
-                [...changedSections].map(([entity, sections]) =>
-                  dataBlock(
-                    'memory-update',
-                    { entity, updatedSections: sections },
-                    'trusted',
-                  ),
-                ),
-              ),
-            },
+            createDataPart(
+              'memoryUpdates',
+              [...changedSections].map(([entity, updatedSections]) => ({
+                entity,
+                updatedSections,
+              })) satisfies MemoryUpdate[],
+            ),
           ]
         : []),
     ] as unknown as ExtendedUIMessage['parts'];

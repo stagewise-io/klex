@@ -42,6 +42,11 @@ export interface LoadingStatus {
   removed: string[];
   unavailable: string[];
 }
+/** Closed sections of a loaded entity whose facts changed since the last committed preparation. */
+export interface MemoryUpdate {
+  entity: string;
+  updatedSections: string[];
+}
 export interface EntityReader {
   snapshot(): Promise<MemoryEntity[]>;
 }

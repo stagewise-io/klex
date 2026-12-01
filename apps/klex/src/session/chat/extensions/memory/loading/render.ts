@@ -42,6 +42,9 @@ const loadingStatusSchema = z.object({
   removed: z.array(z.string()),
   unavailable: z.array(z.string()),
 });
+const memoryUpdatesSchema = z.array(
+  z.object({ entity: z.string(), updatedSections: z.array(z.string()) }),
+);
 interface Entry {
   index: number;
   filename: string;
@@ -229,6 +232,7 @@ export function materializeMemories(
   };
   const entries: Entry[] = [];
   let status: LoadingStatus | undefined;
+  const updates: { index: number; text: string }[] = [];
   const active = new Set<string>();
   const stripped = messages.map((message, index) => ({
     ...message,
@@ -275,6 +279,18 @@ export function materializeMemories(
           (part as unknown as { data: unknown }).data,
         );
         if (parsed.success) status = parsed.data;
+        return [];
+      }
+      if (isDataPartOf('memoryUpdates', part)) {
+        const parsed = memoryUpdatesSchema.safeParse(
+          (part as unknown as { data: unknown }).data,
+        );
+        if (parsed.success)
+          for (const update of parsed.data)
+            updates.push({
+              index,
+              text: renderDataRecord('memory-update', update, 'trusted'),
+            });
         return [];
       }
       if (
@@ -380,6 +396,7 @@ export function materializeMemories(
       add(item.index, item.text, chain[0]!.filename);
     }
   }
+  for (const update of updates) add(update.index, update.text);
   // Notices share the same hard token budget as facts; a large deletion set
   // must not bypass admission or crowd out an explicitly requested section.
   const omissionCount = renderDataBlock({

@@ -113,6 +113,7 @@ function inheritedContext(
           'data-availableSkills',
           'data-activeSkills',
           'data-memoryLoadingStatus',
+          'data-memoryUpdates',
           'data-context-summary',
         ].includes(part.type) ||
         ((part.type === 'tool-readMemorySection' ||

@@ -451,7 +451,7 @@ class ConfigModule implements Config {
       assertMissing(current.mcpServers, name, 'MCP server');
       const nextServer =
         options?.requireApprovalForAutonomousHttp &&
-        server.type === 'http' &&
+        !('command' in server) &&
         current.allowAutonomousMcpServers === false &&
         server.approvalRequired !== true
           ? { ...server, approvalRequired: true }

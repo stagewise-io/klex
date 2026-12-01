@@ -102,8 +102,29 @@ const MODEL_FALLBACKS = [
 const MODEL_CATALOG = [
   ...(
     [
-      ['gpt-6.1-terra', 'GPT-6.1 Terra', 1_050_000],
-      ['gpt-6-astra', 'GPT-6 Astra', 1_050_000],
+      ['gpt-6.1-sol', 'GPT-6.1 Sol'],
+      ['gpt-6.1-terra', 'GPT-6.1 Terra'],
+      ['gpt-6-astra', 'GPT-6 Astra'],
+      ['gpt-6-luna', 'GPT-6 Luna'],
+    ] as const
+  ).map(([modelId, displayName]) =>
+    exactModel(
+      modelId,
+      {
+        kind: 'language',
+        displayName,
+        contextSize: 1_050_000,
+        capabilities: {
+          input: { image: { mediaTypes: IMAGE_MEDIA_TYPES } },
+          tools: true,
+          reasoning: true,
+        },
+      },
+      `${MODEL_DOCS}/${modelId}`,
+    ),
+  ),
+  ...(
+    [
       ['gpt-5.6-sol', 'GPT-5.6 Sol', 1_050_000],
       ['gpt-5.6-terra', 'GPT-5.6 Terra', 1_050_000],
       ['gpt-5.6-luna', 'GPT-5.6 Luna', 1_050_000],
@@ -218,6 +239,20 @@ const MODEL_CATALOG = [
       },
     },
     `${MODEL_DOCS}/gpt-audio-1.5`,
+  ),
+  exactModel(
+    'gpt-audio-mini',
+    {
+      kind: 'language',
+      displayName: 'GPT-Audio Mini',
+      contextSize: 128_000,
+      capabilities: {
+        input: { audio: { mediaTypes: AUDIO_MEDIA_TYPES } },
+        tools: true,
+        reasoning: false,
+      },
+    },
+    `${MODEL_DOCS}/gpt-audio-mini`,
   ),
   exactModel(
     'gpt-transcribe',

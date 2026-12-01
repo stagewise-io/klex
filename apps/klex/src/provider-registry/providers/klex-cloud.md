@@ -64,7 +64,39 @@ control stays `unknown`, as for the `responses` type.
 `GET {baseUrl}/models` lists models and backs connectivity checks; neither runs
 inference. The gateway returns only `id`, `object`, `created` and `owned_by`,
 so other metadata comes from Klex's OpenAI and Anthropic catalogs (by vendor
-prefix) and the provider's `knownModels`. IDs matching the shared
+prefix) and the provider's `knownModels`.
+
+Klex's catalogs are the source of truth for model capabilities, so Cloud may
+send model IDs only: `knownModels` entries may be empty (`{}`), and an empty or
+missing `knownModels` lists whatever the gateway returns. `knownModels` adds
+models to the list but never hides gateway models. Metadata layers, from
+lowest to highest precedence:
+
+1. Catalog family rules (for example `gpt-*` or `claude-*`) for IDs without
+   an exact entry.
+2. Discovery (adds only `createdAt`).
+3. `knownModels`.
+4. Exact catalog entries: Klex's OpenAI and Anthropic catalogs after the vendor
+   prefix is removed (`openai/gpt-6-luna` uses `gpt-6-luna`), and the shared
+   open-model catalog.
+
+Layers merge field by field, and `capabilities` merges deeply. An exact entry
+therefore replaces every field it sets, including `tools: true` or
+`reasoning: false`. `knownModels` can still add fields the entry leaves out,
+such as an image `maxBytes` limit. Stale stored `knownModels`, such as a
+"(Managed)" display name or an outdated context size, are overridden without
+rewriting the config. For new IDs that only a family rule matches, `knownModels`
+wins, so Cloud can offer a model before Klex catalogs it. IDs that nothing
+matches stay listed and use the safe defaults: no `kind`, no capabilities, and
+the default 200,000-token context.
+
+The exact entries for the managed models are `gpt-6.1-sol`, `gpt-6.1-terra`,
+`gpt-6-astra` and `gpt-6-luna` (1,050,000 context, image input, tools,
+reasoning) and `gpt-audio-mini` (128,000 context, `audio/mpeg` and `audio/wav`
+input, tools, no reasoning). Other provider types keep the `knownModels`-wins
+order in `config/README.md`.
+
+IDs matching the shared
 non-language filter (embedding, TTS, Whisper, `realtime`, moderation and image
 models) are left out of the list, and so are all `gpt-live-*` IDs (including
 dated snapshots and IDs the catalog does not know yet) and IDs the catalogs

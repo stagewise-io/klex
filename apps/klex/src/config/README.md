@@ -212,6 +212,10 @@ Provider model metadata is layered from lowest to highest precedence:
 3. Live discovery may refine fields returned by the upstream model-list API.
 4. `knownModels` is the user override and wins field by field.
 
+A provider type may declare exact catalog entries as authoritative, above
+`knownModels`. `klex-cloud` does this because Klex Cloud writes its
+`knownModels`; see `provider-registry/providers/klex-cloud.md`.
+
 Merging is deep for `capabilities`, so overriding one voice or input capability
 does not discard unrelated catalog metadata. Arrays and scalar values are
 replaced by the higher-precedence layer. Runtime model resolution and model

@@ -73,7 +73,7 @@ See [effort control evidence and contract](./effort-controls.md) for model-gener
 Every provider definition exposes user-facing metadata (`name`, `description`, optional SVG logo, capabilities, setup fields, and usage guidance) and implements the shared provider contract.
 
 - **Preflight:** the optional `preflightCreate` validates prerequisites before an instance is added or its settings change, without mutating configuration. Failures use stable codes and may include remediation text. A failed preflight leaves configuration unchanged. Removal calls no provider hook; the registry checks referential integrity and deletes registry-owned credentials.
-- **Discovery:** `discoverModels` returns transient model metadata. Discovery never rewrites configuration. Manual `knownModels` entries are merged by exact model ID and take precedence field by field.
+- **Discovery:** `discoverModels` returns transient model metadata. Discovery never rewrites configuration. Manual `knownModels` entries are merged by exact model ID and take precedence field by field, except over metadata from `resolveAuthoritativeModelMetadata`, which outranks them (used by `klex-cloud`).
 - **Connectivity:** `testConnection` returns a structured success or failure result. Tests use the configured credentials and an optional provider-specific test model; they do not persist discovered models.
 - **Resolution:** runtime selection always uses the pair `{ providerId, modelId }`. Model IDs are opaque and may contain colons.
 

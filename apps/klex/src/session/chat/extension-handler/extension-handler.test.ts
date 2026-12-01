@@ -516,7 +516,11 @@ describe('ExtensionHandler — history annotation preparation', () => {
         TrustScore: 2,
         AuthorityScore: 5,
       },
-      sections: { General: [fact('Ada builds')], Notes: [fact('Old notes')] },
+      sections: {
+        General: [fact('Ada builds')],
+        Notes: [fact('Old notes')],
+        Work: [fact('Old work')],
+      },
     };
     const loader = createMemoryLoader({
       entities: { snapshot: async () => [ada] },
@@ -557,6 +561,13 @@ describe('ExtensionHandler — history annotation preparation', () => {
       '# memory-update\nentity: Ada\nupdatedSections: |\n  - Notes',
     );
     expect(rendered()).not.toContain('New notes');
+    // Re-preparing the same latest message (retry or lease) must keep the
+    // earlier notice while adding the new one.
+    ada.sections.Work = [fact('New work')];
+    await handler.prepareHistoryAnnotations(history, mockResolvedModel);
+    expect(rendered()).toContain('updatedSections: |\n  - Notes\n  - Work');
+    await handler.prepareHistoryAnnotations(history, mockResolvedModel);
+    expect(rendered()).toContain('updatedSections: |\n  - Notes\n  - Work');
     history.push(makeMessage('step-3'));
     await handler.prepareHistoryAnnotations(history, mockResolvedModel);
     expect(history[2]!.parts.map((part) => part.type)).not.toContain(

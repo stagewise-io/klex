@@ -27,6 +27,7 @@ import {
   renderInteractionUpdateText,
 } from '@/session/interaction';
 
+import { monitorRealtimeAudio } from '../audio-telemetry';
 import type {
   RealtimeModelEvent,
   RealtimeModelSession,
@@ -86,6 +87,9 @@ const EVENT_DRAIN_TIMEOUT_MS = 2_000;
 const OUTPUT_DRAIN_TIMEOUT_MS = 2_000;
 const OUTPUT_TARGET_BUFFER_MS = 300;
 const OUTPUT_MAX_BUFFER_MS = 1_000;
+// gpt-live-1 streams clocked audio, silence included, so a network burst never
+// drains on its own. Trim queued silence back toward the target instead.
+const OUTPUT_TRIM_SILENCE_HEADROOM_MS = 200;
 const MAX_REPLAYED_UPDATES = 256;
 const MAX_PENDING_OUTPUT_BYTES = 480_000;
 const MAX_TOOL_RESULT_CHARACTERS = 65_536;
@@ -120,6 +124,7 @@ class GPTLiveSession implements RealtimeModelSession {
   private readonly outputPlayout = createPcmAudioPlayoutBuffer({
     targetBufferMs: OUTPUT_TARGET_BUFFER_MS,
     maxBufferMs: OUTPUT_MAX_BUFFER_MS,
+    trimSilenceHeadroomMs: OUTPUT_TRIM_SILENCE_HEADROOM_MS,
   });
   private readonly eventQueue = new BoundedAsyncQueue<RealtimeModelEvent>(32);
   private readonly closure = deferred<RealtimeEndpointClosure>();
@@ -187,6 +192,12 @@ class GPTLiveSession implements RealtimeModelSession {
     this.startupTimer = this.readinessTimer('setup');
     this.inputTask = this.consumeMixedInput();
     void this.inputTask.catch((error: unknown) => this.fail(error));
+    monitorRealtimeAudio({
+      provider: 'gpt-live',
+      mixer: this.inputMixer,
+      playout: this.outputPlayout,
+      until: this.closed,
+    });
     if (signal.aborted) this.handleAbort();
   }
 

@@ -74,6 +74,8 @@ One bounded provider reconnect grace window is available. A replacement connecti
 
 The processor accepts multiple concurrent attributed sources and attaches them to a processor-owned PCM mixer. The mixer maintains bounded per-source buffers, assembles arbitrary chunks into 20 ms playout quanta, and combines overlapping samples with saturating PCM16 addition. It emits one 48 kHz mono stream for OpenAI's single logical input.
 
+The mixer paces output on an absolute 20 ms clock. Caller audio keeps arriving on the sender's clock during a call, so the mixer never lets lost time accumulate: a late tick emits the frames it missed, a backlog above 60 ms drains early, both capped at five frames per tick, and a source buffer that still overflows its 100 ms bound drops its oldest audio instead of stalling the source. Input delay therefore stays bounded however many event-loop stalls a call sees. GPT-Live and Gemini Live use the same mixer. Every adapter samples mixer backlog and dropped audio once a second into `klex.realtime.audio.*` metrics, next to `klex.process.event_loop.delay.*`.
+
 The mixed stream is converted from 48 kHz to OpenAI's 24 kHz input, and response audio is converted back. Both conversions use a stateful low-pass streaming converter. Provider VAD creates responses and reports speech interruption; interruption cancels and truncates the active response and discards buffered assistant audio.
 
 Realtime availability is derived from `modelSelection.voice.sts`. Each candidate must explicitly declare `capabilities.voice.sts: true`. An empty STS selection disables Realtime Media capability advertisement.
@@ -81,6 +83,8 @@ Realtime availability is derived from `modelSelection.voice.sts`. Each candidate
 ## OpenAI GPT-Live model session
 
 Maintained `gpt-live-1` metadata selects the separate `openai-live` adapter; `gpt-realtime-*` models continue to select `openai-realtime`. On a `klex-cloud` provider every model on the `openai-live` protocol uses the same adapter, connecting to the Klex Cloud gateway's `/live/sessions` proxy with the gateway token. The gateway's terminal closes (4400 invalid request, 4402 out of credits, 4403 policy rejection, 4503 no upstream) fail the call without the replacement connection, as do HTTP 4xx upgrade rejections other than 408 and 429; drains (1001), upstream drops (4502) and 5xx upgrade rejections keep it. An out-of-credits close follows the gateway's `session.closed`, so the call ends as a normal hang-up. GPT-Live receives full-duplex audio and natural voice instructions, while its configured Responses backend receives bounded canonical startup context, Klex instructions, and tool descriptors.
+
+gpt-live-1 streams clocked output audio, silence included, so a network or provider burst never drains on its own. The output playout buffer holds 300 ms and, while more than 500 ms is queued, discards silent frames instead of playing them. Speech is never trimmed. Latency therefore returns to the target after each burst instead of ratcheting up to the 1 s buffer cap.
 
 All realtime adapters append a shared live-call visibility policy without changing the prepared context or text-turn instructions. The caller hears spoken answers directly; chat/MCP messages are only for explicitly requested posts or messaging actions, not duplicate answers or acknowledgements. GPT-Live applies this policy to both its speaking frontend and Responses delegation backend, including it in both instruction token budgets.
 

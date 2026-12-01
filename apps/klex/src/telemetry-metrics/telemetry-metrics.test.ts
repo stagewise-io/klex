@@ -5,7 +5,7 @@ import {
 } from '@opentelemetry/sdk-metrics';
 import { describe, expect, it, vi } from 'vitest';
 
-import { interactionQueueOverflowed } from './activity';
+import { interactionQueueOverflowed, recordRealtimeAudio } from './activity';
 import { createTelemetryMetrics } from './telemetry-metrics';
 
 class FakeExporter implements PushMetricExporter {
@@ -590,6 +590,14 @@ describe('TelemetryMetrics', () => {
     await transition;
     await metrics.setLevel('advanced');
     interactionQueueOverflowed();
+    recordRealtimeAudio({
+      provider: 'gpt-live',
+      inputBacklogMs: 20,
+      inputDroppedMs: 40,
+      outputBufferedMs: 300,
+      outputTrimmedMs: 60,
+      outputUnderruns: 1,
+    });
     metrics.recordModelCall({
       inputTokens: 1,
       outputTokens: 1,
@@ -617,6 +625,10 @@ describe('TelemetryMetrics', () => {
       ['klex.interaction.queue.depth', '{update}'],
       ['klex.interaction.queue.overflow', '{event}'],
       ['klex.realtime.session.active', '{session}'],
+      ['klex.realtime.audio.input.backlog', 'ms'],
+      ['klex.realtime.audio.output.buffered', 'ms'],
+      ['klex.realtime.audio.discarded', 'ms'],
+      ['klex.realtime.audio.output.underruns', '{underrun}'],
       ['klex.process.memory.rss', 'By'],
       ['klex.process.cpu.utilization.distribution', '1'],
     ]);
@@ -650,6 +662,10 @@ describe('TelemetryMetrics', () => {
       ['klex.interaction.queue.depth', DataPointType.GAUGE],
       ['klex.interaction.queue.overflow', DataPointType.SUM],
       ['klex.realtime.session.active', DataPointType.GAUGE],
+      ['klex.realtime.audio.input.backlog', DataPointType.HISTOGRAM],
+      ['klex.realtime.audio.output.buffered', DataPointType.HISTOGRAM],
+      ['klex.realtime.audio.discarded', DataPointType.SUM],
+      ['klex.realtime.audio.output.underruns', DataPointType.SUM],
       ['klex.process.memory.rss', DataPointType.HISTOGRAM],
       ['klex.process.cpu.utilization.distribution', DataPointType.HISTOGRAM],
     ]);

@@ -24,6 +24,31 @@ export function setQueueOverflowRecorder(recorder: (() => void) | null): void {
   overflowRecorder = recorder;
 }
 
+export type RealtimeAudioProvider = 'gpt-live' | 'openai-realtime' | 'gemini';
+
+/** One periodic sample of a realtime call's audio path. Counts are deltas. */
+export interface RealtimeAudioSample {
+  readonly provider: RealtimeAudioProvider;
+  readonly inputBacklogMs: number;
+  readonly inputDroppedMs: number;
+  readonly outputBufferedMs?: number;
+  readonly outputTrimmedMs?: number;
+  readonly outputUnderruns?: number;
+}
+
+let realtimeAudioRecorder: ((sample: RealtimeAudioSample) => void) | null =
+  null;
+
+export function setRealtimeAudioRecorder(
+  recorder: ((sample: RealtimeAudioSample) => void) | null,
+): void {
+  realtimeAudioRecorder = recorder;
+}
+
+export function recordRealtimeAudio(sample: RealtimeAudioSample): void {
+  if (active) realtimeAudioRecorder?.(sample);
+}
+
 export function registerActivityStateProviders(
   providers: ActivityStateProvider,
 ): () => void {

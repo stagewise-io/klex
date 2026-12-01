@@ -12,8 +12,15 @@ const CHANNELS = 1;
 const FRAME_DURATION_MS = 20;
 const FRAME_SAMPLES = (SAMPLE_RATE_HZ * FRAME_DURATION_MS) / 1_000;
 const FRAME_DURATION_US = FRAME_DURATION_MS * 1_000;
-const DEFAULT_SOURCE_BUFFER_MS = 200;
+const DEFAULT_SOURCE_BUFFER_MS = 100;
 const DEFAULT_OUTPUT_CAPACITY = 1;
+// A late tick emits the frames it missed, up to this many, so short
+// event-loop stalls do not turn into permanent input delay. Beyond the cap
+// the clock restarts instead of bursting.
+const MAX_CATCH_UP_FRAMES = 5;
+// The clock also restarts whenever a live source briefly runs dry, which
+// leaves audio queued. Drain backlog above this within the same cap.
+const CATCH_UP_BACKLOG_SAMPLES = 3 * FRAME_SAMPLES;
 
 interface Deferred<T> {
   promise: Promise<T>;
@@ -38,10 +45,23 @@ export interface PcmAudioMixer extends RealtimeEndpoint {
     AudioSource['metadata']
   >;
   readonly audioOutput: AsyncIterable<AudioFrame>;
+  stats(): PcmAudioMixerStats;
+}
+
+export interface PcmAudioMixerStats {
+  /** Largest per-source backlog waiting to be mixed. */
+  readonly backlogMs: number;
+  /** Source audio discarded because a source buffer overflowed. */
+  readonly droppedMs: number;
 }
 
 export interface PcmAudioMixerOptions {
   readonly sourceBufferMs?: number;
+  /**
+   * `drop-oldest` bounds input latency to `sourceBufferMs` for live audio.
+   * `backpressure` stalls the source instead and never discards audio.
+   */
+  readonly sourceOverflow?: 'drop-oldest' | 'backpressure';
   readonly outputCapacity?: number;
 }
 
@@ -52,6 +72,8 @@ class PcmAudioMixerModule implements PcmAudioMixer {
   private readonly activeSources = new Map<string, SourceState>();
   private readonly sourceTasks = new Set<Promise<void>>();
   private readonly sourceBufferSamples: number;
+  private readonly sourceOverflow: 'drop-oldest' | 'backpressure';
+  private droppedSamples = 0;
   private timer: ReturnType<typeof setTimeout> | undefined;
   private nextPlayoutAtMs: number | undefined;
   private playoutInProgress = false;
@@ -75,8 +97,16 @@ class PcmAudioMixerModule implements PcmAudioMixer {
     this.sourceBufferSamples = (SAMPLE_RATE_HZ * sourceBufferMs) / 1_000;
     if (!Number.isInteger(this.sourceBufferSamples))
       throw new Error('Mixer source buffer must contain complete samples');
+    this.sourceOverflow = options.sourceOverflow ?? 'drop-oldest';
     this.outputQueue = new BoundedAsyncQueue(outputCapacity);
     this.audioOutput = this.outputQueue;
+  }
+
+  stats(): PcmAudioMixerStats {
+    return {
+      backlogMs: samplesToMs(this.maxBufferedSamples()),
+      droppedMs: samplesToMs(this.droppedSamples),
+    };
   }
 
   private async attachSource(source: AudioSource): Promise<void> {
@@ -134,6 +164,15 @@ class PcmAudioMixerModule implements PcmAudioMixer {
     state: SourceState,
     samples: Int16Array,
   ): Promise<void> {
+    if (this.sourceOverflow === 'drop-oldest') {
+      if (this.settled) throw new Error('PCM audio mixer is closed');
+      state.chunks.push(samples);
+      state.bufferedSamples += samples.length;
+      const excess = state.bufferedSamples - this.sourceBufferSamples;
+      if (excess > 0) this.dropOldest(state, excess);
+      this.ensureScheduled();
+      return;
+    }
     let offset = 0;
     while (offset < samples.length) {
       if (this.settled) throw new Error('PCM audio mixer is closed');
@@ -166,11 +205,16 @@ class PcmAudioMixerModule implements PcmAudioMixer {
         this.timer = undefined;
         this.playoutInProgress = true;
         const startedAt = performance.now();
+        const frames = Math.min(
+          MAX_CATCH_UP_FRAMES,
+          1 + Math.floor((startedAt - scheduledAt) / FRAME_DURATION_MS),
+        );
+        const nextOnGrid = scheduledAt + frames * FRAME_DURATION_MS;
         this.nextPlayoutAtMs =
-          startedAt - scheduledAt >= FRAME_DURATION_MS
+          startedAt - nextOnGrid >= FRAME_DURATION_MS
             ? startedAt + FRAME_DURATION_MS
-            : scheduledAt + FRAME_DURATION_MS;
-        void this.playout()
+            : nextOnGrid;
+        void this.playout(frames)
           .catch((error: unknown) => this.fail(error))
           .finally(() => {
             this.playoutInProgress = false;
@@ -181,8 +225,26 @@ class PcmAudioMixerModule implements PcmAudioMixer {
     );
   }
 
-  private async playout(): Promise<void> {
-    if (this.settled) return;
+  private async playout(frames: number): Promise<void> {
+    for (let index = 0; index < MAX_CATCH_UP_FRAMES; index += 1) {
+      if (this.settled || !this.hasReadySource()) return;
+      if (
+        index >= frames &&
+        this.maxBufferedSamples() <= CATCH_UP_BACKLOG_SAMPLES
+      )
+        return;
+      await this.playoutFrame();
+    }
+  }
+
+  private maxBufferedSamples(): number {
+    let buffered = 0;
+    for (const state of this.sources)
+      buffered = Math.max(buffered, state.bufferedSamples);
+    return buffered;
+  }
+
+  private async playoutFrame(): Promise<void> {
     const mixed = new Int32Array(FRAME_SAMPLES);
     let contributed = false;
     for (const state of this.sources) {
@@ -237,6 +299,26 @@ class PcmAudioMixerModule implements PcmAudioMixer {
       state.chunkOffset = 0;
     }
     return sample;
+  }
+
+  private dropOldest(state: SourceState, count: number): void {
+    let remaining = count;
+    while (remaining > 0) {
+      const chunk = state.chunks[0];
+      if (!chunk) break;
+      const available = chunk.length - state.chunkOffset;
+      if (available <= remaining) {
+        state.chunks.shift();
+        state.chunkOffset = 0;
+        remaining -= available;
+      } else {
+        state.chunkOffset += remaining;
+        remaining = 0;
+      }
+    }
+    const dropped = count - remaining;
+    state.bufferedSamples -= dropped;
+    this.droppedSamples += dropped;
   }
 
   private releaseSpace(state: SourceState): void {
@@ -309,6 +391,10 @@ function encodePcm16(samples: Int16Array): Uint8Array {
   for (let index = 0; index < samples.length; index += 1)
     view.setInt16(index * 2, samples[index] ?? 0, true);
   return data;
+}
+
+function samplesToMs(samples: number): number {
+  return (samples * 1_000) / SAMPLE_RATE_HZ;
 }
 
 function clampPcm16(value: number): number {

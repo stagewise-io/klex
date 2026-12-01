@@ -211,7 +211,10 @@ describe('PCM audio mixer', () => {
   });
 
   it('bounds source buffering while output consumption is slow', async () => {
-    const mixer = createPcmAudioMixer({ sourceBufferMs: 20 });
+    const mixer = createPcmAudioMixer({
+      sourceBufferMs: 20,
+      sourceOverflow: 'backpressure',
+    });
     const input = source('backpressured', 1);
     await mixer.audioInputs.attach(input);
     const pushes = [1, 2, 3, 4].map((value) =>
@@ -315,6 +318,74 @@ describe('PCM audio mixer', () => {
     await mixer.close();
   });
 
+  it('drops the oldest source audio beyond the source buffer', async () => {
+    const mixer = createPcmAudioMixer({ sourceBufferMs: 100 });
+    const input = source('live');
+    await mixer.audioInputs.attach(input);
+    for (let value = 1; value <= 8; value += 1)
+      await input.push(constantFrame(value));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(mixer.stats()).toEqual({ backlogMs: 100, droppedMs: 60 });
+
+    expect(samplesOf(await nextFrame(mixer))[0]).toBe(4);
+    await mixer.close();
+  });
+
+  it('emits missed frames after a late tick, up to the catch-up cap', async () => {
+    const realNow = performance.now.bind(performance);
+    let lateByMs = 0;
+    const now = vi
+      .spyOn(performance, 'now')
+      .mockImplementation(() => realNow() + lateByMs);
+    try {
+      const mixer = createPcmAudioMixer({ sourceBufferMs: 200 });
+      const input = source('stalled', 16);
+      await mixer.audioInputs.attach(input);
+      const received: number[] = [];
+      void (async () => {
+        for await (const item of mixer.audioOutput)
+          received.push(samplesOf(item)[0] ?? 0);
+      })();
+      const pushAll = (values: number[]) =>
+        Promise.all(values.map((value) => input.push(constantFrame(value))));
+
+      await pushAll([1, 2]);
+      await vi.advanceTimersByTimeAsync(20);
+      expect(received).toEqual([1]);
+      await pushAll([3, 4, 5]);
+      lateByMs = 60;
+      await vi.advanceTimersByTimeAsync(20);
+      expect(received).toEqual([1, 2, 3, 4, 5]);
+      await pushAll([6, 7, 8, 9, 10, 11, 12, 13]);
+      lateByMs = 400;
+      await vi.advanceTimersByTimeAsync(20);
+      expect(received).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+      await mixer.close();
+    } finally {
+      now.mockRestore();
+    }
+  });
+
+  it('drains backlog above 60 ms on an on-time tick', async () => {
+    const mixer = createPcmAudioMixer({ sourceBufferMs: 200 });
+    const input = source('queued', 16);
+    await mixer.audioInputs.attach(input);
+    const received: number[] = [];
+    void (async () => {
+      for await (const item of mixer.audioOutput)
+        received.push(samplesOf(item)[0] ?? 0);
+    })();
+    for (let value = 1; value <= 6; value += 1)
+      await input.push(constantFrame(value));
+
+    await vi.advanceTimersByTimeAsync(20);
+    expect(received).toEqual([1, 2, 3]);
+    expect(mixer.stats().backlogMs).toBe(60);
+    await vi.advanceTimersByTimeAsync(20);
+    expect(received).toEqual([1, 2, 3, 4]);
+    await mixer.close();
+  });
+
   it('closes idempotently and rejects later attachment', async () => {
     const mixer = createPcmAudioMixer();
     const input = source('blocked');
@@ -325,4 +396,40 @@ describe('PCM audio mixer', () => {
       'closed',
     );
   });
+});
+
+describe('PCM audio mixer under real event-loop stalls', () => {
+  it('keeps caller-audio lag bounded while the event loop stalls', async () => {
+    const mixer = createPcmAudioMixer();
+    const input = source('caller', 64);
+    await mixer.audioInputs.attach(input);
+    let mixed = 0;
+    void (async () => {
+      for await (const _item of mixer.audioOutput) mixed += 1;
+    })();
+    const startedAt = performance.now();
+    let produced = 0;
+    const producer = setInterval(() => {
+      const due = Math.floor((performance.now() - startedAt) / 20);
+      for (; produced < due; produced += 1) void input.push(constantFrame(1));
+    }, 5);
+    const stall = setInterval(() => {
+      const until = performance.now() + 60;
+      while (performance.now() < until) {
+        // A synchronous stall like a major GC or a long commit.
+      }
+    }, 500);
+    const lagMs: number[] = [];
+    const sampler = setInterval(() => {
+      const dropped = mixer.stats().droppedMs / 20;
+      lagMs.push((produced - mixed - dropped) * 20);
+    }, 500);
+    await new Promise((resolve) => setTimeout(resolve, 4_000));
+    for (const timer of [producer, stall, sampler]) clearInterval(timer);
+    input.close();
+    await mixer.close();
+
+    expect(Math.max(...lagMs)).toBeLessThanOrEqual(200);
+    expect(mixer.stats().droppedMs).toBe(0);
+  }, 15_000);
 });

@@ -21,6 +21,7 @@ import {
   renderInteractionUpdateText,
 } from '@/session/interaction';
 
+import { monitorRealtimeAudio } from '../audio-telemetry';
 import type {
   RealtimeModelEvent,
   RealtimeModelSession,
@@ -180,6 +181,11 @@ class OpenAIRealtimeSession implements RealtimeModelSession {
   ) {
     this.socket = this.attachSocket(connect());
     signal.addEventListener('abort', this.handleAbort, { once: true });
+    monitorRealtimeAudio({
+      provider: 'openai-realtime',
+      mixer: this.inputMixer,
+      until: this.closed,
+    });
     this.startupTimer = setTimeout(
       () => this.fail(new Error('OpenAI realtime setup timed out')),
       startupTimeoutMs,

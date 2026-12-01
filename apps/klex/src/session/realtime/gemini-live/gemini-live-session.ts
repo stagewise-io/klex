@@ -34,6 +34,7 @@ import {
   renderInteractionUpdateText,
 } from '@/session/interaction';
 
+import { monitorRealtimeAudio } from '../audio-telemetry';
 import type {
   RealtimeModelEvent,
   RealtimeModelSession,
@@ -294,6 +295,11 @@ export class GeminiLiveSession implements RealtimeModelSession {
           isResponseOwed: () => this.awaitingResponse,
         })
       : undefined;
+    monitorRealtimeAudio({
+      provider: 'gemini',
+      mixer: this.inputMixer,
+      until: this.closed,
+    });
     this.startupTimer = setTimeout(
       () => this.fail(new Error('Gemini live setup timed out')),
       startupTimeoutMs,

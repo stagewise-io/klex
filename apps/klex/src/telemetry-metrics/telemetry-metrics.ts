@@ -33,8 +33,8 @@ import {
   type RealtimeAudioSample,
   setQueueOverflowRecorder,
   setRealtimeAudioRecorder,
-  setTransportAudioDiscardRecorder,
   setTelemetryActivityEnabled,
+  setTransportAudioDiscardRecorder,
 } from './activity';
 
 // OpenTelemetry's common default is 60 seconds. Klex uses 30 seconds to

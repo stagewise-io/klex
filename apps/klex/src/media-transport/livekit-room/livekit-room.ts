@@ -147,12 +147,9 @@ class LiveKitAudioSourceModule implements AudioSource {
     this.queue = new BoundedAsyncQueue<AudioFrame>(INCOMING_QUEUE_CAPACITY, {
       overflow: 'drop-oldest',
     });
-    this.readable = {
-      [Symbol.asyncIterator]: () => {
-        this.queue.setOverflow('backpressure');
-        return this.queue[Symbol.asyncIterator]();
-      },
-    };
+    // Stays drop-oldest after a consumer attaches: backpressure here only moves
+    // the backlog into the SDK's unbounded AudioStream, which grows call delay.
+    this.readable = this.queue;
     void this.pump();
   }
 

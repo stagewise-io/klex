@@ -1,6 +1,7 @@
 import { readdir, stat } from 'node:fs/promises';
 import { availableParallelism, freemem, totalmem } from 'node:os';
 import { join } from 'node:path';
+import { type IntervalHistogram, monitorEventLoopDelay } from 'node:perf_hooks';
 import { getHeapStatistics } from 'node:v8';
 
 import {
@@ -29,7 +30,9 @@ import { createTelemetryResourceFromAttributes } from '@/telemetry-resource';
 import {
   getInteractionTelemetry,
   getRealtimeSessionCount,
+  type RealtimeAudioSample,
   setQueueOverflowRecorder,
+  setRealtimeAudioRecorder,
   setTelemetryActivityEnabled,
 } from './activity';
 
@@ -341,6 +344,13 @@ class TelemetryMetricsModule implements TelemetryMetrics {
   private inboxChanges: UpDownCounter | null = null;
   private sessionLifecycle: Counter | null = null;
   private queueOverflow: Counter | null = null;
+  private eventLoopDelay: IntervalHistogram | null = null;
+  private eventLoopDelayMax: Histogram | null = null;
+  private eventLoopDelayP99: Histogram | null = null;
+  private realtimeInputBacklog: Histogram | null = null;
+  private realtimeOutputBuffered: Histogram | null = null;
+  private realtimeAudioDiscarded: Counter | null = null;
+  private realtimeOutputUnderruns: Counter | null = null;
   private closed = false;
   private pendingLevel: MetricsTelemetryLevel | null = null;
   private transitionPromise: Promise<void> | null = null;
@@ -652,6 +662,48 @@ class TelemetryMetricsModule implements TelemetryMetrics {
         unit: '{event}',
       },
     );
+    this.eventLoopDelayMax = meter.createHistogram(
+      'klex.process.event_loop.delay.max',
+      {
+        description: 'Longest event-loop delay in each sample interval',
+        unit: 'ms',
+      },
+    );
+    this.eventLoopDelayP99 = meter.createHistogram(
+      'klex.process.event_loop.delay.p99',
+      {
+        description: '99th percentile event-loop delay in each sample interval',
+        unit: 'ms',
+      },
+    );
+    this.realtimeInputBacklog = meter.createHistogram(
+      'klex.realtime.audio.input.backlog',
+      {
+        description: 'Caller audio waiting in the realtime input mixer',
+        unit: 'ms',
+      },
+    );
+    this.realtimeOutputBuffered = meter.createHistogram(
+      'klex.realtime.audio.output.buffered',
+      {
+        description: 'Model audio queued in the realtime playout buffer',
+        unit: 'ms',
+      },
+    );
+    this.realtimeAudioDiscarded = meter.createCounter(
+      'klex.realtime.audio.discarded',
+      {
+        description: 'Realtime audio discarded to bound call latency',
+        unit: 'ms',
+      },
+    );
+    this.realtimeOutputUnderruns = meter.createCounter(
+      'klex.realtime.audio.output.underruns',
+      {
+        description: 'Realtime playout buffer underruns',
+        unit: '{underrun}',
+      },
+    );
     meter
       .createObservableGauge('klex.realtime.session.active', {
         description: 'Active realtime sessions',
@@ -851,11 +903,15 @@ class TelemetryMetricsModule implements TelemetryMetrics {
     setQueueOverflowRecorder(() => {
       if (this.started && this.enabled) this.queueOverflow?.add(1);
     });
+    setRealtimeAudioRecorder((sample) => this.recordRealtimeAudio(sample));
+    this.eventLoopDelay = monitorEventLoopDelay({ resolution: 10 });
+    this.eventLoopDelay.enable();
     this.resetCpuBaseline();
     this.sampleMemory();
     this.performanceTimer = setInterval(() => {
       this.sampleCpu();
       this.sampleMemory();
+      this.sampleEventLoopDelay();
     }, performanceSampleIntervalMs);
     this.performanceTimer.unref();
     this.filesystemTimer = setInterval(
@@ -1148,6 +1204,9 @@ class TelemetryMetricsModule implements TelemetryMetrics {
     this.filesystemGeneration += 1;
     setTelemetryActivityEnabled(false);
     setQueueOverflowRecorder(null);
+    setRealtimeAudioRecorder(null);
+    this.eventLoopDelay?.disable();
+    this.eventLoopDelay = null;
     if (this.performanceTimer) clearInterval(this.performanceTimer);
     if (this.filesystemTimer) clearInterval(this.filesystemTimer);
     this.performanceTimer = null;
@@ -1220,6 +1279,36 @@ class TelemetryMetricsModule implements TelemetryMetrics {
     this.cpuSamples?.record(this.latestCpuSystemUtilization, {
       'cpu.mode': 'system',
     });
+  }
+
+  private sampleEventLoopDelay(): void {
+    const histogram = this.eventLoopDelay;
+    if (!this.started || !this.enabled || !histogram) return;
+    if (histogram.count > 0) {
+      this.eventLoopDelayMax?.record(histogram.max / 1e6);
+      this.eventLoopDelayP99?.record(histogram.percentile(99) / 1e6);
+    }
+    histogram.reset();
+  }
+
+  private recordRealtimeAudio(sample: RealtimeAudioSample): void {
+    if (!this.started || !this.enabled) return;
+    const provider = { 'klex.realtime.provider': sample.provider };
+    this.realtimeInputBacklog?.record(sample.inputBacklogMs, provider);
+    if (sample.inputDroppedMs > 0)
+      this.realtimeAudioDiscarded?.add(sample.inputDroppedMs, {
+        ...provider,
+        'klex.realtime.audio.direction': 'input',
+      });
+    if (sample.outputBufferedMs !== undefined)
+      this.realtimeOutputBuffered?.record(sample.outputBufferedMs, provider);
+    if (sample.outputTrimmedMs !== undefined && sample.outputTrimmedMs > 0)
+      this.realtimeAudioDiscarded?.add(sample.outputTrimmedMs, {
+        ...provider,
+        'klex.realtime.audio.direction': 'output',
+      });
+    if (sample.outputUnderruns !== undefined && sample.outputUnderruns > 0)
+      this.realtimeOutputUnderruns?.add(sample.outputUnderruns, provider);
   }
 
   private sampleMemory(): void {

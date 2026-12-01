@@ -231,7 +231,7 @@ describe('LiveKitRoomMediaTransportConnector', () => {
     await transport.close();
   });
 
-  it('backpressures inbound frames after a consumer attaches', async () => {
+  it('keeps dropping the oldest inbound frames after a consumer attaches', async () => {
     const { connector, room } = setup();
     const transport = await connector.connect(descriptor, {
       signal: new AbortController().signal,
@@ -243,16 +243,16 @@ describe('LiveKitRoomMediaTransportConnector', () => {
 
     for (let value = 0; value < 15; value += 1)
       await track.stream.push(rtcFrame(value));
-    await vi.waitFor(() => expect(track.stream.yielded).toBe(11));
+    await vi.waitFor(() => expect(track.stream.yielded).toBe(15));
 
     const received: AudioFrame[] = [];
-    for (let index = 0; index < 15; index += 1) {
+    for (let index = 0; index < 10; index += 1) {
       const result = await iterator.next();
       if (result.done) throw new Error('Expected an audio frame');
       received.push(result.value);
     }
     expect(received.map((frame) => frame.sequence)).toEqual([
-      0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14,
+      5, 6, 7, 8, 9, 10, 11, 12, 13, 14,
     ]);
 
     await transport.close();

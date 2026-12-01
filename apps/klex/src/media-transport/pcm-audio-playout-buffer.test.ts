@@ -105,6 +105,48 @@ describe('PcmAudioPlayoutBuffer', () => {
     await buffer.close({ drain: true });
   });
 
+  it('trims queued silence above target plus headroom but keeps speech', async () => {
+    vi.useFakeTimers();
+    const buffer = createPcmAudioPlayoutBuffer({
+      targetBufferMs: 40,
+      maxBufferMs: 200,
+      trimSilenceHeadroomMs: 40,
+    });
+    const iterator = buffer.audioOutput[Symbol.asyncIterator]();
+    for (const value of [1, 0, 0, 0, 0, 0, 0, 9])
+      await buffer.write(frame(value));
+
+    const played: number[] = [];
+    while (played.at(-1) !== 9) {
+      const next = iterator.next();
+      await vi.advanceTimersByTimeAsync(20);
+      played.push(sample(await nextFrameFrom(next)));
+    }
+    expect(played).toEqual([1, 0, 0, 0, 9]);
+    expect(buffer.stats()).toMatchObject({ trimmedSilenceCount: 3 });
+    await buffer.close();
+  });
+
+  it('never trims speech even far above target', async () => {
+    vi.useFakeTimers();
+    const buffer = createPcmAudioPlayoutBuffer({
+      targetBufferMs: 40,
+      maxBufferMs: 200,
+      trimSilenceHeadroomMs: 20,
+    });
+    const iterator = buffer.audioOutput[Symbol.asyncIterator]();
+    for (let value = 1; value <= 8; value += 1)
+      await buffer.write(frame(value * 1_000));
+
+    for (let value = 1; value <= 8; value += 1) {
+      const next = iterator.next();
+      await vi.advanceTimersByTimeAsync(20);
+      expect(sample(await nextFrameFrom(next))).toBe(value * 1_000);
+    }
+    expect(buffer.stats().trimmedSilenceCount).toBe(0);
+    await buffer.close();
+  });
+
   it('does not burst frames to catch up after a late deadline', async () => {
     vi.useFakeTimers();
     let nowMs = 0;

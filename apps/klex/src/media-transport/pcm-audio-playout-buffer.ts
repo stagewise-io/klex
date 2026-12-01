@@ -12,6 +12,8 @@ const FRAME_BYTES =
   1_000;
 const DEFAULT_TARGET_BUFFER_MS = 300;
 const DEFAULT_MAX_BUFFER_MS = 1_000;
+// About -50 dBFS: provider comfort noise and true silence, not speech.
+const DEFAULT_SILENCE_RMS_THRESHOLD = 100;
 
 export type PcmAudioPlayoutState = 'buffering' | 'playing' | 'underrun';
 
@@ -23,6 +25,7 @@ export type PcmAudioPlayoutEvent =
       readonly bufferedDurationMs: number;
       readonly underrunCount: number;
       readonly insertedSilenceCount: number;
+      readonly trimmedSilenceCount: number;
     }
   | {
       readonly type: 'frame';
@@ -33,11 +36,21 @@ export type PcmAudioPlayoutEvent =
       readonly bufferedDurationMs: number;
       readonly underrunCount: number;
       readonly insertedSilenceCount: number;
+      readonly trimmedSilenceCount: number;
       readonly deadlineLatenessMs: number;
     };
 
+export interface PcmAudioPlayoutStats {
+  readonly state: PcmAudioPlayoutState;
+  readonly bufferedDurationMs: number;
+  readonly underrunCount: number;
+  readonly insertedSilenceCount: number;
+  readonly trimmedSilenceCount: number;
+}
+
 export interface PcmAudioPlayoutBuffer {
   readonly audioOutput: AsyncIterable<AudioFrame>;
+  stats(): PcmAudioPlayoutStats;
   write(frame: AudioFrame): Promise<void>;
   reset(): void;
   close(options?: {
@@ -49,6 +62,13 @@ export interface PcmAudioPlayoutBuffer {
 export interface PcmAudioPlayoutBufferOptions {
   readonly targetBufferMs?: number;
   readonly maxBufferMs?: number;
+  /**
+   * For continuously clocked sources: while more than target plus this much
+   * audio is queued, silent frames are discarded instead of played, so latency
+   * returns to the target after a burst. Disabled when omitted.
+   */
+  readonly trimSilenceHeadroomMs?: number;
+  readonly silenceRmsThreshold?: number;
   readonly onEvent?: (event: PcmAudioPlayoutEvent) => void;
   readonly now?: () => number;
 }
@@ -60,6 +80,8 @@ class PcmAudioPlayoutBufferModule implements PcmAudioPlayoutBuffer {
   private readonly timerWaiters = new Set<() => void>();
   private readonly targetFrames: number;
   private readonly maxFrames: number;
+  private readonly trimAboveFrames: number | undefined;
+  private readonly silenceRmsThreshold: number;
   private readonly now: () => number;
   private readonly task: Promise<void>;
   private state: PcmAudioPlayoutState = 'buffering';
@@ -67,6 +89,7 @@ class PcmAudioPlayoutBufferModule implements PcmAudioPlayoutBuffer {
   private timestampUs = 0;
   private underrunCount = 0;
   private insertedSilenceCount = 0;
+  private trimmedSilenceCount = 0;
   private revision = 0;
   private started = false;
   private closing: 'drain' | 'discard' | undefined;
@@ -83,10 +106,27 @@ class PcmAudioPlayoutBufferModule implements PcmAudioPlayoutBuffer {
       throw new Error('Target buffer cannot exceed maximum buffer');
     this.targetFrames = targetBufferMs / FRAME_DURATION_MS;
     this.maxFrames = maxBufferMs / FRAME_DURATION_MS;
+    if (options.trimSilenceHeadroomMs !== undefined) {
+      validateDuration('Silence trim headroom', options.trimSilenceHeadroomMs);
+      this.trimAboveFrames =
+        this.targetFrames + options.trimSilenceHeadroomMs / FRAME_DURATION_MS;
+    }
+    this.silenceRmsThreshold =
+      options.silenceRmsThreshold ?? DEFAULT_SILENCE_RMS_THRESHOLD;
     this.now = options.now ?? (() => performance.now());
     this.task = this.run();
     void this.task.catch(() => undefined);
     this.emitState();
+  }
+
+  stats(): PcmAudioPlayoutStats {
+    return {
+      state: this.state,
+      bufferedDurationMs: this.frames.length * FRAME_DURATION_MS,
+      underrunCount: this.underrunCount,
+      insertedSilenceCount: this.insertedSilenceCount,
+      trimmedSilenceCount: this.trimmedSilenceCount,
+    };
   }
 
   async write(frame: AudioFrame): Promise<void> {
@@ -160,6 +200,7 @@ class PcmAudioPlayoutBufferModule implements PcmAudioPlayoutBuffer {
         await this.waitUntil(deadlineMs);
         if (this.shouldDiscard()) break;
         if (this.closing === 'drain' && this.frames.length === 0) break;
+        if (this.trimSilence()) this.wake();
 
         const hasBufferedTarget = this.frames.length >= this.targetFrames;
         const draining = this.closing === 'drain';
@@ -208,6 +249,7 @@ class PcmAudioPlayoutBufferModule implements PcmAudioPlayoutBuffer {
           bufferedDurationMs: this.frames.length * FRAME_DURATION_MS,
           underrunCount: this.underrunCount,
           insertedSilenceCount: this.insertedSilenceCount,
+          trimmedSilenceCount: this.trimmedSilenceCount,
           deadlineLatenessMs: Math.max(0, emittedAtMs - deadlineMs),
         });
         deadlineMs =
@@ -225,6 +267,21 @@ class PcmAudioPlayoutBufferModule implements PcmAudioPlayoutBuffer {
     } finally {
       this.wake(true);
     }
+  }
+
+  private trimSilence(): boolean {
+    const trimAbove = this.trimAboveFrames;
+    if (trimAbove === undefined) return false;
+    let trimmed = false;
+    while (this.frames.length > trimAbove) {
+      const next = this.frames[0];
+      if (next === undefined || !isSilent(next, this.silenceRmsThreshold))
+        break;
+      this.frames.shift();
+      this.trimmedSilenceCount += 1;
+      trimmed = true;
+    }
+    return trimmed;
   }
 
   private shouldDiscard(): boolean {
@@ -245,6 +302,7 @@ class PcmAudioPlayoutBufferModule implements PcmAudioPlayoutBuffer {
       bufferedDurationMs: this.frames.length * FRAME_DURATION_MS,
       underrunCount: this.underrunCount,
       insertedSilenceCount: this.insertedSilenceCount,
+      trimmedSilenceCount: this.trimmedSilenceCount,
     });
   }
 
@@ -293,6 +351,19 @@ function validateDuration(name: string, durationMs: number): void {
     durationMs % FRAME_DURATION_MS !== 0
   )
     throw new Error(`${name} must be a positive multiple of 20 ms`);
+}
+
+function isSilent(data: Uint8Array, rmsThreshold: number): boolean {
+  const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
+  const samples = data.byteLength / 2;
+  const limit = rmsThreshold * rmsThreshold * samples;
+  let energy = 0;
+  for (let index = 0; index < samples; index += 1) {
+    const sample = view.getInt16(index * 2, true);
+    energy += sample * sample;
+    if (energy > limit) return false;
+  }
+  return true;
 }
 
 function validateFrame(frame: AudioFrame): void {

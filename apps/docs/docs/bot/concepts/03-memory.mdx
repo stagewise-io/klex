@@ -24,6 +24,19 @@ All Cloud-hosted Bot data, including memory, is encrypted in transit and at rest
 
 <a id="how-administrators-access-them"></a>
 
-## Review chats and skills
+<a id="review-chats-and-skills"></a>
+
+## Review chats, skills, and memory
 
 Administrators can review chats and skills through the Bot's Admin API. The Klex Cloud dashboard is a frontend and reverse proxy for each Bot's Admin API. For more on storage, see [the data directory](/bot/concepts/data-directory).
+
+Starting with Klex Bot 0.42.0, the Admin API also provides read-only access to memory:
+
+- `GET /v1/memory/entities` lists and searches entities.
+- `GET /v1/memory/entities/{id}` returns an entity’s details. URL-encode the entity ID.
+- `GET /v1/memory/tags` lists tags.
+- `GET /v1/memory/graph` returns relationships between entities and skills.
+
+These endpoints do not edit or delete memory.
+
+For a self-hosted Bot, see [local Admin API access and security](/bot/guides/observability#access-the-local-admin-api). The local listener is disabled by default and has no authentication when enabled.

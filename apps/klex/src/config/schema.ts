@@ -326,7 +326,7 @@ const KLEX_CLOUD_PROTOCOLS = [
   'responses',
   'chat-completions',
   'anthropic-messages',
-  // Reserved for realtime voice (gpt-live-*); accepted and persisted, unused.
+  // Realtime voice (gpt-live-*) over the gateway's live session endpoint.
   'openai-live',
 ] as const;
 type KlexCloudProtocol = (typeof KLEX_CLOUD_PROTOCOLS)[number];
@@ -348,7 +348,7 @@ const klexCloudSettingsSchema = z
       .meta({
         readOnly: true,
         description:
-          'Reserved for realtime voice; currently unused. API root such as https://gateway.example/v1; realtime paths are appended.',
+          'Realtime voice API root such as https://gateway.example/v1; defaults to baseUrl. Realtime paths are appended.',
       }),
   })
   .strict();

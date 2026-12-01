@@ -21,12 +21,15 @@ Cloud's managed-inference guards apply.
 }
 ```
 
+The same provider serves text, audio input and GPT-Live realtime voice, so a
+managed bot needs no second provider.
+
 | Setting | Required | Notes |
 | --- | --- | --- |
 | `baseUrl` | Yes | Literal URL including `/v1`. Environment references are rejected, so an environment change cannot send the token to another endpoint. |
 | `apiKey` | Yes | Gateway token, sent as `Authorization: Bearer`. Secret. |
-| `protocols` | No | Map from exact model ID to `responses`, `chat-completions`, `anthropic-messages` or the reserved `openai-live`. |
-| `realtimeBaseUrl` | No | Reserved, unused. Literal API root URL (`https://`, `wss://`, `http://` or `ws://`), for example `https://gateway.example/v1`. |
+| `protocols` | No | Map from exact model ID to `responses`, `chat-completions`, `anthropic-messages` or `openai-live`. |
+| `realtimeBaseUrl` | No | Literal API root URL for realtime voice (`https://`, `wss://`, `http://` or `ws://`), for example `https://gateway.example/v1`. Defaults to `baseUrl`. Read-only in setup forms. |
 
 There is no `headers` setting.
 
@@ -35,7 +38,8 @@ There is no `headers` setting.
 Each model uses exactly one protocol, chosen in this order:
 
 1. `settings.protocols[modelId]` (exact, case-sensitive match).
-2. Name rules: `gpt-audio-*`, with or without a vendor prefix, uses Chat
+2. Name rules: `gpt-live-*`, with or without a vendor prefix, uses
+   `openai-live`. `gpt-audio-*`, with or without a vendor prefix, uses Chat
    Completions, matching the `openai` type and its audio catalog entries.
    `anthropic/*` and `claude-*` use Anthropic Messages.
 3. Everything else uses Responses.
@@ -45,6 +49,10 @@ Each model uses exactly one protocol, chosen in this order:
 | `responses` | `createOpenResponses` | `POST {baseUrl}/responses` |
 | `chat-completions` | `createOpenAICompatible` | `POST {baseUrl}/chat/completions` |
 | `anthropic-messages` | `createAnthropic({ authToken })` with prompt caching | `POST {baseUrl}/messages` |
+| `openai-live` | GPT-Live realtime session (voice only) | WebSocket `{realtimeBaseUrl ?? baseUrl}/live/sessions` |
+
+A model on `openai-live` cannot be used for language generation; see
+[Realtime voice](#realtime-voice).
 
 Discovery never affects routing. Its cache is filled only when models are
 listed and is lost on restart, so routing from it could switch a model's wire
@@ -96,34 +104,69 @@ reasoning) and `gpt-audio-mini` (128,000 context, `audio/mpeg` and `audio/wav`
 input, tools, no reasoning). Other provider types keep the `knownModels`-wins
 order in `config/README.md`.
 
-IDs matching the shared
-non-language filter (embedding, TTS, Whisper, `realtime`, moderation and image
-models) are left out of the list, and so are all `gpt-live-*` IDs (including
-dated snapshots and IDs the catalog does not know yet) and IDs the catalogs
-classify as another kind, such as speech-to-text models. Dated `gpt-live-1`
-snapshots resolve to the `gpt-live-1` catalog entry. Uncatalogued IDs stay
-listed.
+Models on the `openai-live` protocol are listed only when the catalog knows
+them as speech-to-speech: `gpt-live-1` and its dated snapshots (which resolve
+to the `gpt-live-1` entry), with or without the `openai/` prefix. They carry
+`kind: "speech-to-speech"` and `voice.sts`, so they appear as voice models, not
+language models. Other `openai-live` IDs, such as `gpt-live-transcribe` or
+`gpt-live-*` IDs the catalog does not know yet, are left out. For other
+protocols, IDs matching the shared non-language filter (embedding, TTS,
+Whisper, `realtime`, moderation and image models) and IDs the catalogs classify
+as another kind, such as speech-to-text models, are left out. Uncatalogued IDs
+stay listed.
 
-## Reserved realtime fields
+## Realtime voice
 
-Schema 14 reserves the live voice surface so adding managed voice later does
-not need another config schema version:
+`modelSelection.voice.sts` accepts a `klex-cloud` model on the `openai-live`
+protocol that declares `voice.sts` (the catalog does for `gpt-live-1`). Other
+`klex-cloud` models are rejected for realtime speech. The call reuses the
+`openai` GPT-Live session:
 
-- `openai-live` is an accepted `protocols` value, intended for `gpt-live-*`.
-- `realtimeBaseUrl` is an accepted optional literal URL. It is read-only in
-  setup forms. It is an API root like `baseUrl` (for example
-  `https://gateway.example/v1`), not a full endpoint. Klex appends the realtime
-  path (`/live/sessions` for gpt-live, `/realtime?model=…` for OpenAI
-  Realtime) and maps `https://` to `wss://` and `http://` to `ws://`; `wss://`
-  and `ws://` roots are kept as given. A root that already ends with the
-  realtime path is not extended again.
+- It connects to `{realtimeBaseUrl ?? baseUrl}/live/sessions`. `https://` maps
+  to `wss://` and `http://` to `ws://`; `wss://` and `ws://` roots are kept as
+  given, and a root that already ends with `/live/sessions` is not extended
+  again. The only header is `Authorization: Bearer <apiKey>`.
+- `session.model` is the selected model ID, unchanged.
+- The Responses delegation model is
+  `providerOptions['klex-cloud'].live.responsesModelId`, then
+  `providerOptions.openai.live.responsesModelId`, then `gpt-6-luna`, the
+  gateway's default delegation model. It is sent unchanged and runs on the
+  same gateway token.
 
-Both validate and persist, but nothing reads them. A model mapped to
-`openai-live` cannot be used for language generation. Realtime speech still
-requires an `openai` or `google-gemini` provider, so `klex-cloud` is rejected
-for `modelSelection.voice.sts`.
+```json
+{
+  "providerId": "stagewise-managed-cloud",
+  "modelId": "gpt-live-1",
+  "voiceId": "marin",
+  "providerOptions": {
+    "klex-cloud": { "live": { "responsesModelId": "gpt-6-luna" } }
+  }
+}
+```
+
+The gateway checks `session.model` and the delegation model against the
+token's allowed models by exact ID, so the selection must use the IDs the
+token allows. Klex Cloud allows the bare `gpt-live-1` and `gpt-6-luna`.
+
+Gateway closes map as follows:
+
+| Close | Klex behavior |
+| --- | --- |
+| `session.closed`, then 4402 (out of credits) | The call ends as a normal hang-up. |
+| 4400, 4402, 4403, 4503 without `session.closed` | The call fails. No replacement connection is opened. Policy rejections also send an `error` frame first. |
+| 1001 (drain), 4502 (upstream dropped) | One replacement connection, as for any lost GPT-Live socket. |
+| HTTP 4xx on the upgrade (401 bad token, 402 out of credits), except 408 and 429 | The call fails with the handshake status and body. No replacement connection is opened. |
+| HTTP 5xx on the upgrade (503 draining) | One replacement connection. |
+
+Voices come from the public OpenAI schema, as for the `openai` type, and
+previews use the same endpoint and token. A preview speaks commentary written
+by the first chat model in client delegation mode (`delegation.type:
+"client"`).
 
 ## Config storage
+
+Realtime voice needs no schema change: schema 14 already accepted
+`openai-live` and `realtimeBaseUrl`.
 
 Config storage advances from schema 13 to 14, compatibility 8, minimum Klex
 0.36.0 (preserved, as for schemas 12 and 13). The released v13 baseline is

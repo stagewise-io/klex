@@ -22,6 +22,7 @@ import {
   type ProviderDefinition,
 } from './provider-registry';
 import { azureOpenAiProviderDefinition } from './providers/azure-openai';
+import { klexCloudProviderDefinition } from './providers/klex-cloud';
 import { openRouterProviderDefinition } from './providers/openrouter';
 import { vercelAiGatewayProviderDefinition } from './providers/vercel-ai-gateway';
 import { voicePreviewInstructions } from './providers/voice-preview-context';
@@ -977,6 +978,88 @@ describe('provider registry module integration', () => {
         (await registry.getVoicePreview('voice', 'gpt-live-1', 'cedar')).ok,
       ).toBe(true);
       expect(model.doGenerateCalls).toHaveLength(4);
+    } finally {
+      await registry.close();
+      await config.close();
+    }
+  });
+
+  it('supplies the chat introduction to Klex Cloud gpt-live previews only', async () => {
+    const config = createConfig({
+      logging,
+      dataDirectory: await createDataDirectory(),
+    });
+    await config.start();
+    const getVoicePreview = vi.fn<
+      NonNullable<ProviderDefinition['getVoicePreview']>
+    >(async (_instance, modelId) => ({
+      ok: true,
+      code: 'available',
+      value: {
+        audio: new Uint8Array(48),
+        mimeType: 'audio/wav',
+        sourceModelId: modelId,
+        mode: 'live',
+      },
+    }));
+    const registry = createProviderRegistry({
+      logging,
+      config,
+      definitions: [
+        {
+          ...klexCloudProviderDefinition,
+          listVoices: async () => ({
+            ok: true,
+            code: 'available',
+            value: {
+              voices: [
+                {
+                  voiceId: 'marin',
+                  displayName: 'Marin',
+                  isPreviewAvailable: true,
+                },
+              ],
+            },
+          }),
+          getVoicePreview,
+        },
+      ],
+    });
+    await registry.start();
+    try {
+      await config.writeProviderInstance('stagewise-managed-cloud', {
+        type: 'klex-cloud',
+        settings: {
+          baseUrl: 'https://gateway.example/v1',
+          apiKey: 'sk_sw_synthetic',
+          protocols: { 'vendor/voice': 'responses' },
+        },
+      });
+      await config.mutate((value) => ({
+        ...value,
+        modelSelection: {
+          ...value.modelSelection,
+          chat: [
+            { providerId: 'stagewise-managed-cloud', modelId: 'gpt-6-luna' },
+          ],
+        },
+      }));
+      for (const modelId of ['gpt-live-1', 'vendor/voice'])
+        expect(
+          (
+            await registry.getVoicePreview(
+              'stagewise-managed-cloud',
+              modelId,
+              'marin',
+            )
+          ).ok,
+        ).toBe(true);
+      expect(
+        getVoicePreview.mock.calls[0]?.[4]?.generateIntroduction,
+      ).toBeTypeOf('function');
+      expect(
+        getVoicePreview.mock.calls[1]?.[4]?.generateIntroduction,
+      ).toBeUndefined();
     } finally {
       await registry.close();
       await config.close();

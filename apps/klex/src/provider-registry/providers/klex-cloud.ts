@@ -2,7 +2,7 @@ import { createAnthropic } from '@ai-sdk/anthropic';
 import { createOpenResponses } from '@ai-sdk/open-responses';
 import type { LanguageModelV4 } from '@ai-sdk/provider';
 
-import { KLEX_CLOUD_PROTOCOLS, type KlexCloudProtocol } from '@/config';
+import { type KlexCloudProtocol, resolveKlexCloudProtocol } from '@/config';
 
 import type {
   ProviderDefinition,
@@ -29,36 +29,28 @@ import {
   testDiscoveryConnection,
   unavailable,
 } from './shared';
+import { discoverOpenAiVoices } from './voice-catalogs';
+import {
+  generateVoicePreview,
+  isOpenAILiveVoice,
+  openAiVoiceCatalogModelId,
+} from './voice-preview';
 
 // Every adapter uses this name, so `providerOptions['klex-cloud']` applies to
 // all protocols. The Anthropic adapter also reads `providerOptions.anthropic`.
 const NAMESPACE = 'klex-cloud';
 
-/**
- * Per-model protocol: the `protocols` setting, then name rules, then
- * Responses. Never derived from discovery, which is lost on restart; a model
- * must not change wire format mid-session.
- */
+/** Per-model protocol; see `resolveKlexCloudProtocol`. */
 export function klexCloudProtocol(
   instance: ProviderInstance,
   modelId: string,
 ): KlexCloudProtocol {
-  const configured = isRecord(instance.settings.protocols)
-    ? instance.settings.protocols[modelId]
-    : undefined;
-  if (KLEX_CLOUD_PROTOCOLS.some((protocol) => protocol === configured))
-    return configured as KlexCloudProtocol;
-  if (/^(?:[^/]+\/)?gpt-audio-/i.test(modelId)) return 'chat-completions';
-  if (/^(?:anthropic\/|claude-)/i.test(modelId)) return 'anthropic-messages';
-  return 'responses';
+  return resolveKlexCloudProtocol(instance.settings, modelId);
 }
 
 // Dated snapshots share the base model's catalog entry, as realtime config
 // accepts them for `gpt-live-1`.
 const DATED_GPT_LIVE = /^(gpt-live-1)-\d{4}-\d{2}-\d{2}$/i;
-// gpt-live-* models are speech-to-speech or speech-to-text, including IDs
-// the catalog does not know yet.
-const GPT_LIVE = /^(?:[^/]+\/)?gpt-live-/i;
 
 function resolveModelMetadata(modelId: string) {
   const [, vendor, id = modelId] =
@@ -121,7 +113,7 @@ function createLanguageModel(
       );
     case 'openai-live':
       throw new Error(
-        `Model '${modelId}' uses the reserved 'openai-live' protocol, which this Klex version does not support`,
+        `Model '${modelId}' uses the 'openai-live' protocol, which serves realtime voice only`,
       );
   }
 }
@@ -142,21 +134,20 @@ async function discoverModels(
     if (!isRecord(body) || !Array.isArray(body.data))
       return unavailable('discovery_failed', 'Invalid Klex Cloud model list');
     // The gateway currently returns only `id`, `object`, `created` and
-    // `owned_by`; metadata comes from catalogs and `knownModels`. Models the
-    // catalog knows as non-language (e.g. speech-to-speech `gpt-live-*`) are
-    // left out: this provider serves language generation only.
+    // `owned_by`; metadata comes from catalogs and `knownModels`. Language
+    // models are listed, and `openai-live` models only when the catalog knows
+    // them as speech-to-speech; other non-language models are left out.
     return available(
       body.data.flatMap((item) => {
-        if (
-          !isRecord(item) ||
-          typeof item.id !== 'string' ||
-          !item.id ||
-          isNonLanguageModel(item.id) ||
-          GPT_LIVE.test(item.id)
-        )
+        if (!isRecord(item) || typeof item.id !== 'string' || !item.id)
           return [];
         const kind = resolveModelMetadata(item.id)?.kind;
-        if (kind && kind !== 'language' && kind !== 'unknown') return [];
+        const listed =
+          klexCloudProtocol(instance, item.id) === 'openai-live'
+            ? kind === 'speech-to-speech'
+            : !isNonLanguageModel(item.id) &&
+              (!kind || kind === 'language' || kind === 'unknown');
+        if (!listed) return [];
         const createdAt = parseModelCreatedAt(item.created);
         return [{ modelId: item.id, ...(createdAt && { createdAt }) }];
       }),
@@ -169,7 +160,7 @@ async function discoverModels(
 export const klexCloudProviderDefinition = {
   type: 'klex-cloud',
   usageGuidance:
-    'Use for the Klex Cloud AI gateway with a per-bot sk_sw_ gateway token. One provider serves Responses (default), Chat Completions (gpt-audio-* models) and Anthropic Messages (anthropic/* and claude-* models); the protocols setting overrides the protocol per model. Connectivity checks list models without inference.',
+    'Use for the Klex Cloud AI gateway with a per-bot sk_sw_ gateway token. One provider serves Responses (default), Chat Completions (gpt-audio-* models), Anthropic Messages (anthropic/* and claude-* models) and GPT-Live realtime voice (gpt-live-* models); the protocols setting overrides the protocol per model. Connectivity checks list models without inference.',
   metadata: {
     displayName: 'Klex Cloud',
     description: 'Managed models routed through the Klex Cloud AI gateway.',
@@ -177,6 +168,14 @@ export const klexCloudProviderDefinition = {
   resolveModelMetadata,
   resolveAuthoritativeModelMetadata: resolveExactModelMetadata,
   createLanguageModel,
+  listVoices: (instance, modelId, signal) =>
+    isOpenAILiveVoice(instance, modelId)
+      ? discoverOpenAiVoices(
+          openAiVoiceCatalogModelId(instance, modelId),
+          signal,
+        )
+      : Promise.resolve(available({ voices: [] })),
+  getVoicePreview: generateVoicePreview,
   discoverModels,
   testConnection: (instance, signal) =>
     testDiscoveryConnection(

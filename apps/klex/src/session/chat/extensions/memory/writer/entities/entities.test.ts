@@ -132,6 +132,41 @@ describe('custom relationship registry', () => {
     );
     expect(await readFile(file, 'utf8')).toBe(before);
   });
+  it.each([false, true])(
+    'rejects empty unknown predicate lists before document or journal writes (journal: %s)',
+    async (journal) => {
+      const { store, root } = await fixture();
+      await store.create(fields(), sections());
+      const file = join(root, 'Alex Smith.md');
+      const original = await readFile(file, 'utf8');
+      const invalid = original.replace(
+        'FormatVersion: 9',
+        'FormatVersion: 9\nunknownPredicate: []',
+      );
+      const journalFile = join(root, '.moves.json');
+      if (journal) {
+        await writeFile(
+          journalFile,
+          JSON.stringify({
+            moves: [
+              { from: 'Alex Smith', to: 'Alex Smith', path: 'Alex Smith.md' },
+            ],
+            documents: [{ id: 'Alex Smith', content: invalid }],
+          }),
+        );
+      } else await writeFile(file, invalid);
+      const before = await readFile(file, 'utf8');
+      const journalBefore = journal
+        ? await readFile(journalFile, 'utf8')
+        : undefined;
+      await expect(
+        createEntityStore(root, { migrate: true }).start(),
+      ).rejects.toThrow();
+      expect(await readFile(file, 'utf8')).toBe(before);
+      if (journal)
+        expect(await readFile(journalFile, 'utf8')).toBe(journalBefore);
+    },
+  );
   it('supports symmetry and serializes concurrent conflicting registrations', async () => {
     const { store } = await fixture();
     await store.registerRelationshipType({

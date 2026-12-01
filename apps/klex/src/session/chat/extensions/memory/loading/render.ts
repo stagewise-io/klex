@@ -21,6 +21,7 @@ import {
   type LoadingStatus,
   lexical,
   type MemorySnapshot,
+  memoryUpdatesSchema,
   parseSnapshot,
 } from './types';
 
@@ -42,9 +43,6 @@ const loadingStatusSchema = z.object({
   removed: z.array(z.string()),
   unavailable: z.array(z.string()),
 });
-const memoryUpdatesSchema = z.array(
-  z.object({ entity: z.string(), updatedSections: z.array(z.string()) }),
-);
 interface Entry {
   index: number;
   filename: string;

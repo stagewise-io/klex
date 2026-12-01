@@ -2,6 +2,12 @@
 
 All notable Klex changes are documented here.
 
+## 0.40.0 (2026-12-01)
+
+### Features
+
+- resolve klex-cloud model metadata from catalogs (b6f87bc)
+
 ## 0.39.0 (2026-11-30)
 
 ### Features

@@ -406,6 +406,32 @@ describe('Gemini live processor', () => {
     await processor.close();
   });
 
+  it('commits only the spoken greeting after a thought part', async () => {
+    const { socket, processor } = await activate();
+    const eventsIterator = processor.events[Symbol.asyncIterator]();
+
+    socket.message({
+      serverContent: {
+        modelTurn: {
+          parts: [{ thought: true, text: 'Hmm. I should say a quick hello.' }],
+        },
+      },
+    });
+    socket.message({
+      serverContent: {
+        outputTranscription: { text: 'Hey everyone!' },
+        turnComplete: true,
+      },
+    });
+
+    const event = await eventsIterator.next();
+    expect(event.value).toMatchObject({
+      type: 'assistant-transcript',
+      text: 'Hey everyone!',
+    });
+    await processor.close();
+  });
+
   it('handles turn completion with full assistant transcript', async () => {
     const { socket, processor } = await activate();
     const eventsIterator = processor.events[Symbol.asyncIterator]();

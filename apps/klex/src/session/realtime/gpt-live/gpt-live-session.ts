@@ -98,7 +98,7 @@ const MAX_TOOL_RESULT_COLLECTION_ENTRIES = 256;
 const MAX_THINKING_TOKENS = 450;
 const DEFAULT_VOICE = 'marin';
 const DEFAULT_FRONTEND_INSTRUCTIONS =
-  'You are Klex in a live voice conversation. Speak clearly and briefly. Delegate requests that require reasoning, business rules, or tools to the Responses backend.';
+  'You are Klex in a live voice conversation. Speak clearly and briefly. Never narrate internal machinery. Never announce or narrate what you are about to say or do before speaking; when greeting on join, speak only the greeting itself. Delegate requests that require reasoning, business rules, or tools to the Responses backend.';
 
 class GPTLiveSession implements RealtimeModelSession {
   private readonly outputPlayout = createPcmAudioPlayoutBuffer({

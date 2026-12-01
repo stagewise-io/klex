@@ -148,7 +148,11 @@ export function parseGeminiLiveServerEvents(
           });
         }
 
-        if (typeof partRecord.text === 'string' && partRecord.text.length > 0) {
+        if (
+          partRecord.thought !== true &&
+          typeof partRecord.text === 'string' &&
+          partRecord.text.length > 0
+        ) {
           events.push({
             type: 'output-transcript',
             transcript: partRecord.text,

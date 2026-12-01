@@ -366,7 +366,7 @@ class RealtimeSessionCoordinatorModule implements RealtimeSessionCoordinator {
           content: [
             {
               type: 'text',
-              text: 'A realtime voice call connected. Greet the user briefly to start the conversation.',
+              text: 'A realtime voice call connected. Greet the user briefly to start the conversation. Speak only the greeting itself, without announcing or narrating that you are about to say hello.',
             },
           ],
         },

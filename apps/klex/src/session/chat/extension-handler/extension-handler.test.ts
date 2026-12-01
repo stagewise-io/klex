@@ -505,7 +505,7 @@ describe('ExtensionHandler — history annotation preparation', () => {
     const ada: MemoryEntity = {
       id: 'Ada',
       frontmatter: {
-        FormatVersion: 7,
+        FormatVersion: 9,
         Tags: [],
         CreatedAt: '2026-01-01',
         LastUpdatedAt: '2026-01-01',

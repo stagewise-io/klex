@@ -71,8 +71,9 @@ function appFor(entityStore?: EntityStore) {
   };
 }
 async function fixture() {
-  const directory = await mkdtemp(join(tmpdir(), 'memory-api-'));
-  directories.push(directory);
+  const root = await mkdtemp(join(tmpdir(), 'memory-api-'));
+  directories.push(root);
+  const directory = join(root, 'entities');
   const store = createEntityStore(directory);
   await store.start();
   for (const [title, tags] of [
@@ -164,7 +165,7 @@ describe('memory inspection', () => {
   });
 
   it('discovers and resolves custom inverse pairs without recording reads', async () => {
-    const { app, store } = await fixture();
+    const { app, store, directory } = await fixture();
     const recordRead = vi.spyOn(store, 'recordRead');
     const before = await store.snapshot();
     expect((await app.relationshipTypes()).relationshipTypes).toContainEqual(
@@ -180,6 +181,15 @@ describe('memory inspection', () => {
       description: 'Subject mentors target.',
       inverseDescription: 'Subject is mentored by target.',
     });
+    expect(
+      await readFile(join(directory, '..', 'relationships.json'), 'utf8'),
+    ).toContain('mentors');
+    const isolated = await fixture();
+    expect(
+      isolated.store
+        .listRelationshipTypes()
+        .some(({ name }) => name === 'mentors'),
+    ).toBe(false);
     await store.mutateRelations('Ada', (relations) => [
       ...relations,
       { target: { kind: 'entity', id: 'Babbage' }, relationship: 'mentors' },

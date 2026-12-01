@@ -30,7 +30,7 @@ async function startup(root: string) {
   const local = createLocalData({
     logging,
     dataDirectory: root,
-    klexVersion: '0.39.1',
+    klexVersion: '0.42.0',
     stores: [store],
   });
   try {
@@ -78,7 +78,7 @@ describe('registered memory writer state', () => {
     expect(JSON.parse(await readFile(file, 'utf8'))._klex).toMatchObject({
       schemaVersion: 1,
       compatibilityVersion: 7,
-      minimumKlexVersion: '0.39.1',
+      minimumKlexVersion: '0.42.0',
     });
   });
   it.each([1, 2, 3, 4, 5, 6])(
@@ -128,7 +128,7 @@ describe('registered memory writer state', () => {
       expect(upgraded.cursor).toBe('history:cursor');
       expect(upgraded._klex).toMatchObject({
         compatibilityVersion: 7,
-        minimumKlexVersion: '0.39.1',
+        minimumKlexVersion: '0.42.0',
       });
       const before = await readFile(file, 'utf8');
       await startup(root);
@@ -226,6 +226,64 @@ describe('registered memory writer state', () => {
     expect(await readFile(file, 'utf8')).toBe(before);
     expect(await readFile(entityFile, 'utf8')).toBe(bytes);
   });
+  it.each([7, 8])(
+    'replays format-%s snapshots without upgrading before the compatibility marker',
+    async (format) => {
+      const { root, file } = await fixture();
+      const entitiesRoot = join(dirname(file), 'entities');
+      await mkdir(entitiesRoot, { recursive: true });
+      const entityFile = join(entitiesRoot, 'Ada.md');
+      const content = `---\nFormatVersion: ${format}\nTags: [people]\nCreatedAt: 2026-11-17T10:00:00.000Z\nLastUpdatedAt: 2026-11-17T11:00:00.000Z\nLastReadAt: null\nLinkedIdentities: []\nLoadOn: []\nTrustScore: 2\nAuthorityScore: 5\n---\n\n## General\n\n- Engineer [old](history:abc)\n`;
+      await writeFile(
+        join(entitiesRoot, '.moves.json'),
+        JSON.stringify({
+          moves: [{ from: 'Old Ada', to: 'Ada', path: 'Old Ada.md' }],
+          documents: [{ id: 'Ada', content }],
+        }),
+      );
+      await startup(root);
+      await expect(readFile(file, 'utf8')).rejects.toThrow('ENOENT');
+      await expect(
+        createEntityStore(entitiesRoot, {
+          migrate: true,
+          beforeConversionWrite: async () => {
+            expect(await readFile(entityFile, 'utf8')).toBe(content);
+            throw new Error('injected marker failure');
+          },
+        }).start(),
+      ).rejects.toThrow('injected marker failure');
+      expect(await readFile(entityFile, 'utf8')).toBe(content);
+      await expect(readFile(file, 'utf8')).rejects.toThrow('ENOENT');
+      const logger = { info: () => undefined, warn: () => undefined };
+      await migrateMemoryDocuments(root, logger);
+      const bytes = await readFile(entityFile, 'utf8');
+      expect(bytes).toContain('FormatVersion: 9');
+      expect(JSON.parse(await readFile(file, 'utf8'))._klex).toMatchObject({
+        compatibilityVersion: 7,
+        minimumKlexVersion: '0.42.0',
+      });
+      const oldReader = createLocalData({
+        logging,
+        dataDirectory: root,
+        klexVersion: '0.41.0',
+        stores: [
+          {
+            ...MEMORY_WRITER_STORE_DEFINITION,
+            compatibilityVersion: 5,
+            minimumKlexVersion: '0.38.2',
+          },
+        ],
+      });
+      try {
+        await expect(oldReader.start()).rejects.toThrow();
+      } finally {
+        await oldReader.close();
+      }
+      await startup(root);
+      await migrateMemoryDocuments(root, logger);
+      expect(await readFile(entityFile, 'utf8')).toBe(bytes);
+    },
+  );
   it('writes the compatibility marker before moving notes when no writer state exists', async () => {
     const { root, file } = await fixture();
     const entityFile = join(dirname(file), 'entities/person/Ada.md');

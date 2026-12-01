@@ -1662,8 +1662,15 @@ class EntityStoreModule implements EntityStore {
       // the startup conversion then flattens them like any other old note.
       if (document.id.includes('/'))
         await this.writeDocument(`${document.id}.md`, document.content);
-      else
-        await this.persist(deserialize(document.content, document.id).entity);
+      else {
+        // Replay the original format verbatim. Upgrading here would bypass the
+        // validated conversion path and its registered compatibility marker.
+        await this.writeDocument(`${document.id}.md`, document.content);
+        this.entities.set(
+          entityKey(document.id),
+          deserialize(document.content, document.id).entity,
+        );
+      }
     }
     // Remove only empty former parent folders, never recursively.
     for (const move of journal.moves) {

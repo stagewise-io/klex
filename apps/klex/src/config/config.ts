@@ -154,6 +154,7 @@ export interface Config {
   addMcpServer(
     name: string,
     server: McpServerConfig,
+    options?: AddMcpServerOptions,
   ): Promise<Readonly<KlexConfig>>;
   updateMcpServer(
     name: string,
@@ -166,6 +167,10 @@ export interface Config {
     provider: ProviderConfig,
   ): Promise<Readonly<KlexConfig>>;
   deleteProviderInstance(id: string): Promise<Readonly<KlexConfig>>;
+}
+
+export interface AddMcpServerOptions {
+  requireApprovalForAutonomousHttp?: boolean;
 }
 
 export interface ConfigDependencies {
@@ -440,12 +445,20 @@ class ConfigModule implements Config {
   async addMcpServer(
     name: string,
     server: McpServerConfig,
+    options?: AddMcpServerOptions,
   ): Promise<Readonly<KlexConfig>> {
     return this.mutate((current) => {
       assertMissing(current.mcpServers, name, 'MCP server');
+      const nextServer =
+        options?.requireApprovalForAutonomousHttp &&
+        server.type === 'http' &&
+        current.allowAutonomousMcpServers === false &&
+        server.approvalRequired !== true
+          ? { ...server, approvalRequired: true }
+          : server;
       return {
         ...current,
-        mcpServers: { ...current.mcpServers, [name]: server },
+        mcpServers: { ...current.mcpServers, [name]: nextServer },
       };
     });
   }

@@ -20,7 +20,6 @@ import type {
 
 import type {
   Extension,
-  ExtensionDeps,
   ExtensionFactory,
   HistoryProcessingResult,
   HistoryTransformOptions,
@@ -128,7 +127,7 @@ function matchesTruncatedResource(
 // ---------------------------------------------------------------------------
 
 export interface McpIngressExtensionDeps {
-  config: Pick<Config, 'addMcpServer' | 'getMcpServers' | 'get'>;
+  config: Pick<Config, 'addMcpServer' | 'getMcpServers'>;
   mcp: Mcp;
   logger: ModuleLogger;
   inbox: ChatSessionInbox;
@@ -324,19 +323,23 @@ class McpIngressExtension implements Extension {
           if (Object.hasOwn(this.deps.config.getMcpServers(), name)) {
             return { error: 'An MCP server with this name already exists.' };
           }
-          const approvalRequired =
-            this.deps.config.get().allowAutonomousMcpServers === false;
+          const server = {
+            type: 'http' as const,
+            url,
+            ...(headers && Object.keys(headers).length > 0 ? { headers } : {}),
+          };
+          let approvalRequired = false;
           try {
             // Config serializes mutations and checks duplicates again atomically.
             // Its subscribers reconcile the runtime connections after persistence.
-            await this.deps.config.addMcpServer(name, {
-              type: 'http',
-              url,
-              ...(approvalRequired ? { approvalRequired: true } : {}),
-              ...(headers && Object.keys(headers).length > 0
-                ? { headers }
-                : {}),
+            const updated = await this.deps.config.addMcpServer(name, server, {
+              requireApprovalForAutonomousHttp: true,
             });
+            const persistedServer = updated.mcpServers?.[name];
+            approvalRequired =
+              persistedServer !== undefined &&
+              !('command' in persistedServer) &&
+              persistedServer.approvalRequired === true;
           } catch {
             // Config/transport errors may contain credentials. Never echo them.
             return {

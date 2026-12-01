@@ -1762,6 +1762,37 @@ describe('config v2', () => {
     await config.close();
   });
 
+  it('evaluates autonomous MCP approval against the serialized current config', async () => {
+    const config = createConfig({
+      logging,
+      dataDirectory: await directory(true),
+      env: {},
+    });
+    await config.start();
+    const policyUpdate = config.mutate((current) => ({
+      ...current,
+      allowAutonomousMcpServers: false,
+    }));
+
+    const serverUpdate = config.addMcpServer(
+      'pending',
+      {
+        type: 'http',
+        url: 'https://pending.example/mcp',
+      },
+      { requireApprovalForAutonomousHttp: true },
+    );
+    await policyUpdate;
+    const updated = await serverUpdate;
+
+    expect(updated.mcpServers.pending).toEqual({
+      type: 'http',
+      url: 'https://pending.example/mcp',
+      approvalRequired: true,
+    });
+    await config.close();
+  });
+
   it('resolves realtime providers with non-secret model metadata separated from credentials', async () => {
     const dataDirectory = await directory(true);
     const config = createConfig({

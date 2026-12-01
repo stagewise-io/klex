@@ -1984,6 +1984,99 @@ describe('config v2', () => {
     await config.close();
   });
 
+  it('resolves Klex Cloud gpt-live through the gateway live endpoint', async () => {
+    const config = createConfig({
+      logging,
+      dataDirectory: await directory(true),
+      env: {},
+    });
+    await config.start();
+    const selectVoice = (
+      modelId: string,
+      providerOptions?: Record<string, Record<string, unknown>>,
+    ) =>
+      config.writeModelSelection({
+        ...emptyModelSelection,
+        voice: {
+          ...emptyModelSelection.voice,
+          sts: [
+            {
+              providerId: 'stagewise-managed-cloud',
+              modelId,
+              voiceId: 'marin',
+              ...(providerOptions && { providerOptions }),
+            },
+          ],
+        },
+      });
+    const writeProvider = (settings: Record<string, unknown> = {}) =>
+      config.writeProviderInstance('stagewise-managed-cloud', {
+        type: 'klex-cloud',
+        settings: {
+          baseUrl: 'https://gateway.example/v1',
+          apiKey: 'sk_sw_synthetic',
+          ...settings,
+        },
+        knownModels: {
+          'gpt-live-1': { capabilities: { voice: { sts: true } } },
+          'vendor/voice': { capabilities: { voice: { sts: true } } },
+        },
+      });
+    try {
+      await writeProvider();
+      await selectVoice('gpt-live-1');
+      expect(config.resolveRealtimeProvider()).toEqual({
+        kind: 'openai-live',
+        model: expect.objectContaining({ modelId: 'gpt-live-1' }),
+        config: {
+          voiceId: 'marin',
+          modelId: 'gpt-live-1',
+          apiKey: 'sk_sw_synthetic',
+          baseUrl: 'https://gateway.example/v1',
+          responsesModelId: 'gpt-6-luna',
+        },
+      });
+
+      await selectVoice('gpt-live-1', {
+        openai: { live: { responsesModelId: 'gpt-6-terra' } },
+      });
+      expect(config.resolveRealtimeProvider()?.config).toMatchObject({
+        responsesModelId: 'gpt-6-terra',
+      });
+      await selectVoice('gpt-live-1', {
+        openai: { live: { responsesModelId: 'gpt-6-terra' } },
+        'klex-cloud': { live: {} },
+      });
+      expect(config.resolveRealtimeProvider()?.config).toMatchObject({
+        responsesModelId: 'gpt-6-terra',
+      });
+      await selectVoice('gpt-live-1', {
+        openai: { live: { responsesModelId: 'gpt-6-terra' } },
+        'klex-cloud': { live: { responsesModelId: 'gpt-6-luna' } },
+      });
+      expect(config.resolveRealtimeProvider()?.config).toMatchObject({
+        responsesModelId: 'gpt-6-luna',
+      });
+
+      await writeProvider({ realtimeBaseUrl: 'wss://live.example/v1' });
+      expect(config.resolveRealtimeProvider()?.config).toMatchObject({
+        baseUrl: 'wss://live.example/v1',
+      });
+
+      await selectVoice('vendor/voice');
+      expect(() => config.resolveRealtimeProvider()).toThrow(
+        "Klex Cloud realtime speech requires a model on the 'openai-live' protocol",
+      );
+      await writeProvider({ protocols: { 'vendor/voice': 'openai-live' } });
+      expect(config.resolveRealtimeProvider()).toMatchObject({
+        kind: 'openai-live',
+        config: { modelId: 'vendor/voice' },
+      });
+    } finally {
+      await config.close();
+    }
+  });
+
   it('validates explicit object references for voice and arbitrary model IDs', () => {
     const parsed = klexConfigSchema.parse({
       configVersion: 2,

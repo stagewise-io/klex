@@ -2,8 +2,10 @@ import WebSocket from 'ws';
 
 import {
   geminiLiveWebSocketUrl,
+  klexCloudRealtimeBaseUrl,
   openAILiveWebSocketUrl,
   openAIRealtimeWebSocketUrl,
+  resolveKlexCloudProtocol,
 } from '@/config';
 
 import type {
@@ -35,6 +37,30 @@ const MAX_MESSAGE_BYTES = 1_048_576;
 
 type Connector = (url: string, options: WebSocket.ClientOptions) => WebSocket;
 
+/** OpenAI voice catalog ID; Klex Cloud model IDs may carry an `openai/` prefix. */
+export function openAiVoiceCatalogModelId(
+  instance: ProviderInstance,
+  modelId: string,
+): string {
+  return instance.type === 'klex-cloud'
+    ? modelId.replace(/^openai\//i, '')
+    : modelId;
+}
+
+/** Whether the model speaks through a GPT-Live session on this provider. */
+export function isOpenAILiveVoice(
+  instance: ProviderInstance,
+  modelId: string,
+): boolean {
+  if (instance.type === 'klex-cloud')
+    return (
+      resolveKlexCloudProtocol(instance.settings, modelId) === 'openai-live' &&
+      openAiVoiceProfile(openAiVoiceCatalogModelId(instance, modelId)) ===
+        'live'
+    );
+  return instance.type === 'openai' && modelId.startsWith('gpt-live-');
+}
+
 /** Isolated, tool-free audition. The registry validates catalog membership first. */
 export async function generateVoicePreview(
   instance: ProviderInstance,
@@ -45,9 +71,12 @@ export async function generateVoicePreview(
   connect: Connector = (url, options) => new WebSocket(url, options),
 ): Promise<ProviderOperationResult<ProviderVoicePreview>> {
   const gemini = instance.type === 'google-gemini';
+  const klexCloud = instance.type === 'klex-cloud';
   const supported = gemini
     ? isGeminiVoiceModel(modelId) && isGeminiVoiceId(voiceId)
-    : openAiVoiceProfile(modelId) !== undefined &&
+    : (klexCloud
+        ? isOpenAILiveVoice(instance, modelId)
+        : openAiVoiceProfile(modelId) !== undefined) &&
       /^[a-z][a-z0-9_-]{0,63}$/.test(voiceId) &&
       !voiceId.startsWith('voice_');
   if (!supported)
@@ -63,7 +92,7 @@ export async function generateVoicePreview(
     );
   if (signal.aborted)
     return unavailable('preview_failed', 'Voice preview cancelled');
-  const live = !gemini && modelId.startsWith('gpt-live-');
+  const live = klexCloud || (!gemini && modelId.startsWith('gpt-live-'));
   const instructions = voicePreviewInstructions(context, voiceId);
   let introduction: string | undefined;
   if (live) {
@@ -95,11 +124,12 @@ export async function generateVoicePreview(
     : instructions;
   let socket: WebSocket;
   try {
-    const base =
-      setting(instance, 'baseUrl') ??
-      (gemini
-        ? 'https://generativelanguage.googleapis.com'
-        : 'https://api.openai.com/v1');
+    const base = klexCloud
+      ? klexCloudRealtimeBaseUrl(instance.settings)
+      : (setting(instance, 'baseUrl') ??
+        (gemini
+          ? 'https://generativelanguage.googleapis.com'
+          : 'https://api.openai.com/v1'));
     const endpoint = new URL(base);
     if (
       !['https:', 'http:', 'wss:', 'ws:'].includes(endpoint.protocol) ||
@@ -402,7 +432,7 @@ export async function generateVoicePreview(
         unavailable(
           [401, 403].includes(response.statusCode ?? 0)
             ? 'authentication_required'
-            : response.statusCode === 429
+            : response.statusCode === 429 || response.statusCode === 402
               ? 'rate_limited'
               : 'preview_failed',
           'Provider rejected the voice preview connection',
@@ -429,6 +459,9 @@ function providerErrorSummary(error: unknown): string {
     'insufficient_quota',
     'rate_limit_exceeded',
     'server_error',
+    // Klex Cloud gateway policy rejections.
+    'model_not_allowed',
+    'tool_not_allowed',
   ];
   const params = [
     'session',

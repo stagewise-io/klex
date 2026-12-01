@@ -21,6 +21,241 @@ import {
 // Extend Zod with .openapi() metadata support for spec generation.
 extendZodWithOpenApi(z);
 
+// Public memory contracts deliberately do not import persisted entity schemas.
+const memoryRelationshipSchema = z.enum([
+  'worksFor',
+  'employs',
+  'memberOf',
+  'hasMember',
+  'reportsTo',
+  'supervises',
+  'collaboratesWith',
+  'represents',
+  'representedBy',
+  'providesTo',
+  'receivesFrom',
+  'ownedBy',
+  'owns',
+  'managedBy',
+  'manages',
+  'assignedTo',
+  'assignedFrom',
+  'createdBy',
+  'created',
+  'approvedBy',
+  'approved',
+  'requestedBy',
+  'requested',
+  'partOf',
+  'hasPart',
+  'dependsOn',
+  'requiredBy',
+  'uses',
+  'usedBy',
+  'integratesWith',
+  'hostedOn',
+  'hosts',
+  'locatedIn',
+  'hasLocatedEntity',
+  'contributesTo',
+  'receivesContributionFrom',
+  'blocks',
+  'blockedBy',
+  'implements',
+  'implementedBy',
+  'addresses',
+  'addressedBy',
+  'affects',
+  'affectedBy',
+  'follows',
+  'precedes',
+  'derivedFrom',
+  'sourceOf',
+  'references',
+  'referencedBy',
+  'describes',
+  'describedBy',
+  'supersedes',
+  'supersededBy',
+  'conflictsWith',
+  'relatedTo',
+]);
+const memoryIdentitySchema = z.object({
+  server: z.string(),
+  match: z.record(z.string(), z.string()),
+});
+const memorySummarySchema = z.object({
+  id: z.string(),
+  filename: z.string(),
+  revision: z.string(),
+  tags: z.array(z.string()),
+  createdAt: z.string(),
+  lastUpdatedAt: z.string(),
+  lastReadAt: z.string().nullable(),
+  sectionNames: z.array(z.string()),
+  factCount: z.number(),
+  relationCount: z.number(),
+  linkedIdentities: z.array(memoryIdentitySchema),
+  preview: z.string().nullable(),
+});
+export const memoryEntityListQuerySchema = z.object({
+  q: z.string().optional(),
+  searchFacts: z.enum(['true', 'false']).default('false'),
+  tag: z.string().optional(),
+  includeSubtags: z.enum(['true', 'false']).default('true'),
+  server: z.string().optional(),
+  relatedTo: z.string().optional(),
+  sortBy: z
+    .enum([
+      'lastUpdatedAt',
+      'createdAt',
+      'lastReadAt',
+      'title',
+      'factCount',
+      'relationCount',
+    ])
+    .default('lastUpdatedAt'),
+  sortOrder: z.enum(['asc', 'desc']).optional(),
+  limit: z.coerce.number().int().min(1).max(200).default(50),
+  cursor: z.string().optional(),
+});
+export const memoryEntityListResponseSchema = z
+  .object({
+    entities: z.array(memorySummarySchema),
+    totalCount: z.number(),
+    nextCursor: z.string().nullable(),
+    hasMore: z.boolean(),
+  })
+  .openapi('MemoryEntityList');
+export const memoryEntityIdParamsSchema = z.object({ id: z.string().min(1) });
+const memoryConditionSchema = z.object({
+  path: z.string(),
+  match: z.enum(['exact', 'glob', 'regex']),
+  value: z.string(),
+});
+const memoryVersionSchema = z.object({
+  text: z.string(),
+  sources: z.array(z.object({ id: z.string(), label: z.string() })),
+});
+const memoryRelationFields = {
+  relationship: memoryRelationshipSchema,
+  inverseRelationship: memoryRelationshipSchema,
+};
+export const memoryEntityDetailSchema = memorySummarySchema
+  .omit({ preview: true })
+  .extend({
+    formatVersion: z.literal(7),
+    trustScore: z.number(),
+    authorityScore: z.number(),
+    loadOn: z.array(
+      z.union([
+        z.object({ type: z.literal('contentPattern'), pattern: z.string() }),
+        z.object({
+          type: z.enum(['eventDataPattern', 'pushNotificationMetadataPattern']),
+          server: z.string(),
+          conditions: z.array(memoryConditionSchema),
+        }),
+        z.object({
+          type: z.literal('toolCallPattern'),
+          mcpServer: z.string(),
+          toolName: z.string().optional(),
+          arguments: z.array(memoryConditionSchema),
+        }),
+      ]),
+    ),
+    relations: z.object({
+      outgoing: z.array(
+        z.object({
+          ...memoryRelationFields,
+          target: z.object({
+            kind: z.enum(['entity', 'skill']),
+            id: z.string(),
+            exists: z.boolean(),
+            tags: z.array(z.string()),
+          }),
+        }),
+      ),
+      incoming: z.array(
+        z.object({
+          ...memoryRelationFields,
+          source: z.object({
+            kind: z.literal('entity'),
+            id: z.string(),
+            tags: z.array(z.string()),
+          }),
+        }),
+      ),
+    }),
+    sections: z.record(
+      z.string(),
+      z.array(
+        memoryVersionSchema.extend({ history: z.array(memoryVersionSchema) }),
+      ),
+    ),
+    markdown: z.string(),
+  })
+  .openapi('MemoryEntityDetail');
+export const memoryTagListResponseSchema = z
+  .object({
+    tags: z.array(
+      z.object({
+        tag: z.string(),
+        directCount: z.number(),
+        totalCount: z.number(),
+        isDefault: z.boolean(),
+      }),
+    ),
+    totalEntities: z.number(),
+  })
+  .openapi('MemoryTags');
+export const memoryGraphQuerySchema = z.object({
+  centerId: z.string().optional(),
+  depth: z.coerce.number().int().min(1).max(3).default(1),
+  tag: z.string().optional(),
+  includeSubtags: z.enum(['true', 'false']).default('true'),
+  includeNeighbors: z.enum(['true', 'false']).default('true'),
+  q: z.string().optional(),
+  includeSkills: z.enum(['true', 'false']).default('true'),
+  includeOrphans: z.enum(['true', 'false']).default('true'),
+  dedupeInverses: z.enum(['true', 'false']).default('true'),
+  maxNodes: z.coerce.number().int().min(1).max(1000).default(250),
+  cursor: z.string().optional(),
+});
+export const memoryGraphResponseSchema = z
+  .object({
+    nodes: z.array(
+      z.object({
+        id: z.string(),
+        kind: z.enum(['entity', 'skill']),
+        label: z.string(),
+        tags: z.array(z.string()),
+        createdAt: z.string().nullable(),
+        lastUpdatedAt: z.string().nullable(),
+        lastReadAt: z.string().nullable(),
+        degree: z.number(),
+        factCount: z.number(),
+        exists: z.boolean(),
+        distance: z.number().optional(),
+        unloadedNeighborCount: z.number(),
+      }),
+    ),
+    edges: z.array(
+      z.object({
+        id: z.string(),
+        source: z.string(),
+        target: z.string(),
+        targetKind: z.enum(['entity', 'skill']),
+        ...memoryRelationFields,
+        reciprocal: z.boolean(),
+      }),
+    ),
+    totalNodes: z.number(),
+    totalEdges: z.number(),
+    truncated: z.boolean(),
+    nextCursor: z.string().nullable(),
+  })
+  .openapi('MemoryGraph');
+
 // --- Shared ---
 
 // `code` is machine-readable and stable; `error` is a human-readable message

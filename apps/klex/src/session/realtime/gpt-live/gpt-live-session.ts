@@ -52,7 +52,7 @@ export interface GPTLiveWebSocket {
   on(event: 'open', listener: () => void): this;
   on(event: 'message', listener: (data: RawData) => void): this;
   on(event: 'error', listener: (error: Error) => void): this;
-  on(event: 'close', listener: () => void): this;
+  on(event: 'close', listener: (code: number, reason: Buffer) => void): this;
   on(
     event: 'unexpected-response',
     listener: (request: ClientRequest, response: IncomingMessage) => void,
@@ -97,6 +97,22 @@ const MAX_TOOL_RESULT_COLLECTION_ENTRIES = 256;
 // for provider-side framing.
 const MAX_THINKING_TOKENS = 450;
 const DEFAULT_VOICE = 'marin';
+// Klex Cloud gateway closes that a replacement session cannot fix: invalid
+// request, out of credits, policy rejection and no upstream target. Drains
+// (1001) and upstream drops (4502) stay recoverable.
+const TERMINAL_CLOSE_CODES = new Set([4400, 4402, 4403, 4503]);
+
+// Client errors on the upgrade (bad token, out of credits, forbidden) repeat
+// on a replacement; timeouts and rate limits may not.
+function isTerminalHandshakeStatus(status: number | undefined): boolean {
+  return (
+    status !== undefined &&
+    status >= 400 &&
+    status < 500 &&
+    status !== 408 &&
+    status !== 429
+  );
+}
 const DEFAULT_FRONTEND_INSTRUCTIONS =
   'You are Klex in a live voice conversation. Speak clearly and briefly. Never narrate internal machinery. Never announce or narrate what you are about to say or do before speaking; when greeting on join, speak only the greeting itself. Delegate requests that require reasoning, business rules, or tools to the Responses backend.';
 
@@ -305,7 +321,9 @@ class GPTLiveSession implements RealtimeModelSession {
     socket.on('open', () => ifCurrent(this.handleOpen));
     socket.on('message', (data) => ifCurrent(() => this.handleMessage(data)));
     socket.on('error', (error) => ifCurrent(() => this.handleError(error)));
-    socket.on('close', () => ifCurrent(this.handleSocketClose));
+    socket.on('close', (code, reason) =>
+      ifCurrent(() => this.handleSocketClose(code, reason)),
+    );
     socket.on('unexpected-response', (request, response) =>
       ifCurrent(() => this.handleUnexpectedResponse(socket, request, response)),
     );
@@ -488,6 +506,10 @@ class GPTLiveSession implements RealtimeModelSession {
         'http.response.body': body,
         'server.request_id': response.headers['x-request-id'] ?? '',
       });
+      if (isTerminalHandshakeStatus(response.statusCode)) {
+        this.fail(error);
+        return;
+      }
       this.handleError(error);
       this.handleSocketClose();
     });
@@ -507,13 +529,27 @@ class GPTLiveSession implements RealtimeModelSession {
     this.logger.warn({ error }, 'GPT-Live socket error');
   };
 
-  private readonly handleSocketClose = (): void => {
+  private readonly handleSocketClose = (
+    code?: number,
+    reason?: Buffer,
+  ): void => {
     if (this.settled) return;
     this.socketReady = false;
+    const closeReason = reason?.toString('utf8').slice(0, 120) ?? '';
     this.span.addEvent('gpt_live.socket_closed', {
       'gpt_live.provider_session_id': this.providerSessionId ?? '',
       'gpt_live.replacement_attempt': this.replacementAttempt,
+      'websocket.close_code': code ?? 0,
+      'websocket.close_reason': closeReason,
     });
+    if (code !== undefined && TERMINAL_CLOSE_CODES.has(code)) {
+      this.fail(
+        new Error(
+          `GPT-Live session closed by the server: ${closeReason || 'no reason'} (${code})`,
+        ),
+      );
+      return;
+    }
     const hasAmbiguousWork = [...this.calls.values()].some(
       (call) => !call.resultSent,
     );

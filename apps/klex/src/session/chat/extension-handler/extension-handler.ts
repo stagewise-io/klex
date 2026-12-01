@@ -729,22 +729,40 @@ class ExtensionHandlerModule implements ExtensionHandler {
       const commits: (() => void)[] = [];
       const keys = new Set<string>();
       for (const ext of providers) {
-        const parts = await ext.prepareHistoryAnnotations!(
-          structuredClone(snapshot),
-          model,
-          signal,
-        );
-        commits.push(() => ext.onHistoryAnnotationsCommitted?.(parts));
         const owner = this.identifiersByExtension.get(ext)!;
-        const owned = this.getOwnedDataPartKeys(owner);
-        for (const part of parts) {
-          if (
-            !part.type.startsWith('data-') ||
-            !owned.has(part.type.slice(5)) ||
-            keys.has(part.type)
-          ) {
-            throw new Error('Invalid or duplicate history annotation');
+        // One provider's failure must not block every step: skip its
+        // annotations and leave its state uncommitted so the next step retries.
+        let parts: ExtendedUIMessage['parts'];
+        try {
+          parts = await ext.prepareHistoryAnnotations!(
+            structuredClone(snapshot),
+            model,
+            signal,
+          );
+          const owned = this.getOwnedDataPartKeys(owner);
+          const types = new Set<string>();
+          for (const part of parts) {
+            if (
+              !part.type.startsWith('data-') ||
+              !owned.has(part.type.slice(5)) ||
+              types.has(part.type)
+            ) {
+              throw new Error(
+                `Invalid or duplicate history annotation: ${part.type}`,
+              );
+            }
+            types.add(part.type);
           }
+        } catch (error) {
+          signal?.throwIfAborted();
+          this.extensionDeps.logger.error(
+            { error, extensionIdentifier: owner },
+            'Extension history annotation preparation failed; skipping its annotations',
+          );
+          continue;
+        }
+        commits.push(() => ext.onHistoryAnnotationsCommitted?.(parts));
+        for (const part of parts) {
           keys.add(part.type);
           staged.push(part);
         }

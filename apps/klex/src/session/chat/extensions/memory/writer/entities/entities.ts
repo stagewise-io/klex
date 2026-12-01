@@ -788,7 +788,7 @@ function validateSections(sections: Record<string, Fact[]>): void {
     throw new Error('An entity requires General and at most 50 sections');
 }
 
-function serialize(entity: MemoryEntity): string {
+export function serializeEntity(entity: MemoryEntity): string {
   frontmatterSchema.parse(entity.frontmatter);
   entityIdSchema.parse(entity.id);
   validateSections(entity.sections);
@@ -818,6 +818,8 @@ function serialize(entity: MemoryEntity): string {
     throw new Error('Entity exceeds size limit');
   return content;
 }
+
+const serialize = serializeEntity;
 
 const folderOf = (id: string): string | undefined =>
   id.includes('/') ? id.slice(0, id.lastIndexOf('/')) : undefined;

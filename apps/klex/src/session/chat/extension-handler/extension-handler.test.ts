@@ -23,6 +23,12 @@ import type {
   StepCompleteEvent,
 } from '../extensions/extension-api';
 import { createDataPart } from '../extensions/extension-api';
+import {
+  createMemoryLoader,
+  materializeMemories,
+} from '../extensions/memory/loading';
+import type { MemoryEntity } from '../extensions/memory/writer/entities';
+import { MEMORY_DATA_PART_TRANSFORMERS } from '../extensions/memory/writer/writer';
 import type { ExtendedUIMessage } from '../message-types';
 import { getExtensionIdentifier } from '../utils/tracing';
 import { createExtensionHandler } from './extension-handler';
@@ -426,24 +432,30 @@ describe('ExtensionHandler — history annotation preparation', () => {
     ).toBe(true);
   });
 
-  it('commits nothing on provider failure or cancellation', async () => {
+  it('isolates provider failures and commits nothing on cancellation', async () => {
     const history = [makeMessage('first')];
     const before = structuredClone(history);
+    const failedCommit = vi.fn();
     const handler = createExtensionHandler({
       ...HANDLER_OPTS,
       factories: [
         annotatedFactory(async () => [annotation('staged')]),
         factoryWith({
+          dataPartTransformers: { other: () => [] },
           prepareHistoryAnnotations: async () => {
             throw new Error('failed');
           },
+          onHistoryAnnotationsCommitted: failedCommit,
         }),
       ],
     });
-    await expect(
-      handler.prepareHistoryAnnotations(history, mockResolvedModel),
-    ).rejects.toThrow('failed');
-    expect(history).toEqual(before);
+    await handler.prepareHistoryAnnotations(history, mockResolvedModel);
+    expect(history[0]!.parts).toEqual([
+      ...before[0]!.parts,
+      annotation('staged'),
+    ]);
+    expect(failedCommit).not.toHaveBeenCalled();
+    history[0]!.parts = structuredClone(before[0]!.parts);
     const controller = new AbortController();
     const cancelled = createExtensionHandler({
       ...HANDLER_OPTS,
@@ -464,20 +476,119 @@ describe('ExtensionHandler — history annotation preparation', () => {
     expect(history).toEqual(before);
   });
 
-  it('rejects unowned annotations without changing history', async () => {
+  it('drops a provider with unowned or non-data annotations without committing it', async () => {
     const history = [makeMessage('first')];
+    const committed = vi.fn();
     const handler = createExtensionHandler({
       ...HANDLER_OPTS,
       factories: [
         factoryWith({
           prepareHistoryAnnotations: async () => [annotation('unowned')],
+          onHistoryAnnotationsCommitted: committed,
+        }),
+        factoryWith({
+          dataPartTransformers: { other: () => [] },
+          prepareHistoryAnnotations: async () => [
+            { type: 'text', text: 'not an annotation' },
+          ],
+          onHistoryAnnotationsCommitted: committed,
         }),
       ],
     });
-    await expect(
-      handler.prepareHistoryAnnotations(history, mockResolvedModel),
-    ).rejects.toThrow('Invalid or duplicate');
+    await handler.prepareHistoryAnnotations(history, mockResolvedModel);
     expect(history).toEqual([makeMessage('first')]);
+    expect(committed).not.toHaveBeenCalled();
+  });
+
+  it('commits memory section updates once through the memory writer ownership', async () => {
+    const fact = (text: string) => ({ text, sources: [], history: [] });
+    const ada: MemoryEntity = {
+      id: 'Ada',
+      frontmatter: {
+        FormatVersion: 7,
+        Tags: [],
+        CreatedAt: '2026-01-01',
+        LastUpdatedAt: '2026-01-01',
+        LastReadAt: null,
+        LinkedIdentities: [],
+        LoadOn: [{ type: 'contentPattern', pattern: 'Ada' }],
+        RelatedTo: [],
+        TrustScore: 2,
+        AuthorityScore: 5,
+      },
+      sections: {
+        General: [fact('Ada builds')],
+        Notes: [fact('Old notes')],
+        Work: [fact('Old work')],
+      },
+    };
+    const loader = createMemoryLoader({
+      entities: { snapshot: async () => [ada] },
+      skills: { snapshot: async () => [] },
+      logger: { debug: vi.fn(), warn: vi.fn() } as never,
+    });
+    const handler = createExtensionHandler({
+      ...HANDLER_OPTS,
+      factories: [
+        {
+          identifier: 'io.stagewise/memory',
+          create: () => ({
+            dataPartTransformers: MEMORY_DATA_PART_TRANSFORMERS,
+            prepareHistoryAnnotations: (history, model, signal) =>
+              loader.prepare(history, model, signal),
+            onHistoryAnnotationsCommitted: (parts) => {
+              loader.commit(parts);
+              return undefined;
+            },
+          }),
+        },
+      ],
+    });
+    const rendered = () =>
+      materializeMemories(structuredClone(history))
+        .flatMap((message) => message.parts)
+        .flatMap((part) => (part.type === 'text' ? [part.text] : []))
+        .join('\n');
+    const history = [makeMessage('Ada')];
+    await handler.prepareHistoryAnnotations(history, mockResolvedModel);
+    history.push(makeMessage('step-2'));
+    ada.sections.Notes = [fact('New notes')];
+    await handler.prepareHistoryAnnotations(history, mockResolvedModel);
+    expect(history[1]!.parts.map((part) => part.type)).toContain(
+      'data-memoryUpdates',
+    );
+    expect(rendered()).toContain(
+      '# memory-update\nentity: Ada\nupdatedSections: |\n  - Notes',
+    );
+    expect(rendered()).not.toContain('New notes');
+    // Re-preparing the same latest message (retry or lease) must keep the
+    // earlier notice while adding the new one.
+    ada.sections.Work = [fact('New work')];
+    await handler.prepareHistoryAnnotations(history, mockResolvedModel);
+    expect(rendered()).toContain('updatedSections: |\n  - Notes\n  - Work');
+    await handler.prepareHistoryAnnotations(history, mockResolvedModel);
+    expect(rendered()).toContain('updatedSections: |\n  - Notes\n  - Work');
+    history.push(makeMessage('step-3'));
+    await handler.prepareHistoryAnnotations(history, mockResolvedModel);
+    expect(history[2]!.parts.map((part) => part.type)).not.toContain(
+      'data-memoryUpdates',
+    );
+    expect(rendered().match(/updatedSections/g)).toHaveLength(1);
+    // The writer keeps revising loaded entities in the background; each later
+    // revision must be announced once and must not block subsequent steps.
+    ada.sections.Notes = [fact('Newer notes')];
+    history.push(makeMessage('step-4'));
+    await handler.prepareHistoryAnnotations(history, mockResolvedModel);
+    history.push(makeMessage('step-5'));
+    await handler.prepareHistoryAnnotations(history, mockResolvedModel);
+    expect(
+      history.map((message) =>
+        message.parts.some(
+          (part) => (part.type as string) === 'data-memoryUpdates',
+        ),
+      ),
+    ).toEqual([false, true, false, true, false]);
+    expect(rendered().match(/updatedSections/g)).toHaveLength(2);
   });
 
   it('creates a normal carrier when preparing an empty window', async () => {

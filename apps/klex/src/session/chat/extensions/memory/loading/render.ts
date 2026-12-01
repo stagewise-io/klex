@@ -21,6 +21,7 @@ import {
   type LoadingStatus,
   lexical,
   type MemorySnapshot,
+  memoryUpdatesSchema,
   parseSnapshot,
 } from './types';
 
@@ -229,6 +230,7 @@ export function materializeMemories(
   };
   const entries: Entry[] = [];
   let status: LoadingStatus | undefined;
+  const updates: { index: number; text: string }[] = [];
   const active = new Set<string>();
   const stripped = messages.map((message, index) => ({
     ...message,
@@ -275,6 +277,18 @@ export function materializeMemories(
           (part as unknown as { data: unknown }).data,
         );
         if (parsed.success) status = parsed.data;
+        return [];
+      }
+      if (isDataPartOf('memoryUpdates', part)) {
+        const parsed = memoryUpdatesSchema.safeParse(
+          (part as unknown as { data: unknown }).data,
+        );
+        if (parsed.success)
+          for (const update of parsed.data)
+            updates.push({
+              index,
+              text: renderDataRecord('memory-update', update, 'trusted'),
+            });
         return [];
       }
       if (
@@ -434,26 +448,32 @@ export function materializeMemories(
           ),
         ]
       : []),
-  ];
+  ].map((text) => ({ index: messages.length - 1, text }));
+  notices.push(...updates);
   if (notices.length && messages.length) {
-    const admitted: string[] = [];
+    const admitted = new Map<number, string[]>();
+    const admit = (index: number, text: string) =>
+      admitted.set(index, [...(admitted.get(index) ?? []), text]);
     let noticeBudget = remaining + reserve;
+    let admittedCount = 0;
     for (const notice of notices) {
-      const cost = tokenCost(notice);
+      const cost = tokenCost(notice.text);
       if (cost <= noticeBudget) {
-        admitted.push(notice);
+        admit(notice.index, notice.text);
+        admittedCount++;
         noticeBudget -= cost;
       }
     }
-    if (admitted.length < notices.length) {
+    if (admittedCount < notices.length) {
       const summary = renderDataRecord(
         'memory-omission',
         { reason: 'Additional memory notices omitted by context budget.' },
         'trusted',
       );
-      if (tokenCost(summary) <= noticeBudget) admitted.push(summary);
+      if (tokenCost(summary) <= noticeBudget)
+        admit(messages.length - 1, summary);
     }
-    if (admitted.length) add(messages.length - 1, admitted.join('\n\n'));
+    for (const [index, texts] of admitted) add(index, texts.join('\n\n'));
   }
   // Do not acknowledge a detail as loaded if budget admission rejected it.
   for (let index = 0; index < stripped.length; index++) {

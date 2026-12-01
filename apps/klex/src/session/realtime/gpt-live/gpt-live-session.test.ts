@@ -880,6 +880,108 @@ describe('GPT-Live model session', () => {
     expect(setupResult.replacementSocket()).toBeUndefined();
   });
 
+  it.each([
+    [4400, 'invalid_request'],
+    [4402, 'insufficient_credits'],
+    [4403, 'model_not_allowed'],
+    [4503, 'no_upstream_target'],
+  ])(
+    'fails without a replacement when the gateway closes with %i',
+    async (code, reason) => {
+      const setupResult = setup();
+      setupResult.socket.open();
+      setupResult.socket.message({
+        type: 'session.started',
+        session: { id: 'live-1' },
+      });
+      const session = await setupResult.creating;
+      setupResult.socket.readyState = 3;
+      setupResult.socket.emit('close', code, Buffer.from(reason));
+      const closure = await session.closed;
+      expect(closure).toMatchObject({ type: 'failed' });
+      if (closure.type !== 'failed') throw new Error('unexpected closure');
+      expect(String(closure.error)).toContain(
+        `GPT-Live session closed by the server: ${reason} (${code})`,
+      );
+      expect(setupResult.replacementSocket()).toBeUndefined();
+    },
+  );
+
+  it.each([
+    [1001, 'server_shutdown'],
+    [4502, 'upstream_closed'],
+  ])(
+    'opens one replacement when the gateway closes with %i',
+    async (code, reason) => {
+      const setupResult = setup();
+      try {
+        setupResult.socket.open();
+        setupResult.socket.message({
+          type: 'session.started',
+          session: { id: 'live-1' },
+        });
+        await setupResult.creating;
+        setupResult.socket.readyState = 3;
+        setupResult.socket.emit('close', code, Buffer.from(reason));
+        expect(setupResult.replacementSocket()).toBeDefined();
+      } finally {
+        setupResult.controller.abort();
+      }
+    },
+  );
+
+  it.each([
+    [402, false],
+    [401, false],
+    [503, true],
+  ])(
+    'handles an HTTP %i upgrade rejection (replacement: %s)',
+    async (statusCode, replaced) => {
+      const setupResult = setup();
+      const response = Object.assign(new EventEmitter(), {
+        statusCode,
+        statusMessage: 'Rejected',
+        headers: {},
+      });
+      setupResult.socket.emit('unexpected-response', {}, response);
+      response.emit('data', Buffer.from('{"error":"insufficient_credits"}'));
+      response.emit('end');
+      if (replaced) {
+        expect(setupResult.replacementSocket()).toBeDefined();
+        setupResult.controller.abort();
+        await setupResult.creating.catch(() => undefined);
+        return;
+      }
+      await expect(setupResult.creating).rejects.toThrow(
+        `GPT-Live handshake rejected: ${statusCode} Rejected`,
+      );
+      expect(setupResult.replacementSocket()).toBeUndefined();
+    },
+  );
+
+  it('settles on the gateway session.closed before an out-of-credits close', async () => {
+    const setupResult = setup();
+    setupResult.socket.open();
+    setupResult.socket.message({
+      type: 'session.started',
+      session: { id: 'live-1' },
+    });
+    const session = await setupResult.creating;
+    setupResult.socket.message({
+      type: 'session.closed',
+      session: { id: 'live-1' },
+      reason: 'close_requested',
+      usage: { seconds: 42 },
+    });
+    setupResult.socket.readyState = 3;
+    setupResult.socket.emit('close', 4402, Buffer.from('insufficient_credits'));
+    await expect(session.closed).resolves.toMatchObject({
+      type: 'closed',
+      reason: 'close_requested',
+    });
+    expect(setupResult.replacementSocket()).toBeUndefined();
+  });
+
   it('ends cleanly and logs the redacted event when a provider error has an unexpected code', async () => {
     logger.warn.mockClear();
     logger.error.mockClear();

@@ -42,6 +42,11 @@ export interface LoadingStatus {
   removed: string[];
   unavailable: string[];
 }
+/** Closed sections of a loaded entity whose facts changed since the last committed preparation. */
+export const memoryUpdatesSchema = z.array(
+  z.object({ entity: z.string(), updatedSections: z.array(z.string()) }),
+);
+export type MemoryUpdate = z.infer<typeof memoryUpdatesSchema>[number];
 export interface EntityReader {
   snapshot(): Promise<MemoryEntity[]>;
 }

@@ -13,7 +13,6 @@ import {
 import { parseRecallAnswer } from '@/session/chat/extensions/memory/recall';
 import type { MemoryEntity } from '@/session/chat/extensions/memory/writer/entities';
 import type { ExtendedUIMessage } from '@/session/chat/message-types';
-import { dataBlock, joinDataBlocks } from '@/session/chat/utils/history-view';
 
 import {
   createMatcherEngine,
@@ -35,6 +34,8 @@ import {
   entitySnapshot,
   type LoadingStatus,
   lexical,
+  type MemoryUpdate,
+  memoryUpdatesSchema,
   parseSnapshot,
   type SnapshotMap,
   sectionSnapshot,
@@ -294,6 +295,7 @@ class MemoryLoaderModule implements MemoryLoader {
                   'data-loadedMemories',
                   'data-loadedMemorySections',
                   'data-memoryLoadingStatus',
+                  'data-memoryUpdates',
                   'data-availableSkills',
                   'data-activeSkills',
                 ].includes(part.type),
@@ -523,6 +525,22 @@ class MemoryLoaderModule implements MemoryLoader {
       ? new Map<string, string>()
       : new Map(this.sectionVersions);
     const changedSections = new Map<string, string[]>();
+    let detected = false;
+    // Core replaces the latest message's annotation on re-preparation, and
+    // committed versions no longer report those changes; carry them forward.
+    for (const part of history.at(-1)?.parts ?? [])
+      if (isDataPartOf('memoryUpdates', part)) {
+        const staged = memoryUpdatesSchema.safeParse(
+          (part as unknown as { data: unknown }).data,
+        );
+        for (const { entity, updatedSections } of staged.data ?? [])
+          changedSections.set(entity, [
+            ...new Set([
+              ...(changedSections.get(entity) ?? []),
+              ...updatedSections,
+            ]),
+          ]);
+      }
     for (const entity of entities ?? []) {
       const filename = `${ENTITY_PREFIX}${entity.id}.md`;
       if (!Object.hasOwn(loaded, filename)) continue;
@@ -538,9 +556,9 @@ class MemoryLoaderModule implements MemoryLoader {
           this.sectionVersions.get(key) !== version &&
           !subscriptions.has(key)
         ) {
+          detected = true;
           changedSections.set(entity.id, [
-            ...(changedSections.get(entity.id) ?? []),
-            section,
+            ...new Set([...(changedSections.get(entity.id) ?? []), section]),
           ]);
         }
       }
@@ -583,20 +601,15 @@ class MemoryLoaderModule implements MemoryLoader {
       createDataPart('loadedMemorySections', details),
       createDataPart('memoryLoadingStatus', status),
       ...(skills ? skillContext.parts(skills) : []),
-      ...(changedSections.size
+      ...(detected
         ? [
-            {
-              type: 'text',
-              text: joinDataBlocks(
-                [...changedSections].map(([entity, sections]) =>
-                  dataBlock(
-                    'memory-update',
-                    { entity, updatedSections: sections },
-                    'trusted',
-                  ),
-                ),
-              ),
-            },
+            createDataPart(
+              'memoryUpdates',
+              [...changedSections].map(([entity, updatedSections]) => ({
+                entity,
+                updatedSections,
+              })) satisfies MemoryUpdate[],
+            ),
           ]
         : []),
     ] as unknown as ExtendedUIMessage['parts'];

@@ -27,6 +27,7 @@ import {
   providerSettingKeysForAuthMode,
   type ResolvedModelConfig,
   type ResolvedRealtimeProvider,
+  resolveKlexCloudProtocol,
 } from '@/config';
 
 import { ProviderCredentialManager } from './authorization/credential-manager';
@@ -46,6 +47,7 @@ import {
   type ModelValidationResult,
   modelValidationResult,
 } from './model-validation';
+import { isOpenAILiveVoice } from './providers/voice-preview';
 import { VOICE_PREVIEW_VERSION } from './providers/voice-preview-context';
 import { withRemoteInputMapping } from './remote-input';
 import { createVoiceOperations } from './voice-operations';
@@ -1223,11 +1225,23 @@ class ProviderRegistryModule implements ProviderRegistry {
           if (
             voiceCapability === 'sts' &&
             provider.type !== 'openai' &&
-            provider.type !== 'google-gemini'
+            provider.type !== 'google-gemini' &&
+            provider.type !== 'klex-cloud'
           ) {
             return failure(
               'invalid_configuration',
-              `Realtime speech requires an 'openai' or 'google-gemini' provider, received '${provider.type}'`,
+              `Realtime speech requires an 'openai', 'google-gemini' or 'klex-cloud' provider, received '${provider.type}'`,
+            );
+          }
+          if (
+            voiceCapability === 'sts' &&
+            provider.type === 'klex-cloud' &&
+            resolveKlexCloudProtocol(provider.settings, entry.modelId) !==
+              'openai-live'
+          ) {
+            return failure(
+              'invalid_configuration',
+              `Klex Cloud realtime speech requires a model on the 'openai-live' protocol, received '${entry.modelId}'`,
             );
           }
         } else if (
@@ -1454,8 +1468,7 @@ class ProviderRegistryModule implements ProviderRegistry {
     const dependencies: { id: string; signature: string }[] = [];
     try {
       const config = this.deps.config?.get();
-      const live =
-        instance.value.type === 'openai' && modelId.startsWith('gpt-live-');
+      const live = isOpenAILiveVoice(instance.value, modelId);
       const chat = live ? config?.modelSelection.chat[0] : undefined;
       const chatInstance = chat ? this.getInstance(chat.providerId) : undefined;
       if (chat && chatInstance?.ok)

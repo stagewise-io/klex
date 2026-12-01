@@ -10,6 +10,7 @@ import {
 } from '@/activity-history';
 import { createContextCompactionExt } from '@/session/chat/extensions/context-compaction';
 import {
+  type DataPartTransformers,
   type Extension,
   type ExtensionDeps,
   type ExtensionFactory,
@@ -131,6 +132,7 @@ export function firstRunStart(
 }
 
 export interface MemoryWriterExtOptions {
+  entities?: EntityStore;
   activities: ActivityHistory;
   recall?: Pick<MemoryRecall, 'attachSource'>;
   skillReader: Pick<
@@ -146,6 +148,19 @@ export interface MemoryWriterExtOptions {
   /** Bot's configured name, read per chunk. */
   selfName?: () => string | undefined;
 }
+
+/**
+ * Every annotation the memory loader stages must be listed here; core rejects
+ * unowned annotations. `materializeMemories` renders them before these run.
+ */
+export const MEMORY_DATA_PART_TRANSFORMERS = {
+  availableSkills: () => [],
+  activeSkills: () => [],
+  loadedMemories: () => [],
+  loadedMemorySections: () => [],
+  memoryLoadingStatus: () => [],
+  memoryUpdates: () => [],
+} satisfies DataPartTransformers;
 
 class MemoryWriterExtension implements Extension {
   getSystemPromptPart(): string {
@@ -170,13 +185,7 @@ class MemoryWriterExtension implements Extension {
   private readonly loader: MemoryLoader | undefined;
   private detachRecallSource: (() => void) | undefined;
 
-  readonly dataPartTransformers = {
-    availableSkills: () => [],
-    activeSkills: () => [],
-    loadedMemories: () => [],
-    loadedMemorySections: () => [],
-    memoryLoadingStatus: () => [],
-  };
+  readonly dataPartTransformers = MEMORY_DATA_PART_TRANSFORMERS;
 
   constructor(
     private readonly deps: ExtensionDeps,
@@ -184,7 +193,9 @@ class MemoryWriterExtension implements Extension {
   ) {
     this.dataDirectory = deps.getDataDir(true);
     this.state = createWriterState(this.dataDirectory);
-    this.entities = createEntityStore(join(this.dataDirectory, 'entities'));
+    this.entities =
+      options.entities ??
+      createEntityStore(join(this.dataDirectory, 'entities'));
     this.consolidator = createConsolidator({
       deps,
       entities: this.entities,

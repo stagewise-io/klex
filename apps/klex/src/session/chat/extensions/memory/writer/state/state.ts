@@ -32,7 +32,7 @@ export const MEMORY_WRITER_STORE_DEFINITION: JsonStoreDefinition = {
   // 6: document format 8 adds teaching/introduction predicates rejected by old readers.
   // 7: format 9 supports registered custom predicates and their inverse semantics.
   compatibilityVersion: 7,
-  minimumKlexVersion: '0.39.1',
+  minimumKlexVersion: '0.42.0',
   versions: [{ version: 1, schema: stateSchema }],
   migrations: [],
 };

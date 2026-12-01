@@ -41,8 +41,8 @@ async function fixture(payload: object, metadata: object = {}) {
         store: 'memory-relationships',
         schemaVersion: 1,
         compatibilityVersion: 1,
-        minimumKlexVersion: '0.39.1',
-        writtenByKlexVersion: '0.39.1',
+        minimumKlexVersion: '0.42.0',
+        writtenByKlexVersion: '0.42.0',
         ...metadata,
       },
     }),
@@ -53,7 +53,7 @@ async function startup(root: string) {
   const local = createLocalData({
     logging,
     dataDirectory: root,
-    klexVersion: '0.39.1',
+    klexVersion: '0.42.0',
     stores: KLEX_LOCAL_DATA_STORES.filter(
       ({ id }) => id === 'memory-relationships',
     ),
@@ -119,6 +119,22 @@ it.each([
     const before = await readFile(file, 'utf8');
     await expect(startup(root)).rejects.toThrow();
     expect(await readFile(file, 'utf8')).toBe(before);
+  },
+);
+it.each(['name', 'inverse'] as const)(
+  'rejects Object.prototype names in %s before registry mutation',
+  async (field) => {
+    for (const name of [
+      ...Object.getOwnPropertyNames(Object.prototype),
+      'prototype',
+    ]) {
+      const { root, file } = await fixture({
+        definitions: [{ ...definition, [field]: name }],
+      });
+      const before = await readFile(file, 'utf8');
+      await expect(startup(root)).rejects.toThrow();
+      expect(await readFile(file, 'utf8')).toBe(before);
+    }
   },
 );
 it('rejects malformed definitions in registered preflight without mutation', async () => {

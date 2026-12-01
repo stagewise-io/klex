@@ -56,6 +56,31 @@ describe('custom relationship registry', () => {
     description: 'Subject mentors target.',
     inverseDescription: 'Subject is mentored by target.',
   };
+  it('keeps custom registries isolated between temporary fixtures', async () => {
+    const first = await fixture();
+    await first.store.registerRelationshipType(definition);
+    const second = await fixture();
+    expect(
+      second.store
+        .listRelationshipTypes()
+        .some(({ name }) => name === definition.name),
+    ).toBe(false);
+    expect(dirname(first.root)).not.toBe(dirname(second.root));
+  });
+  it.each([
+    'toString',
+    'valueOf',
+    'hasOwnProperty',
+    'isPrototypeOf',
+    'propertyIsEnumerable',
+    'toLocaleString',
+  ])('rejects inherited relationship name %s before writes', async (name) => {
+    const { store, root } = await fixture();
+    await expect(
+      store.registerRelationshipType({ ...definition, name }),
+    ).rejects.toThrow();
+    expect(existsSync(join(dirname(root), 'relationships.json'))).toBe(false);
+  });
   it('persists immutable pairs, retries idempotently, and preserves links across rename and restart', async () => {
     const { store, root } = await fixture();
     await store.registerRelationshipType(definition);
@@ -358,9 +383,11 @@ describe('flat titled entities', () => {
     const nextRead = store.snapshot();
     const renamed = await rename;
     expect((await nextRead).map((entity) => entity.id)).toEqual([renamed.id]);
-    expect(first[0]!.id).toBe('Alex Smith');
-    first[0]!.sections.General = [];
-    expect((await store.snapshot())[0]!.sections.General).toHaveLength(1);
+    const original = first[0];
+    if (!original) throw new Error('Missing initial entity snapshot');
+    expect(original.id).toBe('Alex Smith');
+    original.sections.General = [];
+    expect((await store.snapshot())[0]?.sections.General).toHaveLength(1);
   });
   it('uses the title as filename at the root, with Tags and no title frontmatter', async () => {
     const { store, root } = await fixture();

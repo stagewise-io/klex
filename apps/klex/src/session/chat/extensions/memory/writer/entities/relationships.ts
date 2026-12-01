@@ -8,7 +8,7 @@ export const relationshipNameSchema = z
   .max(64)
   .regex(/^[a-z][a-zA-Z0-9]*$/)
   .refine(
-    (name) => !['__proto__', 'constructor', 'prototype'].includes(name),
+    (name) => name !== 'prototype' && !Object.hasOwn(Object.prototype, name),
     'Reserved relationship name',
   );
 export const relationshipDefinitionSchema = z
@@ -56,7 +56,7 @@ export const MEMORY_RELATIONSHIPS_STORE_DEFINITION: JsonStoreDefinition = {
   required: false,
   schemaVersion: 1,
   compatibilityVersion: 1,
-  minimumKlexVersion: '0.39.1',
+  minimumKlexVersion: '0.42.0',
   versions: [{ version: 1, schema: relationshipRegistrySchema }],
   migrations: [],
 };

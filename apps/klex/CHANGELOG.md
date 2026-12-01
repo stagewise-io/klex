@@ -2,6 +2,33 @@
 
 All notable Klex changes are documented here.
 
+## 0.42.0 (2026-12-01)
+
+### Features
+
+- add intentional asynchronous learning tools (00259b9)
+- require quality review before delivering authored work (908d8b9)
+- serve gpt-live realtime voice through klex-cloud (8f05177)
+- add memory introspection admin API endpoints (KLEX-98) (b9321c8)
+
+### Bug Fixes
+
+- count LiveKit inbound drops and qualify playout trimming docs (0f107a5)
+- bound realtime call audio delay (e75ba55)
+- bound learning jobs and preserve evidence provenance (491b604)
+- admit memory update notices from the notice reserve (ff3c1bf)
+- charge memory update notices to the memory budget (d0ba490)
+- keep memory update notices across re-preparation (22aa31c)
+- stage memory section updates as owned annotations (86e6fa8)
+- resolve gpt-live delegation model per namespace field (edec4ef)
+- type and simplify memory admin API tests (KLEX-98) (69a741d)
+
+### Other Changes
+
+- sort telemetry imports (d7abd4c)
+- release 0.41.0 (7371c2c)
+- note gateway accepts client delegation for previews (b626e75)
+
 ## 0.41.0 (2026-12-01)
 
 ### Features

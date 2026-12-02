@@ -57,4 +57,13 @@ describe('voice preview samples', () => {
           expect(sample.durationMs).toBeLessThanOrEqual(10_000);
         }
   });
+
+  it('records every model separately instead of sharing samples', () => {
+    for (const { models } of Object.values(manifest.locales)) {
+      const hashes = Object.values(models).flatMap((voices) =>
+        Object.values(voices).map(({ sha256 }) => sha256),
+      );
+      expect(new Set(hashes).size).toBe(hashes.length);
+    }
+  });
 });

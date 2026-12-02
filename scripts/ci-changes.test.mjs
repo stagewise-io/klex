@@ -61,7 +61,12 @@ test('Rust changes affect the machine, desktop and rust groups', () => {
     'Cargo.lock',
     '.cargo/config.toml',
     'rust-toolchain.toml',
+    'mcp-servers/klex-machine/Cargo.toml',
+    'mcp-servers/klex-machine/build.rs',
     'mcp-servers/klex-machine/src/lib.rs',
+    'mcp-servers/klex-machine/tests/platform_boundary.rs',
+    'mcp-servers/klex-machine/benches/paths.rs',
+    'mcp-servers/klex-machine/examples/client.rs',
     'mcp-servers/klex-machine/definitions/server.json',
   ]) {
     assert.deepEqual(affected([file]), {
@@ -111,13 +116,20 @@ test('the desktop release workflow affects the desktop group', () => {
   });
 });
 
-test('npm launcher changes affect every group that builds klex-machine', () => {
-  assert.deepEqual(affected(['mcp-servers/klex-machine/bin/klex-machine.js']), {
-    ...none,
-    machine: true,
-    desktop: true,
-    rust: true,
-  });
+test('klex-machine npm packaging changes skip the rust group', () => {
+  for (const file of [
+    'mcp-servers/klex-machine/npm/verify.mjs',
+    'mcp-servers/klex-machine/bin/klex-machine.js',
+    'mcp-servers/klex-machine/build.mjs',
+    'mcp-servers/klex-machine/package.json',
+    'mcp-servers/klex-machine/README.md',
+  ]) {
+    assert.deepEqual(affected([file]), {
+      ...none,
+      machine: true,
+      desktop: true,
+    });
+  }
 });
 
 test('installer changes affect only the installer group', () => {

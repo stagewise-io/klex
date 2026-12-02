@@ -67,9 +67,11 @@ export const groups = {
   executable: {
     packages: ['@stagewise/klex'],
   },
-  // Every Cargo workspace member, plus the tool configuration the job's
-  // fmt, clippy and cargo-deny steps read. Tauri reads the desktop version
-  // from apps/desktop/package.json at compile time.
+  // The Cargo inputs of every workspace member, plus the tool configuration
+  // the job's fmt, clippy and cargo-deny steps read. klex-machine's npm
+  // packaging does not feed Cargo; its crate embeds definitions/ through
+  // include_str!. Tauri reads the desktop version from
+  // apps/desktop/package.json at compile time.
   rust: {
     paths: [
       ...rustPaths,
@@ -79,7 +81,13 @@ export const groups = {
       'apps/desktop/src-tauri/',
       'clippy.toml',
       'deny.toml',
-      'mcp-servers/klex-machine/',
+      'mcp-servers/klex-machine/Cargo.toml',
+      'mcp-servers/klex-machine/benches/',
+      'mcp-servers/klex-machine/build.rs',
+      'mcp-servers/klex-machine/definitions/',
+      'mcp-servers/klex-machine/examples/',
+      'mcp-servers/klex-machine/src/',
+      'mcp-servers/klex-machine/tests/',
       'rustfmt.toml',
     ],
   },

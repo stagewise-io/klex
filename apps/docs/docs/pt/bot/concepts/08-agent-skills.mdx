@@ -20,32 +20,21 @@ Os skills podem ter diferentes origens:
 - Os **Learned Skills** desenvolvem-se a partir da experiência do Bot.
 - Os **Uploaded Skills** são fornecidos pelos utilizadores para acrescentar comportamento ou conhecimento.
 
-Cada Bot guarda os seus skills no seu próprio [diretório de dados](/bot/concepts/data-directory). Cada skill é identificado por um espaço de nomes e um nome, como `learning/project-status`.
-
-Um processo de memória em segundo plano analisa a atividade e pode transformar lições úteis em skills. À medida que processa atividade posterior, pode atualizar ou eliminar skills aprendidos; uma conversa não produz necessariamente um skill.
-
-Cada skill é guardado num ficheiro `SKILL.md` em `skills/{namespace}/{name}/`. O ficheiro contém um nome, uma descrição e um corpo em Markdown. Um skill também pode ter ficheiros de referência na pasta `references/`.
+Cada Bot mantém os seus próprios skills. Um processo de memória em segundo plano analisa a atividade e pode transformar lições úteis em skills. Ao processar atividade posterior, pode atualizar ou eliminar skills aprendidos.
 
 <a id="review-and-manage-skills"></a>
 
 ## Rever e gerir os skills
 
-<Tabs syncKey="hosting" hash={false}>
-<Tab title="Alojado na Cloud">
+No Klex Cloud, abra o seu Bot e selecione **Learnings** na respetiva página de resumo para rever os seus skills. Selecione um learning para ler a sua descrição. Os Template Skills são apenas de leitura.
 
-A gestão de Uploaded Skills na Cloud estará disponível em breve. Os Uploaded Skills serão o único tipo de skill que os utilizadores poderão gerir na Cloud.
+Os proprietários e administradores da organização podem editar ou eliminar os restantes skills:
 
-</Tab>
-<Tab title="Autoalojado">
+1. Selecione o skill e escolha **Edit**.
+2. Reveja ou atualize a descrição e as instruções e escolha **Save**. Para o remover, escolha antes **Delete** no learning.
 
-Use a Admin API do Bot para rever os skills. Consulte [Rever a atividade do Bot](/bot/guides/observability#access-the-local-admin-api) para saber como aceder localmente e conhecer os limites de segurança.
+Reveja a exatidão dos skills aprendidos. O Bot pode atualizá-los ou eliminá-los mais tarde, incluindo os que editou. A eliminação também pode falhar se uma entidade de memória fizer referência ao skill.
 
-</Tab>
-</Tabs>
+O carregamento de skills na Cloud estará disponível em breve.
 
-A Admin API do Bot permite listar os skills, consultar o seu conteúdo, editá-los ou eliminá-los. Use `GET /v1/skills` para os listar e `GET /v1/skills/{namespace}/{name}` para ler um. O mesmo caminho suporta `PATCH` e `DELETE`. Os ficheiros de referência têm rotas de API próprias. A eliminação pode falhar se uma entidade de memória fizer referência ao skill.
-
-Reveja a exatidão dos skills aprendidos. O processo de memória pode atualizá-los ou eliminá-los ao longo do tempo, incluindo os que uma pessoa administradora editou. Uma edição não impede alterações posteriores a um skill aprendido.
-
-<noscript><link rel="stylesheet" href="/hosting-noscript.css" /></noscript>
-<script src="/hosting-tabs.js" defer></script>
+Se executar um Bot fora do Klex Cloud, pode rever e gerir os seus skills através da Admin API local opcional. Consulte [Rever a atividade do Bot](/pt/bot/guides/observability#access-the-local-admin-api) para conhecer o acesso e os respetivos limites de segurança.

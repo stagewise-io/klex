@@ -20,32 +20,21 @@ Skills 可以来自不同来源：
 - **Learned Skills** 根据 Bot 的经验逐渐形成。
 - **Uploaded Skills** 由用户提供，用于添加行为或知识。
 
-每个 Bot 都将 Skills 存储在自己的[数据目录](/bot/concepts/data-directory)中。Skill 由命名空间和名称标识，例如 `learning/project-status`。
-
-后台记忆进程会检查活动，并可能将有用的经验转化为 Skills。处理后续活动时，它可能更新或删除 Learned Skills；并非每次对话都会产生 Skill。
-
-每项 Skill 都以 `SKILL.md` 文件的形式存储在 `skills/{namespace}/{name}/` 目录下。文件包含名称、描述和 Markdown 正文。Skill 也可以在 `references/` 文件夹中包含参考文件。
+每个 Bot 都有自己的 Skills。后台记忆进程会检查活动，并可能将有用的经验转化为 Skills。处理后续活动时，它可能更新或删除 Learned Skills。
 
 <a id="review-and-manage-skills"></a>
 
 ## 查看和管理 Skills
 
-<Tabs syncKey="hosting" hash={false}>
-<Tab title="Cloud 托管">
+在 Klex Cloud 中打开 Bot，然后在概览页面选择 **Learnings** 来查看其 Skills。选择一项 learning 即可阅读其描述。Template Skills 为只读。
 
-通过 Cloud 管理 Uploaded Skills 的功能即将推出。Uploaded Skills 将是用户唯一能通过 Cloud 管理的 Skill 类型。
+组织所有者和管理员可以编辑或删除其他 Skills：
 
-</Tab>
-<Tab title="自行托管">
+1. 选择 Skill，然后选择 **Edit**。
+2. 查看或更新描述和指令，然后选择 **Save**。要删除 Skill，请改为在该 learning 中选择 **Delete**。
 
-使用 Bot 的 Admin API 查看 Skills。有关本地访问方式及其安全限制，请参阅[查看 Bot 活动](/bot/guides/observability#access-the-local-admin-api)。
+请检查 Learned Skills 的准确性。Bot 之后可能更新或删除这些 Skills，包括你编辑过的 Skills。如果记忆实体引用了某项 Skill，删除也可能失败。
 
-</Tab>
-</Tabs>
+Cloud 对上传 Skills 的支持即将推出。
 
-Bot 的 Admin API 可以列出 Skills、读取内容，以及编辑或删除 Skills。使用 `GET /v1/skills` 获取列表，使用 `GET /v1/skills/{namespace}/{name}` 读取单项 Skill。同一完整路径支持 `PATCH` 和 `DELETE`。参考文件有单独的 API 路由。如果记忆实体引用了某项 Skill，删除可能会失败。
-
-请检查 Learned Skills 的准确性。记忆进程可能随时间更新或删除这些 Skills，包括管理员编辑过的 Skills；编辑不会阻止后续更改。
-
-<noscript><link rel="stylesheet" href="/hosting-noscript.css" /></noscript>
-<script src="/hosting-tabs.js" defer></script>
+如果你在 Klex Cloud 之外运行 Bot，可以通过可选的本地 Admin API 查看和管理其 Skills。有关访问方式及其安全限制，请参阅[查看 Bot 活动](/zh/bot/guides/observability#access-the-local-admin-api)。

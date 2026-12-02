@@ -252,6 +252,12 @@
           }
         },
         "gpt-live-1": {
+          "brise": {
+            "file": "de/gpt-live-1/brise.mp3",
+            "bytes": 24672,
+            "durationMs": 4080,
+            "sha256": "b351b11152401dbf8400f012b9adf72bdc38e30415c8930b4e49b0824b3eb802"
+          },
           "cedar": {
             "file": "de/gpt-live-1/cedar.mp3",
             "bytes": 19776,
@@ -314,6 +320,12 @@
           }
         },
         "gpt-live-1.1": {
+          "brise": {
+            "file": "de/gpt-live-1.1/brise.mp3",
+            "bytes": 26112,
+            "durationMs": 4320,
+            "sha256": "177c366caa4141edaa870289f58fa67b196c939df01382bb6faa742f98ab9998"
+          },
           "cedar": {
             "file": "de/gpt-live-1.1/cedar.mp3",
             "bytes": 24240,
@@ -929,6 +941,12 @@
           }
         },
         "gpt-live-1": {
+          "brise": {
+            "file": "en/gpt-live-1/brise.mp3",
+            "bytes": 20496,
+            "durationMs": 3384,
+            "sha256": "943b976b46ac0d69ae2a481c9997bb11ba52c1896e993dbc76a151ac7f35568f"
+          },
           "cedar": {
             "file": "en/gpt-live-1/cedar.mp3",
             "bytes": 20064,
@@ -991,6 +1009,12 @@
           }
         },
         "gpt-live-1.1": {
+          "brise": {
+            "file": "en/gpt-live-1.1/brise.mp3",
+            "bytes": 20496,
+            "durationMs": 3384,
+            "sha256": "827cd48564b2ff9b6165b939e4999285e1b11ebc552639583b54b565c42a71c9"
+          },
           "cedar": {
             "file": "en/gpt-live-1.1/cedar.mp3",
             "bytes": 21360,

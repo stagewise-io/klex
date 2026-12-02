@@ -114,6 +114,15 @@ describe('toWellFormedDeep', () => {
     expect(output).toEqual(['a', '\ufffd']);
   });
 
+  it('keeps custom array prototypes on copies', () => {
+    class Tagged extends Array<string> {}
+    const input = Tagged.from(['\ud83d']);
+    const output = toWellFormedDeep(input);
+    expect(output).not.toBe(input);
+    expect(output).toBeInstanceOf(Tagged);
+    expect([...output]).toEqual(['\ufffd']);
+  });
+
   it('terminates on cycles', () => {
     const input: Record<string, unknown> = { text: '\ud83d' };
     input.self = input;

@@ -16,6 +16,7 @@ export interface GeminiFunctionCall {
 
 export type GeminiLiveServerEvent =
   | { readonly type: 'setup-complete' }
+  | { readonly type: 'model-thought' }
   | {
       readonly type: 'provider-error';
       readonly error: GeminiProviderErrorDetails;
@@ -137,6 +138,10 @@ export function parseGeminiLiveServerEvents(
         const partRecord = asRecord(part);
         if (!partRecord) continue;
 
+        if (partRecord.thought === true) {
+          events.push({ type: 'model-thought' });
+        }
+
         const inlineData = asRecord(partRecord.inlineData);
         if (
           typeof inlineData?.data === 'string' &&
@@ -148,7 +153,11 @@ export function parseGeminiLiveServerEvents(
           });
         }
 
-        if (typeof partRecord.text === 'string' && partRecord.text.length > 0) {
+        if (
+          partRecord.thought !== true &&
+          typeof partRecord.text === 'string' &&
+          partRecord.text.length > 0
+        ) {
           events.push({
             type: 'output-transcript',
             transcript: partRecord.text,

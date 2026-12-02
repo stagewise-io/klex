@@ -40,6 +40,16 @@ Klex가 호스팅 환경에서 Bot을 실행합니다. Bot의 채팅과 메모�
 
 Klex Cloud 서비스 자체 호스팅은 Enterprise 고객만 이용할 수 있습니다.
 
+<a id="check-where-data-goes"></a>
+
+## 데이터가 어디로 가는지 확인하기
+
+호스팅 방식에 따라 Bot의 실행 위치와 데이터 저장 위치가 결정됩니다. 자체 호스팅 Bot도 다른 서비스와 통신할 수 있습니다. 사용 중인 연결과 설정을 확인하세요.
+
+- **모델:** Bot이 사용하는 모델 제공업체와 엔드포인트 및 해당 데이터 정책을 확인하세요. 모델 요청에는 Bot의 작업 정보가 포함될 수 있습니다. [모델](/ko/bot/concepts/models)을 참고하세요.
+- **연결된 서비스:** MCP 서버와 연결된 앱은 Bot과 데이터를 교환할 수 있습니다. 각 연결, 계정 권한, 서비스 정책을 확인하세요. [MCP와 Klex Bot](/ko/bot/concepts/mcp) 및 [Klex Bot 안전하게 사용하기](/ko/guides/secure-bot-usage)를 참고하세요.
+- **분석과 텔레메트리:** 두 시스템은 별개입니다. 자체 호스팅 Bot의 프로세스 옵션과 환경을 확인하고, 설정된 텔레메트리 엔드포인트가 있는지도 확인하세요. 설정과 Cloud 처리에 대해서는 [데이터 개인정보 보호](/ko/cloud/data-privacy)를 참고하세요.
+
 <a id="manage-access-and-stop-a-bot"></a>
 
 ## 접근 관리 및 Bot 중지

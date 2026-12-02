@@ -40,6 +40,16 @@ Für einen selbst gehosteten Bot ist eine Cloud-Anbindung technisch nicht erford
 
 Das Selbst-Hosting des Dienstes Klex Cloud ist nur für Enterprise-Kunden verfügbar.
 
+<a id="check-where-data-goes"></a>
+
+## Prüfen, wohin Daten fließen
+
+Das Hosting bestimmt, wo der Bot läuft und seine Daten speichert. Ein selbst gehosteter Bot kann weiterhin mit anderen Diensten kommunizieren. Prüfen Sie die Verbindungen und Einstellungen Ihrer Einrichtung:
+
+- **Modelle:** Prüfen Sie, welche Modellanbieter und Endpunkte der Bot verwendet, und lesen Sie deren Datenschutzrichtlinien. Modellanfragen können Informationen aus der Arbeit des Bots enthalten. Siehe [Modelle](/de/bot/concepts/models).
+- **Verbundene Dienste:** MCP-Server und ihre verbundenen Apps können Daten mit dem Bot austauschen. Prüfen Sie jede Verbindung, die Berechtigungen des Kontos und die Richtlinien des Dienstes. Siehe [MCP und Klex Bots](/de/bot/concepts/mcp) und [Klex Bots sicher verwenden](/de/guides/secure-bot-usage).
+- **Analytik und Telemetrie:** Das sind getrennte Systeme. Prüfen Sie bei einem selbst gehosteten Bot die Prozessoptionen und die Umgebung, einschließlich eines eventuell konfigurierten Telemetrie-Endpunkts. Siehe [Datenschutz](/de/cloud/data-privacy) für die Einstellungen und die Verarbeitung durch Cloud.
+
 <a id="manage-access-and-stop-a-bot"></a>
 
 ## Zugriff verwalten und einen Bot stoppen

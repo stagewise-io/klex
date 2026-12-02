@@ -40,6 +40,16 @@ Klex 在其托管环境中运行 Bot。Bot 的聊天和记忆存储在该环境�
 
 自行托管 Klex Cloud 服务仅向 Enterprise 客户提供。
 
+<a id="check-where-data-goes"></a>
+
+## 查看数据流向
+
+托管方式决定 Bot 在哪里运行和存储数据。自行托管的 Bot 仍可能与其他服务通信。请检查你的连接和设置：
+
+- **模型：** 检查 Bot 使用的模型提供商和端点，并查看其数据政策。模型请求可能包含 Bot 工作中的信息。请参阅[模型](/zh/bot/concepts/models)。
+- **连接的服务：** MCP 服务器及其连接的应用可以与 Bot 交换数据。请检查每个连接、账号权限和服务政策。请参阅 [MCP 与 Klex Bot](/zh/bot/concepts/mcp) 和[安全使用 Klex Bot](/zh/guides/secure-bot-usage)。
+- **分析与遥测：** 这是两个独立的系统。对于自行托管的 Bot，请检查进程选项和环境，包括任何已配置的遥测端点。有关控制选项和 Cloud 中的数据处理，请参阅[数据隐私](/zh/cloud/data-privacy)。
+
 <a id="manage-access-and-stop-a-bot"></a>
 
 ## 管理访问权限并停止 Bot

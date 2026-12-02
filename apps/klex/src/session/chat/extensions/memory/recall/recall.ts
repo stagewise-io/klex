@@ -18,6 +18,7 @@ import {
   formatSkill,
   materializeMemories,
   materializeSkills,
+  resolveSkillReference,
 } from '@/session/chat/extensions/memory/loading';
 import {
   formatFacts,
@@ -374,14 +375,15 @@ class RecallReader implements Extension {
       },
       readSkill: {
         description:
-          'Read a skill or one of its references without editing it.',
+          'Read a skill body or one of its references without editing it. Omit reference, or pass null, for the skill body.',
         inputSchema: z
           .object({
             skill: z.string().min(1),
-            reference: z.string().min(1).optional(),
+            reference: z.string().nullish(),
           })
           .strict(),
-        execute: async ({ skill, reference }) => {
+        execute: async ({ skill, reference: requested }) => {
+          const reference = resolveSkillReference(skill, requested);
           const item = (await skills.snapshot()).find(
             (entry) => entry.id === skill,
           );
@@ -398,7 +400,11 @@ class RecallReader implements Extension {
             );
           const content = skills.readReference(skill, reference);
           return content === null
-            ? { error: 'Unknown reference' }
+            ? {
+                error: 'Unknown reference',
+                available: item.references ?? [],
+                hint: 'Omit reference to read the skill body.',
+              }
             : formatSkill({ title: item.id, body: content }, { reference });
         },
       },

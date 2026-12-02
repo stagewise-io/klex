@@ -116,11 +116,17 @@ class MemoryLoaderModule implements MemoryLoader {
     this.tools = {
       loadSkill: {
         description:
-          'Load a skill into context until full idle. Use its qualified name from available-skills. An optional reference loads both the skill and that reference. Do not reload blocks already present in context.',
+          'Load a skill body (its SKILL.md) into context until full idle. Use its qualified name from available-skills and omit reference, or pass null. Set reference only to a name listed under References in a loaded skill; it loads both the skill and that reference. Do not reload blocks already present in context.',
         inputSchema: z
           .object({
             skill: z.string().trim().min(1),
-            reference: z.string().trim().min(1).optional(),
+            reference: z
+              .string()
+              .trim()
+              .nullish()
+              .describe(
+                'Reference file name from the loaded skill. Omit or null for the skill body.',
+              ),
           })
           .strict(),
         execute: async ({ skill, reference }) => {

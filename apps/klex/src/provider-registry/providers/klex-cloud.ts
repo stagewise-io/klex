@@ -13,6 +13,7 @@ import { resolveAnthropicModelMetadata } from './anthropic';
 import { resolveCatalogMetadata } from './model-catalog-helpers';
 import { resolveOpenAiModelMetadata } from './openai';
 import { withPromptCaching } from './prompt-caching';
+import { withNonStrictFunctionTools } from './responses-tools';
 import {
   available,
   createOpenAiCompatibleLanguageModel,
@@ -87,12 +88,14 @@ function createLanguageModel(
   const protocol = klexCloudProtocol(instance, modelId);
   switch (protocol) {
     case 'responses':
-      return createOpenResponses({
-        name: NAMESPACE,
-        url: responsesUrl(baseUrl),
-        apiKey,
-        headers: gatewayAttributionHeaders(),
-      }).languageModel(modelId);
+      return withNonStrictFunctionTools(
+        createOpenResponses({
+          name: NAMESPACE,
+          url: responsesUrl(baseUrl),
+          apiKey,
+          headers: gatewayAttributionHeaders(),
+        }).languageModel(modelId),
+      );
     case 'chat-completions':
       return createOpenAiCompatibleLanguageModel(
         instance,

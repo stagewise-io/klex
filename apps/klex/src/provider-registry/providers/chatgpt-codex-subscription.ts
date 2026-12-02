@@ -23,6 +23,7 @@ import {
   startDeviceAuthorization,
 } from './chatgpt-codex-device-auth';
 import { resolveOpenAiModelMetadata } from './openai';
+import { withNonStrictFunctionTools } from './responses-tools';
 import {
   available,
   isRecord,
@@ -282,15 +283,17 @@ function createLanguageModel(
   context?: ProviderContext,
 ): LanguageModelV4 {
   const baseUrl = setting(instance, 'baseUrl') ?? BASE_URL;
-  return createOpenResponses({
-    name: 'codex',
-    url: responsesUrl(baseUrl),
-    fetch: responsesFetch(
-      isManaged(instance.settings)
-        ? managedFetch(context)
-        : localCliFetch(instance),
-    ),
-  }).languageModel(modelId);
+  return withNonStrictFunctionTools(
+    createOpenResponses({
+      name: 'codex',
+      url: responsesUrl(baseUrl),
+      fetch: responsesFetch(
+        isManaged(instance.settings)
+          ? managedFetch(context)
+          : localCliFetch(instance),
+      ),
+    }).languageModel(modelId),
+  );
 }
 
 interface CodexAuth {

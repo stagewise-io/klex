@@ -11,6 +11,31 @@ import type { Skill, SkillRegistry } from '@/skills';
 
 import { lexical, type SnapshotMap } from './types';
 
+const UNKNOWN_REFERENCE_HINT =
+  'Omit reference to load the skill body. Use a name from available only for a reference file.';
+const SKILL_BODY_ALIASES = new Set(['', '.', 'skill.md']);
+
+/**
+ * Stored reference name for a model-supplied reference, or undefined for the
+ * skill body. Models address the body as `/`, `SKILL.md` or a path to it, and
+ * references as `references/<name>.md`.
+ */
+export function resolveSkillReference(
+  id: string,
+  reference: string | null | undefined,
+): string | undefined {
+  if (reference == null) return undefined;
+  let value = reference.trim().replaceAll('\\', '/');
+  value = value.replace(/^(?:\.?\/)+/u, '').replace(/\/+$/u, '');
+  for (const prefix of [`skills/${id}`, id])
+    if (value === prefix || value.startsWith(`${prefix}/`)) {
+      value = value.slice(prefix.length).replace(/^\/+/u, '');
+      break;
+    }
+  if (SKILL_BODY_ALIASES.has(value.toLowerCase())) return undefined;
+  return value.replace(/^references\//u, '').replace(/\.md$/iu, '');
+}
+
 export type LoadingSkills = Pick<SkillRegistry, 'snapshot'> &
   Partial<Pick<SkillRegistry, 'readReference' | 'recordRead'>>;
 export interface SkillSubscriptions {
@@ -22,7 +47,10 @@ export interface SkillSubscriptions {
 export interface SkillContext {
   initialize(history: readonly ExtendedUIMessage[]): void;
   fork(): SkillContext;
-  load(skill: string, reference?: string): Promise<Record<string, unknown>>;
+  load(
+    skill: string,
+    reference?: string | null,
+  ): Promise<Record<string, unknown>>;
   match(id: string, reference?: string): void;
   eligible(messageId: string, projection: string): boolean;
   observe(evidence: readonly { id: string; projection: string }[]): void;
@@ -93,7 +121,10 @@ class SkillContextModule implements SkillContext {
         }
       }
   }
-  async load(id: string, reference?: string): Promise<Record<string, unknown>> {
+  async load(
+    id: string,
+    requested?: string | null,
+  ): Promise<Record<string, unknown>> {
     const skills = await this.registry.snapshot();
     const skill = skills.find((item) => item.id === id);
     if (!skill)
@@ -101,12 +132,18 @@ class SkillContextModule implements SkillContext {
         error: 'Unknown skill',
         available: skills.map((item) => item.id),
       };
+    const reference = resolveSkillReference(id, requested);
     if (
       reference !== undefined &&
       (!skill.references?.includes(reference) ||
         this.registry.readReference?.(id, reference) == null)
     ) {
-      return { error: 'Unknown reference', available: skill.references ?? [] };
+      return {
+        error: 'Unknown reference',
+        skill: id,
+        available: skill.references ?? [],
+        hint: UNKNOWN_REFERENCE_HINT,
+      };
     }
     this.match(id);
     if (reference !== undefined) this.active.get(id)!.add(reference);

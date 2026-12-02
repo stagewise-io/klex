@@ -15,9 +15,10 @@ import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 
-const here = dirname(new URL(import.meta.url).pathname);
+const here = dirname(fileURLToPath(import.meta.url));
 const config = JSON.parse(await readFile(join(here, 'voices.json'), 'utf8'));
 const { values } = parseArgs({
   options: {
@@ -56,7 +57,13 @@ for (const [locale, language] of Object.entries(config.locales)) {
   if (values.locale && !values.locale.includes(locale)) continue;
   manifest.locales[locale] ??= { models: {} };
   const entry = manifest.locales[locale];
-  if (entry.line !== language.line) entry.models = {};
+  if (entry.line !== language.line) {
+    if (values.model || values.voice)
+      throw new Error(
+        `The ${locale} line changed; regenerate the whole locale without --model or --voice.`,
+      );
+    entry.models = {};
+  }
   entry.line = language.line;
   for (const [modelId, model] of Object.entries(config.models)) {
     if (values.model && !values.model.includes(modelId)) continue;

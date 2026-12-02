@@ -519,8 +519,7 @@ class AgentBuild {
         // Regenerated samples keep their URLs, so revalidate daily.
         src: '^/voice-previews/.*\\.(?:mp3|json)$',
         headers: {
-          'Cache-Control':
-            'public, max-age=86400, stale-while-revalidate=604800',
+          'Cache-Control': 'public, max-age=86400',
           'Access-Control-Allow-Origin': '*',
         },
         continue: true,

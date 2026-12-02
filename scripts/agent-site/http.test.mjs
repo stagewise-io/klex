@@ -176,9 +176,7 @@ describe('built routing over HTTP', () => {
     expect(response.status).toBe(200);
     expect(response.headers.get('content-type')).toBe('audio/mpeg');
     expect(response.headers.get('access-control-allow-origin')).toBe('*');
-    expect(response.headers.get('cache-control')).toBe(
-      'public, max-age=86400, stale-while-revalidate=604800',
-    );
+    expect(response.headers.get('cache-control')).toBe('public, max-age=86400');
   });
   it('serves content-hashed static geometry with immutable caching', async () => {
     const html = await (await get('marketing', '/')).text();

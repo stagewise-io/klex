@@ -21,6 +21,11 @@ const MAX_CATCH_UP_FRAMES = 5;
 // The clock also restarts whenever a live source briefly runs dry, which
 // leaves audio queued. Drain backlog above this within the same cap.
 const CATCH_UP_BACKLOG_SAMPLES = 3 * FRAME_SAMPLES;
+// A stall delays the sources as well as the clock, so a late tick can run
+// before the audio it is owed arrives. That audio resumes the missed slot
+// instead of restarting the clock behind it, unless the slot is older than
+// the catch-up cap.
+const MAX_OWED_SLOT_AGE_MS = MAX_CATCH_UP_FRAMES * FRAME_DURATION_MS;
 
 interface Deferred<T> {
   promise: Promise<T>;
@@ -76,6 +81,7 @@ class PcmAudioMixerModule implements PcmAudioMixer {
   private droppedSamples = 0;
   private timer: ReturnType<typeof setTimeout> | undefined;
   private nextPlayoutAtMs: number | undefined;
+  private owedPlayoutAtMs: number | undefined;
   private playoutInProgress = false;
   private sequence = 0;
   private timestampUs = 0;
@@ -198,7 +204,7 @@ class PcmAudioMixerModule implements PcmAudioMixer {
       return;
     }
     const now = performance.now();
-    const scheduledAt = this.nextPlayoutAtMs ?? now + FRAME_DURATION_MS;
+    const scheduledAt = this.nextPlayoutAtMs ?? this.restartAt(now);
     this.nextPlayoutAtMs = scheduledAt;
     this.timer = setTimeout(
       () => {
@@ -214,7 +220,7 @@ class PcmAudioMixerModule implements PcmAudioMixer {
           startedAt - nextOnGrid >= FRAME_DURATION_MS
             ? startedAt + FRAME_DURATION_MS
             : nextOnGrid;
-        void this.playout(frames)
+        void this.playout(frames, scheduledAt)
           .catch((error: unknown) => this.fail(error))
           .finally(() => {
             this.playoutInProgress = false;
@@ -225,9 +231,22 @@ class PcmAudioMixerModule implements PcmAudioMixer {
     );
   }
 
-  private async playout(frames: number): Promise<void> {
+  private restartAt(now: number): number {
+    const owedAt = this.owedPlayoutAtMs;
+    this.owedPlayoutAtMs = undefined;
+    return owedAt !== undefined && now - owedAt < MAX_OWED_SLOT_AGE_MS
+      ? owedAt
+      : now + FRAME_DURATION_MS;
+  }
+
+  private async playout(frames: number, scheduledAt: number): Promise<void> {
     for (let index = 0; index < MAX_CATCH_UP_FRAMES; index += 1) {
-      if (this.settled || !this.hasReadySource()) return;
+      if (this.settled) return;
+      if (!this.hasReadySource()) {
+        if (index < frames)
+          this.owedPlayoutAtMs = scheduledAt + index * FRAME_DURATION_MS;
+        return;
+      }
       if (
         index >= frames &&
         this.maxBufferedSamples() <= CATCH_UP_BACKLOG_SAMPLES

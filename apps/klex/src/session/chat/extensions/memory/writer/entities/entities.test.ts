@@ -23,6 +23,7 @@ import {
   entityRevision,
   type FlatConversionSummary,
   loadMatcherSchema,
+  mergedEntity,
   normalizeTag,
   normalizeTitle,
   planFlatTitles,
@@ -283,7 +284,7 @@ it.each(['create', 'update'] as const)(
   },
 );
 it.each(['self', 'Other entity'])(
-  'caps merged tags at 20 while preserving required tags for %s',
+  'preserves the full tag union and rejects an over-limit store merge for %s',
   async (title) => {
     const { store, root } = await fixture();
     const tags = Array.from({ length: 15 }, (_, index) => `tag-${index}`);
@@ -295,22 +296,33 @@ it.each(['self', 'Other entity'])(
       },
       sections(),
     );
-    const merged = await store.merge(
-      keep.id,
-      drop.id,
-      entityRevision(keep),
-      entityRevision(drop),
+    const expected = [
+      ...new Set([...keep.frontmatter.Tags, ...drop.frontmatter.Tags]),
+    ];
+    expect(mergedEntity(keep, drop).frontmatter.Tags).toEqual(expected);
+    expect(expected).toHaveLength(title === 'self' ? 31 : 30);
+    const before = await Promise.all(
+      [keep, drop].map((entity) =>
+        readFile(join(root, `${entity.id}.md`), 'utf8'),
+      ),
     );
-    const expected = Array.from(
-      { length: title === 'self' ? 19 : 20 },
-      (_, index) => `tag-${index}`,
-    );
-    if (title === 'self') expected.push('self');
-    expect(merged.frontmatter.Tags).toHaveLength(20);
-    expect(merged.frontmatter.Tags).toEqual(expected);
-    expect((await restart(root)).get(title)?.frontmatter.Tags).toEqual(
-      expected,
-    );
+    await expect(
+      store.merge(keep.id, drop.id, entityRevision(keep), entityRevision(drop)),
+    ).rejects.toThrow();
+    expect(
+      await Promise.all(
+        [keep, drop].map((entity) =>
+          readFile(join(root, `${entity.id}.md`), 'utf8'),
+        ),
+      ),
+    ).toEqual(before);
+    const restarted = await restart(root);
+    for (const entity of [keep, drop]) {
+      expect(store.get(entity.id)).toEqual(entity);
+      expect(restarted.get(entity.id)?.frontmatter.Tags).toEqual(
+        entity.frontmatter.Tags,
+      );
+    }
   },
 );
 const relation = (

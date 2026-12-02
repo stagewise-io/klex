@@ -111,6 +111,48 @@ describe('TodoList', () => {
     ).rejects.toMatchObject({ code: 'invalid_todo' });
   });
 
+  it('persists an optional title and reads untitled legacy todos', async () => {
+    const { todoList, dataDirectory } = createBoundList();
+    const { todo: titled } = await todoList.create({
+      title: 'Check the deploy',
+      description: 'Check CLOUD-305 deploy (Linear 92268373-…) for Ana',
+      reminderTime: null,
+    });
+    const { todo: untitled } = await todoList.create({
+      description: 'Legacy todo',
+      reminderTime: null,
+    });
+    expect(titled.title).toBe('Check the deploy');
+    expect(untitled).not.toHaveProperty('title');
+
+    const retitled = await todoList.update(titled.id, {
+      title: 'Deploy check',
+    });
+    expect(retitled.todo).toEqual({ ...titled, title: 'Deploy check' });
+
+    const reloaded = createTodoList();
+    reloaded.bind(dataDirectory);
+    expect(await reloaded.list()).toEqual([retitled.todo, untitled]);
+  });
+
+  it('rejects titles outside the stored limits', async () => {
+    const { todoList } = createBoundList();
+    await expect(
+      todoList.create({
+        title: 'x'.repeat(81),
+        description: 'ok',
+        reminderTime: null,
+      }),
+    ).rejects.toMatchObject({ code: 'invalid_todo' });
+    const { todo } = await todoList.create({
+      description: 'ok',
+      reminderTime: null,
+    });
+    await expect(todoList.update(todo.id, { title: '' })).rejects.toMatchObject(
+      { code: 'invalid_todo' },
+    );
+  });
+
   it('refuses to bind a second data directory', () => {
     const { todoList, dataDirectory } = createBoundList();
     expect(() => todoList.bind(dataDirectory)).not.toThrow();

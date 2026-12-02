@@ -5,7 +5,10 @@ import {
   MODEL_PURPOSES,
   PROVIDER_DISPLAY_NAME_MAX_LENGTH,
 } from '@/config';
-import { MAX_TODO_DESCRIPTION_LENGTH } from '@/session/chat/extensions/todos/todo-list';
+import {
+  MAX_TODO_DESCRIPTION_LENGTH,
+  MAX_TODO_TITLE_LENGTH,
+} from '@/session/chat/extensions/todos/todo-list';
 import type { ChildSessionSummary } from '@/session/types';
 import { GenerationHealthErrorSchema } from '@/session-history/generation-health';
 import {
@@ -1280,6 +1283,12 @@ const episodeSummaryListResponseSchema = z
 const todoSchema = z
   .object({
     id: z.string().describe('Four-character todo ID'),
+    title: z
+      .string()
+      .optional()
+      .describe(
+        "Short user-facing title in the user's language. Absent on older todos",
+      ),
     description: z.string().describe('What the agent should do'),
     reminderTime: z
       .string()
@@ -1314,6 +1323,13 @@ const todoDescriptionInputSchema = z
     'Self-contained task: action, requester, conversation IDs, links and needed context',
   );
 
+const todoTitleInputSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(MAX_TODO_TITLE_LENGTH)
+  .describe("Short user-facing title in the user's language");
+
 const todoReminderTimeInputSchema = z
   .string()
   .datetime({ offset: true })
@@ -1325,6 +1341,7 @@ const todoReminderTimeInputSchema = z
 const createTodoBodySchema = z
   .object({
     description: todoDescriptionInputSchema,
+    title: todoTitleInputSchema.optional(),
     reminderTime: todoReminderTimeInputSchema.optional(),
   })
   .openapi('CreateTodoBody');
@@ -1332,11 +1349,14 @@ const createTodoBodySchema = z
 const updateTodoBodySchema = z
   .object({
     description: todoDescriptionInputSchema.optional(),
+    title: todoTitleInputSchema.optional(),
     reminderTime: todoReminderTimeInputSchema.optional(),
   })
   .refine(
     (value) =>
-      value.description !== undefined || value.reminderTime !== undefined,
+      value.description !== undefined ||
+      value.title !== undefined ||
+      value.reminderTime !== undefined,
     'At least one field is required',
   )
   .openapi('UpdateTodoBody');

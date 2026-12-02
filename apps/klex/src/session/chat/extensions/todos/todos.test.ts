@@ -220,6 +220,37 @@ describe('Todos extension', () => {
     expect(todos[0]!.description).toBe('Check deploy status');
   });
 
+  it('createTodo requires a short title and exposes it', async () => {
+    const { deps } = createMockDeps();
+    const ext = todosExt.create(deps);
+    const schema = getTool(ext, 'createTodo').inputSchema as {
+      safeParse: (input: unknown) => { success: boolean };
+    };
+    const description = `Complete CLOUD-305 (Linear 92268373-1f0b-4c47-9a5e-0d2b6c1e7a44) for Ana in thread C0123/1700000000.000100. ${'Context. '.repeat(20)}`;
+    expect(schema.safeParse({ description }).success).toBe(false);
+    expect(
+      schema.safeParse({ title: 'x'.repeat(81), description }).success,
+    ).toBe(false);
+    expect(
+      schema.safeParse({ title: 'Finish the onboarding fix', description })
+        .success,
+    ).toBe(true);
+
+    const result = await callTool(ext, 'createTodo', {
+      title: 'Finish the onboarding fix',
+      description,
+    });
+    expect(result.todos).toEqual([
+      expect.objectContaining({
+        title: 'Finish the onboarding fix',
+        description,
+      }),
+    ]);
+    expect(ext.introspect?.()).toMatchObject({
+      todos: [{ title: 'Finish the onboarding fix', description }],
+    });
+  });
+
   it.each([
     ['null', null],
     ['an empty string', ''],
@@ -232,9 +263,10 @@ describe('Todos extension', () => {
       safeParse: (input: unknown) => { success: boolean };
     };
 
-    expect(schema.safeParse({ description: 'First todo', after }).success).toBe(
-      true,
-    );
+    expect(
+      schema.safeParse({ title: 'First', description: 'First todo', after })
+        .success,
+    ).toBe(true);
     const result = await callTool(ext, 'createTodo', {
       description: 'First todo',
       after,

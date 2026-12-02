@@ -101,8 +101,29 @@ describe('todos routes', () => {
     expect(await todoList.list()).toHaveLength(2);
   });
 
+  it('creates and edits a todo title', async () => {
+    const todoList = createRunningList();
+    const app = createApp(todoList);
+
+    const created = await app.request(
+      '/v1/todos',
+      json('POST', { description: 'Renew domain', title: '  Renew domain  ' }),
+    );
+    expect(created.status).toBe(201);
+    const todo = (await created.json()) as { id: string };
+    expect(todo).toMatchObject({ title: 'Renew domain' });
+
+    const edited = await app.request(
+      `/v1/todos/${todo.id}`,
+      json('PATCH', { title: 'Domain renewal' }),
+    );
+    expect(edited.status).toBe(200);
+    expect(await edited.json()).toMatchObject({ title: 'Domain renewal' });
+  });
+
   it.each([
     ['an empty description', { description: '   ' }],
+    ['a title over 80 characters', { description: 'x', title: 'x'.repeat(81) }],
     ['a description over 500 characters', { description: 'x'.repeat(501) }],
     ['a non-ISO reminder time', { description: 'x', reminderTime: 'soon' }],
   ])('rejects %s', async (_label, body) => {

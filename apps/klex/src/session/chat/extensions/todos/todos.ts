@@ -25,7 +25,11 @@ import {
   type ProvisionalStepContext,
 } from '../extension-api';
 import systemPromptPart from './system-prompt.md';
-import { MAX_TODO_DESCRIPTION_LENGTH, type TodoListHub } from './todo-list';
+import {
+  MAX_TODO_DESCRIPTION_LENGTH,
+  MAX_TODO_TITLE_LENGTH,
+  type TodoListHub,
+} from './todo-list';
 
 // ---------------------------------------------------------------------------
 // Types
@@ -34,6 +38,11 @@ import { MAX_TODO_DESCRIPTION_LENGTH, type TodoListHub } from './todo-list';
 export interface Todo {
   id: string;
   description: string;
+  /**
+   * Short user-facing name in the user's language. Absent on todos created
+   * before titles existed or through the admin API without one.
+   */
+  title?: string;
   /** One-shot UTC timestamp at which the agent should revisit this todo. */
   reminderTime: string | null;
 }
@@ -65,6 +74,7 @@ interface ReminderTimer {
 const todoOutputSchema = z.object({
   id: z.string(),
   description: z.string(),
+  title: z.string().optional(),
   reminderTime: z.string().nullable(),
 });
 
@@ -214,6 +224,14 @@ class TodosExtension implements Extension {
     return {
       createTodo: {
         inputSchema: z.object({
+          title: z
+            .string()
+            .trim()
+            .min(1)
+            .max(MAX_TODO_TITLE_LENGTH)
+            .describe(
+              "Short title shown to the user, in the user's language. A few plain words, no IDs, links, or technical detail.",
+            ),
           description: z
             .string()
             .min(1)
@@ -238,11 +256,12 @@ class TodosExtension implements Extension {
           id: z.string(),
           todos: z.array(todoOutputSchema),
         }),
-        execute: async ({ description, after, reminderTime }) => {
+        execute: async ({ title, description, after, reminderTime }) => {
           if (this.closed) {
             throw new Error('Todos extension is closed — cannot create todos');
           }
           return this.createTodo(
+            title,
             description,
             after?.trim() || undefined,
             this.normalizeReminder(reminderTime),
@@ -370,6 +389,7 @@ class TodosExtension implements Extension {
   introspect(): Record<string, unknown> {
     const todos = this.todoList.getTodos().map((todo) => ({
       id: todo.id,
+      ...(todo.title === undefined ? {} : { title: todo.title }),
       description: todo.description,
       reminderTime: todo.reminderTime,
       ...(todo.reminderTime
@@ -388,18 +408,20 @@ class TodosExtension implements Extension {
   // ---------------------------------------------------------------------------
 
   private async createTodo(
+    title: string,
     description: string,
     after: string | undefined,
     reminderTime: string | null,
   ): Promise<{ id: string; todos: Todo[] }> {
     const { todo, todos } = await this.todoList.create({
+      title,
       description,
       reminderTime,
       ...(after === undefined ? {} : { after }),
     });
     this.syncReminders(todos);
     this.deps.logger.debug(
-      { id: todo.id, description, after, reminderTime },
+      { id: todo.id, title, description, after, reminderTime },
       'Todo created',
     );
     return { id: todo.id, todos };

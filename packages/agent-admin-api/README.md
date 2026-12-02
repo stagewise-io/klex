@@ -223,15 +223,18 @@ and authorization timeouts.
 These routes manage the agent's todo list, which all of its sessions share:
 
 - `GET /v1/todos` returns `{ todos }` in the order the agent sees them.
-- `POST /v1/todos` appends a todo from `{ description, reminderTime? }` and
-  returns it with `201`.
-- `PATCH /v1/todos/{id}` changes `description` and/or `reminderTime`. A null
+- `POST /v1/todos` appends a todo from `{ description, title?, reminderTime? }`
+  and returns it with `201`.
+- `PATCH /v1/todos/{id}` changes `description`, `title` and/or `reminderTime`. A null
   `reminderTime` clears the reminder.
 - `DELETE /v1/todos/{id}` clears a todo and cancels its reminder.
 
-Each todo is `{ id, description, reminderTime }`; `reminderTime` is an ISO 8601
-string or null and is cleared once the reminder fires. Descriptions are trimmed
-and must be 1–500 characters. Reminder times must include a UTC offset or `Z`
+Each todo is `{ id, title?, description, reminderTime }`; `reminderTime` is an
+ISO 8601 string or null and is cleared once the reminder fires. `title` is a
+short user-facing name in the user's language; todos created before titles
+existed, or without one, omit it, so clients should fall back to the
+description. Descriptions are trimmed and must be 1–500 characters; titles are
+trimmed and must be 1–80 characters. Reminder times must include a UTC offset or `Z`
 and be in the future; past ones return `400` with code `reminder_in_past`.
 More than 100 todos return `409` with code `todo_limit_reached`. Unknown IDs
 return `404` with code `todo_not_found`. All routes return `503` with code

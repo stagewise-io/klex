@@ -2,6 +2,7 @@ import { createTodosStore, type TodosStore } from './storage';
 import type { Todo } from './todos';
 
 export const MAX_TODO_DESCRIPTION_LENGTH = 500;
+export const MAX_TODO_TITLE_LENGTH = 80;
 export const MAX_TODOS = 100;
 
 const ID_ALPHABET = 'abcdefghijklmnopqrstuvwxyz0123456789';
@@ -26,6 +27,7 @@ export class TodoListError extends Error {
 
 export interface CreateTodoInput {
   description: string;
+  title?: string;
   /** Already normalized: a future ISO 8601 timestamp or `null`. */
   reminderTime: string | null;
   /** Existing todo ID to insert after. Appends when omitted. */
@@ -34,6 +36,7 @@ export interface CreateTodoInput {
 
 export interface TodoPatch {
   description?: string;
+  title?: string;
   /** Already normalized: a future ISO 8601 timestamp or `null` to clear. */
   reminderTime?: string | null;
 }
@@ -97,6 +100,15 @@ function assertDescription(description: string): void {
   }
 }
 
+function assertTitle(title: string): void {
+  if (title.length === 0 || title.length > MAX_TODO_TITLE_LENGTH) {
+    throw new TodoListError(
+      'invalid_todo',
+      `Todo title must be 1 to ${MAX_TODO_TITLE_LENGTH} characters`,
+    );
+  }
+}
+
 class TodoListModule implements TodoListHub {
   private store: TodosStore | null = null;
   private dataDirectory: string | null = null;
@@ -145,6 +157,7 @@ class TodoListModule implements TodoListHub {
 
   async create(input: CreateTodoInput): Promise<{ todo: Todo; todos: Todo[] }> {
     assertDescription(input.description);
+    if (input.title !== undefined) assertTitle(input.title);
     let id = '';
     const todos = await this.mutate((current) => {
       if (current.length >= MAX_TODOS) {
@@ -157,6 +170,7 @@ class TodoListModule implements TodoListHub {
       const todo: Todo = {
         id,
         description: input.description,
+        ...(input.title === undefined ? {} : { title: input.title }),
         reminderTime: input.reminderTime,
       };
       if (input.after === undefined) {
@@ -184,12 +198,14 @@ class TodoListModule implements TodoListHub {
     patch: TodoPatch,
   ): Promise<{ todo: Todo | null; todos: Todo[] }> {
     if (patch.description !== undefined) assertDescription(patch.description);
+    if (patch.title !== undefined) assertTitle(patch.title);
     let found = false;
     const todos = await this.mutate((current) => {
       const todo = current.find((candidate) => candidate.id === id);
       if (!todo) return;
       found = true;
       if (patch.description !== undefined) todo.description = patch.description;
+      if (patch.title !== undefined) todo.title = patch.title;
       if (patch.reminderTime !== undefined)
         todo.reminderTime = patch.reminderTime;
     });

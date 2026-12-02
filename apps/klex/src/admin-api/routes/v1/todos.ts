@@ -103,11 +103,12 @@ export function createTodo(
 ): RouteHandler<typeof createTodoRoute> {
   return async (c) => {
     if (!deps.todoList.isAvailable()) return c.json(NOT_RUNNING, 503);
-    const { description, reminderTime } = c.req.valid('json');
+    const { description, title, reminderTime } = c.req.valid('json');
     if (isPast(reminderTime)) return c.json(REMINDER_IN_PAST, 400);
     try {
       const { todo } = await deps.todoList.create({
         description,
+        ...(title === undefined ? {} : { title }),
         reminderTime: reminderTime ?? null,
       });
       return c.json(todo, 201);
@@ -126,7 +127,7 @@ export const updateTodoRoute = createRoute({
   tags: ['Todos'],
   summary: 'Edit a todo',
   description:
-    'Changes the description and/or reminder time of a todo. A null `reminderTime` clears the reminder. The agent sees the change on its next step, and the reminder is rescheduled immediately.',
+    'Changes the description, title and/or reminder time of a todo. A null `reminderTime` clears the reminder. The agent sees the change on its next step, and the reminder is rescheduled immediately.',
   request: {
     params: todoIdParamsSchema,
     body: {
@@ -151,11 +152,12 @@ export function updateTodo(
   return async (c) => {
     if (!deps.todoList.isAvailable()) return c.json(NOT_RUNNING, 503);
     const { id } = c.req.valid('param');
-    const { description, reminderTime } = c.req.valid('json');
+    const { description, title, reminderTime } = c.req.valid('json');
     if (isPast(reminderTime)) return c.json(REMINDER_IN_PAST, 400);
     try {
       const { todo } = await deps.todoList.update(id, {
         ...(description === undefined ? {} : { description }),
+        ...(title === undefined ? {} : { title }),
         ...(reminderTime === undefined ? {} : { reminderTime }),
       });
       if (!todo) return c.json(notFound(id), 404);

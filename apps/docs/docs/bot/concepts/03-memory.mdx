@@ -2,16 +2,27 @@
 title: Klex Bot Memory
 sidebar:
   label: Memory
-description: How a Klex Bot uses skills and past experience to carry out its work.
+description: How a Klex Bot learns from its work and uses past context.
 related:
   - /bot/concepts/data-directory
   - /bot/concepts/how-bots-work
   - /cloud/hosted-vs-local
 ---
 
-Memory helps a Klex Bot build on what it has learned and use context from past work. It brings together **skills**, including learned and pre-configured procedures, with relevant knowledge from the Bot's activity.
+Memory helps a Klex Bot build on its experience. As it works, it can learn useful information about people, projects, and past decisions, as well as procedures it can reuse. This helps it carry context into later work instead of starting from scratch each time.
 
-A Bot can use skills to handle familiar tasks and recall past context when it is useful, such as a project's terminology or an earlier decision. It can request recall in the background, and relevant context can also surface as it works. See [Agent Skills](/bot/concepts/agent-skills) for more on reusable procedures.
+## Working with your Bot's memory
+
+When you talk to your Bot or ask it to do a task, it can use relevant memories as context. It can also look back at earlier activity when it needs more information. For example, a Bot working on a project may recall the team's terminology or an earlier decision.
+
+You can ask your Bot what it remembers about a topic, tell it when something has changed, or explain a process you want it to learn. Give it enough context to understand what matters and why.
+
+Learning happens in the background, and the Bot may not remember every detail or recall the right information every time. If something is important, check its answer and provide or correct the context it needs.
+
+The Bot can also use **skills**, which are reusable procedures for tasks. Some skills come pre-configured, and others can be learned through work. See [Agent Skills](/bot/concepts/agent-skills) for more.
+
+<a id="how-administrators-access-them"></a>
+<a id="review-chats-and-skills"></a>
 
 ## Where chats and memory are stored
 
@@ -20,23 +31,4 @@ Chats and memory are stored in the Bot's data directory:
 - For a **Cloud-hosted Bot**, the directory is in the hosted environment.
 - For a **self-hosted Bot**, it is in the local folder used for the Bot's data.
 
-All Cloud-hosted Bot data, including memory, is encrypted in transit and at rest.
-
-<a id="how-administrators-access-them"></a>
-
-<a id="review-chats-and-skills"></a>
-
-## Review chats, skills, and memory
-
-Administrators can review chats and skills through the Bot's Admin API. The Klex Cloud dashboard is a frontend and reverse proxy for each Bot's Admin API. For more on storage, see [the data directory](/bot/concepts/data-directory).
-
-Starting with Klex Bot 0.42.0, the Admin API also provides read-only access to memory:
-
-- `GET /v1/memory/entities` lists and searches entities.
-- `GET /v1/memory/entities/{id}` returns an entity’s details. URL-encode the entity ID.
-- `GET /v1/memory/tags` lists tags.
-- `GET /v1/memory/graph` returns relationships between entities and skills.
-
-These endpoints do not edit or delete memory.
-
-For a self-hosted Bot, see [local Admin API access and security](/bot/guides/observability#access-the-local-admin-api). The local listener is disabled by default and has no authentication when enabled.
+All Cloud-hosted Bot data, including memory, is encrypted in transit and at rest. For more on storage, see [the data directory](/bot/concepts/data-directory).

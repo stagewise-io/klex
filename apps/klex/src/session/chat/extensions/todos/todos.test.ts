@@ -817,7 +817,7 @@ describe('Todos extension', () => {
       const text = extractTextParts(renderedReminder);
       expect(text.split('\n\n')).toEqual([
         hasBase
-          ? '# todos-diff\nadded: []\nremoved: []\ndescriptionUpdated: []\nreminderUpdated: []'
+          ? '# todos-diff\nadded: []\nremoved: []\ndescriptionUpdated: []\ntitleUpdated: []\nreminderUpdated: []'
           : '# todos\n  - id: aaaa\n    description: Task A\n    reminderTime: null',
         '# todo-reminder\ntodoId: aaaa',
       ]);
@@ -1112,7 +1112,62 @@ describe('Todos extension', () => {
     const diff = rendered.at(1);
     if (!diff) throw new Error('Expected a rendered todos diff');
     expect(extractTextParts(diff)).toBe(
-      `# todos-diff\nadded: []\nremoved: []\ndescriptionUpdated: |\n  - id: ${todo.id}\n    description: Edited by the operator\n    reminderTime: null\nreminderUpdated: []`,
+      `# todos-diff\nadded: []\nremoved: []\ndescriptionUpdated: |\n  - id: ${todo.id}\n    description: Edited by the operator\n    reminderTime: null\ntitleUpdated: []\nreminderUpdated: []`,
+    );
+  });
+
+  it('shows title-only edits to the model on its next step', async () => {
+    const { deps } = createMockDeps();
+    const ext = todosExt.create(deps);
+    await ext.onStart?.();
+
+    const { todo } = await todoList.create({
+      title: 'Check the deploy',
+      description: 'Check CLOUD-305 deploy for Ana',
+      reminderTime: null,
+    });
+    const history = [createTodosMessage([todo])];
+    expect(await latestTodosPart(ext, history)).toBeUndefined();
+
+    await todoList.update(todo.id, { title: 'Deploy check' });
+    const edited = await latestTodosPart(ext, history);
+    expect(edited?.todos).toEqual([{ ...todo, title: 'Deploy check' }]);
+
+    const rendered = ext.historyTransformer?.(
+      [...history, createTodosMessage(edited?.todos ?? [])],
+      {} as never,
+    ) as ExtendedUIMessage[];
+    const diff = rendered.at(1);
+    if (!diff) throw new Error('Expected a rendered todos diff');
+    expect(extractTextParts(diff)).toBe(
+      `# todos-diff\nadded: []\nremoved: []\ndescriptionUpdated: []\ntitleUpdated: |\n  - id: ${todo.id}\n    description: Check CLOUD-305 deploy for Ana\n    title: Deploy check\n    reminderTime: null\nreminderUpdated: []`,
+    );
+  });
+
+  it('treats untitled todos as unchanged until a title is set', async () => {
+    const { deps } = createMockDeps();
+    const ext = todosExt.create(deps);
+    await ext.onStart?.();
+
+    const { todo } = await todoList.create({
+      description: 'Legacy todo',
+      reminderTime: null,
+    });
+    const history = [createTodosMessage([{ ...todo }])];
+    expect(await latestTodosPart(ext, history)).toBeUndefined();
+
+    await todoList.update(todo.id, { title: 'Old task' });
+    const titled = await latestTodosPart(ext, history);
+    expect(titled?.todos).toEqual([{ ...todo, title: 'Old task' }]);
+
+    const rendered = ext.historyTransformer?.(
+      [...history, createTodosMessage(titled?.todos ?? [])],
+      {} as never,
+    ) as ExtendedUIMessage[];
+    const diff = rendered.at(1);
+    if (!diff) throw new Error('Expected a rendered todos diff');
+    expect(extractTextParts(diff)).toContain(
+      `titleUpdated: |\n  - id: ${todo.id}\n`,
     );
   });
 

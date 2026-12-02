@@ -110,6 +110,7 @@ interface TodosDiff {
   added: Todo[];
   removed: Todo[];
   descriptionUpdated: Todo[];
+  titleUpdated: Todo[];
   reminderUpdated: Todo[];
 }
 
@@ -120,6 +121,7 @@ function todosEqual(left: readonly Todo[], right: readonly Todo[]): boolean {
       (todo, index) =>
         todo.id === right[index]?.id &&
         todo.description === right[index]?.description &&
+        todo.title === right[index]?.title &&
         todo.reminderTime === right[index]?.reminderTime,
     )
   );
@@ -136,6 +138,10 @@ function computeDiff(prev: Todo[], current: Todo[]): TodosDiff {
       return (
         previous !== undefined && previous.description !== todo.description
       );
+    }),
+    titleUpdated: current.filter((todo) => {
+      const previous = prevById.get(todo.id);
+      return previous !== undefined && previous.title !== todo.title;
     }),
     reminderUpdated: current.filter((todo) => {
       const previous = prevById.get(todo.id);

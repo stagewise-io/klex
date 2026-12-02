@@ -590,9 +590,6 @@ class MemoryLoaderModule implements MemoryLoader {
         )
         .sort(lexical),
       unavailable,
-      ...(changedSections.size
-        ? { updatedSections: Object.fromEntries(changedSections) }
-        : {}),
     };
     this.deps.logger.debug(
       {

@@ -118,7 +118,7 @@ The MCP ingress extension's input-filter module accesses immutable projection de
 
 ### Autobiographical self memory
 
-KLEX-105 uses the existing format-7 entity fields for `self.md`; it changes runtime title reservation, prompts and loading, with no entity or writer-state representation change. Release baselines `v0.38.2` (format 7 introduction) and `v0.38.3-nightly20261125c001` retain writer-state schema/compatibility 1/5 and minimum Klex 0.38.2; those values remain unchanged. The optional `updatedSections` field on the existing memory-loading status annotation is a compatible additive presentation hint: older readers ignore it and preserve the underlying message data. Session schema/compatibility and its minimum binary version remain unchanged. No historical schema, fixture, migration, registry entry or manual recovery changes are needed.
+KLEX-105 uses existing entity fields for `self.md`; it changes runtime title reservation, prompts and loading, with no representation change. Checked release baselines `v0.38.2` (format 7 introduction) and `v0.40.1-nightly20261201c001` use format 7; their contracts remain intact. After rebasing onto `4bb06a1a`, self uses main's format 9 and registered writer-state schema/compatibility 1/7, minimum Klex 0.42.0, without changing those versions or historical conversions. Loading uses the existing `loadedMemories` and position-stable `memoryUpdates` annotations, with no new status fields. Session schema/compatibility and its minimum binary version remain unchanged. No historical schema, fixture, migration, registry entry or manual recovery changes are needed.
 
 JSON documents contain a top-level `_klex` property. SQLite databases store equivalent values in the `meta` table.
 

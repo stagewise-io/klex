@@ -100,7 +100,12 @@ export function normalizeTag(path: string): string {
     kept.push(segments[0].slice(0, 100).replace(/-+$/, ''));
   return kept.join('/') || 'untagged';
 }
-const uniqueTags = (tags: readonly string[]): string[] => [...new Set(tags)];
+function uniqueTags(tags: readonly string[], id: string): string[] {
+  const unique = [...new Set(tags)];
+  return isSelfEntityId(id)
+    ? [...unique.filter((tag) => tag !== 'self').slice(0, 19), 'self']
+    : unique.slice(0, 20);
+}
 const keyPathSchema = z
   .string()
   .max(200)
@@ -844,7 +849,10 @@ export function mergedEntity(
     sections,
     frontmatter: {
       ...frontmatter,
-      Tags: uniqueTags([...frontmatter.Tags, ...drop.frontmatter.Tags]),
+      Tags: uniqueTags(
+        [...frontmatter.Tags, ...drop.frontmatter.Tags],
+        keep.id,
+      ),
       LinkedIdentities: identities,
       LoadOn: dedupeLoadOn(
         [...frontmatter.LoadOn, ...drop.frontmatter.LoadOn],
@@ -1348,9 +1356,7 @@ class EntityStoreModule implements EntityStore {
         id,
         frontmatter: {
           FormatVersion: 9,
-          Tags: uniqueTags(
-            id === SELF_ENTITY_ID ? [...input.tags, 'self'] : input.tags,
-          ),
+          Tags: uniqueTags(input.tags, id),
           CreatedAt: at,
           LastUpdatedAt: at,
           LastReadAt: null,
@@ -1415,11 +1421,7 @@ class EntityStoreModule implements EntityStore {
       this.checkIdentities(identities, previousId);
       entity.frontmatter = {
         ...previous,
-        Tags: uniqueTags(
-          entity.id === SELF_ENTITY_ID
-            ? [...(patch.tags ?? previous.Tags), 'self']
-            : (patch.tags ?? previous.Tags),
-        ),
+        Tags: uniqueTags(patch.tags ?? previous.Tags, entity.id),
         LinkedIdentities: identities,
         LoadOn: dedupeLoadOn(patch.loadOn ?? previous.LoadOn, identities),
         RelatedTo: combineRelations(patch.relatedTo ?? previous.RelatedTo),

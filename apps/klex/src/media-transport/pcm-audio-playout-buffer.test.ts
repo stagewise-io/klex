@@ -147,6 +147,42 @@ describe('PcmAudioPlayoutBuffer', () => {
     await buffer.close();
   });
 
+  it('pads silence below the pad threshold but never ahead of speech', async () => {
+    vi.useFakeTimers();
+    const buffer = createPcmAudioPlayoutBuffer({
+      targetBufferMs: 60,
+      maxBufferMs: 200,
+      padSilenceBelowMs: 40,
+    });
+    const iterator = buffer.audioOutput[Symbol.asyncIterator]();
+    for (const value of [9_000, 0, 0]) await buffer.write(frame(value));
+
+    const played: number[] = [];
+    const play = async (count: number) => {
+      for (let index = 0; index < count; index += 1) {
+        const next = iterator.next();
+        await vi.advanceTimersByTimeAsync(20);
+        played.push(sample(await nextFrameFrom(next)));
+      }
+    };
+    await play(4);
+    // The next padded frame is already waiting in the one-frame output queue.
+    expect(buffer.stats()).toMatchObject({
+      bufferedDurationMs: 20,
+      underrunCount: 0,
+      insertedSilenceCount: 3,
+    });
+
+    for (const value of [7_000, 6_000, 5_000]) await buffer.write(frame(value));
+    await play(4);
+    expect(played).toEqual([9_000, 0, 0, 0, 0, 0, 7_000, 6_000]);
+    expect(buffer.stats()).toMatchObject({
+      underrunCount: 0,
+      insertedSilenceCount: 3,
+    });
+    await buffer.close();
+  });
+
   it('does not burst frames to catch up after a late deadline', async () => {
     vi.useFakeTimers();
     let nowMs = 0;

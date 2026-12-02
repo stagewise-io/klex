@@ -65,6 +65,37 @@ and a mocked SDK, not live credentials. After deployment, verify `$pageview` and
 `$autocapture` in PostHog's live events view, inspect the actual event properties,
 and confirm that no recordings appear.
 
+## Voice previews
+
+Cloud's voice picker plays static samples from
+`https://www.klex.bot/voice-previews/<locale>/<model>/<voice>.mp3`. Every voice
+says the same line per locale. `public/voice-previews/manifest.json` lists each
+sample with its size, duration and SHA-256. Bots do not generate previews.
+
+`scripts/voice-previews/voices.json` defines the locales and their lines, the
+models and the voice set per model. Cloud keeps its own copy of the voice sets
+and labels, so change both together. Each model has its own samples: one model's
+recordings never stand in for another's, including gpt-live-1 and gpt-live-1.1.
+
+To add or regenerate samples, edit `voices.json` and run, from the repository
+root:
+
+```sh
+OPENAI_API_KEY=… GEMINI_API_KEY=… node apps/website/scripts/voice-previews/generate.mjs \
+  [--locale en] [--model gpt-live-1.1] [--voice marin] [--force]
+```
+
+The script needs Node 22 or later and ffmpeg/ffprobe. It keeps existing samples
+unless `--force` is passed, and regenerates every sample of a locale whose line
+changed. Each recording is trimmed, loudness-normalized and encoded as mono
+48 kbps MP3. An OpenAI transcription must match the line, otherwise the sample is
+retried. Missing samples are listed at the end and the exit code is 1. Listen to
+new samples before committing them. Samples keep their URLs and are cached for a
+day, so a regenerated sample can take up to a day to reach every listener.
+
+`src/voice-previews/manifest.test.ts` checks that every configured sample exists
+and matches the manifest.
+
 ## Development demos
 
 `bot-card-demo.html` still uses the prototype card, roster, mascot, and shared styles. Those modules remain separate from the homepage. The previous `/old/` homepage and its exclusive source files have been removed.

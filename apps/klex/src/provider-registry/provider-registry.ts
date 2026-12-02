@@ -5,7 +5,6 @@ import type {
   JSONObject,
   LanguageModelV4,
 } from '@ai-sdk/provider';
-import { generateText } from 'ai';
 import { z } from 'zod';
 
 import type { ModuleLogger, RootLogger } from '@stagewise/logger';
@@ -47,8 +46,6 @@ import {
   type ModelValidationResult,
   modelValidationResult,
 } from './model-validation';
-import { isOpenAILiveVoice } from './providers/voice-preview';
-import { VOICE_PREVIEW_VERSION } from './providers/voice-preview-context';
 import { withRemoteInputMapping } from './remote-input';
 import { createVoiceOperations } from './voice-operations';
 
@@ -73,7 +70,6 @@ export type ProviderErrorCode =
   | 'connectivity_failed'
   | 'discovery_failed'
   | 'unsupported_operation'
-  | 'preview_failed'
   | 'rate_limited'
   | 'conflict'
   | 'referential_integrity'
@@ -153,6 +149,7 @@ export interface ProviderVoice {
   voiceId: string;
   displayName: string;
   description?: string;
+  /** Always false: previews are static samples on the Klex website. */
   isPreviewAvailable: boolean;
 }
 
@@ -160,23 +157,6 @@ export interface ProviderVoiceList {
   defaultVoiceId?: string;
   voices: readonly ProviderVoice[];
   stale?: boolean;
-}
-
-export interface ProviderVoicePreviewContext {
-  name: string;
-  soul: string | null;
-  /** Used only by transports that require text commentary before speaking. */
-  generateIntroduction?: (
-    instructions: string,
-    signal: AbortSignal,
-  ) => Promise<string>;
-}
-
-export interface ProviderVoicePreview {
-  audio: Uint8Array;
-  mimeType: 'audio/wav';
-  sourceModelId: string;
-  mode: 'live';
 }
 
 export interface ProviderInstance {
@@ -313,13 +293,6 @@ export interface ProviderDefinition {
     modelId: string,
     signal: AbortSignal,
   ): Promise<ProviderOperationResult<ProviderVoiceList>>;
-  getVoicePreview?(
-    instance: ProviderInstance,
-    modelId: string,
-    voiceId: string,
-    signal: AbortSignal,
-    context?: ProviderVoicePreviewContext,
-  ): Promise<ProviderOperationResult<ProviderVoicePreview>>;
   resolveModelMetadata?(
     modelId: string,
   ): Omit<ProviderModel, 'modelId'> | undefined;
@@ -424,12 +397,6 @@ export interface ProviderRegistry extends ProviderModelResolver {
     refresh?: boolean,
     signal?: AbortSignal,
   ): Promise<ProviderOperationResult<ProviderVoiceList>>;
-  getVoicePreview(
-    id: string,
-    modelId: string,
-    voiceId: string,
-    signal?: AbortSignal,
-  ): Promise<ProviderOperationResult<ProviderVoicePreview>>;
   start(): Promise<void>;
   close(): Promise<void>;
   listProviderTypes(): readonly ProviderTypeInfo[];
@@ -494,7 +461,6 @@ export interface ProviderRegistryDependencies {
   logging: RootLogger;
   definitions: readonly ProviderDefinition[];
   config?: Config;
-  getSoul?: () => string | null;
   credentials?: ProviderCredentialStore;
 }
 
@@ -521,7 +487,6 @@ class ProviderRegistryModule implements ProviderRegistry {
       logger: ModuleLogger;
       definitions: readonly ProviderDefinition[];
       config?: Config;
-      getSoul?: () => string | null;
       credentials?: ProviderCredentialStore;
     },
   ) {
@@ -1426,114 +1391,6 @@ class ProviderRegistryModule implements ProviderRegistry {
     );
   }
 
-  async getVoicePreview(
-    id: string,
-    modelId: string,
-    voiceId: string,
-    signal?: AbortSignal,
-  ): Promise<ProviderOperationResult<ProviderVoicePreview>> {
-    const instance = this.getInstance(id);
-    if (!instance.ok) return instance;
-    const definition = this.requireDefinition(instance.value.type);
-    if (!definition.getVoicePreview)
-      return failure(
-        'unsupported_operation',
-        'Voice previews are unavailable for this provider',
-      );
-    const signature = this.settingsSignature(instance.value.settings);
-    const voices = await this.listVoices(id, modelId, false, signal);
-    if (!voices.ok) return voices;
-    const voice = voices.value.voices.find((item) => item.voiceId === voiceId);
-    if (!voice)
-      return failure(
-        'invalid_configuration',
-        'Voice is not supported by this model',
-      );
-    if (!voice.isPreviewAvailable)
-      return failure(
-        'unsupported_operation',
-        'Preview is unavailable for this voice',
-      );
-    const current = this.getInstance(id);
-    if (
-      !current.ok ||
-      this.settingsSignature(current.value.settings) !== signature
-    )
-      return failure(
-        'invalid_configuration',
-        'Provider changed during preview request',
-      );
-    let context: ProviderVoicePreviewContext;
-    let contextSignature: string;
-    const dependencies: { id: string; signature: string }[] = [];
-    try {
-      const config = this.deps.config?.get();
-      const live = isOpenAILiveVoice(instance.value, modelId);
-      const chat = live ? config?.modelSelection.chat[0] : undefined;
-      const chatInstance = chat ? this.getInstance(chat.providerId) : undefined;
-      if (chat && chatInstance?.ok)
-        dependencies.push({
-          id: chat.providerId,
-          signature: this.settingsSignature(chatInstance.value.settings),
-        });
-      context = {
-        name: config?.officialName ?? 'Agent',
-        soul: this.deps.getSoul?.() ?? null,
-        ...(chat && {
-          generateIntroduction: async (
-            instructions: string,
-            abortSignal: AbortSignal,
-          ) => {
-            const result = await generateText({
-              model: this.getLanguageModel(chat),
-              system: instructions,
-              prompt: 'Write a fresh introduction for this voice audition now.',
-              // This budget includes reasoning tokens on supported chat models.
-              // A 64-token total cap can exhaust reasoning before any text is emitted.
-              maxOutputTokens: 2048,
-              maxRetries: 0,
-              abortSignal,
-              ...(chat.providerOptions && {
-                providerOptions: z
-                  .record(z.string(), z.record(z.string(), z.json()))
-                  .parse(chat.providerOptions),
-              }),
-            });
-            return result.text.trim();
-          },
-        }),
-      };
-      contextSignature = this.settingsSignature({
-        name: context.name,
-        soul: context.soul,
-        version: VOICE_PREVIEW_VERSION,
-        chat,
-        chatSettings: chatInstance?.ok
-          ? this.settingsSignature(chatInstance.value.settings)
-          : undefined,
-      });
-    } catch {
-      return failure('preview_failed', 'Could not read voice preview context');
-    }
-    return this.voices.preview(
-      id,
-      signature,
-      modelId,
-      voiceId,
-      (abort) =>
-        definition.getVoicePreview!(
-          instance.value,
-          modelId,
-          voiceId,
-          abort,
-          context,
-        ),
-      signal,
-      contextSignature,
-      dependencies,
-    );
-  }
-
   async testConnection(
     id: ProviderInstanceId,
   ): Promise<ProviderOperationResult<ProviderConnectionResult>> {
@@ -2087,7 +1944,8 @@ function providerMetadata(definition: ProviderDefinition): ProviderMetadata {
     capabilities: {
       modelDiscovery: definition.discoverModels !== undefined,
       voiceDiscovery: definition.listVoices !== undefined,
-      voicePreview: definition.getVoicePreview !== undefined,
+      // Retained for API compatibility; samples are static website assets.
+      voicePreview: false,
       connectivityTest: true,
       customModels: true,
       generation: definition.createLanguageModel !== undefined,
@@ -2141,7 +1999,6 @@ export function createProviderRegistry(
     }),
     definitions: deps.definitions,
     ...(deps.config && { config: deps.config }),
-    ...(deps.getSoul && { getSoul: deps.getSoul }),
     ...(deps.credentials && { credentials: deps.credentials }),
   });
 }

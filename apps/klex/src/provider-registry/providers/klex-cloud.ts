@@ -30,12 +30,7 @@ import {
   testDiscoveryConnection,
   unavailable,
 } from './shared';
-import { discoverOpenAiVoices } from './voice-catalogs';
-import {
-  generateVoicePreview,
-  isOpenAILiveVoice,
-  openAiVoiceCatalogModelId,
-} from './voice-preview';
+import { discoverOpenAiVoices, openAiVoiceProfile } from './voice-catalogs';
 
 // Every adapter uses this name, so `providerOptions['klex-cloud']` applies to
 // all protocols. The Anthropic adapter also reads `providerOptions.anthropic`.
@@ -171,14 +166,14 @@ export const klexCloudProviderDefinition = {
   resolveModelMetadata,
   resolveAuthoritativeModelMetadata: resolveExactModelMetadata,
   createLanguageModel,
-  listVoices: (instance, modelId, signal) =>
-    isOpenAILiveVoice(instance, modelId)
-      ? discoverOpenAiVoices(
-          openAiVoiceCatalogModelId(instance, modelId),
-          signal,
-        )
-      : Promise.resolve(available({ voices: [] })),
-  getVoicePreview: generateVoicePreview,
+  listVoices: (instance, modelId, signal) => {
+    // Klex Cloud model IDs may carry an `openai/` prefix.
+    const catalogModelId = modelId.replace(/^openai\//i, '');
+    return resolveKlexCloudProtocol(instance.settings, modelId) ===
+      'openai-live' && openAiVoiceProfile(catalogModelId) === 'live'
+      ? discoverOpenAiVoices(catalogModelId, signal)
+      : Promise.resolve(available({ voices: [] }));
+  },
   discoverModels,
   testConnection: (instance, signal) =>
     testDiscoveryConnection(

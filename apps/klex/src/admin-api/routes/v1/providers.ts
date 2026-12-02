@@ -30,8 +30,6 @@ import {
   providerVoicesResponseSchema,
   updateKnownModelBodySchema,
   updateProviderBodySchema,
-  voicePreviewAudioSchema,
-  voicePreviewBodySchema,
 } from './schemas';
 
 export interface ProviderRouteDependencies {
@@ -93,15 +91,11 @@ const voiceErrors = {
   },
   429: {
     content: { 'application/json': { schema: errorResponseSchema } },
-    description: 'Preview generation rate limit',
+    description: 'Voice discovery rate limit',
   },
   500: {
     content: { 'application/json': { schema: errorResponseSchema } },
     description: 'Internal error',
-  },
-  502: {
-    content: { 'application/json': { schema: errorResponseSchema } },
-    description: 'Upstream preview failure',
   },
 };
 
@@ -134,62 +128,6 @@ export function getProviderVoices(
       return c.json({ ...result.value, voices: [...result.value.voices] }, 200);
     if (result.code === 'not_found') return c.json(failureBody(result), 404);
     if (result.code === 'rate_limited') return c.json(failureBody(result), 429);
-    if (result.code === 'internal_error')
-      return c.json(failureBody(result), 500);
-    return c.json(failureBody(result), 400);
-  };
-}
-
-export const getVoicePreviewRoute = createRoute({
-  method: 'post',
-  path: '/v1/providers/{id}/voices/preview',
-  tags: ['Providers'],
-  summary:
-    'Generate or retrieve an isolated same-model audio preview (potentially billable)',
-  request: {
-    params: providerIdParamSchema,
-    body: {
-      required: true,
-      content: { 'application/json': { schema: voicePreviewBodySchema } },
-    },
-  },
-  responses: {
-    200: {
-      content: { 'audio/wav': { schema: voicePreviewAudioSchema } },
-      description:
-        'PCM16 mono WAV; X-Voice-Preview-Model is the selected model, X-Voice-Preview-Mode is live',
-    },
-    ...voiceErrors,
-  },
-});
-export function getVoicePreview(
-  deps: ProviderRouteDependencies,
-): RouteHandler<typeof getVoicePreviewRoute> {
-  return async (c) => {
-    const { modelId, voiceId } = c.req.valid('json');
-    const result = await deps.providerRegistry.getVoicePreview(
-      c.req.valid('param').id,
-      modelId,
-      voiceId,
-      c.req.raw.signal,
-    );
-    c.header('Cache-Control', 'private, no-store');
-    if (result.ok) {
-      c.header('Content-Type', result.value.mimeType);
-      c.header(
-        'X-Voice-Preview-Model',
-        encodeURIComponent(result.value.sourceModelId),
-      );
-      c.header('X-Voice-Preview-Mode', result.value.mode);
-      return c.body(new Uint8Array(result.value.audio), 200);
-    }
-    if (result.code === 'not_found') return c.json(failureBody(result), 404);
-    if (result.code === 'rate_limited') return c.json(failureBody(result), 429);
-    if (
-      result.code === 'preview_failed' ||
-      result.code === 'connectivity_failed'
-    )
-      return c.json(failureBody(result), 502);
     if (result.code === 'internal_error')
       return c.json(failureBody(result), 500);
     return c.json(failureBody(result), 400);

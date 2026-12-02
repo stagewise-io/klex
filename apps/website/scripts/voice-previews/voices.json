@@ -1,0 +1,101 @@
+{
+  "locales": {
+    "en": {
+      "name": "English",
+      "line": "Hi, I'm a Klex Bot. This is how I'll sound when we talk.",
+      "speechLanguage": "en-US"
+    },
+    "de": {
+      "name": "German",
+      "line": "Hallo, ich bin ein Klex Bot. So klinge ich, wenn wir miteinander sprechen.",
+      "speechLanguage": "de-DE"
+    }
+  },
+  "voiceSets": {
+    "openai-live": [
+      "marin",
+      "cedar",
+      "gleam",
+      "meridian",
+      "halo",
+      "vesper",
+      "pearl",
+      "stone",
+      "nuri",
+      "flitz"
+    ],
+    "openai-realtime": [
+      "marin",
+      "cedar",
+      "alloy",
+      "coral",
+      "sage",
+      "shimmer",
+      "ash",
+      "verse"
+    ],
+    "gemini": [
+      "kore",
+      "puck",
+      "aoede",
+      "charon",
+      "zephyr",
+      "leda",
+      "achird",
+      "sulafat",
+      "schedar",
+      "achernar"
+    ]
+  },
+  "models": {
+    "gpt-live-1.1": {
+      "protocol": "openai-live",
+      "voiceSet": "openai-live"
+    },
+    "gpt-live-1": {
+      "protocol": "openai-live",
+      "voiceSet": "openai-live",
+      "commentary": true
+    },
+    "gpt-realtime-2.1": {
+      "protocol": "openai-realtime",
+      "voiceSet": "openai-realtime"
+    },
+    "gpt-realtime-2.1-mini": {
+      "protocol": "openai-realtime",
+      "voiceSet": "openai-realtime"
+    },
+    "gpt-realtime-2": {
+      "protocol": "openai-realtime",
+      "voiceSet": "openai-realtime"
+    },
+    "gpt-realtime-1.5": {
+      "protocol": "openai-realtime",
+      "voiceSet": "openai-realtime"
+    },
+    "gpt-realtime": {
+      "protocol": "openai-realtime",
+      "voiceSet": "openai-realtime"
+    },
+    "gpt-realtime-mini": {
+      "protocol": "openai-realtime",
+      "voiceSet": "openai-realtime"
+    },
+    "gemini-3.8-live": {
+      "protocol": "gemini-live",
+      "voiceSet": "gemini"
+    },
+    "gemini-3.1-flash-live-preview": {
+      "protocol": "gemini-live",
+      "voiceSet": "gemini"
+    },
+    "gemini-2.5-flash-native-audio-preview-12-2025": {
+      "protocol": "gemini-live",
+      "voiceSet": "gemini"
+    },
+    "gemini-2.5-flash-native-audio-preview-09-2025": {
+      "protocol": "gemini-live",
+      "voiceSet": "gemini"
+    }
+  }
+}

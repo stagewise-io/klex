@@ -124,6 +124,14 @@ export function startAuthorization(
           { error: 'MCP server not found', code: 'server_not_found' },
           404,
         );
+      case 'approval_required':
+        return c.json(
+          {
+            error: 'MCP server requires approval before connecting',
+            code: 'approval_required',
+          },
+          409,
+        );
       case 'unsupported_transport':
         return c.json(
           {

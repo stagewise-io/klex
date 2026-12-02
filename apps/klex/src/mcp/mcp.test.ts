@@ -2984,7 +2984,7 @@ describe('MCP approval gate', () => {
           }),
         ]);
         expect(await mcp.requestAuthorization('pending')).toEqual({
-          outcome: 'unavailable',
+          outcome: 'approval_required',
         });
         expect(connect).not.toHaveBeenCalled();
         await config.publish({ pending: { type, url: server.url } });

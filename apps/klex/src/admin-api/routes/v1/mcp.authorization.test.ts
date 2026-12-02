@@ -162,6 +162,7 @@ describe('PUT /v1/mcp-servers/{name}/authorization', () => {
 
   it.each([
     ['not_found', 404, 'server_not_found'],
+    ['approval_required', 409, 'approval_required'],
     ['unsupported_transport', 409, 'unsupported_transport'],
     ['manual_credentials', 409, 'manual_credentials'],
     ['already_connected', 409, 'already_connected'],

@@ -369,6 +369,8 @@ export type RequestAuthorizationResult =
   | { outcome: 'pending'; authorization: PendingAuthorization }
   /** No such MCP server is configured. */
   | { outcome: 'not_found' }
+  /** The server requires approval before connecting. */
+  | { outcome: 'approval_required' }
   /** A stdio server, which never speaks OAuth. */
   | { outcome: 'unsupported_transport' }
   /** The server carries an explicitly configured `Authorization` header. */
@@ -2078,7 +2080,8 @@ class McpModule implements Mcp {
     const config = this.deps.config.getMcpServers()[serverName];
     if (!config) return { outcome: 'not_found' };
     if ('command' in config) return { outcome: 'unsupported_transport' };
-    if (config.approvalRequired === true) return { outcome: 'unavailable' };
+    if (config.approvalRequired === true)
+      return { outcome: 'approval_required' };
     if (!shouldUseAutomaticOAuth(config)) {
       return { outcome: 'manual_credentials' };
     }

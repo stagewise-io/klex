@@ -40,6 +40,16 @@ La vinculación a Cloud no es un requisito técnico para un Bot autoalojado. Kle
 
 El autoalojamiento del servicio Klex Cloud solo está disponible para clientes Enterprise.
 
+<a id="check-where-data-goes"></a>
+
+## Comprueba adónde van los datos
+
+El alojamiento determina dónde se ejecuta el Bot y dónde guarda sus datos. Un Bot autoalojado aún puede comunicarse con otros servicios. Revisa las conexiones y los ajustes de tu configuración:
+
+- **Modelos:** Comprueba qué proveedores y puntos de acceso usa el Bot y revisa sus políticas de datos. Las solicitudes a los modelos pueden incluir información del trabajo del Bot. Consulta [Modelos](/es/bot/concepts/models).
+- **Servicios conectados:** Los servidores MCP y sus aplicaciones conectadas pueden intercambiar datos con el Bot. Revisa cada conexión, los permisos de la cuenta y las políticas del servicio. Consulta [MCP y los Bots de Klex](/es/bot/concepts/mcp) y [Uso seguro de los Bots de Klex](/es/guides/secure-bot-usage).
+- **Analítica y telemetría:** Son sistemas distintos. Para un Bot autoalojado, revisa las opciones del proceso y el entorno, incluido cualquier punto de acceso de telemetría configurado. Consulta [Privacidad de datos](/es/cloud/data-privacy) para conocer los controles y el tratamiento en Cloud.
+
 <a id="manage-access-and-stop-a-bot"></a>
 
 ## Gestionar el acceso y detener un Bot

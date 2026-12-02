@@ -1,6 +1,7 @@
 import type { FilePart, TextPart } from 'ai';
 
 import { renderDataRecord } from '@/session/chat/utils/history-view';
+import { headText } from '@/shared-utilities/text';
 
 import {
   buildResourceAttrs,
@@ -49,8 +50,8 @@ export function diffText(
   old: ResourceSnapshot,
   new_: ResourceSnapshot,
 ): ResourceDiffResult {
-  const oldText = extractText(old.contents).slice(0, MAX_RESOURCE_TEXT_CHARS);
-  const newText = extractText(new_.contents).slice(0, MAX_RESOURCE_TEXT_CHARS);
+  const oldText = headText(extractText(old.contents), MAX_RESOURCE_TEXT_CHARS);
+  const newText = headText(extractText(new_.contents), MAX_RESOURCE_TEXT_CHARS);
   if (
     oldText === newText &&
     old.contentFingerprint !== new_.contentFingerprint

@@ -1,0 +1,89 @@
+import { describe, expect, it } from 'vitest';
+
+import { headText, sliceText, tailText, toWellFormedDeep } from './text';
+
+const emoji = '😀';
+
+describe('sliceText', () => {
+  it('matches String.prototype.slice when no pair is split', () => {
+    expect(sliceText('abcdef', 1, 4)).toBe('bcd');
+    expect(sliceText('abcdef', 2)).toBe('cdef');
+    expect(sliceText(`a${emoji}b`, 1, 3)).toBe(emoji);
+  });
+
+  it('moves boundaries inward instead of splitting a pair', () => {
+    const text = `a${emoji}b`;
+    expect(sliceText(text, 0, 2)).toBe('a');
+    expect(sliceText(text, 2)).toBe('b');
+    expect(sliceText(text, 2, 3)).toBe('');
+  });
+
+  it('clamps offsets', () => {
+    expect(sliceText('abc', -5, 99)).toBe('abc');
+    expect(sliceText('abc', 2, 1)).toBe('');
+    expect(sliceText('abc', 1.9, 2.9)).toBe('b');
+  });
+
+  it('never creates a lone surrogate at any offset', () => {
+    const text = `${emoji}x${emoji}${emoji}y${emoji}`;
+    for (let start = 0; start <= text.length; start++) {
+      for (let end = start; end <= text.length; end++) {
+        expect(sliceText(text, start, end).isWellFormed()).toBe(true);
+      }
+    }
+  });
+});
+
+describe('headText and tailText', () => {
+  it('keep at most the requested code units', () => {
+    const text = `ab${emoji}cd`;
+    expect(headText(text, 3)).toBe('ab');
+    expect(headText(text, 4)).toBe(`ab${emoji}`);
+    expect(tailText(text, 3)).toBe('cd');
+    expect(tailText(text, 4)).toBe(`${emoji}cd`);
+  });
+
+  it('return an empty string for non-positive lengths', () => {
+    expect(headText('abc', 0)).toBe('');
+    expect(tailText('abc', 0)).toBe('');
+    expect(tailText('abc', -1)).toBe('');
+  });
+
+  it('keep lone surrogates that were already in the input', () => {
+    expect(headText('a\ud83d', 2)).toBe('a\ud83d');
+  });
+});
+
+describe('toWellFormedDeep', () => {
+  it('replaces lone surrogates in nested strings', () => {
+    const input = {
+      prompt: 'a\ud83d',
+      messages: [
+        { role: 'user', content: [{ type: 'text', text: '\ude00b' }] },
+      ],
+    };
+    expect(toWellFormedDeep(input)).toEqual({
+      prompt: 'a\ufffd',
+      messages: [
+        { role: 'user', content: [{ type: 'text', text: '\ufffdb' }] },
+      ],
+    });
+    expect(input.prompt).toBe('a\ud83d');
+  });
+
+  it('returns well-formed values by identity', () => {
+    const input = { messages: [{ content: `ok ${emoji}` }] };
+    expect(toWellFormedDeep(input)).toBe(input);
+    expect(toWellFormedDeep(undefined)).toBeUndefined();
+  });
+
+  it('leaves non-plain objects untouched', () => {
+    const data = new Uint8Array([0xed, 0xa0, 0xbd]);
+    const url = new URL('https://example.test/');
+    const input = [{ type: 'file', data, url, text: '\ud83d' }];
+    const output = toWellFormedDeep(input);
+    expect(output[0]?.data).toBe(data);
+    expect(output[0]?.url).toBe(url);
+    expect(output[0]?.text).toBe('\ufffd');
+  });
+});

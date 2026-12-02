@@ -1,5 +1,7 @@
 import { stringify } from 'yaml';
 
+import { headText, tailText } from '@/shared-utilities/text';
+
 import type { FieldLimit, ValueLimit } from './types';
 
 const MAX_NODES = 200;
@@ -8,23 +10,24 @@ const MAX_DEPTH = 3;
 
 /**
  * Truncates `text` to `limit`. Non-positive limits yield `''` for the
- * length-bounded styles and `'…'` for `end-overflow`.
+ * length-bounded styles and `'…'` for `end-overflow`. Cuts never split a
+ * surrogate pair, so a kept side may be one code unit shorter.
  */
 export function truncateText(text: string, limit: FieldLimit): string {
   const max = Math.max(0, Math.floor(limit.max));
   if (text.length <= max) return text;
   switch (limit.truncate) {
     case 'end':
-      return max === 0 ? '' : `${text.slice(0, max - 1)}…`;
+      return max === 0 ? '' : `${headText(text, max - 1)}…`;
     case 'middle': {
       if (max === 0) return '';
       const keep = max - 1;
       const head = Math.ceil(keep / 2);
       const tail = Math.floor(keep / 2);
-      return `${text.slice(0, head)}…${tail > 0 ? text.slice(-tail) : ''}`;
+      return `${headText(text, head)}…${tailText(text, tail)}`;
     }
     case 'end-overflow':
-      return `${text.slice(0, max)}…`;
+      return `${headText(text, max)}…`;
   }
 }
 
@@ -137,7 +140,7 @@ export function keyValueLines(value: unknown): string {
 export function compactJson(value: unknown): string {
   if (value === undefined) return '[undefined]';
   if (typeof value === 'string') {
-    return JSON.stringify(value.slice(0, MAX_STRING_LENGTH));
+    return JSON.stringify(headText(value, MAX_STRING_LENGTH));
   }
 
   let nodes = 0;
@@ -148,7 +151,7 @@ export function compactJson(value: unknown): string {
         throw new Error('compact JSON node limit exceeded');
       }
       if (typeof nestedValue === 'string') {
-        return nestedValue.slice(0, MAX_STRING_LENGTH);
+        return headText(nestedValue, MAX_STRING_LENGTH);
       }
       if (typeof nestedValue === 'object' && nestedValue !== null) {
         if (seen.has(nestedValue)) return '[Circular]';

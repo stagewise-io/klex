@@ -36,6 +36,7 @@ import {
 } from '@/session/chat/utils/history-view';
 import { SessionInboxUrgency } from '@/session/inbox';
 import type { ChildSessionHandle } from '@/session/types';
+import { headText } from '@/shared-utilities/text';
 import type { SkillRegistry } from '@/skills';
 
 import {
@@ -601,8 +602,8 @@ class RecallReader implements Extension {
           const notice = '\n[Result bounded; evidence may be incomplete.]';
           const bounded =
             text.length > allowance
-              ? `${text.slice(0, Math.max(0, allowance - notice.length))}${notice}`.slice(
-                  0,
+              ? headText(
+                  `${headText(text, allowance - notice.length)}${notice}`,
                   allowance,
                 )
               : text;

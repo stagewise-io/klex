@@ -10,6 +10,7 @@ import {
   formatSkill,
 } from '@/session/chat/extensions/memory/loading';
 import { field } from '@/session/chat/utils/history-view';
+import { sliceText } from '@/shared-utilities/text';
 import {
   MAX_BODY_LENGTH,
   MAX_DESCRIPTION_LENGTH,
@@ -410,7 +411,7 @@ function searchEntity(entity: MemoryEntity, query: string) {
         return {
           section,
           line,
-          text: `${start ? '…' : ''}${text.slice(start, start + 240)}${text.length > start + 240 ? '…' : ''}`,
+          text: `${start ? '…' : ''}${sliceText(text, start, start + 240)}${text.length > start + 240 ? '…' : ''}`,
         };
       }),
   };

@@ -1,3 +1,5 @@
+import { headText } from '@/shared-utilities/text';
+
 import type { ContextDataContent } from './resource-handlers';
 
 // ---------------------------------------------------------------------------
@@ -14,13 +16,13 @@ export function truncateUtf8(value: string, maxBytes: number): string {
   while (low < high) {
     const middle = Math.ceil((low + high) / 2);
     if (
-      Buffer.byteLength(value.slice(0, middle), 'utf8') + suffixBytes <=
+      Buffer.byteLength(headText(value, middle), 'utf8') + suffixBytes <=
       maxBytes
     )
       low = middle;
     else high = middle - 1;
   }
-  return `${value.slice(0, low)}${suffix}`;
+  return `${headText(value, low)}${suffix}`;
 }
 
 /**

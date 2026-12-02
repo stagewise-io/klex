@@ -33,6 +33,7 @@ import {
   type PreparedInferenceContext,
   renderInteractionUpdateText,
 } from '@/session/interaction';
+import { tailText } from '@/shared-utilities/text';
 
 import { monitorRealtimeAudio } from '../audio-telemetry';
 import type {
@@ -1146,8 +1147,9 @@ export class GeminiLiveSession implements RealtimeModelSession {
     this.callLogChars += text.length;
     const newest = this.callLog.at(-1);
     if (newest && newest.text.length > MAX_CALL_LOG_CHARS) {
-      this.callLogChars -= newest.text.length - MAX_CALL_LOG_CHARS;
-      newest.text = newest.text.slice(-MAX_CALL_LOG_CHARS);
+      const kept = tailText(newest.text, MAX_CALL_LOG_CHARS);
+      this.callLogChars -= newest.text.length - kept.length;
+      newest.text = kept;
     }
     while (
       this.callLog.length > 1 &&

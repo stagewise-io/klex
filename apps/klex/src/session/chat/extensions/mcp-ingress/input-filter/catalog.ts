@@ -2,6 +2,8 @@ import { createHash } from 'node:crypto';
 
 import z from 'zod';
 
+import { headText } from '@/shared-utilities/text';
+
 export const selectionSchema = z.strictObject({
   keep: z.array(z.array(z.string()).max(16)).max(128),
 });
@@ -70,8 +72,8 @@ export function catalog(value: unknown): Catalog {
       sample: Array.isArray(item)
         ? '[atomic array]'
         : typeof item === 'string'
-          ? JSON.stringify(item.slice(0, policy.sampleCharacters))
-          : JSON.stringify(item).slice(0, policy.sampleCharacters),
+          ? JSON.stringify(headText(item, policy.sampleCharacters))
+          : headText(JSON.stringify(item), policy.sampleCharacters),
     });
   };
   visit(value, []);

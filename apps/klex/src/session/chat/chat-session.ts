@@ -55,6 +55,7 @@ import type {
 } from '@/session/types';
 import type { SessionHistory, SessionHistoryRecorder } from '@/session-history';
 import { summarizeGenerationFailure } from '@/session-history/generation-health';
+import { toWellFormedDeep } from '@/shared-utilities/text';
 import type { SkillRegistry } from '@/skills';
 import type { TelemetryMetrics } from '@/telemetry-metrics';
 import {
@@ -996,10 +997,10 @@ class ChatSessionModule implements AgentSession {
                 : this.conversationEpoch?.beginGeneration();
               const result = await generateText({
                 model,
-                system: args.system,
+                system: toWellFormedDeep(args.system),
                 ...(args.messages
-                  ? { messages: args.messages }
-                  : { prompt: args.prompt ?? '' }),
+                  ? { messages: toWellFormedDeep(args.messages) }
+                  : { prompt: toWellFormedDeep(args.prompt ?? '') }),
                 tools: args.tools,
                 // Structured callers may execute tools once, then produce their
                 // final object in a tool-free step. Other callers stay single-step.

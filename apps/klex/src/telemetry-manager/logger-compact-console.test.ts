@@ -1,0 +1,65 @@
+import { APICallError } from 'ai';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+import { createLogger } from '@stagewise/logger';
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+/** Lines a headless (non-verbose console) logger prints. */
+function captureConsole(): string[] {
+  const lines: string[] = [];
+  vi.spyOn(console, 'log').mockImplementation((line: unknown) => {
+    lines.push(String(line));
+  });
+  return lines;
+}
+
+describe('compact console log line', () => {
+  it('keeps provider errors whole with credentials masked', () => {
+    const lines = captureConsole();
+    const logger = createLogger({ name: 'klex', verbose: false });
+    const responseBody = JSON.stringify({
+      error: {
+        message: `Invalid body: failed to parse JSON value. ${'x'.repeat(400)}`,
+        code: 'invalid_json',
+      },
+    });
+    const error = new APICallError({
+      message: 'Invalid body: failed to parse JSON value.',
+      url: 'https://gateway.example.test/v1/responses?key=SECRET_QUERY',
+      requestBodyValues: { input: 'PROMPT_CONTENT' },
+      statusCode: 400,
+      responseHeaders: { 'x-request-id': 'req_123', authorization: 'SECRET' },
+      responseBody,
+      isRetryable: false,
+    });
+    error.message += ' Bearer SECRET_BEARER sk-proj-SECRETSECRETSECRET1234';
+
+    logger.warn(
+      { error, modelId: 'gpt' },
+      'Extension generateText model failed',
+    );
+
+    const line = lines.at(-1) ?? '';
+    expect(line.length).toBeGreaterThan(600);
+    expect(line).toContain('"statusCode":400');
+    expect(line).toContain('gateway.example.test/v1/responses');
+    expect(line).toContain('invalid_json');
+    expect(line).toContain('x'.repeat(400));
+    expect(line).not.toContain('SECRET');
+    expect(line).not.toContain('PROMPT_CONTENT');
+  });
+
+  it('still caps non-error fields', () => {
+    const lines = captureConsole();
+    const logger = createLogger({ name: 'klex', verbose: false });
+
+    logger.warn({ detail: 'y'.repeat(1_000) }, 'Long detail');
+
+    const line = lines.at(-1) ?? '';
+    expect(line).toContain('…');
+    expect(line).not.toContain('y'.repeat(300));
+  });
+});

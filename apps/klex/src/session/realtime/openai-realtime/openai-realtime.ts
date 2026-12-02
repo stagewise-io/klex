@@ -20,6 +20,7 @@ import {
   type PreparedInferenceContext,
   renderInteractionUpdateText,
 } from '@/session/interaction';
+import { headText } from '@/shared-utilities/text';
 
 import { monitorRealtimeAudio } from '../audio-telemetry';
 import type {
@@ -907,7 +908,7 @@ function sliceByRatio(text: string, ratio: number): string {
   if (ratio <= 0) return '';
   const cut = Math.max(1, Math.round(text.length * ratio));
   if (cut >= text.length) return text;
-  const head = text.slice(0, cut);
+  const head = headText(text, cut);
   const boundary = head.lastIndexOf(' ');
   return (boundary > 0 ? head.slice(0, boundary) : head).trimEnd();
 }

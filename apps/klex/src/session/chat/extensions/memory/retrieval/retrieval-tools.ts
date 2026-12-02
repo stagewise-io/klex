@@ -8,6 +8,7 @@ import type {
   ExtensionFactory,
   StepCompleteEvent,
 } from '@/session/chat/extensions/extension-api';
+import { headText } from '@/shared-utilities/text';
 
 import {
   compactRecallScopeSchema,
@@ -217,10 +218,12 @@ class RetrievalToolsExt implements Extension {
             after,
             owner,
           );
-          const text = entries
-            .map((entry) => `${entry.occurredAt}: ${entry.text}`)
-            .join('\n\n')
-            .slice(0, retrieval.maxContextReadCharacters);
+          const text = headText(
+            entries
+              .map((entry) => `${entry.occurredAt}: ${entry.text}`)
+              .join('\n\n'),
+            retrieval.maxContextReadCharacters,
+          );
           budget.outputCharacters += JSON.stringify({ text }).length;
           if (
             budget.outputCharacters > retrieval.maxToolOutputCharactersPerTurn

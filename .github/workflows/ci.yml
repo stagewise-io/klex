@@ -20,8 +20,8 @@ concurrency:
 # write caches; pull requests read main's entries and never write their own.
 
 jobs:
-  # Pull requests run platform-matrix jobs only for the groups their changes
-  # can affect (scripts/ci-changes.mjs). Pushes to main run every group.
+  # Pull requests run platform-matrix and Rust jobs only for the groups their
+  # changes can affect (scripts/ci-changes.mjs). Pushes to main run every group.
   changes:
     name: Detect Changes
     runs-on: ubuntu-latest
@@ -30,6 +30,7 @@ jobs:
       machine: ${{ steps.changes.outputs.machine }}
       executable: ${{ steps.changes.outputs.executable }}
       desktop: ${{ steps.changes.outputs.desktop }}
+      rust: ${{ steps.changes.outputs.rust }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -111,11 +112,16 @@ jobs:
 
   rust:
     name: Rust
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-latest
+    # Successful runs take 2 to 5 minutes, up to 13 on a cold cache.
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: ./.github/actions/setup-rust
       - uses: ./.github/actions/setup-tauri-linux
+        timeout-minutes: 10
       - run: cargo fmt-check
       - run: cargo lint
       - run: cargo test --workspace --locked

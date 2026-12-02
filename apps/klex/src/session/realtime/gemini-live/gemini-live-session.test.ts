@@ -43,7 +43,7 @@ class FakeSocket extends EventEmitter implements GeminiRealtimeWebSocket {
 const warn = vi.fn();
 const debug = vi.fn();
 const logging = {
-  child: () => ({ warn, debug }),
+  child: () => ({ warn, debug, info: vi.fn() }),
 } as unknown as RootLogger;
 
 const config = {
@@ -404,6 +404,64 @@ describe('Gemini live processor', () => {
     });
 
     await processor.close();
+  });
+
+  it('commits only the spoken greeting after a thought part', async () => {
+    const { socket, processor } = await activate();
+    const eventsIterator = processor.events[Symbol.asyncIterator]();
+
+    socket.message({
+      serverContent: {
+        modelTurn: {
+          parts: [{ thought: true, text: 'Hmm. I should say a quick hello.' }],
+        },
+      },
+    });
+    socket.message({
+      serverContent: {
+        outputTranscription: { text: 'Hey everyone!' },
+        turnComplete: true,
+      },
+    });
+
+    const event = await eventsIterator.next();
+    expect(event.value).toMatchObject({
+      type: 'assistant-transcript',
+      text: 'Hey everyone!',
+    });
+    await processor.close();
+  });
+
+  it('defers goAway during a thought-only turn without emitting a transcript', async () => {
+    const { socket, processor } = await activate();
+    const eventsIterator = processor.events[Symbol.asyncIterator]();
+    const handleUpdate = {
+      sessionResumptionUpdate: { resumable: true, newHandle: 'handle-1' },
+    };
+
+    try {
+      socket.message(handleUpdate);
+      socket.message({
+        serverContent: {
+          modelTurn: {
+            parts: [{ thought: true, text: 'I should say a quick hello.' }],
+          },
+        },
+      });
+      socket.message({ goAway: { timeLeft: '30s' } });
+      expect(socket.close).not.toHaveBeenCalled();
+
+      // Even a fresh resumption handle must not interrupt an active turn.
+      socket.message(handleUpdate);
+      expect(socket.close).not.toHaveBeenCalled();
+
+      socket.message({ serverContent: { turnComplete: true } });
+      socket.message(handleUpdate);
+      expect(socket.close).toHaveBeenCalledOnce();
+    } finally {
+      await processor.close();
+    }
+    expect(await eventsIterator.next()).toMatchObject({ done: true });
   });
 
   it('handles turn completion with full assistant transcript', async () => {

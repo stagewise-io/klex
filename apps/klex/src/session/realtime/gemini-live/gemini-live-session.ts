@@ -616,6 +616,9 @@ export class GeminiLiveSession implements RealtimeModelSession {
             text: event.transcript,
           });
           break;
+        case 'model-thought':
+          this.markModelOutput();
+          break;
         case 'output-transcript':
           this.markModelOutput();
           this.activeTranscript =

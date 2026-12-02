@@ -167,6 +167,54 @@ it('does not fabricate self when absent', async () => {
     'entity: self',
   );
 });
+
+it('retains self baseline and diffs at stable positions under budget pressure and replay', async () => {
+  const self = entity();
+  self.id = 'self';
+  self.frontmatter.Tags = ['self'];
+  self.frontmatter.LoadOn = [];
+  self.sections.General = [
+    fact('Owns release support'),
+    fact('Collaborates with the platform team on infrastructure incidents'),
+    fact('Maintains deployment tooling and reviews release readiness'),
+    fact('Learned to verify recovery after resolving a deployment incident'),
+  ];
+  const instance = loader(async () => [self]);
+  const first = await instance.prepare([], model);
+  instance.commit(first);
+  const history = [message('first', first)];
+  const baseline = await convertToModelMessagesExtended(history, {});
+  self.sections.General[0] = fact('Owns infrastructure support');
+  const next = await instance.prepare(history, { ...model, contextSize: 10 });
+  instance.commit(next);
+  history.push(message('next', next));
+  const converted = await convertToModelMessagesExtended(history, {});
+  expect(converted.slice(0, baseline.length)).toEqual(baseline);
+  const rendered = texts(materializeMemories(history));
+  expect(rendered).toContain('# memory-update');
+  expect(rendered).toContain('~ -- Owns release support');
+  expect(rendered).toContain('~ +- Owns infrastructure support');
+  expect(rendered).not.toContain('replacement: true');
+  expect(rendered).not.toContain('private-source');
+  expect(rendered).not.toContain('superseded secret');
+
+  const replay = loader(async () => [self]);
+  const unchanged = await replay.prepare(history, model);
+  expect(
+    await convertToModelMessagesExtended(
+      [...history, message('unchanged', unchanged)],
+      {},
+    ),
+  ).toEqual(converted);
+
+  const compacted = [message('summary', await replay.carry(history))];
+  compacted.push(message('fresh', await replay.prepare(compacted, model)));
+  const fresh = texts(materializeMemories(compacted));
+  expect(fresh).toContain('Owns infrastructure support');
+  expect(fresh).not.toContain('Owns release support');
+  expect(fresh).not.toContain('# memory-update');
+  expect(fresh).not.toContain('Private detail');
+});
 function base(id: string, body: string): ExtendedUIMessage {
   return message(
     id,

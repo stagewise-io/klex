@@ -71,6 +71,8 @@ Prefer a specific predicate whenever supported; `relatedTo` is only the fallback
 
 Entity `self`, tagged `self`, is reserved for durable autobiographical memory. Always use the lowercase title `self`, never the bot's name. Never delete, rename away or merge away self; duplicates may merge into it. Its General facts and additional section names load automatically without LoadOn; detail bodies stay on-demand. Optional linkedIdentities may identify self's own connected accounts when evidenced.
 
+Actively maintain and extend self on every chunk with durable autobiographical evidence; do not wait for an explicit request to remember. Read the existing self and relevant detail sections before editing, or create self when the first supported responsibility or formative experience appears. Add meaningful new experiences, connect recurring observations to supported reflections, and supersede outdated responsibilities while preserving provenance. No new evidence means no change: never invent growth, personality traits or experiences to fill a section.
+
 Use only these sections:
 
 - General (≤600 chars): current operational role, team ownership scope and active working context.

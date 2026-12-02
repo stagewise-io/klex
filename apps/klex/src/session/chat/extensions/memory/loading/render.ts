@@ -43,7 +43,6 @@ const loadingStatusSchema = z.object({
   ),
   removed: z.array(z.string()),
   unavailable: z.array(z.string()),
-  updatedSections: z.record(z.string(), z.array(z.string())).optional(),
 });
 interface Entry {
   index: number;
@@ -386,11 +385,13 @@ export function materializeMemories(
       (total, item) => total + tokenCost(item.text),
       0,
     );
-    if (cost > remaining && chain.length > 1) {
+    if (cost > remaining && chain.length > 1 && !baselineSelf) {
       const last = chain.at(-1)!;
       rendered = [{ index: last.index, ...block(last, undefined, true) }];
       cost = tokenCost(rendered[0]!.text);
     }
+    // Keep self's baseline and updates at their original positions for prefix caching.
+    // The session's normal context compaction bounds the retained history.
     // Self's bounded General context is mandatory, even with a tiny model budget.
     // Detail sections still use ordinary admission and remain on-demand.
     if (cost > remaining && !baselineSelf) {
@@ -434,14 +435,6 @@ export function materializeMemories(
     ],
   });
   const notices = [
-    ...Object.entries(status?.updatedSections ?? {}).map(
-      ([entity, updatedSections]) =>
-        renderDataRecord(
-          'memory-update',
-          { entity, updatedSections },
-          'trusted',
-        ),
-    ),
     ...(omitted.length
       ? [
           tokenCost(detailedOmission) <= reserve

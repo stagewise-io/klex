@@ -85,11 +85,20 @@ const CLOSE_TIMEOUT_MS = 2_000;
 const FINALIZATION_TIMEOUT_MS = 2_000;
 const EVENT_DRAIN_TIMEOUT_MS = 2_000;
 const OUTPUT_DRAIN_TIMEOUT_MS = 2_000;
-const OUTPUT_TARGET_BUFFER_MS = 300;
-const OUTPUT_MAX_BUFFER_MS = 1_000;
-// GPT-Live streams clocked audio, silence included, so a network burst never
-// drains on its own. Trim queued silence back toward the target instead.
-const OUTPUT_TRIM_SILENCE_HEADROOM_MS = 200;
+// GPT-Live streams clocked audio, silence included, in 100 ms deltas, so the
+// queue swings by 100 ms between deltas and never drains on its own. The target
+// must stay above one delta or every late delta underruns. Trimming silence
+// above target plus headroom caps the standing depth between turns; 260 ms
+// leaves 160 ms of margin for a late delta after the trim. Its clock runs up to
+// about 0.2% slow, so padding silence below 80 ms keeps that margin from
+// draining into a mid-speech underrun. A higher threshold pads on ordinary
+// delta jitter and ratchets latency up to the trim cap.
+export const GPT_LIVE_OUTPUT_PLAYOUT = {
+  targetBufferMs: 140,
+  maxBufferMs: 1_000,
+  trimSilenceHeadroomMs: 120,
+  padSilenceBelowMs: 80,
+} as const;
 const MAX_REPLAYED_UPDATES = 256;
 const MAX_PENDING_OUTPUT_BYTES = 480_000;
 const MAX_TOOL_RESULT_CHARACTERS = 65_536;
@@ -121,11 +130,9 @@ const DEFAULT_FRONTEND_INSTRUCTIONS =
   'You are Klex in a live voice conversation. Speak clearly and briefly. Delegate requests that require reasoning, business rules, or tools to the Responses backend.';
 
 class GPTLiveSession implements RealtimeModelSession {
-  private readonly outputPlayout = createPcmAudioPlayoutBuffer({
-    targetBufferMs: OUTPUT_TARGET_BUFFER_MS,
-    maxBufferMs: OUTPUT_MAX_BUFFER_MS,
-    trimSilenceHeadroomMs: OUTPUT_TRIM_SILENCE_HEADROOM_MS,
-  });
+  private readonly outputPlayout = createPcmAudioPlayoutBuffer(
+    GPT_LIVE_OUTPUT_PLAYOUT,
+  );
   private readonly eventQueue = new BoundedAsyncQueue<RealtimeModelEvent>(32);
   private readonly closure = deferred<RealtimeEndpointClosure>();
   private readonly ready = deferred<void>();

@@ -69,6 +69,14 @@ export interface PcmAudioPlayoutBufferOptions {
    * discarded and drains at playout speed. Disabled when omitted.
    */
   readonly trimSilenceHeadroomMs?: number;
+  /**
+   * For continuously clocked sources: while less than this much audio is
+   * queued and the head frame is silent, an extra silent frame is played
+   * instead of consuming the queue. A sender clock running slower than playout
+   * then refills the queue during pauses rather than underrunning mid-speech.
+   * Counted as inserted silence, not as an underrun. Disabled when omitted.
+   */
+  readonly padSilenceBelowMs?: number;
   readonly silenceRmsThreshold?: number;
   readonly onEvent?: (event: PcmAudioPlayoutEvent) => void;
   readonly now?: () => number;
@@ -82,6 +90,7 @@ class PcmAudioPlayoutBufferModule implements PcmAudioPlayoutBuffer {
   private readonly targetFrames: number;
   private readonly maxFrames: number;
   private readonly trimAboveFrames: number | undefined;
+  private readonly padBelowFrames: number | undefined;
   private readonly silenceRmsThreshold: number;
   private readonly now: () => number;
   private readonly task: Promise<void>;
@@ -111,6 +120,12 @@ class PcmAudioPlayoutBufferModule implements PcmAudioPlayoutBuffer {
       validateDuration('Silence trim headroom', options.trimSilenceHeadroomMs);
       this.trimAboveFrames =
         this.targetFrames + options.trimSilenceHeadroomMs / FRAME_DURATION_MS;
+    }
+    if (options.padSilenceBelowMs !== undefined) {
+      validateDuration('Silence pad threshold', options.padSilenceBelowMs);
+      if (options.padSilenceBelowMs > targetBufferMs)
+        throw new Error('Silence pad threshold cannot exceed target buffer');
+      this.padBelowFrames = options.padSilenceBelowMs / FRAME_DURATION_MS;
     }
     this.silenceRmsThreshold =
       options.silenceRmsThreshold ?? DEFAULT_SILENCE_RMS_THRESHOLD;
@@ -210,6 +225,9 @@ class PcmAudioPlayoutBufferModule implements PcmAudioPlayoutBuffer {
         if (this.state === 'underrun' && !hasBufferedTarget && !draining) {
           silence = true;
           data = new Uint8Array(FRAME_BYTES);
+        } else if (!draining && this.shouldPadSilence()) {
+          silence = true;
+          data = new Uint8Array(FRAME_BYTES);
         } else if (this.frames.length > 0) {
           data = this.frames.shift() as Uint8Array;
           this.wake();
@@ -283,6 +301,17 @@ class PcmAudioPlayoutBufferModule implements PcmAudioPlayoutBuffer {
       trimmed = true;
     }
     return trimmed;
+  }
+
+  private shouldPadSilence(): boolean {
+    const padBelow = this.padBelowFrames;
+    const next = this.frames[0];
+    return (
+      padBelow !== undefined &&
+      next !== undefined &&
+      this.frames.length < padBelow &&
+      isSilent(next, this.silenceRmsThreshold)
+    );
   }
 
   private shouldDiscard(): boolean {

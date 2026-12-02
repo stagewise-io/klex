@@ -53,38 +53,44 @@ export function tailText(text: string, length: number): string {
 /**
  * Replaces lone surrogates in every string reachable through plain objects
  * and arrays with U+FFFD. Other objects (binary data, URLs, class instances)
- * and well-formed strings are returned unchanged, by identity.
+ * and well-formed strings are returned unchanged, by identity. Copies keep
+ * the prototype and every own property, including symbol and `__proto__`
+ * keys; cyclic references are left as they are.
  */
 export function toWellFormedDeep<T>(value: T): T {
-  return wellFormed(value, 0) as T;
+  return wellFormed(value, new WeakSet()) as T;
 }
 
-const MAX_DEPTH = 64;
-
-function wellFormed(value: unknown, depth: number): unknown {
+function wellFormed(value: unknown, ancestors: WeakSet<object>): unknown {
   if (typeof value === 'string') {
     return value.isWellFormed() ? value : value.toWellFormed();
   }
-  if (depth >= MAX_DEPTH || typeof value !== 'object' || value === null) {
+  if (typeof value !== 'object' || value === null || ancestors.has(value)) {
     return value;
   }
-  if (Array.isArray(value)) {
-    let changed = false;
-    const next = value.map((item) => {
-      const result = wellFormed(item, depth + 1);
-      if (result !== item) changed = true;
-      return result;
-    });
-    return changed ? next : value;
-  }
+  const isArray = Array.isArray(value);
   const prototype = Object.getPrototypeOf(value);
-  if (prototype !== Object.prototype && prototype !== null) return value;
-  let changed = false;
-  const next: Record<string, unknown> = {};
-  for (const [key, item] of Object.entries(value)) {
-    const result = wellFormed(item, depth + 1);
-    if (result !== item) changed = true;
-    next[key] = result;
+  if (!isArray && prototype !== Object.prototype && prototype !== null) {
+    return value;
   }
-  return changed ? next : value;
+  ancestors.add(value);
+  try {
+    let changed = false;
+    const descriptors = Object.getOwnPropertyDescriptors(value);
+    for (const key of Reflect.ownKeys(descriptors)) {
+      const descriptor = descriptors[key as keyof typeof descriptors];
+      if (!descriptor || !('value' in descriptor)) continue;
+      const result = wellFormed(descriptor.value, ancestors);
+      if (result !== descriptor.value) {
+        descriptor.value = result;
+        changed = true;
+      }
+    }
+    if (!changed) return value;
+    return isArray
+      ? Object.defineProperties([], descriptors)
+      : Object.create(prototype, descriptors);
+  } finally {
+    ancestors.delete(value);
+  }
 }

@@ -25,6 +25,7 @@ describe('compact console log line', () => {
         message: `Invalid body: failed to parse JSON value. ${'x'.repeat(400)}`,
         code: 'invalid_json',
       },
+      echoed: { api_key: 'SECRET_ECHO', access_token: 'SECRET_TOKEN' },
     });
     const error = new APICallError({
       message: 'Invalid body: failed to parse JSON value.',
@@ -50,6 +51,7 @@ describe('compact console log line', () => {
     expect(line).toContain('x'.repeat(400));
     expect(line).not.toContain('SECRET');
     expect(line).not.toContain('PROMPT_CONTENT');
+    expect(line).toContain('api_key\\":\\"[REDACTED]');
   });
 
   it('still caps non-error fields', () => {

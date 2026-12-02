@@ -118,7 +118,7 @@ export async function runStreamedGeneration(
 
   const result = streamText({
     model: params.model,
-    tools: toolsWithoutExecute(params.tools),
+    tools: toWellFormedDeep(toolsWithoutExecute(params.tools)),
     instructions: {
       role: 'system',
       content: toWellFormedDeep(
@@ -168,7 +168,7 @@ export async function runStreamedGeneration(
     ...(params.reasoning !== undefined && { reasoning: params.reasoning }),
     messages: toWellFormedDeep(params.modelMessages),
     ...(params.providerOptions !== undefined && {
-      providerOptions: params.providerOptions,
+      providerOptions: toWellFormedDeep(params.providerOptions),
     }),
   });
 

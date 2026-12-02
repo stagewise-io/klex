@@ -1001,7 +1001,7 @@ class ChatSessionModule implements AgentSession {
                 ...(args.messages
                   ? { messages: toWellFormedDeep(args.messages) }
                   : { prompt: toWellFormedDeep(args.prompt ?? '') }),
-                tools: args.tools,
+                tools: toWellFormedDeep(args.tools),
                 // Structured callers may execute tools once, then produce their
                 // final object in a tool-free step. Other callers stay single-step.
                 stopWhen: isStepCount(args.outputSchema && args.tools ? 2 : 1),
@@ -1041,7 +1041,9 @@ class ChatSessionModule implements AgentSession {
                   'conversation.providerId': resolved.providerId,
                   'conversation.modelId': resolved.modelId,
                 },
-                ...(providerOptions !== undefined && { providerOptions }),
+                ...(providerOptions !== undefined && {
+                  providerOptions: toWellFormedDeep(providerOptions),
+                }),
               });
 
               if (args.abortSignal?.aborted)

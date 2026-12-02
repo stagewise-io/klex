@@ -77,6 +77,51 @@ describe('toWellFormedDeep', () => {
     expect(toWellFormedDeep(undefined)).toBeUndefined();
   });
 
+  it('reaches arbitrarily deep strings', () => {
+    let input: unknown = '\ud83d';
+    for (let depth = 0; depth < 200; depth++) input = { child: [input] };
+    let output = toWellFormedDeep(input);
+    for (let depth = 0; depth < 200; depth++)
+      output = (output as { child: unknown[] }).child[0];
+    expect(output).toBe('\ufffd');
+  });
+
+  it('keeps __proto__, symbol keys and the prototype on copies', () => {
+    const marker = Symbol('marker');
+    const input = JSON.parse(
+      '{"__proto__":{"x":1},"text":"\\ud83d"}',
+    ) as Record<string | symbol, unknown>;
+    input[marker] = true;
+    const output = toWellFormedDeep(input);
+    expect(output).not.toBe(input);
+    expect(Object.hasOwn(output, '__proto__')).toBe(true);
+    expect(Object.getOwnPropertyDescriptor(output, '__proto__')?.value).toEqual(
+      {
+        x: 1,
+      },
+    );
+    expect(Object.getPrototypeOf(output)).toBe(Object.prototype);
+    expect(output[marker]).toBe(true);
+    expect(output.text).toBe('\ufffd');
+
+    const bare = Object.assign(Object.create(null), { text: '\ud83d' });
+    expect(Object.getPrototypeOf(toWellFormedDeep(bare))).toBeNull();
+  });
+
+  it('copies arrays as arrays', () => {
+    const output = toWellFormedDeep(['a', '\ud83d']);
+    expect(Array.isArray(output)).toBe(true);
+    expect(output).toEqual(['a', '\ufffd']);
+  });
+
+  it('terminates on cycles', () => {
+    const input: Record<string, unknown> = { text: '\ud83d' };
+    input.self = input;
+    const output = toWellFormedDeep(input);
+    expect(output.text).toBe('\ufffd');
+    expect(output.self).toBe(input);
+  });
+
   it('leaves non-plain objects untouched', () => {
     const data = new Uint8Array([0xed, 0xa0, 0xbd]);
     const url = new URL('https://example.test/');

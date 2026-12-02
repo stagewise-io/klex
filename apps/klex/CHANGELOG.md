@@ -2,6 +2,26 @@
 
 All notable Klex changes are documented here.
 
+## 0.44.0 (2026-12-02)
+
+### Features
+
+- add per-bot autonomous MCP server policy and approval flow (KLEX-71) (05425b7)
+
+### Bug Fixes
+
+- keep custom array prototypes when normalizing model input (7adee9d)
+- normalize every model-bound field and harden error masking (1634afd)
+- never send lone surrogates to providers and back off failed compaction (ba461cc)
+- return 409 approval_required when requesting OAuth for pending MCP server (KLEX-71) (38eb2f9)
+- preserve approval policy merge adjustments after rebase (f84a935)
+- return complete config in MCP ingress test mock (ddb2b9f)
+- require approval for all autonomous HTTP MCP variants (a13cf9c)
+
+### Other Changes
+
+- read live config schema version from store definition (KLEX-71) (88e9425)
+
 ## 0.43.0 (2026-12-02)
 
 ### Features

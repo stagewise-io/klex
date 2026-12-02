@@ -106,6 +106,36 @@ describe('truncateText', () => {
       }
     }
   });
+
+  // A lone surrogate makes providers reject the whole request body as
+  // invalid JSON, which failed every compaction of the affected history.
+  it.each([
+    ['end', `${'a'.repeat(298)}😀b`, `${'a'.repeat(298)}…`],
+    ['end-overflow', `${'a'.repeat(299)}😀b`, `${'a'.repeat(299)}…`],
+    [
+      'middle',
+      `${'a'.repeat(149)}😀${'b'.repeat(300)}`,
+      `${'a'.repeat(149)}…${'b'.repeat(149)}`,
+    ],
+    [
+      'middle',
+      `${'a'.repeat(300)}😀${'b'.repeat(148)}`,
+      `${'a'.repeat(150)}…${'b'.repeat(148)}`,
+    ],
+  ] as const)(
+    'never splits a surrogate pair (%s)',
+    (truncate, text, expected) => {
+      const result = truncateText(text, { max: 300, truncate });
+      expect(result.isWellFormed()).toBe(true);
+      expect(result).toBe(expected);
+    },
+  );
+
+  it('keeps pairs that fit whole', () => {
+    expect(
+      truncateText(`${'a'.repeat(297)}😀bc`, { max: 300, truncate: 'end' }),
+    ).toBe(`${'a'.repeat(297)}😀…`);
+  });
 });
 
 describe('serializeValue', () => {
@@ -159,6 +189,15 @@ describe('compactJson', () => {
     expect(compactJson({ long })).toBe(
       JSON.stringify({ long: 'x'.repeat(600) }),
     );
+  });
+
+  it('never splits a surrogate pair when bounding strings', () => {
+    const split = `${'x'.repeat(599)}😀`;
+    expect(compactJson(split)).toBe(JSON.stringify('x'.repeat(599)));
+    expect(compactJson({ split })).toBe(
+      JSON.stringify({ split: 'x'.repeat(599) }),
+    );
+    expect(compactJson({ split })).not.toContain('\\ud83d');
   });
 
   it('gives up on values with too many nodes', () => {

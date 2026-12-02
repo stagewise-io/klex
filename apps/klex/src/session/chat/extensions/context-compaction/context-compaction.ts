@@ -72,6 +72,18 @@ export const RAW_TAIL_THRESHOLD_RATIO = 0.2;
  */
 export const PINNED_TAIL_THRESHOLD_RATIO = 0.5;
 
+/**
+ * Delay before threshold-triggered compaction may run again after a failed
+ * attempt. Doubles with each consecutive failure up to
+ * {@link COMPACTION_RETRY_MAX_DELAY_MS}; a committed checkpoint resets it.
+ * Overflow-forced compaction ignores the delay because the turn cannot
+ * continue without it.
+ */
+export const COMPACTION_RETRY_BASE_DELAY_MS = 30_000;
+
+/** Upper bound for {@link COMPACTION_RETRY_BASE_DELAY_MS} backoff. */
+export const COMPACTION_RETRY_MAX_DELAY_MS = 30 * 60_000;
+
 /** Rough serialized-characters-per-token ratio for raw tail sizing. */
 export const RAW_TAIL_CHARS_PER_TOKEN = 4;
 
@@ -221,6 +233,11 @@ class ContextCompactionExt implements Extension {
   private awaitingCheckpointAnchor: string | null = null;
 
   private compacting = false;
+  /** Set by the attempt in progress when no model produced a summary. */
+  private attemptFailed = false;
+  private consecutiveFailures = 0;
+  /** Epoch ms before which threshold-triggered compaction stays paused. */
+  private retryNotBefore = 0;
   private inFlight: Promise<void> | null = null;
   private cachedThreshold: number | null = null;
   private latestSummary: string | null = null;
@@ -359,6 +376,17 @@ class ContextCompactionExt implements Extension {
       this.lastStepInputTokens >= threshold &&
       this.lastStepInputTokens >= hysteresisThreshold
     ) {
+      const retryInMs = this.retryNotBefore - Date.now();
+      if (retryInMs > 0) {
+        this.deps.logger.debug(
+          {
+            consecutiveFailures: this.consecutiveFailures,
+            retryInMs,
+          },
+          'Compaction threshold exceeded — backing off after failures',
+        );
+        return;
+      }
       this.deps.logger.info(
         {
           lastStepInputTokens: this.lastStepInputTokens,
@@ -419,6 +447,7 @@ class ContextCompactionExt implements Extension {
     trigger: 'threshold' | 'context-overflow',
   ): Promise<void> {
     this.compacting = true;
+    this.attemptFailed = false;
 
     let span: Span | null = null;
     let committedAnchor: string | null = null;
@@ -438,6 +467,7 @@ class ContextCompactionExt implements Extension {
         async () => this.runCompactionInner(childSpan),
       );
     } catch (error) {
+      this.attemptFailed = true;
       this.deps.logger.error(
         { error },
         'Compaction failed with unexpected error',
@@ -445,6 +475,7 @@ class ContextCompactionExt implements Extension {
       span?.addEvent('compaction.error', { error: String(error) });
     } finally {
       this.compacting = false;
+      this.recordAttemptOutcome(committedAnchor !== null, span);
       // On failure, skip, or rejection the baseline resets so the next
       // step can re-trigger without hysteresis. On success, the baseline
       // is measured once the checkpoint is applied.
@@ -455,6 +486,30 @@ class ContextCompactionExt implements Extension {
       }
       span?.end();
     }
+  }
+
+  private recordAttemptOutcome(committed: boolean, span: Span | null): void {
+    if (committed) {
+      this.consecutiveFailures = 0;
+      this.retryNotBefore = 0;
+      return;
+    }
+    if (!this.attemptFailed) return;
+    this.consecutiveFailures++;
+    const retryInMs = Math.min(
+      COMPACTION_RETRY_BASE_DELAY_MS * 2 ** (this.consecutiveFailures - 1),
+      COMPACTION_RETRY_MAX_DELAY_MS,
+    );
+    this.retryNotBefore = Date.now() + retryInMs;
+    span?.setAttribute(
+      'compaction.consecutiveFailures',
+      this.consecutiveFailures,
+    );
+    span?.setAttribute('compaction.retryInMs', retryInMs);
+    this.deps.logger.warn(
+      { consecutiveFailures: this.consecutiveFailures, retryInMs },
+      'Compaction failed — backing off before the next attempt',
+    );
   }
 
   /** Returns the committed anchor ID, or `null` when nothing was committed. */
@@ -673,8 +728,12 @@ class ContextCompactionExt implements Extension {
                 'Chat model fallback also returned content-filter — compaction aborted',
               );
             }
+            this.attemptFailed = true;
             this.deps.logger.warn(
-              { failureReason: fallbackResult.failureReason },
+              {
+                failureReason: fallbackResult.failureReason,
+                failureDetails: fallbackResult.failureDetails,
+              },
               'Compaction failed — no model produced a summary',
             );
             span.addEvent('compaction.failed', {
@@ -689,8 +748,12 @@ class ContextCompactionExt implements Extension {
         }
       }
 
+      this.attemptFailed = true;
       this.deps.logger.warn(
-        { failureReason: result.failureReason },
+        {
+          failureReason: result.failureReason,
+          failureDetails: result.failureDetails,
+        },
         'Compaction failed — no model produced a summary',
       );
       span.addEvent('compaction.failed', {

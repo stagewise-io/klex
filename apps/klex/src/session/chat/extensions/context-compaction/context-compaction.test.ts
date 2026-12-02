@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 
 import type { LanguageModelUsage } from 'ai';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { LINES_FORMAT_PROMPT } from '@/session/chat/utils/history-view';
 
@@ -16,6 +16,8 @@ import type {
   StepCompleteEvent,
 } from '../extension-api';
 import {
+  COMPACTION_RETRY_BASE_DELAY_MS,
+  COMPACTION_RETRY_MAX_DELAY_MS,
   CONTEXT_SIZE_THRESHOLD_RATIO,
   createContextCompactionExt,
   FALLBACK_COMPACTION_THRESHOLD,
@@ -68,7 +70,17 @@ vi.mock('./compaction-prompt.md', () => ({
 beforeEach(() => {
   vi.clearAllMocks();
   descriptionCache.clear();
+  vi.useFakeTimers({ toFake: ['Date'] });
 });
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+/** Moves the clock past any compaction retry backoff. */
+function skipRetryBackoff(): void {
+  vi.setSystemTime(Date.now() + COMPACTION_RETRY_MAX_DELAY_MS);
+}
 
 // --- helpers ---
 
@@ -1299,6 +1311,9 @@ describe('ContextCompactionExt — summary acceptance', () => {
       latestSummary: null,
     });
     await step(ext, FALLBACK_COMPACTION_THRESHOLD);
+    expect(deps.generateText).toHaveBeenCalledTimes(1);
+    skipRetryBackoff();
+    await step(ext, FALLBACK_COMPACTION_THRESHOLD);
     expect(deps.generateText).toHaveBeenCalledTimes(2);
     expect(deps.checkpoints.commit).not.toHaveBeenCalled();
   });
@@ -1734,25 +1749,100 @@ describe('ContextCompactionExt — compacting flag safety', () => {
 
     deps.getHistory = vi.fn(() => conversation());
     vi.mocked(deps.generateText).mockResolvedValue(genSuccess('Summary'));
+    skipRetryBackoff();
     await step(ext, FALLBACK_COMPACTION_THRESHOLD);
 
     expect(deps.generateText).toHaveBeenCalledTimes(1);
     expect(deps.checkpoints.commit).toHaveBeenCalledTimes(1);
   });
 
-  it('re-triggers immediately after a failed compaction', async () => {
+  it('backs off threshold retries after a failed compaction', async () => {
     const deps = makeWindowDeps(conversation(), {
       generateText: vi.fn().mockResolvedValue(genFailure()),
     });
     const ext = createContextCompactionExt.create(deps);
 
     await step(ext, FALLBACK_COMPACTION_THRESHOLD);
-    expect(deps.checkpoints.commit).not.toHaveBeenCalled();
+    expect(deps.generateText).toHaveBeenCalledTimes(2);
+    expect(deps.logger.warn).toHaveBeenCalledWith(
+      { consecutiveFailures: 1, retryInMs: COMPACTION_RETRY_BASE_DELAY_MS },
+      'Compaction failed — backing off before the next attempt',
+    );
+
+    // Steps inside the delay do not retry.
+    await step(ext, FALLBACK_COMPACTION_THRESHOLD);
+    vi.setSystemTime(Date.now() + COMPACTION_RETRY_BASE_DELAY_MS - 1);
+    await step(ext, FALLBACK_COMPACTION_THRESHOLD);
+    expect(deps.generateText).toHaveBeenCalledTimes(2);
 
     vi.mocked(deps.generateText).mockResolvedValue(genSuccess('Summary'));
+    vi.setSystemTime(Date.now() + 1);
     await step(ext, FALLBACK_COMPACTION_THRESHOLD);
 
     expect(deps.checkpoints.commit).toHaveBeenCalledTimes(1);
+  });
+
+  it('doubles the delay per consecutive failure up to the cap', async () => {
+    const deps = makeWindowDeps(conversation(), {
+      generateText: vi.fn().mockResolvedValue(genFailure()),
+    });
+    const ext = createContextCompactionExt.create(deps);
+    const delays: number[] = [];
+    for (let attempt = 0; attempt < 10; attempt++) {
+      await step(ext, FALLBACK_COMPACTION_THRESHOLD);
+      const [fields] = vi.mocked(deps.logger.warn).mock.calls.at(-1) ?? [];
+      const { retryInMs } = fields as unknown as { retryInMs: number };
+      delays.push(retryInMs);
+      vi.setSystemTime(Date.now() + retryInMs);
+    }
+    expect(delays.slice(0, 3)).toEqual([
+      COMPACTION_RETRY_BASE_DELAY_MS,
+      COMPACTION_RETRY_BASE_DELAY_MS * 2,
+      COMPACTION_RETRY_BASE_DELAY_MS * 4,
+    ]);
+    expect(delays.at(-1)).toBe(COMPACTION_RETRY_MAX_DELAY_MS);
+    expect(deps.generateText).toHaveBeenCalledTimes(20);
+  });
+
+  it('resets the backoff after a committed checkpoint', async () => {
+    const deps = makeWindowDeps(conversation(), {
+      generateText: vi.fn().mockResolvedValue(genFailure()),
+    });
+    const ext = createContextCompactionExt.create(deps);
+    await step(ext, FALLBACK_COMPACTION_THRESHOLD);
+    skipRetryBackoff();
+    await step(ext, FALLBACK_COMPACTION_THRESHOLD);
+    skipRetryBackoff();
+    vi.mocked(deps.generateText).mockResolvedValue(genSuccess('Summary'));
+    await step(ext, FALLBACK_COMPACTION_THRESHOLD);
+    expect(deps.checkpoints.commit).toHaveBeenCalledTimes(1);
+
+    vi.mocked(deps.generateText).mockResolvedValue(genFailure());
+    vi.mocked(deps.logger.warn).mockClear();
+    // Re-arm without a baseline, as when core drops the checkpoint.
+    deps.checkpoints.pendingAnchor = null;
+    await step(ext, FALLBACK_COMPACTION_THRESHOLD);
+    await step(ext, FALLBACK_COMPACTION_THRESHOLD);
+    expect(deps.logger.warn).toHaveBeenCalledWith(
+      { consecutiveFailures: 1, retryInMs: COMPACTION_RETRY_BASE_DELAY_MS },
+      'Compaction failed — backing off before the next attempt',
+    );
+  });
+
+  it('still forces compaction on context overflow during backoff', async () => {
+    const deps = makeWindowDeps(conversation(), {
+      generateText: vi.fn().mockResolvedValue(genFailure()),
+    });
+    const ext = createContextCompactionExt.create(deps);
+    await step(ext, FALLBACK_COMPACTION_THRESHOLD);
+    expect(deps.generateText).toHaveBeenCalledTimes(2);
+
+    await ext.onStepComplete!({
+      ...makeResult(makeUsage(0, 0)),
+      generation: null,
+      contextOverflow: true,
+    });
+    expect(deps.generateText).toHaveBeenCalledTimes(4);
   });
 });
 
@@ -1899,6 +1989,20 @@ describe('ContextCompactionExt — transcript rendering', () => {
     expect(prompt).not.toContain('https://');
     expect(prompt).not.toContain('file:///');
   });
+
+  // Regression: a cut through an emoji left a lone surrogate, and providers
+  // rejected every compaction request for that history as invalid JSON.
+  it('never sends a lone surrogate when a cut lands inside an emoji', async () => {
+    const text = `${'a'.repeat(499)}😀 and more`;
+    const prompt = await promptFor([
+      makeTextMessage('user', text),
+      makeTextMessage('assistant', text),
+    ]);
+    expect(prompt).toContain(`${'a'.repeat(499)}…`);
+    expect(prompt.isWellFormed()).toBe(true);
+    expect(JSON.stringify(prompt)).not.toMatch(/\\ud8[0-9a-f]{2}/i);
+  });
+
   async function promptFor(messages: ExtendedUIMessage[]): Promise<string> {
     const deps = makeWindowDeps(
       sliceOf(...messages, makeTextMessage('user', 'current turn')),

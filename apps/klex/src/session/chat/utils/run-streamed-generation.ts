@@ -18,6 +18,7 @@ import {
 import type { ModuleLogger } from '@stagewise/logger';
 
 import { assembleInferenceInstructions } from '@/session/interaction';
+import { toWellFormedDeep } from '@/shared-utilities/text';
 
 import type { ExtendedUIMessage } from '../message-types';
 import type { AgentTools } from '../tools';
@@ -120,9 +121,11 @@ export async function runStreamedGeneration(
     tools: toolsWithoutExecute(params.tools),
     instructions: {
       role: 'system',
-      content: assembleInferenceInstructions(
-        params.basePrompt,
-        params.extensionSystemPromptParts ?? [],
+      content: toWellFormedDeep(
+        assembleInferenceInstructions(
+          params.basePrompt,
+          params.extensionSystemPromptParts ?? [],
+        ),
       ),
     },
     telemetry: {
@@ -163,7 +166,7 @@ export async function runStreamedGeneration(
     }),
     maxRetries: 0,
     ...(params.reasoning !== undefined && { reasoning: params.reasoning }),
-    messages: params.modelMessages,
+    messages: toWellFormedDeep(params.modelMessages),
     ...(params.providerOptions !== undefined && {
       providerOptions: params.providerOptions,
     }),

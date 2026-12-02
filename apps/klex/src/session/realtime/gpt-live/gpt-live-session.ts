@@ -26,6 +26,7 @@ import {
   type PreparedInferenceContext,
   renderInteractionUpdateText,
 } from '@/session/interaction';
+import { headText } from '@/shared-utilities/text';
 
 import { monitorRealtimeAudio } from '../audio-telemetry';
 import type {
@@ -1059,7 +1060,7 @@ function toBoundedToolResult(
   if (typeof value === 'string')
     return value.length <= MAX_TOOL_RESULT_STRING_CHARACTERS
       ? value
-      : `${value.slice(0, MAX_TOOL_RESULT_STRING_CHARACTERS)}…`;
+      : `${headText(value, MAX_TOOL_RESULT_STRING_CHARACTERS)}…`;
   if (value === null || typeof value === 'boolean') return value;
   if (typeof value === 'number') return Number.isFinite(value) ? value : null;
   if (typeof value !== 'object') return `[unsupported ${typeof value}]`;
@@ -1088,7 +1089,7 @@ function toBoundedToolResult(
         result['[truncated]'] = true;
         break;
       }
-      result[key.slice(0, MAX_TOOL_RESULT_STRING_CHARACTERS)] =
+      result[headText(key, MAX_TOOL_RESULT_STRING_CHARACTERS)] =
         toBoundedToolResult(record[key], budget, ancestors, depth + 1);
       count += 1;
     }

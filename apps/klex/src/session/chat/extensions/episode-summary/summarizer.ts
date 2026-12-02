@@ -10,6 +10,7 @@ import {
 } from '@/activity-history';
 import type { ModelSelectionEntry } from '@/config';
 import { LINES_FORMAT_PROMPT } from '@/session/chat/utils/history-view';
+import { headText, tailText } from '@/shared-utilities/text';
 
 import type { GenerateTextArgs, GenerateTextResult } from '../extension-api';
 import summaryPrompt from './summary-prompt.md';
@@ -46,7 +47,7 @@ export function buildEpisodeInput(text: string): string {
   if (text.length <= MAX_INPUT_CHARACTERS) return text;
   const tailCharacters =
     MAX_INPUT_CHARACTERS - HEAD_CHARACTERS - OMITTED_MARKER.length;
-  return `${text.slice(0, HEAD_CHARACTERS)}${OMITTED_MARKER}${text.slice(-tailCharacters)}`;
+  return `${headText(text, HEAD_CHARACTERS)}${OMITTED_MARKER}${tailText(text, tailCharacters)}`;
 }
 
 export const SUMMARY_SYSTEM_PROMPT = `${summaryPrompt.trim()}\n\n${LINES_FORMAT_PROMPT}`;

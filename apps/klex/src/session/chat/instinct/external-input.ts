@@ -1,4 +1,5 @@
 import { field, joinDataBlocks } from '@/session/chat/utils/history-view';
+import { headText } from '@/shared-utilities/text';
 
 export const TRUNCATED_MARKER = '[truncated]';
 
@@ -16,7 +17,7 @@ export function truncateWithMarker(
   if (maxCharacters <= suffix.length) {
     return TRUNCATED_MARKER.slice(0, maxCharacters);
   }
-  return `${content.slice(0, maxCharacters - suffix.length)}${suffix}`;
+  return `${headText(content, maxCharacters - suffix.length)}${suffix}`;
 }
 
 /** Instinct evidence only: no question instructions may come from these blocks. */

@@ -82,17 +82,31 @@ function formatTime(date: Date): string {
   return `${h}:${m}:${s}`;
 }
 
+/**
+ * Error properties left out of console logs: request bodies repeat the whole
+ * prompt, which is user content and can be megabytes long.
+ */
+const OMITTED_ERROR_PROPERTIES = new Set(['requestBodyValues']);
+
 function safeStringify(value: unknown): string {
   const seen = new WeakSet<object>();
-  const replacer = (_key: string, val: unknown): unknown => {
+  const replacer = (key: string, val: unknown): unknown => {
+    if (key && CREDENTIAL_LOG_FIELD_PATTERN.test(key)) return '[REDACTED]';
     if (typeof val === 'bigint') return String(val);
     if (typeof val === 'undefined') return '[undefined]';
     if (val instanceof Error) {
       if (seen.has(val)) return '[Circular]';
       seen.add(val);
+      // Provider errors carry status, URL and response body as own fields.
+      const details = Object.fromEntries(
+        Object.entries(val).filter(
+          ([name]) => !OMITTED_ERROR_PROPERTIES.has(name),
+        ),
+      );
       return {
         name: val.name,
         message: val.message,
+        ...details,
         stack: val.stack,
         ...(val.cause !== undefined ? { cause: val.cause } : {}),
       };
@@ -108,7 +122,37 @@ function safeStringify(value: unknown): string {
 
 function truncateJson(json: string): string {
   if (json.length <= MAX_FIELD_JSON_LENGTH) return json;
-  return `${json.slice(0, MAX_FIELD_JSON_LENGTH)}…`;
+  return `${headText(json, MAX_FIELD_JSON_LENGTH)}…`;
+}
+
+/** First `length` code units of `text`, without splitting a surrogate pair. */
+function headText(text: string, length: number): string {
+  const code = text.charCodeAt(length - 1);
+  return text.slice(0, code >= 0xd800 && code <= 0xdbff ? length - 1 : length);
+}
+
+function isErrorField(key: string, value: unknown): boolean {
+  return value instanceof Error || key === 'error' || key === 'err';
+}
+
+/**
+ * WARN+ fields for the compact console line. Errors are kept whole so status,
+ * URL and provider response survive; other fields stay capped. Credentials
+ * are masked either way.
+ */
+function formatCompactFields(fields: Record<string, unknown>): string {
+  const rest: Record<string, unknown> = {};
+  const errors: string[] = [];
+  for (const [key, value] of Object.entries(fields)) {
+    if (isErrorField(key, value))
+      errors.push(`${key}=${scrubCredentials(safeStringify(value))}`);
+    else rest[key] = value;
+  }
+  const parts =
+    Object.keys(rest).length > 0
+      ? [scrubCredentials(truncateJson(safeStringify(rest)))]
+      : [];
+  return [...parts, ...errors].join(' ');
 }
 
 function extractMessage(record: Record<string, unknown>): string {
@@ -200,7 +244,7 @@ const compactFormatter: LogFormatter<ILogObj> = (
   if (levelName === 'WARN' || levelName === 'ERROR' || levelName === 'FATAL') {
     const fields = extractFields(recordObj, metaProperty);
     if (fields) {
-      line += ` ${truncateJson(safeStringify(fields))}`;
+      line += ` ${formatCompactFields(fields)}`;
     }
   }
 
@@ -475,6 +519,8 @@ function isSensitiveAdvancedField(key: string): boolean {
 function scrubCredentials(value: string): string {
   return value
     .replace(/bearer\s+[a-z0-9._~+/=-]+/gi, 'Bearer [REDACTED]')
+    .replace(/\b(?:sk|rk)-[a-z0-9_-]{16,}/gi, '[REDACTED]')
+    .replace(/([?&](?:key|sig|signature)=)[^&\s"']+/gi, '$1[REDACTED]')
     .replace(
       /(?:api[_-]?key|token|secret|password)[=:]\s*[^\s,;&]+/gi,
       '[REDACTED]',

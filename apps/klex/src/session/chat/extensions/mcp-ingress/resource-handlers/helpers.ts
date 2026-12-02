@@ -2,6 +2,7 @@ import type { ReadResourceResult } from '@modelcontextprotocol/client';
 import type { FilePart, TextPart } from 'ai';
 
 import { renderDataRecord } from '@/session/chat/utils/history-view';
+import { headText } from '@/shared-utilities/text';
 
 // ---------------------------------------------------------------------------
 // Types
@@ -194,7 +195,7 @@ export function normalizeResourceResult(
     const mimeType = normalizeMimeType(content.mimeType);
     if ('text' in content) {
       const available = Math.max(0, remainingTextChars);
-      const text = content.text.slice(0, available);
+      const text = headText(content.text, available);
       remainingTextChars -= text.length;
       return { ...content, ...(mimeType ? { mimeType } : {}), text };
     }
@@ -283,13 +284,13 @@ export function deepEqual(a: unknown, b: unknown): boolean {
 export function formatScalar(v: unknown): string {
   const serialized = JSON.stringify(v);
   if (serialized === undefined) return String(v);
-  return serialized.length > 200 ? `${serialized.slice(0, 200)}…` : serialized;
+  return serialized.length > 200 ? `${headText(serialized, 200)}…` : serialized;
 }
 
 /** Truncates text to a max length with a suffix indicator. */
 export function truncate(text: string, max: number): string {
   if (text.length <= max) return text;
-  return `${text.slice(0, max)}\n…[truncated — ${text.length - max} more chars]`;
+  return `${headText(text, max)}\n…[truncated — ${text.length - max} more chars]`;
 }
 
 // ---------------------------------------------------------------------------

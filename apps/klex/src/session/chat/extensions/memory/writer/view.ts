@@ -5,6 +5,7 @@ import {
   ACTIVITY_HISTORY_FILTER,
   createHistoryView,
 } from '@/session/chat/utils/history-view';
+import { headText, tailText } from '@/shared-utilities/text';
 
 import { maskSecrets } from './tools';
 
@@ -60,7 +61,7 @@ function clean(value: unknown): unknown {
     // Strip each half alone: an escape cut open at the gap must not eat the tail.
     return maskSecrets(
       value.length > RAW_STRING_LIMIT
-        ? `${strip(value.slice(0, half))}…${strip(value.slice(-half))}`
+        ? `${strip(headText(value, half))}…${strip(tailText(value, half))}`
         : strip(value),
     );
   }

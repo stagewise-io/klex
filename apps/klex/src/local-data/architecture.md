@@ -191,7 +191,7 @@ with the latest local tag `v0.38.3-nightly20261125c001` (schema 13). Schema 14
 was introduced by `e1b982ab`; all merged contracts are treated as released,
 including releases whose deletion or withdrawal cannot be established locally.
 This is a schema migration from 14/8 to 15/8 (schema/compatibility), minimum
-Klex 0.39.1. The schema bump blocks older readers from discarding the approval
+Klex 0.41.0. The schema bump blocks older readers from discarding the approval
 flag and connecting prematurely. Config remains registered in local-data-registry.
 Registered-startup tests cover preservation, policy persistence, repeat startup,
 older-reader rejection, invalid/newer data, and rollback/retry. Valid installations

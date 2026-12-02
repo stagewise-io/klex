@@ -2,17 +2,29 @@
 title: Das Gedächtnis eines Klex Bots
 sidebar:
   label: Gedächtnis
-description: Wie ein Klex Bot Skills und frühere Erfahrungen für seine Arbeit nutzt.
+description: Wie ein Klex Bot aus seiner Arbeit lernt und früheren Kontext nutzt.
 related:
   - /bot/concepts/data-directory
   - /bot/concepts/how-bots-work
   - /cloud/hosted-vs-local
 ---
 
-Das Gedächtnis hilft einem Klex Bot, auf Gelerntem aufzubauen und Kontext aus früherer Arbeit zu nutzen. Es verbindet **Skills**, darunter gelernte und vorkonfigurierte Abläufe, mit relevantem Wissen aus den Aktivitäten des Bots.
+Das Gedächtnis hilft einem Klex Bot, auf seinen Erfahrungen aufzubauen. Während seiner Arbeit kann er Nützliches über Menschen, Projekte und frühere Entscheidungen sowie wiederverwendbare Abläufe lernen. So kann er Kontext in spätere Aufgaben mitnehmen, statt jedes Mal von vorn zu beginnen.
 
-Ein Bot kann Skills für vertraute Aufgaben nutzen und bei Bedarf früheren Kontext abrufen, etwa die Begriffe eines Projekts oder eine frühere Entscheidung. Er kann einen Abruf im Hintergrund anfordern; relevanter Kontext kann auch während seiner Arbeit erscheinen. Mehr über wiederverwendbare Abläufe findest du unter [Agent Skills](/bot/concepts/agent-skills).
+## Mit dem Gedächtnis deines Bots arbeiten
 
+Wenn du mit deinem Bot sprichst oder ihm eine Aufgabe gibst, kann er relevante Erinnerungen als Kontext nutzen. Braucht er mehr Informationen, kann er auch frühere Aktivitäten nachsehen. Ein Bot, der an einem Projekt arbeitet, kann sich zum Beispiel an die Begriffe des Teams oder eine frühere Entscheidung erinnern.
+
+Du kannst deinen Bot fragen, was er über ein Thema weiß, ihm Änderungen mitteilen oder ihm einen Ablauf erklären, den er lernen soll. Gib ihm genug Kontext, damit er versteht, was wichtig ist und warum.
+
+Das Lernen geschieht im Hintergrund. Der Bot erinnert sich möglicherweise nicht an jedes Detail oder ruft nicht immer die richtigen Informationen ab. Wenn etwas wichtig ist, prüfe seine Antwort und ergänze oder korrigiere den nötigen Kontext.
+
+Der Bot kann auch **Skills** nutzen: wiederverwendbare Abläufe für Aufgaben. Manche Skills sind vorkonfiguriert, andere kann er bei der Arbeit lernen. Mehr dazu findest du unter [Agent Skills](/de/bot/concepts/agent-skills).
+
+<a id="how-administrators-access-them"></a>
+<a id="wie-administratoren-darauf-zugreifen"></a>
+<a id="review-chats-and-skills"></a>
+<a id="chats-und-skills-prüfen"></a>
 <a id="where-chats-and-memory-are-stored"></a>
 
 ## Wo Chats und Gedächtnis gespeichert werden
@@ -24,10 +36,4 @@ Chats und Gedächtnis liegen im Datenverzeichnis des Bots:
 
 Alle Daten Cloud-gehosteter Bots, einschließlich des Gedächtnisses, werden bei der Übertragung und im Ruhezustand verschlüsselt.
 
-<a id="how-administrators-access-them"></a>
-<a id="wie-administratoren-darauf-zugreifen"></a>
-<a id="review-chats-and-skills"></a>
-
-## Chats und Skills prüfen
-
-Administratoren können Chats und Skills über die Admin API des Bots prüfen. Das Dashboard von Klex Cloud dient als Oberfläche und Reverse-Proxy für die Admin API des jeweiligen Bots. Mehr zum Speicherort findest du unter [Datenverzeichnis](/bot/concepts/data-directory).
+Mehr zum Speicherort findest du unter [Datenverzeichnis](/de/bot/concepts/data-directory).

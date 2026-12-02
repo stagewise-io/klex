@@ -2,17 +2,29 @@
 title: Klex Bot 메모리
 sidebar:
   label: 메모리
-description: Klex Bot이 스킬과 과거 경험을 업무에 활용하는 방법을 알아봅니다.
+description: Klex Bot이 업무에서 배우고 이전 맥락을 활용하는 방법을 알아봅니다.
 related:
   - /bot/concepts/data-directory
   - /bot/concepts/how-bots-work
   - /cloud/hosted-vs-local
 ---
 
-메모리는 Klex Bot이 학습한 내용을 바탕으로 과거 업무의 맥락을 활용하도록 돕습니다. 학습하거나 미리 설정된 절차를 포함한 **스킬**과 Bot의 활동에서 얻은 관련 지식을 결합합니다.
+메모리는 Klex Bot이 경험을 바탕으로 일하도록 돕습니다. Bot은 일하면서 사람, 프로젝트, 이전 결정에 관한 유용한 정보와 재사용할 수 있는 절차를 배울 수 있습니다. 덕분에 매번 처음부터 시작하지 않고 이후 업무에도 맥락을 이어갈 수 있습니다.
 
-Bot은 스킬을 사용해 익숙한 작업을 처리하고, 프로젝트 용어나 이전 결정처럼 유용한 과거 맥락을 떠올릴 수 있습니다. 백그라운드에서 기억 검색을 요청할 수 있으며, 작업 중 관련 맥락이 나타날 수도 있습니다. 재사용 가능한 절차는 [Agent Skills](/bot/concepts/agent-skills)를 참고하세요.
+## Bot의 메모리 활용하기
 
+Bot과 대화하거나 작업을 요청하면 Bot은 관련 기억을 맥락으로 활용할 수 있습니다. 더 많은 정보가 필요할 때는 이전 활동을 살펴볼 수도 있습니다. 예를 들어 프로젝트를 진행하는 Bot은 팀의 용어나 이전 결정을 떠올릴 수 있습니다.
+
+Bot에게 특정 주제에 대해 무엇을 기억하는지 물어보거나, 변경 사항을 알려주거나, 배우길 원하는 절차를 설명할 수 있습니다. 무엇이 왜 중요한지 이해할 수 있도록 충분한 맥락을 제공하세요.
+
+학습은 백그라운드에서 이루어지며, Bot이 모든 세부 사항을 기억하거나 매번 올바른 정보를 떠올리는 것은 아닙니다. 중요한 내용은 답변을 확인하고 필요한 맥락을 제공하거나 수정하세요.
+
+Bot은 작업에 재사용할 수 있는 절차인 **스킬**도 활용할 수 있습니다. 일부 스킬은 미리 설정되어 있고 다른 스킬은 업무를 통해 배울 수 있습니다. 자세한 내용은 [Agent Skills](/ko/bot/concepts/agent-skills)를 참고하세요.
+
+<a id="how-administrators-access-them"></a>
+<a id="관리자는-어떻게-접근하나요"></a>
+<a id="review-chats-and-skills"></a>
+<a id="채팅과-스킬-확인"></a>
 <a id="where-chats-and-memory-are-stored"></a>
 
 ## 채팅과 메모리는 어디에 저장되나요?
@@ -24,10 +36,4 @@ Bot은 스킬을 사용해 익숙한 작업을 처리하고, 프로젝트 용어
 
 메모리를 포함한 모든 Cloud 호스팅 Bot 데이터는 전송 중과 저장 시에 암호화됩니다.
 
-<a id="how-administrators-access-them"></a>
-<a id="관리자는-어떻게-접근하나요"></a>
-<a id="review-chats-and-skills"></a>
-
-## 채팅과 스킬 확인
-
-관리자는 Bot의 Admin API를 통해 채팅과 스킬을 확인할 수 있습니다. Klex Cloud 대시보드는 각 Bot의 Admin API를 위한 프런트엔드이자 리버스 프록시입니다. 저장 위치에 관한 자세한 내용은 [데이터 디렉터리](/bot/concepts/data-directory)를 참고하세요.
+저장 위치에 관한 자세한 내용은 [데이터 디렉터리](/ko/bot/concepts/data-directory)를 참고하세요.

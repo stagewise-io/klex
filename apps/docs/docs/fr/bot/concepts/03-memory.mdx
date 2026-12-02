@@ -2,17 +2,29 @@
 title: La mémoire d’un bot Klex
 sidebar:
   label: Mémoire
-description: Comment un bot Klex utilise ses skills et ses expériences passées dans son travail.
+description: Comment un bot Klex apprend de son travail et utilise le contexte passé.
 related:
   - /bot/concepts/data-directory
   - /bot/concepts/how-bots-work
   - /cloud/hosted-vs-local
 ---
 
-La mémoire aide un bot Klex à s’appuyer sur ses apprentissages et à utiliser le contexte de son travail passé. Elle réunit des **skills**, dont des procédures apprises et préconfigurées, et des connaissances pertinentes issues de son activité.
+La mémoire aide un bot Klex à tirer parti de son expérience. Au fil de son travail, il peut apprendre des informations utiles sur les personnes, les projets et les décisions passées, ainsi que des procédures réutilisables. Il peut ainsi utiliser ce contexte plus tard au lieu de repartir de zéro.
 
-Un bot peut utiliser des skills pour les tâches familières et retrouver du contexte passé lorsque c’est utile, par exemple la terminologie d’un projet ou une décision antérieure. Il peut demander un rappel en arrière-plan ; du contexte pertinent peut aussi apparaître pendant son travail. Consultez [Agent Skills](/bot/concepts/agent-skills) pour en savoir plus sur les procédures réutilisables.
+## Utiliser la mémoire de votre bot
 
+Quand vous parlez à votre bot ou lui confiez une tâche, il peut utiliser ses souvenirs pertinents comme contexte. Il peut aussi consulter des activités antérieures s’il a besoin de plus d’informations. Par exemple, un bot travaillant sur un projet peut se souvenir de la terminologie de l’équipe ou d’une décision passée.
+
+Vous pouvez demander à votre bot ce dont il se souvient sur un sujet, lui signaler un changement ou lui expliquer une procédure à apprendre. Donnez-lui assez de contexte pour comprendre ce qui compte et pourquoi.
+
+L’apprentissage se déroule en arrière-plan. Le bot ne retiendra pas forcément chaque détail et ne retrouvera pas toujours la bonne information. Si un point est important, vérifiez sa réponse et fournissez ou corrigez le contexte nécessaire.
+
+Le bot peut aussi utiliser des **skills**, des procédures réutilisables pour accomplir des tâches. Certaines sont préconfigurées, d’autres peuvent être apprises au fil du travail. Pour en savoir plus, consultez [Agent Skills](/fr/bot/concepts/agent-skills).
+
+<a id="how-administrators-access-them"></a>
+<a id="comment-les-administrateurs-y-accèdent"></a>
+<a id="review-chats-and-skills"></a>
+<a id="consulter-les-conversations-et-les-skills"></a>
 <a id="where-chats-and-memory-are-stored"></a>
 
 ## Où sont stockées les conversations et la mémoire
@@ -24,10 +36,4 @@ Les conversations et la mémoire sont stockées dans le répertoire de données 
 
 Toutes les données des bots hébergés dans le Cloud, y compris leur mémoire, sont chiffrées en transit et au repos.
 
-<a id="how-administrators-access-them"></a>
-<a id="comment-les-administrateurs-y-accèdent"></a>
-<a id="review-chats-and-skills"></a>
-
-## Consulter les conversations et les skills
-
-Les administrateurs peuvent consulter les conversations et les skills via l’Admin API du bot. Le tableau de bord Klex Cloud sert d’interface et de proxy inverse pour l’Admin API de chaque bot. Pour en savoir plus sur le stockage, consultez le [répertoire de données](/bot/concepts/data-directory).
+Pour en savoir plus sur le stockage, consultez le [répertoire de données](/fr/bot/concepts/data-directory).

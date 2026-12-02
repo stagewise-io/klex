@@ -2,17 +2,29 @@
 title: Klex Bot 记忆
 sidebar:
   label: 记忆
-description: Klex Bot 如何利用技能和过去的经验完成工作。
+description: Klex Bot 如何从工作中学习并利用过去的上下文。
 related:
   - /bot/concepts/data-directory
   - /bot/concepts/how-bots-work
   - /cloud/hosted-vs-local
 ---
 
-记忆帮助 Klex Bot 运用学到的内容和过去工作中的上下文。它将**技能**（包括学到的和预先配置的流程）与 Bot 活动中的相关知识结合起来。
+记忆帮助 Klex Bot 利用自己的经验。工作时，它可以学习有关人员、项目和过去决定的有用信息，也可以学习可复用的流程。这样，它就能将上下文带入之后的工作，而不必每次都从头开始。
 
-Bot 可以使用技能处理熟悉的任务，并在有用时回忆过去的上下文，例如项目术语或之前的决定。它可以在后台请求回忆，相关上下文也可能在工作中出现。有关可复用流程的更多信息，请参阅 [Agent Skills](/bot/concepts/agent-skills)。
+## 使用 Bot 的记忆
 
+当你与 Bot 交流或让它执行任务时，它可以将相关记忆用作上下文。如果需要更多信息，它也可以回顾之前的活动。例如，参与项目的 Bot 可能会想起团队的术语或之前的决定。
+
+你可以问 Bot 关于某个主题记得什么，告诉它哪些内容发生了变化，或向它解释希望它学习的流程。提供足够的上下文，让它理解什么重要以及为什么重要。
+
+学习在后台进行，Bot 可能不会记住每个细节，也不一定每次都能想起正确的信息。如果某件事很重要，请检查它的回答，并补充或纠正所需的上下文。
+
+Bot 也可以使用**技能**，即用于完成任务的可复用流程。有些技能已预先配置，另一些可以在工作中学习。有关更多信息，请参阅 [Agent Skills](/zh/bot/concepts/agent-skills)。
+
+<a id="how-administrators-access-them"></a>
+<a id="管理员如何访问"></a>
+<a id="review-chats-and-skills"></a>
+<a id="查看聊天记录和技能"></a>
 <a id="where-chats-and-memory-are-stored"></a>
 
 ## 聊天记录和记忆存储在哪里？
@@ -24,10 +36,4 @@ Bot 可以使用技能处理熟悉的任务，并在有用时回忆过去的上�
 
 Cloud 托管的 Bot 的所有数据，包括记忆，在传输和静态存储时都会加密。
 
-<a id="how-administrators-access-them"></a>
-<a id="管理员如何访问"></a>
-<a id="review-chats-and-skills"></a>
-
-## 查看聊天记录和技能
-
-管理员可以通过 Bot 的 Admin API 查看聊天记录和技能。Klex Cloud 控制台是每个 Bot 的 Admin API 的前端和反向代理。有关存储的详细信息，请参阅[数据目录](/bot/concepts/data-directory)。
+有关存储的详细信息，请参阅[数据目录](/zh/bot/concepts/data-directory)。

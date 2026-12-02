@@ -87,7 +87,7 @@ const EVENT_DRAIN_TIMEOUT_MS = 2_000;
 const OUTPUT_DRAIN_TIMEOUT_MS = 2_000;
 const OUTPUT_TARGET_BUFFER_MS = 300;
 const OUTPUT_MAX_BUFFER_MS = 1_000;
-// gpt-live-1 streams clocked audio, silence included, so a network burst never
+// GPT-Live streams clocked audio, silence included, so a network burst never
 // drains on its own. Trim queued silence back toward the target instead.
 const OUTPUT_TRIM_SILENCE_HEADROOM_MS = 200;
 const MAX_REPLAYED_UPDATES = 256;

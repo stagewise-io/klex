@@ -119,7 +119,7 @@ export function buildGPTLiveSessionConfig(
 
   return {
     session: {
-      model: options.modelId ?? 'gpt-live-1',
+      model: options.modelId ?? 'gpt-live-1.1',
       instructions: sessionInstructions,
       audio: {
         format: { type: 'audio/pcm', rate: 24_000 },

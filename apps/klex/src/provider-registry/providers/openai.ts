@@ -199,15 +199,22 @@ const MODEL_CATALOG = [
       `${MODEL_DOCS}/${modelId}`,
     ),
   ),
-  exactModel(
-    'gpt-live-1',
-    {
-      kind: 'speech-to-speech',
-      displayName: 'GPT-Live-1',
-      contextSize: 128_000,
-      capabilities: { input: { audio: {} }, voice: { sts: true } },
-    },
-    `${MODEL_DOCS}/gpt-live-1`,
+  ...(
+    [
+      ['gpt-live-1.1', 'GPT-Live-1.1'],
+      ['gpt-live-1', 'GPT-Live-1'],
+    ] as const
+  ).map(([modelId, displayName]) =>
+    exactModel(
+      modelId,
+      {
+        kind: 'speech-to-speech',
+        displayName,
+        contextSize: 128_000,
+        capabilities: { input: { audio: {} }, voice: { sts: true } },
+      },
+      `${MODEL_DOCS}/${modelId}`,
+    ),
   ),
   exactModel(
     'gpt-live-transcribe',

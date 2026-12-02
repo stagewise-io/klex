@@ -5,6 +5,7 @@ import {
   discoverGeminiVoices,
   discoverOpenAiVoices,
   isGeminiVoiceModel,
+  openAiVoiceProfile,
 } from './voice-catalogs';
 
 const model = 'gemini-2.5-flash-native-audio-preview-12-2025';
@@ -51,6 +52,20 @@ function serveSchema(body: unknown = schema()) {
 }
 
 describe('OpenAI schema voice discovery', () => {
+  it.each([
+    'gpt-live-1.1',
+    'gpt-live-1.1-2027-01-15',
+    'gpt-live-1',
+    'gpt-live-1-2026-10-01',
+  ])('uses the GPT-Live voice enum for %s', (modelId) => {
+    expect(openAiVoiceProfile(modelId)).toBe('live');
+  });
+
+  it.each(['gpt-live-transcribe', 'gpt-live-2', 'gpt-live-1.2'])(
+    'has no OpenAI voice profile for %s',
+    (modelId) => expect(openAiVoiceProfile(modelId)).toBeUndefined(),
+  );
+
   it('extracts distinct family enums, discovers new IDs, deduplicates and ignores custom IDs', async () => {
     const fetcher = serveSchema();
     const live = await discoverOpenAiVoices('gpt-live-1-2026-10-01', signal());

@@ -549,7 +549,7 @@ describe('GPT-Live startup configuration', () => {
     });
 
     expect(prepared.session).toMatchObject({
-      model: 'gpt-live-1',
+      model: 'gpt-live-1.1',
       instructions: `frontend voice policy\n\n${context.instructions}`,
       audio: {
         format: { type: 'audio/pcm', rate: 24_000 },
@@ -574,15 +574,18 @@ describe('GPT-Live startup configuration', () => {
     expect(context.instructions).toBe('backend business policy');
   });
 
-  it('preserves an explicit Live snapshot without changing the Responses model', () => {
-    const prepared = buildGPTLiveSessionConfig(context, {
-      modelId: 'gpt-live-1-2026-10-01',
-      responsesModel: 'gpt-5.2',
-      frontendInstructions: 'frontend voice policy',
-    });
-    expect(prepared.session.model).toBe('gpt-live-1-2026-10-01');
-    expect(prepared.session.delegation.responses.model).toBe('gpt-5.2');
-  });
+  it.each(['gpt-live-1', 'gpt-live-1-2026-10-01', 'gpt-live-1.1'])(
+    'preserves an explicit %s model without changing the Responses model',
+    (modelId) => {
+      const prepared = buildGPTLiveSessionConfig(context, {
+        modelId,
+        responsesModel: 'gpt-5.2',
+        frontendInstructions: 'frontend voice policy',
+      });
+      expect(prepared.session.model).toBe(modelId);
+      expect(prepared.session.delegation.responses.model).toBe('gpt-5.2');
+    },
+  );
 
   it('does not require optional tool parameters through strict mode', () => {
     const prepared = buildGPTLiveSessionConfig(

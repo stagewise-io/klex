@@ -1810,7 +1810,12 @@ describe('config v2', () => {
     await config.close();
   });
 
-  it.each(['gpt-live-1', 'gpt-live-1-2026-10-01'])(
+  it.each([
+    'gpt-live-1.1',
+    'gpt-live-1.1-2027-01-15',
+    'gpt-live-1',
+    'gpt-live-1-2026-10-01',
+  ])(
     'resolves %s through the Live adapter with its selected voice',
     async (modelId) => {
       const config = createConfig({

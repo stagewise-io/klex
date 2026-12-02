@@ -50,8 +50,8 @@ export function klexCloudProtocol(
 }
 
 // Dated snapshots share the base model's catalog entry, as realtime config
-// accepts them for `gpt-live-1`.
-const DATED_GPT_LIVE = /^(gpt-live-1)-\d{4}-\d{2}-\d{2}$/i;
+// accepts them for `gpt-live-1` and `gpt-live-1.1`.
+const DATED_GPT_LIVE = /^(gpt-live-1(?:\.1)?)-\d{4}-\d{2}-\d{2}$/i;
 
 function resolveModelMetadata(modelId: string) {
   const [, vendor, id = modelId] =

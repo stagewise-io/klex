@@ -203,6 +203,8 @@ describe('Klex Cloud routing', () => {
   });
 
   it.each([
+    'gpt-live-1.1',
+    'openai/gpt-live-1.1',
     'gpt-live-1',
     'openai/gpt-live-1',
     'gpt-live-1-2026-11-01',
@@ -325,9 +327,11 @@ describe('Klex Cloud discovery', () => {
             },
             { id: 'anthropic/claude-sonnet-5', object: 'model' },
             { id: 'openai/text-embedding-3-small', object: 'model' },
+            { id: 'openai/gpt-live-1.1', object: 'model' },
             { id: 'openai/gpt-live-1', object: 'model' },
             { id: 'openai/gpt-live-1-2026-11-01', object: 'model' },
             { id: 'openai/gpt-live-2', object: 'model' },
+            { id: 'gpt-live-1.1', object: 'model' },
             { id: 'gpt-live-1', object: 'model' },
             { id: 'gpt-live-transcribe', object: 'model' },
             { id: 'openai/gpt-transcribe', object: 'model' },
@@ -349,8 +353,10 @@ describe('Klex Cloud discovery', () => {
           createdAt: new Date(1764000000 * 1000).toISOString(),
         },
         { modelId: 'anthropic/claude-sonnet-5' },
+        { modelId: 'openai/gpt-live-1.1' },
         { modelId: 'openai/gpt-live-1' },
         { modelId: 'openai/gpt-live-1-2026-11-01' },
+        { modelId: 'gpt-live-1.1' },
         { modelId: 'gpt-live-1' },
         { modelId: 'vendor/uncatalogued' },
       ],
@@ -399,6 +405,8 @@ describe('Klex Cloud discovery', () => {
     ['openai/gpt-oss-120b', 'language'],
     ['anthropic/claude-sonnet-5', 'language'],
     ['claude-sonnet-5', 'language'],
+    ['openai/gpt-live-1.1', 'speech-to-speech'],
+    ['gpt-live-1.1-2027-01-15', 'speech-to-speech'],
     ['openai/gpt-live-1', 'speech-to-speech'],
     ['openai/gpt-live-1-2026-11-01', 'speech-to-speech'],
     ['vendor/unknown-model', undefined],
@@ -498,7 +506,13 @@ describe('Klex Cloud voices', () => {
     },
   };
 
-  it.each(['gpt-live-1', 'openai/gpt-live-1', 'gpt-live-1-2026-11-01'])(
+  it.each([
+    'gpt-live-1.1',
+    'openai/gpt-live-1.1',
+    'gpt-live-1',
+    'openai/gpt-live-1',
+    'gpt-live-1-2026-11-01',
+  ])(
     'lists GPT-Live voices for %s from the public OpenAI schema',
     async (modelId) => {
       const fetch = vi.fn(async () => Response.json(schema));

@@ -502,20 +502,23 @@ describe('isolated voice previews', () => {
     },
   );
 
-  it('uses the Live endpoint and exact dated model for snapshots', async () => {
-    const h = setup('openai', 'gpt-live-1-2026-10-01', 'marin');
-    await Promise.resolve();
-    expect(h.connect.mock.calls[0]?.[0]).toBe(
-      'wss://example.test/v1/live/sessions',
-    );
-    h.socket.emit('open');
-    expect(h.socket.sent[0]).toMatchObject({
-      type: 'session.start',
-      session: { model: 'gpt-live-1-2026-10-01' },
-    });
-    h.controller.abort();
-    expect((await h.result).ok).toBe(false);
-  });
+  it.each(['gpt-live-1-2026-10-01', 'gpt-live-1.1'])(
+    'uses the Live endpoint and exact model for %s',
+    async (modelId) => {
+      const h = setup('openai', modelId, 'marin');
+      await Promise.resolve();
+      expect(h.connect.mock.calls[0]?.[0]).toBe(
+        'wss://example.test/v1/live/sessions',
+      );
+      h.socket.emit('open');
+      expect(h.socket.sent[0]).toMatchObject({
+        type: 'session.start',
+        session: { model: modelId },
+      });
+      h.controller.abort();
+      expect((await h.result).ok).toBe(false);
+    },
+  );
 
   it.each([
     [{}, 'wss://gateway.example/v1/live/sessions'],

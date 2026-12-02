@@ -14,6 +14,11 @@ import {
   createConfig,
 } from '@/config';
 import { completeV4StoredConfig } from '@/config/config.test-fixtures';
+import {
+  getProviderModels,
+  getProviderModelsRoute,
+} from '@/admin-api/routes/v1/providers';
+import { setupTestApp } from '@/admin-api/routes/v1/test-utils';
 import { createLocalData } from '@/local-data';
 import { KLEX_VERSION } from '@/release';
 
@@ -23,6 +28,7 @@ import {
 } from './provider-registry';
 import { azureOpenAiProviderDefinition } from './providers/azure-openai';
 import { klexCloudProviderDefinition } from './providers/klex-cloud';
+import { openAiProviderDefinition } from './providers/openai';
 import { openRouterProviderDefinition } from './providers/openrouter';
 import { vercelAiGatewayProviderDefinition } from './providers/vercel-ai-gateway';
 import { voicePreviewInstructions } from './providers/voice-preview-context';
@@ -1061,6 +1067,124 @@ describe('provider registry module integration', () => {
         getVoicePreview.mock.calls[1]?.[4]?.generateIntroduction,
       ).toBeUndefined();
     } finally {
+      await registry.close();
+      await config.close();
+    }
+  });
+
+  it.each(['gpt-live-1', 'gpt-live-1.1'])(
+    'resolves a saved %s realtime selection unchanged',
+    async (modelId) => {
+      const config = createConfig({
+        logging,
+        dataDirectory: await createDataDirectory(),
+      });
+      await config.start();
+      const registry = createProviderRegistry({
+        logging,
+        config,
+        definitions: [openAiProviderDefinition],
+      });
+      await registry.start();
+      try {
+        await config.writeProviderInstance('openai-voice', {
+          type: 'openai',
+          settings: { apiKey: 'sk-synthetic' },
+        });
+        await config.mutate((value) => ({
+          ...value,
+          modelSelection: {
+            ...value.modelSelection,
+            voice: {
+              ...value.modelSelection.voice,
+              sts: [{ providerId: 'openai-voice', modelId }],
+            },
+          },
+        }));
+        expect(registry.resolveRealtimeProvider()).toMatchObject({
+          kind: 'openai-live',
+          model: {
+            modelId,
+            displayName:
+              modelId === 'gpt-live-1.1' ? 'GPT-Live-1.1' : 'GPT-Live-1',
+          },
+          config: { modelId },
+        });
+      } finally {
+        await registry.close();
+        await config.close();
+      }
+    },
+  );
+
+  it('lists bare gpt-live-1.1 and gpt-live-1 for the managed Klex Cloud provider over the admin API', async () => {
+    const config = createConfig({
+      logging,
+      dataDirectory: await createDataDirectory(),
+    });
+    await config.start();
+    const registry = createProviderRegistry({
+      logging,
+      config,
+      definitions: [klexCloudProviderDefinition],
+    });
+    await registry.start();
+    const fetch = vi.fn<typeof globalThis.fetch>(async () =>
+      Response.json({
+        object: 'list',
+        data: [
+          'gpt-6-luna',
+          'gpt-live-1',
+          'gpt-live-1.1',
+          'openai/gpt-live-1.1',
+        ].map((id) => ({ id, object: 'model', owned_by: 'stagewise' })),
+      }),
+    );
+    vi.stubGlobal('fetch', fetch);
+    try {
+      await config.writeProviderInstance('stagewise-managed-cloud', {
+        type: 'klex-cloud',
+        settings: {
+          baseUrl: 'https://gateway.example/v1',
+          apiKey: 'sk_sw_synthetic',
+        },
+      });
+      const app = setupTestApp((app) =>
+        app.openapi(
+          getProviderModelsRoute,
+          getProviderModels({
+            logger: logging.child(),
+            providerRegistry: registry,
+          }),
+        ),
+      );
+      const response = await app.request(
+        '/v1/providers/stagewise-managed-cloud/models?refresh=true',
+      );
+      expect(response.status).toBe(200);
+      const { models } = (await response.json()) as {
+        models: { modelId: string; kind?: string; displayName?: string }[];
+      };
+      expect(models.map(({ modelId }) => modelId).sort()).toEqual([
+        'gpt-6-luna',
+        'gpt-live-1',
+        'gpt-live-1.1',
+        'openai/gpt-live-1.1',
+      ]);
+      expect(
+        models.find(({ modelId }) => modelId === 'gpt-live-1.1'),
+      ).toMatchObject({
+        kind: 'speech-to-speech',
+        displayName: 'GPT-Live-1.1',
+      });
+      expect(
+        models.find(({ modelId }) => modelId === 'gpt-live-1'),
+      ).toMatchObject({ kind: 'speech-to-speech', displayName: 'GPT-Live-1' });
+      expect(String(fetch.mock.calls[0]?.[0])).toBe(
+        'https://gateway.example/v1/models',
+      );
+    } finally {
+      vi.unstubAllGlobals();
       await registry.close();
       await config.close();
     }

@@ -110,8 +110,9 @@ input, tools, no reasoning). Other provider types keep the `knownModels`-wins
 order in `config/README.md`.
 
 Models on the `openai-live` protocol are listed only when the catalog knows
-them as speech-to-speech: `gpt-live-1` and its dated snapshots (which resolve
-to the `gpt-live-1` entry), with or without the `openai/` prefix. IDs are sent
+them as speech-to-speech: `gpt-live-1.1`, `gpt-live-1` and their dated
+snapshots (which resolve to the base model's entry), with or without the
+`openai/` prefix. IDs are sent
 unchanged, so a prefixed ID works only if the gateway token allows it. They carry
 `kind: "speech-to-speech"` and `voice.sts`, so they appear as voice models, not
 language models. Other `openai-live` IDs, such as `gpt-live-transcribe` or
@@ -124,7 +125,8 @@ stay listed.
 ## Realtime voice
 
 `modelSelection.voice.sts` accepts a `klex-cloud` model on the `openai-live`
-protocol that declares `voice.sts` (the catalog does for `gpt-live-1`). Other
+protocol that declares `voice.sts` (the catalog does for `gpt-live-1.1` and
+`gpt-live-1`). Other
 `klex-cloud` models are rejected for realtime speech. The call reuses the
 `openai` GPT-Live session:
 
@@ -142,7 +144,7 @@ protocol that declares `voice.sts` (the catalog does for `gpt-live-1`). Other
 ```json
 {
   "providerId": "stagewise-managed-cloud",
-  "modelId": "gpt-live-1",
+  "modelId": "gpt-live-1.1",
   "voiceId": "marin",
   "providerOptions": {
     "klex-cloud": { "live": { "responsesModelId": "gpt-6-luna" } }
@@ -152,7 +154,10 @@ protocol that declares `voice.sts` (the catalog does for `gpt-live-1`). Other
 
 The gateway checks `session.model` and the delegation model against the
 token's allowed models by exact ID, so the selection must use the IDs the
-token allows. Klex Cloud allows the bare `gpt-live-1` and `gpt-6-luna`.
+token allows. Klex Cloud allows the bare `gpt-live-1.1`, `gpt-live-1` and
+`gpt-6-luna`. New selections should use `gpt-live-1.1`: OpenAI shuts down
+`gpt-live-1` on 2027-06-01, after which a saved `gpt-live-1` selection fails
+until it is changed.
 
 Gateway closes map as follows:
 

@@ -264,6 +264,55 @@ it('reserves canonical self, preserves account identities and prevents merging o
   await restarted.start();
   expect(restarted.get('SELF')?.id).toBe('self');
 });
+it.each(['create', 'update'] as const)(
+  'caps self tags at 20 and preserves self on %s with a full user tag list',
+  async (operation) => {
+    const { store, root } = await fixture();
+    const tags = Array.from({ length: 20 }, (_, index) => `tag-${index}`);
+    if (operation === 'update')
+      await store.create({ title: 'self', tags: ['self'] }, sections());
+    const entity =
+      operation === 'create'
+        ? await store.create({ title: 'self', tags }, sections())
+        : await store.update('self', { tags }, {});
+    expect(entity.frontmatter.Tags).toHaveLength(20);
+    expect(entity.frontmatter.Tags).toEqual([...tags.slice(0, 19), 'self']);
+    expect((await restart(root)).get('self')?.frontmatter.Tags).toEqual(
+      entity.frontmatter.Tags,
+    );
+  },
+);
+it.each(['self', 'Other entity'])(
+  'caps merged tags at 20 while preserving required tags for %s',
+  async (title) => {
+    const { store, root } = await fixture();
+    const tags = Array.from({ length: 15 }, (_, index) => `tag-${index}`);
+    const keep = await store.create({ title, tags }, sections());
+    const drop = await store.create(
+      {
+        title: 'Duplicate',
+        tags: Array.from({ length: 20 }, (_, index) => `tag-${index + 10}`),
+      },
+      sections(),
+    );
+    const merged = await store.merge(
+      keep.id,
+      drop.id,
+      entityRevision(keep),
+      entityRevision(drop),
+    );
+    const expected = Array.from(
+      { length: title === 'self' ? 19 : 20 },
+      (_, index) => `tag-${index}`,
+    );
+    if (title === 'self') expected.push('self');
+    expect(merged.frontmatter.Tags).toHaveLength(20);
+    expect(merged.frontmatter.Tags).toEqual(expected);
+    expect((await restart(root)).get(title)?.frontmatter.Tags).toEqual(
+      expected,
+    );
+  },
+);
 const relation = (
   id: string,
   relationship: Relation['relationship'] = 'relatedTo',

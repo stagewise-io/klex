@@ -2,6 +2,30 @@
 
 All notable Klex changes are documented here.
 
+## 0.43.0 (2026-12-02)
+
+### Features
+
+- support gpt-live-1.1 alongside gpt-live-1 (357542d)
+- add user-facing todo titles (d055864)
+- expose custom memory relationship types (33bcdb2)
+- support registered custom memory relationships (bda8d66)
+- add teaching and introduction memory relationships (b219413)
+
+### Bug Fixes
+
+- cut GPT-Live playout buffering to one delta plus margin (0dbbe04)
+- resume owed mixer slots after event-loop stalls (4bb06a1)
+- keep Gemini Live thought parts out of transcripts (ef41a4d)
+- include todo titles in snapshot equality and todos diff (76e537c)
+- load skill bodies when models pass a placeholder reference (5281f22)
+- address memory relationship review findings (3281413)
+- validate memory relationship registry before mutation (823a3c4)
+
+### Other Changes
+
+- isolate entity storage in startup continuity tests (6895080)
+
 ## 0.42.0 (2026-12-01)
 
 ### Features

@@ -56,9 +56,11 @@ test('shared dependencies reach every package that depends on them', () => {
   });
 });
 
-test('Rust changes affect the machine and desktop groups', () => {
+test('Rust changes affect the machine, desktop and rust groups', () => {
   for (const file of [
     'Cargo.lock',
+    '.cargo/config.toml',
+    'rust-toolchain.toml',
     'mcp-servers/klex-machine/src/lib.rs',
     'mcp-servers/klex-machine/definitions/server.json',
   ]) {
@@ -66,15 +68,32 @@ test('Rust changes affect the machine and desktop groups', () => {
       ...none,
       machine: true,
       desktop: true,
+      rust: true,
     });
   }
 });
 
-test('desktop app changes affect only the desktop group', () => {
-  assert.deepEqual(affected(['apps/desktop/src-tauri/src/lib.rs']), {
-    ...none,
-    desktop: true,
-  });
+test('Rust tool configuration affects only the rust group', () => {
+  for (const file of ['deny.toml', 'rustfmt.toml', 'clippy.toml']) {
+    assert.deepEqual(affected([file]), { ...none, rust: true });
+  }
+});
+
+test('desktop crate changes affect the desktop and rust groups', () => {
+  for (const file of [
+    'apps/desktop/src-tauri/src/lib.rs',
+    'apps/desktop/src-tauri/Cargo.toml',
+    'apps/desktop/package.json',
+  ]) {
+    assert.deepEqual(affected([file]), {
+      ...none,
+      desktop: true,
+      rust: true,
+    });
+  }
+});
+
+test('desktop frontend changes affect only the desktop group', () => {
   assert.deepEqual(affected(['apps/desktop/src/main.tsx']), {
     ...none,
     desktop: true,
@@ -92,11 +111,12 @@ test('the desktop release workflow affects the desktop group', () => {
   });
 });
 
-test('npm launcher changes affect the machine and desktop groups', () => {
+test('npm launcher changes affect every group that builds klex-machine', () => {
   assert.deepEqual(affected(['mcp-servers/klex-machine/bin/klex-machine.js']), {
     ...none,
     machine: true,
     desktop: true,
+    rust: true,
   });
 });
 

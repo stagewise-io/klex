@@ -44,6 +44,7 @@ const rustPaths = [
   '.cargo/',
   'Cargo.lock',
   'Cargo.toml',
+  'rust-toolchain',
   'rust-toolchain.toml',
 ];
 
@@ -65,6 +66,22 @@ export const groups = {
   },
   executable: {
     packages: ['@stagewise/klex'],
+  },
+  // Every Cargo workspace member, plus the tool configuration the job's
+  // fmt, clippy and cargo-deny steps read. Tauri reads the desktop version
+  // from apps/desktop/package.json at compile time.
+  rust: {
+    paths: [
+      ...rustPaths,
+      '.clippy.toml',
+      '.rustfmt.toml',
+      'apps/desktop/package.json',
+      'apps/desktop/src-tauri/',
+      'clippy.toml',
+      'deny.toml',
+      'mcp-servers/klex-machine/',
+      'rustfmt.toml',
+    ],
   },
   // The Tauri crate links klex-machine through Cargo, not pnpm. The desktop
   // job runs the release workflow's install checks on debug bundles.

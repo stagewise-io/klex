@@ -100,11 +100,16 @@ export function normalizeTag(path: string): string {
     kept.push(segments[0].slice(0, 100).replace(/-+$/, ''));
   return kept.join('/') || 'untagged';
 }
-function uniqueTags(tags: readonly string[], id: string): string[] {
-  const unique = [...new Set(tags)];
-  return isSelfEntityId(id)
-    ? [...unique.filter((tag) => tag !== 'self').slice(0, 19), 'self']
-    : unique.slice(0, 20);
+function uniqueTags(tags: readonly string[]): string[] {
+  return [...new Set(tags)];
+}
+function selfTags(tags: readonly string[]): string[] {
+  return [
+    ...uniqueTags(tags)
+      .filter((tag) => tag !== 'self')
+      .slice(0, 19),
+    'self',
+  ];
 }
 const keyPathSchema = z
   .string()
@@ -849,10 +854,12 @@ export function mergedEntity(
     sections,
     frontmatter: {
       ...frontmatter,
-      Tags: uniqueTags(
-        [...frontmatter.Tags, ...drop.frontmatter.Tags],
-        keep.id,
-      ),
+      // Preserve the full union so callers can reject over-limit merges.
+      Tags: uniqueTags([
+        ...frontmatter.Tags,
+        ...drop.frontmatter.Tags,
+        ...(isSelfEntityId(keep.id) ? ['self'] : []),
+      ]),
       LinkedIdentities: identities,
       LoadOn: dedupeLoadOn(
         [...frontmatter.LoadOn, ...drop.frontmatter.LoadOn],
@@ -1356,7 +1363,9 @@ class EntityStoreModule implements EntityStore {
         id,
         frontmatter: {
           FormatVersion: 9,
-          Tags: uniqueTags(input.tags, id),
+          Tags: isSelfEntityId(id)
+            ? selfTags(input.tags)
+            : uniqueTags(input.tags),
           CreatedAt: at,
           LastUpdatedAt: at,
           LastReadAt: null,
@@ -1421,7 +1430,9 @@ class EntityStoreModule implements EntityStore {
       this.checkIdentities(identities, previousId);
       entity.frontmatter = {
         ...previous,
-        Tags: uniqueTags(patch.tags ?? previous.Tags, entity.id),
+        Tags: isSelfEntityId(entity.id)
+          ? selfTags(patch.tags ?? previous.Tags)
+          : uniqueTags(patch.tags ?? previous.Tags),
         LinkedIdentities: identities,
         LoadOn: dedupeLoadOn(patch.loadOn ?? previous.LoadOn, identities),
         RelatedTo: combineRelations(patch.relatedTo ?? previous.RelatedTo),

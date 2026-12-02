@@ -1,7 +1,14 @@
-import { describe, expect, it, vi } from 'vitest';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+import type { ModuleLogger } from '@stagewise/logger';
 
 import type { ExtendedUIMessage } from '@/session/chat/message-types';
-import type { Skill } from '@/skills';
+import { createSkillRegistry, type Skill } from '@/skills';
+import { serializeSkill } from '@/skills/skill-format';
 
 import { createMemoryLoader, materializeSkills } from './loading';
 
@@ -42,10 +49,13 @@ function fixture() {
     loader.commit(parts);
     return parts;
   };
-  const load = (skill = 'learning/testing', reference?: string) =>
+  const load = (skill = 'learning/testing', reference?: string | null) =>
     (
       loader.tools.loadSkill as unknown as {
-        execute(input: { skill: string; reference?: string }): Promise<unknown>;
+        execute(input: {
+          skill: string;
+          reference?: string | null;
+        }): Promise<unknown>;
       }
     ).execute({ skill, reference });
   return { loader, skills, load, recordRead, prepare };
@@ -659,12 +669,64 @@ describe('skill context lifecycle', () => {
   it('does not subscribe failed reads', async () => {
     const { loader, load } = fixture();
     expect(await load('missing')).toMatchObject({ error: 'Unknown skill' });
-    expect(await load('learning/testing', 'missing')).toMatchObject({
+    expect(await load('learning/testing', 'missing')).toEqual({
       error: 'Unknown reference',
+      skill: 'learning/testing',
+      available: ['unit'],
+      hint: expect.stringContaining('Omit reference'),
     });
     expect(
       text([message('next', await loader.prepare([], model))]),
     ).not.toContain('# skill\nskill: learning/testing');
+  });
+  it.each([
+    null,
+    '',
+    '  ',
+    '/',
+    '.',
+    './',
+    'SKILL.md',
+    '/SKILL.md',
+    'skill.md',
+    'learning/testing',
+    'learning/testing/SKILL.md',
+    'skills/learning/testing/SKILL.md',
+    '/skills/learning/testing/',
+  ])('treats reference %j as the skill body', async (reference) => {
+    const { loader, load, recordRead } = fixture();
+    expect(
+      await load('learning/testing', reference as string | undefined),
+    ).toEqual({ loaded: 'learning/testing' });
+    expect(recordRead).toHaveBeenCalledWith('learning/testing');
+    const rendered = text([message('next', await loader.prepare([], model))]);
+    expect(rendered).toContain('# skill\nskill: learning/testing');
+    expect(rendered).not.toContain('# skill-reference');
+  });
+  it.each(['references/unit.md', 'unit.md', 'skills/learning/testing/unit'])(
+    'resolves reference spelling %j to the stored reference',
+    async (reference) => {
+      const { loader, load } = fixture();
+      expect(await load('learning/testing', reference)).toEqual({
+        loaded: 'learning/testing',
+        reference: 'unit',
+      });
+      expect(
+        text([message('next', await loader.prepare([], model))]),
+      ).toContain('Unit test guidance.');
+    },
+  );
+  it('accepts null and empty references in the tool schema', () => {
+    const { loader } = fixture();
+    const schema = (
+      loader.tools.loadSkill as unknown as {
+        inputSchema: { safeParse(value: unknown): { success: boolean } };
+      }
+    ).inputSchema;
+    for (const reference of [null, '', '/', undefined])
+      expect(
+        schema.safeParse({ skill: 'templates/set-up', reference }).success,
+      ).toBe(true);
   });
   it('restores subscriptions from retained history and refreshes current content', async () => {
     const first = fixture();
@@ -675,5 +737,104 @@ describe('skill context lifecycle', () => {
     const next = message('next', await second.loader.prepare(history, model));
     expect(text([next])).toContain('Updated instructions.');
     expect(text([next])).toContain('Unit test guidance.');
+  });
+});
+
+describe('loadSkill with the on-disk registry', () => {
+  const directories: string[] = [];
+  afterEach(async () => {
+    await Promise.all(
+      directories
+        .splice(0)
+        .map((directory) => rm(directory, { recursive: true, force: true })),
+    );
+  });
+  async function registryFixture() {
+    const dataDirectory = await mkdtemp(join(tmpdir(), 'klex-load-skill-'));
+    directories.push(dataDirectory);
+    const learning = join(dataDirectory, 'skills', 'learning', 'deploy');
+    await mkdir(join(learning, 'references'), { recursive: true });
+    await writeFile(
+      join(learning, 'SKILL.md'),
+      serializeSkill({
+        name: 'deploy',
+        description: 'Use when deploying',
+        body: 'Deploy carefully.',
+      }),
+    );
+    await writeFile(
+      join(learning, 'references', 'rollback.md'),
+      'Rollback steps.\n',
+    );
+    const logger = {
+      debug: vi.fn(),
+      info: vi.fn(),
+      warn: vi.fn(),
+    } as unknown as ModuleLogger;
+    const registry = createSkillRegistry({ dataDirectory, logger });
+    await registry.start();
+    await registry.replaceTemplateSkills([
+      {
+        name: 'set-up-coding-agents',
+        description: 'Use when setting up coding agents',
+        body: 'Template setup steps.',
+      },
+    ]);
+    const loader = createMemoryLoader({
+      entities: { snapshot: async () => [] },
+      skills: registry,
+      logger,
+    });
+    const load = (skill: string, reference?: string | null) =>
+      (
+        loader.tools.loadSkill as unknown as {
+          execute(input: {
+            skill: string;
+            reference?: string | null;
+          }): Promise<unknown>;
+        }
+      ).execute({ skill, reference });
+    return { registry, loader, load };
+  }
+
+  it.each([undefined, null, '', '/', '.', 'SKILL.md'])(
+    'loads a templates skill body for reference %j and records the read',
+    async (reference) => {
+      const { registry, loader, load } = await registryFixture();
+      const id = 'templates/set-up-coding-agents';
+      expect(registry.get(id)?.references).toEqual([]);
+      expect(await load(id, reference)).toEqual({ loaded: id });
+      expect(registry.get(id)?.readCount).toBe(1);
+      const parts = await loader.prepare([], model);
+      loader.commit(parts);
+      const rendered = text([message('next', parts)]);
+      expect(rendered).toContain(`# skill\nskill: ${id}`);
+      expect(rendered).toContain('Template setup steps.');
+    },
+  );
+
+  it('explains that template skills have no references', async () => {
+    const { registry, load } = await registryFixture();
+    const id = 'templates/set-up-coding-agents';
+    expect(await load(id, 'overview')).toEqual({
+      error: 'Unknown reference',
+      skill: id,
+      available: [],
+      hint: expect.stringContaining('Omit reference'),
+    });
+    expect(registry.get(id)?.readCount).toBe(0);
+  });
+
+  it('discovers and loads learning skill references from disk', async () => {
+    const { registry, loader, load } = await registryFixture();
+    expect(registry.get('learning/deploy')?.references).toEqual(['rollback']);
+    expect(await load('learning/deploy', 'references/rollback.md')).toEqual({
+      loaded: 'learning/deploy',
+      reference: 'rollback',
+    });
+    const parts = await loader.prepare([], model);
+    const rendered = text([message('next', parts)]);
+    expect(rendered).toContain('Deploy carefully.');
+    expect(rendered).toContain('Rollback steps.');
   });
 });

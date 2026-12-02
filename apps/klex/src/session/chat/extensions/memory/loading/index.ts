@@ -7,4 +7,5 @@ export {
   materializeMemories,
   materializeSkills,
 } from './loading';
+export { resolveSkillReference } from './skills';
 export { ENTITY_PREFIX } from './types';

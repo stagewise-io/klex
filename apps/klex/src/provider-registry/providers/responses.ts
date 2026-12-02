@@ -6,6 +6,7 @@ import type {
   ProviderInstance,
 } from '../provider-registry';
 import { resolveCatalogMetadata } from './model-catalog-helpers';
+import { withNonStrictFunctionTools } from './responses-tools';
 import {
   gatewayAttributionHeaders,
   providerHeaders,
@@ -40,13 +41,15 @@ function createLanguageModel(
   instance: ProviderInstance,
   modelId: string,
 ): LanguageModelV4 {
-  return createOpenResponses({
-    name: instance.type,
-    url: responsesUrl(requiredSetting(instance, 'baseUrl')),
-    apiKey: setting(instance, 'apiKey'),
-    headers: {
-      ...providerHeaders(instance, 'openai'),
-      ...gatewayAttributionHeaders(),
-    },
-  }).languageModel(modelId);
+  return withNonStrictFunctionTools(
+    createOpenResponses({
+      name: instance.type,
+      url: responsesUrl(requiredSetting(instance, 'baseUrl')),
+      apiKey: setting(instance, 'apiKey'),
+      headers: {
+        ...providerHeaders(instance, 'openai'),
+        ...gatewayAttributionHeaders(),
+      },
+    }).languageModel(modelId),
+  );
 }

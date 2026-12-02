@@ -46,10 +46,15 @@ Each model uses exactly one protocol, chosen in this order:
 
 | Protocol | Adapter | Request |
 | --- | --- | --- |
-| `responses` | `createOpenResponses` | `POST {baseUrl}/responses` |
+| `responses` | `createOpenResponses` with non-strict function tools | `POST {baseUrl}/responses` |
 | `chat-completions` | `createOpenAICompatible` | `POST {baseUrl}/chat/completions` |
 | `anthropic-messages` | `createAnthropic({ authToken })` with prompt caching | `POST {baseUrl}/messages` |
 | `openai-live` | GPT-Live realtime session (voice only) | WebSocket `{realtimeBaseUrl ?? baseUrl}/live/sessions` |
+
+Responses function tools carry `strict: false` unless a tool sets `strict`, as
+in the `openai` type. An omitted `strict` lets OpenAI normalize the schema into
+strict mode, which makes every optional tool argument required. The `responses`
+and `chatgpt-codex-subscription` types use the same adapter wrapper.
 
 A model on `openai-live` cannot be used for language generation; see
 [Realtime voice](#realtime-voice).

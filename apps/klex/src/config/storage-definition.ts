@@ -17,7 +17,7 @@ export const CONFIG_STORE_DEFINITION: JsonStoreDefinition = {
   // Schema 13 adds Langdock; older strict provider readers must not write it.
   // Schema 14 adds Klex Cloud, likewise blocked by the schema bump.
   // Schema 15 guards pending MCP servers against older readers.
-  minimumKlexVersion: '0.39.1',
+  minimumKlexVersion: '0.41.0',
   legacySchemaVersion: 1,
   versions: LOCAL_DATA_MIGRATIONS.config.versions,
   migrations: LOCAL_DATA_MIGRATIONS.config.migrations,

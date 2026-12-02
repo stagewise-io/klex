@@ -403,7 +403,12 @@ caches the validated discovery result and access token. A later 401 invalidates
 the resource-specific token and retries once; a second 401 is returned without
 another retry. Tokens are attached only to requests for the validated canonical
 resource and never to metadata requests or foreign resources. Servers whose
-issuer is not Klex Cloud fall through to the generic flow described above. The
+issuer is not Klex Cloud fall through to the generic flow described above.
+
+Config schema 15 adds MCP server approval policy, with compatibility version 8
+and minimum Klex version `0.41.0`. The 14→15 migration preserves existing values;
+older readers reject schema 15 before connecting to pending servers.
+
 By default, `allowAutonomousMcpServers` is true and bot-added HTTP MCP servers
 connect immediately. Setting it to false saves future bot-added servers with
 `approvalRequired: true`. These entries report `approval_required` and do not

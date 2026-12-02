@@ -517,15 +517,22 @@ function isSensitiveAdvancedField(key: string): boolean {
 }
 
 function scrubCredentials(value: string): string {
-  return value
-    .replace(/bearer\s+[a-z0-9._~+/=-]+/gi, 'Bearer [REDACTED]')
-    .replace(/\b(?:sk|rk)-[a-z0-9_-]{16,}/gi, '[REDACTED]')
-    .replace(/([?&](?:key|sig|signature)=)[^&\s"']+/gi, '$1[REDACTED]')
-    .replace(
-      /(?:api[_-]?key|token|secret|password)[=:]\s*[^\s,;&]+/gi,
-      '[REDACTED]',
-    )
-    .replace(/(\b[a-z][a-z0-9+.-]*:\/\/)[^\s/@]+@/gi, '$1[REDACTED]@');
+  return (
+    value
+      .replace(/bearer\s+[a-z0-9._~+/=-]+/gi, 'Bearer [REDACTED]')
+      .replace(/\b(?:sk|rk)-[a-z0-9_-]{16,}/gi, '[REDACTED]')
+      .replace(/([?&](?:key|sig|signature)=)[^&\s"']+/gi, '$1[REDACTED]')
+      // Quoted credential keys, also inside escaped JSON such as `responseBody`.
+      .replace(
+        /(\\?["'][a-z_.-]*(?:api[_-]?key|secret|password|token|authorization|cookie|credentials?)\\?["']\s*:\s*\\?["'])[^"'\\]*/gi,
+        '$1[REDACTED]',
+      )
+      .replace(
+        /(?:api[_-]?key|token|secret|password)[=:]\s*[^\s,;&]+/gi,
+        '[REDACTED]',
+      )
+      .replace(/(\b[a-z][a-z0-9+.-]*:\/\/)[^\s/@]+@/gi, '$1[REDACTED]@')
+  );
 }
 
 /** `basic`/`advanced`: credentials and every URL are removed. */

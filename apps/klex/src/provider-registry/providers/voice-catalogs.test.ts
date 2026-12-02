@@ -81,7 +81,7 @@ describe('OpenAI schema voice discovery', () => {
       expect(live.value.voices[0]).toEqual({
         voiceId: 'future-live',
         displayName: 'future-live',
-        isPreviewAvailable: true,
+        isPreviewAvailable: false,
       });
     }
     const realtime = await discoverOpenAiVoices('gpt-realtime-2.1', signal());
@@ -310,7 +310,7 @@ describe('Gemini voice catalogs', () => {
         voiceId: 'Puck',
         displayName: 'Puck voice',
         description: 'Upbeat',
-        isPreviewAvailable: true,
+        isPreviewAvailable: false,
       });
       expect(result.value.voices.map((item) => item.voiceId)).not.toContain(
         'voice_secret',
@@ -324,12 +324,12 @@ describe('Gemini voice catalogs', () => {
         voiceId: 'Unknown',
         displayName: 'Unknown',
         description: 'New catalog voice',
-        isPreviewAvailable: true,
+        isPreviewAvailable: false,
       });
       expect(result.value.voices[2]).toEqual({
         voiceId: 'Charon',
         displayName: 'Charon',
-        isPreviewAvailable: true,
+        isPreviewAvailable: false,
       });
       expect(Object.keys(result.value)).toEqual(['voices']);
       expect(result.value.defaultVoiceId).toBeUndefined();

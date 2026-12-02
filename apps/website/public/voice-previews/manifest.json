@@ -1,0 +1,1358 @@
+{
+  "locales": {
+    "de": {
+      "line": "Hallo, ich bin ein Klex Bot. So klinge ich, wenn wir miteinander sprechen.",
+      "models": {
+        "gemini-2.5-flash-native-audio-preview-09-2025": {
+          "achernar": {
+            "file": "de/gemini-2.5-flash-native-audio-preview-09-2025/achernar.mp3",
+            "bytes": 34464,
+            "durationMs": 5712,
+            "sha256": "1865e42fcda1f996a5ee85458928dbd826e701f10582d73c7fcd2608ae8a7f9d"
+          },
+          "achird": {
+            "file": "de/gemini-2.5-flash-native-audio-preview-09-2025/achird.mp3",
+            "bytes": 33312,
+            "durationMs": 5520,
+            "sha256": "d2679b7383e97f98e14a3adc210aa3618791b7dddc8897d3f9bac952eccd5bec"
+          },
+          "aoede": {
+            "file": "de/gemini-2.5-flash-native-audio-preview-09-2025/aoede.mp3",
+            "bytes": 33024,
+            "durationMs": 5472,
+            "sha256": "b71e19fe9d55c70476aba8c55a8c310ae5ce6a50161c69c58a5db371061f636e"
+          },
+          "charon": {
+            "file": "de/gemini-2.5-flash-native-audio-preview-09-2025/charon.mp3",
+            "bytes": 26976,
+            "durationMs": 4464,
+            "sha256": "2f28f622ce398c665332fa6a6dae2ed12639194c0bd64f4736d909766c6e75f2"
+          },
+          "kore": {
+            "file": "de/gemini-2.5-flash-native-audio-preview-09-2025/kore.mp3",
+            "bytes": 31152,
+            "durationMs": 5160,
+            "sha256": "d14988e795b784a4713a236c82602060e93a815faa3fb2e839f04634e3b295af"
+          },
+          "leda": {
+            "file": "de/gemini-2.5-flash-native-audio-preview-09-2025/leda.mp3",
+            "bytes": 29856,
+            "durationMs": 4944,
+            "sha256": "70793cb6818fabe6899270159eccc13c399de1b63f58f8dc8162d56eda120edd"
+          },
+          "puck": {
+            "file": "de/gemini-2.5-flash-native-audio-preview-09-2025/puck.mp3",
+            "bytes": 33168,
+            "durationMs": 5496,
+            "sha256": "27a043a24dfb87bae2b92e6d596b214108e4f6cbf7527a3fae1ea7421aa6d156"
+          },
+          "schedar": {
+            "file": "de/gemini-2.5-flash-native-audio-preview-09-2025/schedar.mp3",
+            "bytes": 31872,
+            "durationMs": 5280,
+            "sha256": "5fab1bbf607af51c9c861a39bea63497336f636458c5d62ca12f58b36bf2a338"
+          },
+          "sulafat": {
+            "file": "de/gemini-2.5-flash-native-audio-preview-09-2025/sulafat.mp3",
+            "bytes": 31296,
+            "durationMs": 5184,
+            "sha256": "ac5f14fe603d7ee33fdf086b7ca8eb8e87d4ef4ee9762d111ea62569f87d330f"
+          },
+          "zephyr": {
+            "file": "de/gemini-2.5-flash-native-audio-preview-09-2025/zephyr.mp3",
+            "bytes": 28416,
+            "durationMs": 4704,
+            "sha256": "66e3fcf2211b3682a2d35bb67dc0523c34d7289ed961eecd634a4a815643491f"
+          }
+        },
+        "gemini-2.5-flash-native-audio-preview-12-2025": {
+          "achernar": {
+            "file": "de/gemini-2.5-flash-native-audio-preview-12-2025/achernar.mp3",
+            "bytes": 28704,
+            "durationMs": 4752,
+            "sha256": "6de6a71a1a449a4880a5d3968b5972439089e3373a5475a75c88b60e2d5615d5"
+          },
+          "achird": {
+            "file": "de/gemini-2.5-flash-native-audio-preview-12-2025/achird.mp3",
+            "bytes": 32736,
+            "durationMs": 5424,
+            "sha256": "08d6fe7ba9ebf9ad54fabc62ebc61fe74df3254b90814b594a5eff7a5b6dfce7"
+          },
+          "aoede": {
+            "file": "de/gemini-2.5-flash-native-audio-preview-12-2025/aoede.mp3",
+            "bytes": 30576,
+            "durationMs": 5064,
+            "sha256": "7fdb854be0ef55dd852c1ac125eeadbcb2d4d91a6ff1b8e6dc905de2b0f73d64"
+          },
+          "charon": {
+            "file": "de/gemini-2.5-flash-native-audio-preview-12-2025/charon.mp3",
+            "bytes": 29856,
+            "durationMs": 4944,
+            "sha256": "fccc1b283b22d18a61791d6b3543c8007a708fd2c740f2fc6fc599968ce46edb"
+          },
+          "kore": {
+            "file": "de/gemini-2.5-flash-native-audio-preview-12-2025/kore.mp3",
+            "bytes": 31296,
+            "durationMs": 5184,
+            "sha256": "05aa7e71d4b2cab3327f8d8b3c898e852ebcc53292c676a7859f6efd3bf56cf0"
+          },
+          "leda": {
+            "file": "de/gemini-2.5-flash-native-audio-preview-12-2025/leda.mp3",
+            "bytes": 31152,
+            "durationMs": 5160,
+            "sha256": "44d0f66239a73d3e43c81c3f3a4e4d1237d98a1868f75e02d67f2096ecbc8324"
+          },
+          "puck": {
+            "file": "de/gemini-2.5-flash-native-audio-preview-12-2025/puck.mp3",
+            "bytes": 30576,
+            "durationMs": 5064,
+            "sha256": "b0c704b2c77619337a8b1c5acaf921bd3e9c307ba9d4865fc1dee8a904950573"
+          },
+          "schedar": {
+            "file": "de/gemini-2.5-flash-native-audio-preview-12-2025/schedar.mp3",
+            "bytes": 28992,
+            "durationMs": 4800,
+            "sha256": "e787bcd36d6d718f9b9912ebfb55cfde335326cd37817a36fafca90649da32ca"
+          },
+          "sulafat": {
+            "file": "de/gemini-2.5-flash-native-audio-preview-12-2025/sulafat.mp3",
+            "bytes": 31584,
+            "durationMs": 5232,
+            "sha256": "7865d34a14c27441cc4fd533cef1d0c947cfab5f8705d23e45765d32f3ad823b"
+          },
+          "zephyr": {
+            "file": "de/gemini-2.5-flash-native-audio-preview-12-2025/zephyr.mp3",
+            "bytes": 28704,
+            "durationMs": 4752,
+            "sha256": "befb8c661703826e2169500c20c8adba2393041a8b1be737540df6d05b0f77f4"
+          }
+        },
+        "gemini-3.1-flash-live-preview": {
+          "achernar": {
+            "file": "de/gemini-3.1-flash-live-preview/achernar.mp3",
+            "bytes": 30144,
+            "durationMs": 4992,
+            "sha256": "e89ff170564018dab75497b9c55ec99488ffce9279918b98d731fa2280aa51f4"
+          },
+          "achird": {
+            "file": "de/gemini-3.1-flash-live-preview/achird.mp3",
+            "bytes": 30720,
+            "durationMs": 5088,
+            "sha256": "84a7a485b71ab6a9bf3c202565d5484acea1f5cfc00c6b31b115cffd642d98b8"
+          },
+          "aoede": {
+            "file": "de/gemini-3.1-flash-live-preview/aoede.mp3",
+            "bytes": 32736,
+            "durationMs": 5424,
+            "sha256": "3cc097c4cdeeac426bda89fc67352914a06f1665488161ff88c134cefceb42b3"
+          },
+          "charon": {
+            "file": "de/gemini-3.1-flash-live-preview/charon.mp3",
+            "bytes": 31440,
+            "durationMs": 5208,
+            "sha256": "74a38c42b5ff1a4f0cfbccb106cfde151e5097aa80fa9dde6c87ad7f6c711e6e"
+          },
+          "kore": {
+            "file": "de/gemini-3.1-flash-live-preview/kore.mp3",
+            "bytes": 30288,
+            "durationMs": 5016,
+            "sha256": "4042be0df1b44fd012105982fbdf883ffc031737720e2f369e81570f28c276ad"
+          },
+          "leda": {
+            "file": "de/gemini-3.1-flash-live-preview/leda.mp3",
+            "bytes": 30288,
+            "durationMs": 5016,
+            "sha256": "cc31ca85961ff43edb8af721367eaa0fb4acc7f4060d55c2dc050835b0857b75"
+          },
+          "puck": {
+            "file": "de/gemini-3.1-flash-live-preview/puck.mp3",
+            "bytes": 30144,
+            "durationMs": 4992,
+            "sha256": "26999d4887f1afc9cc671500a2ae6813c16a501717f4dca2c104cfcd1204d185"
+          },
+          "schedar": {
+            "file": "de/gemini-3.1-flash-live-preview/schedar.mp3",
+            "bytes": 29712,
+            "durationMs": 4920,
+            "sha256": "fc0c59de993e823c1655233fc0fa662c977e38656039f179ff4f71aae25abb53"
+          },
+          "sulafat": {
+            "file": "de/gemini-3.1-flash-live-preview/sulafat.mp3",
+            "bytes": 34032,
+            "durationMs": 5640,
+            "sha256": "cecd5e85703f1a868cf823730be32ee99a216b468ca0a20e4f7b151dcf911d78"
+          },
+          "zephyr": {
+            "file": "de/gemini-3.1-flash-live-preview/zephyr.mp3",
+            "bytes": 32160,
+            "durationMs": 5328,
+            "sha256": "39ec61716bb8ab17e3db5ba32426eaf562023486a21f1fb206549a65609e1888"
+          }
+        },
+        "gemini-3.8-live": {
+          "achernar": {
+            "file": "de/gemini-3.8-live/achernar.mp3",
+            "bytes": 30864,
+            "durationMs": 5112,
+            "sha256": "cc2c617efd0ff8bae22ad665d15428d367e00eac1707dc3e1bb97ce0d09dac87"
+          },
+          "achird": {
+            "file": "de/gemini-3.8-live/achird.mp3",
+            "bytes": 29712,
+            "durationMs": 4920,
+            "sha256": "ce76e23a0ee1ffcde0fff84e2547bb234838b27c4ca61c4af7bf1f2331e3f0de"
+          },
+          "aoede": {
+            "file": "de/gemini-3.8-live/aoede.mp3",
+            "bytes": 29136,
+            "durationMs": 4824,
+            "sha256": "4b7c0f89839e45cc72c953d286319c954c5f111effd0e1995f99161257102d14"
+          },
+          "charon": {
+            "file": "de/gemini-3.8-live/charon.mp3",
+            "bytes": 30288,
+            "durationMs": 5016,
+            "sha256": "05066dead134357f2cdc9b3d7e389ac69dc14a20bc2e113726edc12deafac6a0"
+          },
+          "kore": {
+            "file": "de/gemini-3.8-live/kore.mp3",
+            "bytes": 29856,
+            "durationMs": 4944,
+            "sha256": "48b08ef085f8ce01308e34ae9824b6ba9dd6ab0e08eae7180687ab410e216593"
+          },
+          "leda": {
+            "file": "de/gemini-3.8-live/leda.mp3",
+            "bytes": 30576,
+            "durationMs": 5064,
+            "sha256": "58f5b603048399fc0d7acbd3065065560a07417293de5fc20a8997d7ba0f7752"
+          },
+          "puck": {
+            "file": "de/gemini-3.8-live/puck.mp3",
+            "bytes": 33888,
+            "durationMs": 5616,
+            "sha256": "6b554eb059fc985299d3acf4065bd779148d1c1e20b941c3d62f7580bb7f8d05"
+          },
+          "schedar": {
+            "file": "de/gemini-3.8-live/schedar.mp3",
+            "bytes": 28416,
+            "durationMs": 4704,
+            "sha256": "6eda7eaf7b04038f154f768691066cc1531474aad87693afbaaba92a5a7c2410"
+          },
+          "sulafat": {
+            "file": "de/gemini-3.8-live/sulafat.mp3",
+            "bytes": 35472,
+            "durationMs": 5880,
+            "sha256": "77f3a33d55e40e00d8217e4fd12cf28d790771aff51bc66a8af37f6149f3c9d1"
+          },
+          "zephyr": {
+            "file": "de/gemini-3.8-live/zephyr.mp3",
+            "bytes": 31728,
+            "durationMs": 5256,
+            "sha256": "f0570e962e96f35ed67ba30588ff47ef3e10bdc47e3815c0812db4cf6ec150ae"
+          }
+        },
+        "gpt-live-1": {
+          "cedar": {
+            "file": "de/gpt-live-1/cedar.mp3",
+            "bytes": 19776,
+            "durationMs": 3264,
+            "sha256": "8b4b5430eb3db9b065b765b74d1d9c76b776934d7fb3f42e1b86081bf9acafbe"
+          },
+          "flitz": {
+            "file": "de/gpt-live-1/flitz.mp3",
+            "bytes": 32880,
+            "durationMs": 5448,
+            "sha256": "9fc17a58de5b69c713ef4f0e96341c1a80e1d6e9b5d94f629888d7b306a1fa11"
+          },
+          "gleam": {
+            "file": "de/gpt-live-1/gleam.mp3",
+            "bytes": 26976,
+            "durationMs": 4464,
+            "sha256": "95af846e2011617d6120cde42fd961dbfc0aff9b56416d81f7a18df11cfefc94"
+          },
+          "halo": {
+            "file": "de/gpt-live-1/halo.mp3",
+            "bytes": 29136,
+            "durationMs": 4824,
+            "sha256": "f8cce4a57e9290b36b6a5c4c5e86d8da88ed90f163f85309e2fd8c8a053c191a"
+          },
+          "marin": {
+            "file": "de/gpt-live-1/marin.mp3",
+            "bytes": 28560,
+            "durationMs": 4728,
+            "sha256": "598317e1d8a166b4231d0337c2fa95aa3c3f7e9180802ac9ee9a1518e619b63e"
+          },
+          "meridian": {
+            "file": "de/gpt-live-1/meridian.mp3",
+            "bytes": 27840,
+            "durationMs": 4608,
+            "sha256": "84b58bfb3500488a3a5613c5bfd9dc666c5ec13b65d111de1661ecef370181d2"
+          },
+          "nuri": {
+            "file": "de/gpt-live-1/nuri.mp3",
+            "bytes": 25968,
+            "durationMs": 4296,
+            "sha256": "fe77ae5e3daa1111bbfc1726e6168ef36423acc247668670dd07c33f76c4d1a5"
+          },
+          "pearl": {
+            "file": "de/gpt-live-1/pearl.mp3",
+            "bytes": 27840,
+            "durationMs": 4608,
+            "sha256": "0f6efa2d132b335abb3cb2715707b8264154289f0d9bc5722d5b1dc2bc2dd110"
+          },
+          "stone": {
+            "file": "de/gpt-live-1/stone.mp3",
+            "bytes": 23808,
+            "durationMs": 3936,
+            "sha256": "59e51f6c8309f63f0ee492b7b5d4baaa4ad21251c4648e53fea6d389fb9ebbb3"
+          },
+          "vesper": {
+            "file": "de/gpt-live-1/vesper.mp3",
+            "bytes": 27264,
+            "durationMs": 4512,
+            "sha256": "ece26f16b6068e6894ea489c98e9f23f8ea4b10b859c6b1ece4eb118e2e02062"
+          }
+        },
+        "gpt-live-1.1": {
+          "cedar": {
+            "file": "de/gpt-live-1.1/cedar.mp3",
+            "bytes": 24240,
+            "durationMs": 4008,
+            "sha256": "fa6de7d901ac77df924e9c9e84cd4efd40a4cff007f8397a12cdb0114354283b"
+          },
+          "flitz": {
+            "file": "de/gpt-live-1.1/flitz.mp3",
+            "bytes": 28992,
+            "durationMs": 4800,
+            "sha256": "571f07215e24a8870478b100d1dd222702944352e58c9f1f643771c6494937c0"
+          },
+          "gleam": {
+            "file": "de/gpt-live-1.1/gleam.mp3",
+            "bytes": 33744,
+            "durationMs": 5592,
+            "sha256": "2cbd7629a1998341bfd1522857a5a69cfc15072715a54659b00944a9387efbeb"
+          },
+          "halo": {
+            "file": "de/gpt-live-1.1/halo.mp3",
+            "bytes": 24384,
+            "durationMs": 4032,
+            "sha256": "4aa90f61df73f0d18886085b68b8f30988361d0ae354e0e32399d5eb7f895de4"
+          },
+          "marin": {
+            "file": "de/gpt-live-1.1/marin.mp3",
+            "bytes": 26256,
+            "durationMs": 4344,
+            "sha256": "ee75c06528c6fec20a6ed850f51da9f28fc109796e11552cbe5e04f30f5f05c4"
+          },
+          "meridian": {
+            "file": "de/gpt-live-1.1/meridian.mp3",
+            "bytes": 28272,
+            "durationMs": 4680,
+            "sha256": "593d6ae64515d6c4c2b445d0515af60600ea652ad88c949a1f4913620a1e1c7c"
+          },
+          "nuri": {
+            "file": "de/gpt-live-1.1/nuri.mp3",
+            "bytes": 30000,
+            "durationMs": 4968,
+            "sha256": "bfa58aca2c0c4484779beb25e347a57e199979fc4fd38118947e496f14fcbbf5"
+          },
+          "pearl": {
+            "file": "de/gpt-live-1.1/pearl.mp3",
+            "bytes": 26544,
+            "durationMs": 4392,
+            "sha256": "ead121f4e84658251a7f420668995f4a2a3c4afd73870b71b34de673d0952694"
+          },
+          "stone": {
+            "file": "de/gpt-live-1.1/stone.mp3",
+            "bytes": 23088,
+            "durationMs": 3816,
+            "sha256": "95cd7e9e7dc1827821525c220e87b0e3972b9572dc270c376c51195d1cbb6484"
+          },
+          "vesper": {
+            "file": "de/gpt-live-1.1/vesper.mp3",
+            "bytes": 28704,
+            "durationMs": 4752,
+            "sha256": "6ae9cae5870c2ffeed9ea70c93878eb4cc37a163026f5b87bdd495b8fa76d763"
+          }
+        },
+        "gpt-realtime": {
+          "alloy": {
+            "file": "de/gpt-realtime/alloy.mp3",
+            "bytes": 34752,
+            "durationMs": 5760,
+            "sha256": "ff33fa0cf7f635620e6e172babb1571b3fee99d311e00d842153b2b1aba6517a"
+          },
+          "ash": {
+            "file": "de/gpt-realtime/ash.mp3",
+            "bytes": 34176,
+            "durationMs": 5664,
+            "sha256": "35aec54a634e3bc2c5b1094e555d7865fceceb8e6f57bf145d2f92b6a6a2d774"
+          },
+          "cedar": {
+            "file": "de/gpt-realtime/cedar.mp3",
+            "bytes": 26976,
+            "durationMs": 4464,
+            "sha256": "06332b07eabaec3adae2be8a5a9fbd9020a8fea60cfa11a6ce14f8ae0da6b58f"
+          },
+          "coral": {
+            "file": "de/gpt-realtime/coral.mp3",
+            "bytes": 35760,
+            "durationMs": 5928,
+            "sha256": "97dfae73df00366b99eca504d51371dedefc649462f053a09ef2cc2415643a31"
+          },
+          "marin": {
+            "file": "de/gpt-realtime/marin.mp3",
+            "bytes": 27984,
+            "durationMs": 4632,
+            "sha256": "d56ba4d47cf9f3c338fc7660230a8f891d9d4ce7b3f416f9af3609052a0d4864"
+          },
+          "sage": {
+            "file": "de/gpt-realtime/sage.mp3",
+            "bytes": 38928,
+            "durationMs": 6456,
+            "sha256": "aa0f7871b20b046797eb44d7885ae4899d6abbbaa6b0308146378fc4f554ff33"
+          },
+          "shimmer": {
+            "file": "de/gpt-realtime/shimmer.mp3",
+            "bytes": 35184,
+            "durationMs": 5832,
+            "sha256": "654f891ae7ddb233f93592a8f99d3423ccfc4fa2f084da8c3aff072e595a7b0e"
+          },
+          "verse": {
+            "file": "de/gpt-realtime/verse.mp3",
+            "bytes": 34608,
+            "durationMs": 5736,
+            "sha256": "3bbbf0b82257bf570ba0b3cbd2781bbb5de8c6c7aa8c9ceedf116d7103e3ab01"
+          }
+        },
+        "gpt-realtime-1.5": {
+          "alloy": {
+            "file": "de/gpt-realtime-1.5/alloy.mp3",
+            "bytes": 28848,
+            "durationMs": 4776,
+            "sha256": "f56e400f1b82422da1ae0d01bae0a837033e2e09ddecfa6ee7485b63a6fb27fd"
+          },
+          "ash": {
+            "file": "de/gpt-realtime-1.5/ash.mp3",
+            "bytes": 31152,
+            "durationMs": 5160,
+            "sha256": "c7f16b6d614679db123c61e05f1ffeac58197bb47cfbccc0bb408b595e0ee45d"
+          },
+          "cedar": {
+            "file": "de/gpt-realtime-1.5/cedar.mp3",
+            "bytes": 25248,
+            "durationMs": 4176,
+            "sha256": "75f64ec6ce5e551aa23f6b102f27cab214cb60fbc24723c87ba8dd740c94071b"
+          },
+          "coral": {
+            "file": "de/gpt-realtime-1.5/coral.mp3",
+            "bytes": 28992,
+            "durationMs": 4800,
+            "sha256": "dd0124a41ec77363fd21de7e28191dfc8ad5443621a68cfad325cca924fc13bf"
+          },
+          "marin": {
+            "file": "de/gpt-realtime-1.5/marin.mp3",
+            "bytes": 25104,
+            "durationMs": 4152,
+            "sha256": "e0db97abdec7ccf1473fa6ab45db795b44ca04fb8bacc96ed8f4e933320ee117"
+          },
+          "sage": {
+            "file": "de/gpt-realtime-1.5/sage.mp3",
+            "bytes": 33888,
+            "durationMs": 5616,
+            "sha256": "116b9032bf9d57d444714d8cc316338216b4432a4d722442144f3d36889c33ec"
+          },
+          "shimmer": {
+            "file": "de/gpt-realtime-1.5/shimmer.mp3",
+            "bytes": 25248,
+            "durationMs": 4176,
+            "sha256": "58a9035d9488a99f12b1acd5afa4ca068a2c93ccc02e7f05894aca85bcfa861b"
+          },
+          "verse": {
+            "file": "de/gpt-realtime-1.5/verse.mp3",
+            "bytes": 33312,
+            "durationMs": 5520,
+            "sha256": "3638031ed8cb57d9b4b201c74c48d191a270d9bcc7b46a89a0fbf1eb4695464a"
+          }
+        },
+        "gpt-realtime-2": {
+          "alloy": {
+            "file": "de/gpt-realtime-2/alloy.mp3",
+            "bytes": 37488,
+            "durationMs": 6216,
+            "sha256": "bedfd86cc75af6589b360ef18145441023192e637b39249d68b375c0015e87fb"
+          },
+          "ash": {
+            "file": "de/gpt-realtime-2/ash.mp3",
+            "bytes": 31872,
+            "durationMs": 5280,
+            "sha256": "de995c02a869da0be3d4a4a5a4a759be39c06f8a3a3bab3e2fcc02ed6a429608"
+          },
+          "cedar": {
+            "file": "de/gpt-realtime-2/cedar.mp3",
+            "bytes": 24672,
+            "durationMs": 4080,
+            "sha256": "fabbd28448eb1cd1c558b24c7ec7b4c9ab63b78de473b06e1df3b98add7d4a91"
+          },
+          "coral": {
+            "file": "de/gpt-realtime-2/coral.mp3",
+            "bytes": 32304,
+            "durationMs": 5352,
+            "sha256": "a24d5e902e6b0b3ad27ff0f93d7c6eba7de023c75bf7baebefb1ee35b37059a5"
+          },
+          "marin": {
+            "file": "de/gpt-realtime-2/marin.mp3",
+            "bytes": 26976,
+            "durationMs": 4464,
+            "sha256": "5dd9c629aad8d9cf920af7eb311be2ad8546f298df1285148dbf51a9e7e80e2b"
+          },
+          "sage": {
+            "file": "de/gpt-realtime-2/sage.mp3",
+            "bytes": 35184,
+            "durationMs": 5832,
+            "sha256": "bb50b376ae834ce323e932eace135a490cde5470e57426521759ae205738770c"
+          },
+          "shimmer": {
+            "file": "de/gpt-realtime-2/shimmer.mp3",
+            "bytes": 32160,
+            "durationMs": 5328,
+            "sha256": "57007968e5b85b209645d166515ff38c7510c0a714b5eb2bcb9a0a74867784c6"
+          },
+          "verse": {
+            "file": "de/gpt-realtime-2/verse.mp3",
+            "bytes": 32880,
+            "durationMs": 5448,
+            "sha256": "3210822839eb96d602cdaf47e65fa4d280d61125d585959104eb2413005c1f86"
+          }
+        },
+        "gpt-realtime-2.1": {
+          "alloy": {
+            "file": "de/gpt-realtime-2.1/alloy.mp3",
+            "bytes": 35184,
+            "durationMs": 5832,
+            "sha256": "0b4ba83ae210cf8aed218c02941e5b15811834c3d27205c107e350181e6c8535"
+          },
+          "ash": {
+            "file": "de/gpt-realtime-2.1/ash.mp3",
+            "bytes": 36336,
+            "durationMs": 6024,
+            "sha256": "e704c79fcdcefbb93a11c19df71035be1dde7ada5bccf31724cc858da16a16ce"
+          },
+          "cedar": {
+            "file": "de/gpt-realtime-2.1/cedar.mp3",
+            "bytes": 31440,
+            "durationMs": 5208,
+            "sha256": "5de630cd20c3ec870e358aea6802c520cd9d794086b71f3197c90c5e775397dd"
+          },
+          "coral": {
+            "file": "de/gpt-realtime-2.1/coral.mp3",
+            "bytes": 35040,
+            "durationMs": 5808,
+            "sha256": "96b44c75f2f2b935b5e73f33f21eadf023feefade6ee2815f361ba0fdb82cb3f"
+          },
+          "marin": {
+            "file": "de/gpt-realtime-2.1/marin.mp3",
+            "bytes": 26544,
+            "durationMs": 4392,
+            "sha256": "d8ec9558d5bad4a7b53f8a284a378d8a6b106e830f25167a1b4dc29e38c43b87"
+          },
+          "sage": {
+            "file": "de/gpt-realtime-2.1/sage.mp3",
+            "bytes": 40368,
+            "durationMs": 6696,
+            "sha256": "04feba75a7700c60e368d39d1bf5665202b9a98e5c5ca70e1bdc05306d8731a2"
+          },
+          "shimmer": {
+            "file": "de/gpt-realtime-2.1/shimmer.mp3",
+            "bytes": 34464,
+            "durationMs": 5712,
+            "sha256": "9976258a969236167ab243d50e7aaa44e2b6203d17872609893952be655b3c9d"
+          },
+          "verse": {
+            "file": "de/gpt-realtime-2.1/verse.mp3",
+            "bytes": 35616,
+            "durationMs": 5904,
+            "sha256": "2ce2a200a386ba6caa50c279e5fe899fba8fdb9d88219b9d33c7fbf7010ad2ad"
+          }
+        },
+        "gpt-realtime-2.1-mini": {
+          "alloy": {
+            "file": "de/gpt-realtime-2.1-mini/alloy.mp3",
+            "bytes": 26256,
+            "durationMs": 4344,
+            "sha256": "a1e2700abedd0071ee485a28dc84abb3a8ad8dd2770f95d62f7455a15f108e47"
+          },
+          "ash": {
+            "file": "de/gpt-realtime-2.1-mini/ash.mp3",
+            "bytes": 34032,
+            "durationMs": 5640,
+            "sha256": "f320992f3266510130ba0dc650b9e792d1460241e2d94cdb49356b7088da0eb9"
+          },
+          "cedar": {
+            "file": "de/gpt-realtime-2.1-mini/cedar.mp3",
+            "bytes": 27696,
+            "durationMs": 4584,
+            "sha256": "4be5a268e00c737fe771d7f7a832e44c0887ed7b344177d690bc5a7f298af22e"
+          },
+          "coral": {
+            "file": "de/gpt-realtime-2.1-mini/coral.mp3",
+            "bytes": 30864,
+            "durationMs": 5112,
+            "sha256": "ffe2bb2afe28ad8817ab74130093942d55624a9d4f84a30f3e99c6ddd7f76d34"
+          },
+          "marin": {
+            "file": "de/gpt-realtime-2.1-mini/marin.mp3",
+            "bytes": 27984,
+            "durationMs": 4632,
+            "sha256": "081329ae127dee2d18b57fb04cde8386c205acf2195b0171418c201ab4f494f1"
+          },
+          "sage": {
+            "file": "de/gpt-realtime-2.1-mini/sage.mp3",
+            "bytes": 30576,
+            "durationMs": 5064,
+            "sha256": "9c3cabce2d8dac2ad42d19a7910d6733a2bba9a74815444dc60488c105401b36"
+          },
+          "shimmer": {
+            "file": "de/gpt-realtime-2.1-mini/shimmer.mp3",
+            "bytes": 34320,
+            "durationMs": 5688,
+            "sha256": "9967ab7cecadb99165ecb8aff292c3499433b021a704e011963114dc5fbb69f3"
+          },
+          "verse": {
+            "file": "de/gpt-realtime-2.1-mini/verse.mp3",
+            "bytes": 34896,
+            "durationMs": 5784,
+            "sha256": "529dfdded9edeb87b490a4480dd5d1ec0dd4403a6496fe102f61ffe0ae773f7d"
+          }
+        },
+        "gpt-realtime-mini": {
+          "alloy": {
+            "file": "de/gpt-realtime-mini/alloy.mp3",
+            "bytes": 26112,
+            "durationMs": 4320,
+            "sha256": "ee95455d315fe64fc57ff46a2b0f55b544439ccb6acd7dd587c41acd80c8ee05"
+          },
+          "ash": {
+            "file": "de/gpt-realtime-mini/ash.mp3",
+            "bytes": 30144,
+            "durationMs": 4992,
+            "sha256": "cfac2dec47670dbee7b4bbf753a2b8128bd160302b80df90ba049dc6cbb15e15"
+          },
+          "cedar": {
+            "file": "de/gpt-realtime-mini/cedar.mp3",
+            "bytes": 26400,
+            "durationMs": 4368,
+            "sha256": "33ba44d56efdbf428a73fb2d4b856f143e39926e8bc65f7f5b4c143d671bce0a"
+          },
+          "coral": {
+            "file": "de/gpt-realtime-mini/coral.mp3",
+            "bytes": 27552,
+            "durationMs": 4560,
+            "sha256": "4e06b16c0c3f49de60c0645a3ddf3ac77122eb0d6c4c97a39d4c4842f1f7898c"
+          },
+          "marin": {
+            "file": "de/gpt-realtime-mini/marin.mp3",
+            "bytes": 26112,
+            "durationMs": 4320,
+            "sha256": "e6d998b4a7e28df0fceb766d71b04be948bb0b3c74ba6e4bd52dc2ce3dd80173"
+          },
+          "sage": {
+            "file": "de/gpt-realtime-mini/sage.mp3",
+            "bytes": 29280,
+            "durationMs": 4848,
+            "sha256": "496de9b5ed0b190297cf518fb12296059ca0ba3bc100d807cab40afe54bfd9aa"
+          },
+          "shimmer": {
+            "file": "de/gpt-realtime-mini/shimmer.mp3",
+            "bytes": 31152,
+            "durationMs": 5160,
+            "sha256": "e02eaca34b57da84ec9c390209e536466c415980b3a9e12192c5a969c054aca7"
+          },
+          "verse": {
+            "file": "de/gpt-realtime-mini/verse.mp3",
+            "bytes": 27840,
+            "durationMs": 4608,
+            "sha256": "7506dd48bf0a2d909da7d1a9645e219f5ee60e65ee871d869bc56e055e9c13f2"
+          }
+        }
+      }
+    },
+    "en": {
+      "line": "Hi, I'm a Klex Bot. This is how I'll sound when we talk.",
+      "models": {
+        "gemini-2.5-flash-native-audio-preview-09-2025": {
+          "achernar": {
+            "file": "en/gemini-2.5-flash-native-audio-preview-09-2025/achernar.mp3",
+            "bytes": 30432,
+            "durationMs": 5040,
+            "sha256": "4976496949bdaaff7c0c1561e262971af458f93bd0a35afad5038cd80bce3f45"
+          },
+          "achird": {
+            "file": "en/gemini-2.5-flash-native-audio-preview-09-2025/achird.mp3",
+            "bytes": 26544,
+            "durationMs": 4392,
+            "sha256": "7a798b44f1067449fe5208f0ff701f3f26d11159ee4df74a6cdaa675e0f1382d"
+          },
+          "aoede": {
+            "file": "en/gemini-2.5-flash-native-audio-preview-09-2025/aoede.mp3",
+            "bytes": 25824,
+            "durationMs": 4272,
+            "sha256": "5c1588eb02924864cbaf4babd90867f0f4ccbb048ccc5cc3e0b97a4597dae40f"
+          },
+          "charon": {
+            "file": "en/gemini-2.5-flash-native-audio-preview-09-2025/charon.mp3",
+            "bytes": 21216,
+            "durationMs": 3504,
+            "sha256": "6852d53f4b4dca7786f4a97081199ac519c30f5e5eef819999643538e6518822"
+          },
+          "kore": {
+            "file": "en/gemini-2.5-flash-native-audio-preview-09-2025/kore.mp3",
+            "bytes": 30000,
+            "durationMs": 4968,
+            "sha256": "5f396c2eb66da9aa4aad94b8867f3bfdbf3a4ddddcf47fc61dce69859f98735e"
+          },
+          "leda": {
+            "file": "en/gemini-2.5-flash-native-audio-preview-09-2025/leda.mp3",
+            "bytes": 27264,
+            "durationMs": 4512,
+            "sha256": "93b18b2ba52e0a0d7537a814ee41b9234c1c065602fb7654d9f7dbf58772c7a0"
+          },
+          "puck": {
+            "file": "en/gemini-2.5-flash-native-audio-preview-09-2025/puck.mp3",
+            "bytes": 24384,
+            "durationMs": 4032,
+            "sha256": "bc9c80381faf71263c745f580a79be37fb269c474daeae30c514fbf090acb807"
+          },
+          "schedar": {
+            "file": "en/gemini-2.5-flash-native-audio-preview-09-2025/schedar.mp3",
+            "bytes": 22224,
+            "durationMs": 3672,
+            "sha256": "460bd7d968bbcaec352f243453488da85c463cfc3e29a88836d46ba705a8b749"
+          },
+          "sulafat": {
+            "file": "en/gemini-2.5-flash-native-audio-preview-09-2025/sulafat.mp3",
+            "bytes": 29280,
+            "durationMs": 4848,
+            "sha256": "a6d559503650a77af7adf9a095d1d8fa65a24945ad5071467503028ec2ec9298"
+          },
+          "zephyr": {
+            "file": "en/gemini-2.5-flash-native-audio-preview-09-2025/zephyr.mp3",
+            "bytes": 27408,
+            "durationMs": 4536,
+            "sha256": "6cbda29b09ba5dce81800793e5b364711cc6dafe4f72f9e14b826c46e49a2734"
+          }
+        },
+        "gemini-2.5-flash-native-audio-preview-12-2025": {
+          "achernar": {
+            "file": "en/gemini-2.5-flash-native-audio-preview-12-2025/achernar.mp3",
+            "bytes": 23376,
+            "durationMs": 3864,
+            "sha256": "71955d20878ee560fa291e03bd3f7a35a652f0c7afd41869f3acbfc01be33950"
+          },
+          "achird": {
+            "file": "en/gemini-2.5-flash-native-audio-preview-12-2025/achird.mp3",
+            "bytes": 24528,
+            "durationMs": 4056,
+            "sha256": "2991efad150a244f79fd25911a1e296925d068f291ceb10c061a5587a8e0f1c7"
+          },
+          "aoede": {
+            "file": "en/gemini-2.5-flash-native-audio-preview-12-2025/aoede.mp3",
+            "bytes": 27840,
+            "durationMs": 4608,
+            "sha256": "15bac7d0f68c9fcea1f2e72851efb8fcd35d7e1d47439c7fa48b3fce07bda923"
+          },
+          "charon": {
+            "file": "en/gemini-2.5-flash-native-audio-preview-12-2025/charon.mp3",
+            "bytes": 20496,
+            "durationMs": 3384,
+            "sha256": "1e6a27343e6ef448fb6c7f03d9781545cb7cccca8e5833e81559b89fe9638c73"
+          },
+          "kore": {
+            "file": "en/gemini-2.5-flash-native-audio-preview-12-2025/kore.mp3",
+            "bytes": 25824,
+            "durationMs": 4272,
+            "sha256": "6c8b07a187f035d79dfe842034aea78ed38dc18600d78c5c11c549884a22c097"
+          },
+          "leda": {
+            "file": "en/gemini-2.5-flash-native-audio-preview-12-2025/leda.mp3",
+            "bytes": 29136,
+            "durationMs": 4824,
+            "sha256": "d348b0a600b18c2210e0ca7254748f7075ed71969db27035f94b60ac48ed58cf"
+          },
+          "puck": {
+            "file": "en/gemini-2.5-flash-native-audio-preview-12-2025/puck.mp3",
+            "bytes": 26112,
+            "durationMs": 4320,
+            "sha256": "bac1411942fe2991a03dead36573466195cc07264273fb49a2bb084428f0ecde"
+          },
+          "schedar": {
+            "file": "en/gemini-2.5-flash-native-audio-preview-12-2025/schedar.mp3",
+            "bytes": 22800,
+            "durationMs": 3768,
+            "sha256": "21baf55da266b0b4e8d1cd2a37836cf63afbea795b4a8d0c46f88f4cd90c4700"
+          },
+          "sulafat": {
+            "file": "en/gemini-2.5-flash-native-audio-preview-12-2025/sulafat.mp3",
+            "bytes": 25680,
+            "durationMs": 4248,
+            "sha256": "c416006b5afcf201824a9e86cbfddd22beaee2e39e33fb44562189282c1361fa"
+          },
+          "zephyr": {
+            "file": "en/gemini-2.5-flash-native-audio-preview-12-2025/zephyr.mp3",
+            "bytes": 25104,
+            "durationMs": 4152,
+            "sha256": "d74b8c9e1a00ad0b12898da1bf45eb3f61437dcfae5b32a3f2f093b28e09d42f"
+          }
+        },
+        "gemini-3.1-flash-live-preview": {
+          "achernar": {
+            "file": "en/gemini-3.1-flash-live-preview/achernar.mp3",
+            "bytes": 26112,
+            "durationMs": 4320,
+            "sha256": "a6ea65f9581c5830b9ffd3b219b1fd61c4b310d969344f297e2827a30615ff8f"
+          },
+          "achird": {
+            "file": "en/gemini-3.1-flash-live-preview/achird.mp3",
+            "bytes": 24384,
+            "durationMs": 4032,
+            "sha256": "5ae76f80e026e0d3b7f6583828c9623f37766c057926672d3a7d80c561e8b115"
+          },
+          "aoede": {
+            "file": "en/gemini-3.1-flash-live-preview/aoede.mp3",
+            "bytes": 22944,
+            "durationMs": 3792,
+            "sha256": "5434574a30f919453901909d55abb3c0f65f72877d8ad9fbf4d0352666e8422b"
+          },
+          "charon": {
+            "file": "en/gemini-3.1-flash-live-preview/charon.mp3",
+            "bytes": 25536,
+            "durationMs": 4224,
+            "sha256": "5dcb921d685ac3e2398fe8a9aea791749536423a6403ae8c9465695fd895b552"
+          },
+          "kore": {
+            "file": "en/gemini-3.1-flash-live-preview/kore.mp3",
+            "bytes": 25824,
+            "durationMs": 4272,
+            "sha256": "4c24d9c255bcacc14df0915a48cce9423f54576dd185a4e667eccc3fecd991ed"
+          },
+          "leda": {
+            "file": "en/gemini-3.1-flash-live-preview/leda.mp3",
+            "bytes": 24960,
+            "durationMs": 4128,
+            "sha256": "aa61d3fbf0d3bca3822591df3a7b997cabd9ce3ee1347b07b4c4697c533d6497"
+          },
+          "puck": {
+            "file": "en/gemini-3.1-flash-live-preview/puck.mp3",
+            "bytes": 23952,
+            "durationMs": 3960,
+            "sha256": "eeaf9aad0b80d15031ac92539893b6ac8c9643ac3dfc3ffb121840f3a30bd05b"
+          },
+          "schedar": {
+            "file": "en/gemini-3.1-flash-live-preview/schedar.mp3",
+            "bytes": 26256,
+            "durationMs": 4344,
+            "sha256": "49d9998af87d4e9ceb23fad67bbf23bdce2f310846194c1133ebf117f91a9b2f"
+          },
+          "sulafat": {
+            "file": "en/gemini-3.1-flash-live-preview/sulafat.mp3",
+            "bytes": 26832,
+            "durationMs": 4440,
+            "sha256": "a06cd2772e6a8afb95d7d8168686b841ddc8a2f972ed1d0403fec3d570ca2ade"
+          },
+          "zephyr": {
+            "file": "en/gemini-3.1-flash-live-preview/zephyr.mp3",
+            "bytes": 27984,
+            "durationMs": 4632,
+            "sha256": "98453623e492e9554c347586220f5886be3d0b74ee10980174dd9bffffc3ddd7"
+          }
+        },
+        "gemini-3.8-live": {
+          "achernar": {
+            "file": "en/gemini-3.8-live/achernar.mp3",
+            "bytes": 28560,
+            "durationMs": 4728,
+            "sha256": "85bd3ec9f13e6969a1b2014280cfdfe1a66c632dd0082305baf13be08a44ec92"
+          },
+          "achird": {
+            "file": "en/gemini-3.8-live/achird.mp3",
+            "bytes": 24528,
+            "durationMs": 4056,
+            "sha256": "6166855ff9869bc27d349088554a5181f32e8621e42bff39bf6d78103fa233a7"
+          },
+          "aoede": {
+            "file": "en/gemini-3.8-live/aoede.mp3",
+            "bytes": 25680,
+            "durationMs": 4248,
+            "sha256": "e501e908044c9c1a4e65c83cc3875ad66bf8b6a7151bbeea0ea65d32ae927359"
+          },
+          "charon": {
+            "file": "en/gemini-3.8-live/charon.mp3",
+            "bytes": 29424,
+            "durationMs": 4872,
+            "sha256": "b166874e7ad2de6fbcf32175f039111e21d9ddc8559fff027c7522c5a22bb66a"
+          },
+          "kore": {
+            "file": "en/gemini-3.8-live/kore.mp3",
+            "bytes": 27408,
+            "durationMs": 4536,
+            "sha256": "fc41544a45d315545b8f05acc3499d08b20447cb227478fd2e324223a18c3061"
+          },
+          "leda": {
+            "file": "en/gemini-3.8-live/leda.mp3",
+            "bytes": 27984,
+            "durationMs": 4632,
+            "sha256": "1c3243ccf750b2ccc7471f01c57c64bf48ddfc75a1b27cd13af2ca3aee220387"
+          },
+          "puck": {
+            "file": "en/gemini-3.8-live/puck.mp3",
+            "bytes": 28272,
+            "durationMs": 4680,
+            "sha256": "48c470f3bece16f67eed9ea04717b9da4657cdd49d11edaf0acf5d41604567db"
+          },
+          "schedar": {
+            "file": "en/gemini-3.8-live/schedar.mp3",
+            "bytes": 25680,
+            "durationMs": 4248,
+            "sha256": "02039bd6a48ab3f3be19bad7072d24904ca9ba6d24cc576fdb7ab077f6fbc127"
+          },
+          "sulafat": {
+            "file": "en/gemini-3.8-live/sulafat.mp3",
+            "bytes": 26256,
+            "durationMs": 4344,
+            "sha256": "4d4bf802f79c8c0e61802cd5d5c2813d88fa5b862fc76097f4a3dfdc9e0fccf1"
+          },
+          "zephyr": {
+            "file": "en/gemini-3.8-live/zephyr.mp3",
+            "bytes": 25536,
+            "durationMs": 4224,
+            "sha256": "4b922e490b38c201777c939ee3f3b184e70be0fa383a28dad80666efd1bcc7d0"
+          }
+        },
+        "gpt-live-1": {
+          "cedar": {
+            "file": "en/gpt-live-1/cedar.mp3",
+            "bytes": 20064,
+            "durationMs": 3312,
+            "sha256": "cc0d2d18da180c4f952887cf0ae626c72d70fc029076ee04634f67f354960bd6"
+          },
+          "flitz": {
+            "file": "en/gpt-live-1/flitz.mp3",
+            "bytes": 24816,
+            "durationMs": 4104,
+            "sha256": "f73a84f081833411a864b9a4ce4f9434fff598ec2bb87534f393c3842a00fc22"
+          },
+          "gleam": {
+            "file": "en/gpt-live-1/gleam.mp3",
+            "bytes": 20928,
+            "durationMs": 3456,
+            "sha256": "47f0c31a5fc9dab11a1ba2eef7a9230dabfa6e4b320a9847cb007f5ac227bab3"
+          },
+          "halo": {
+            "file": "en/gpt-live-1/halo.mp3",
+            "bytes": 21504,
+            "durationMs": 3552,
+            "sha256": "894f47a164a673cf26d747124c6e993b77e8113adb2da469c29daba0870cfc60"
+          },
+          "marin": {
+            "file": "en/gpt-live-1/marin.mp3",
+            "bytes": 19776,
+            "durationMs": 3264,
+            "sha256": "95740b057be55c274b0f1e32410490176b551c1076191aa4147017e87ffa8e3d"
+          },
+          "meridian": {
+            "file": "en/gpt-live-1/meridian.mp3",
+            "bytes": 18912,
+            "durationMs": 3120,
+            "sha256": "f4dd6c7c2b096232e79cf9ff5fc92c28ef8634d43282675e5b9168d6291c1da1"
+          },
+          "nuri": {
+            "file": "en/gpt-live-1/nuri.mp3",
+            "bytes": 19776,
+            "durationMs": 3264,
+            "sha256": "ed65e125077566f0eced1f01ea347ec1996aa99658db830b49fcda6d764b42f9"
+          },
+          "pearl": {
+            "file": "en/gpt-live-1/pearl.mp3",
+            "bytes": 22080,
+            "durationMs": 3648,
+            "sha256": "d4f5a291928c1e4968bbdbadc3882d1c8886ad73e0c9a53fc6e416c530b743e1"
+          },
+          "stone": {
+            "file": "en/gpt-live-1/stone.mp3",
+            "bytes": 19920,
+            "durationMs": 3288,
+            "sha256": "9bf2b5d0f0c5dd3d1d55d2e6ef9b436da3aeedb2a4f76927da49835467a25ee3"
+          },
+          "vesper": {
+            "file": "en/gpt-live-1/vesper.mp3",
+            "bytes": 19776,
+            "durationMs": 3264,
+            "sha256": "d7aa692eb034dd2bb07a24c48ebb6920a17789011cd667f721a3dbc1f93b2a91"
+          }
+        },
+        "gpt-live-1.1": {
+          "cedar": {
+            "file": "en/gpt-live-1.1/cedar.mp3",
+            "bytes": 21360,
+            "durationMs": 3528,
+            "sha256": "b05692abb465cdb84f7683e10a6f90e8d66a7098774445d529e6e1c312068097"
+          },
+          "flitz": {
+            "file": "en/gpt-live-1.1/flitz.mp3",
+            "bytes": 26112,
+            "durationMs": 4320,
+            "sha256": "3d9c8f10b3ecca8232b323ab08bf7946a8cba46bd04124521c1e0302d11c79f6"
+          },
+          "gleam": {
+            "file": "en/gpt-live-1.1/gleam.mp3",
+            "bytes": 22944,
+            "durationMs": 3792,
+            "sha256": "61393a6aac564b98b29fb2897ab551f1da8013a8eb81c66860a7bae66edef932"
+          },
+          "halo": {
+            "file": "en/gpt-live-1.1/halo.mp3",
+            "bytes": 23664,
+            "durationMs": 3912,
+            "sha256": "1fba8c68e0386c339936d03c09f3084bbbc32e8da38730df6930c6e7400d3f27"
+          },
+          "marin": {
+            "file": "en/gpt-live-1.1/marin.mp3",
+            "bytes": 27552,
+            "durationMs": 4560,
+            "sha256": "ab22bd416773b4300de386bb37c2e1a2e5cf68b6e29f031f26e63a775665cb02"
+          },
+          "meridian": {
+            "file": "en/gpt-live-1.1/meridian.mp3",
+            "bytes": 25104,
+            "durationMs": 4152,
+            "sha256": "97ee3e265f836c7136bb7d4e2be31bba3e9de1243ccc7790217cea9b59e1ecc3"
+          },
+          "nuri": {
+            "file": "en/gpt-live-1.1/nuri.mp3",
+            "bytes": 23376,
+            "durationMs": 3864,
+            "sha256": "f14d1a58dd5d583dd0a97f7851771a0fdea8018c4df74f4aa6aa40fcf8fd8453"
+          },
+          "pearl": {
+            "file": "en/gpt-live-1.1/pearl.mp3",
+            "bytes": 25248,
+            "durationMs": 4176,
+            "sha256": "01882e1cabe841038bb53c70fc622b9d322f01a9947c7bbb0dbdbab8457cc0b5"
+          },
+          "stone": {
+            "file": "en/gpt-live-1.1/stone.mp3",
+            "bytes": 21648,
+            "durationMs": 3576,
+            "sha256": "b7fa97bb420d4c3da205581fe359c540cc0f06490b7b940514a3ea6d1cfc258f"
+          },
+          "vesper": {
+            "file": "en/gpt-live-1.1/vesper.mp3",
+            "bytes": 23376,
+            "durationMs": 3864,
+            "sha256": "29dccc83d93e556d1dcb6af62bc36adc4181829ef0e03bc6f5e1e3c3044cb9db"
+          }
+        },
+        "gpt-realtime": {
+          "alloy": {
+            "file": "en/gpt-realtime/alloy.mp3",
+            "bytes": 25248,
+            "durationMs": 4176,
+            "sha256": "b64f30c2ec34fa84e1931d383af62211bbb87b604ebc41d147576cdddb1925c0"
+          },
+          "ash": {
+            "file": "en/gpt-realtime/ash.mp3",
+            "bytes": 27408,
+            "durationMs": 4536,
+            "sha256": "da442a1b9c5e2a6206158ea268f20fcc18677013de767b650b5185169982daf9"
+          },
+          "cedar": {
+            "file": "en/gpt-realtime/cedar.mp3",
+            "bytes": 24816,
+            "durationMs": 4104,
+            "sha256": "d7ebe8ae17147a5542b6fd6b3d521163abb6e481f059db0dcd3ec383ddf98493"
+          },
+          "coral": {
+            "file": "en/gpt-realtime/coral.mp3",
+            "bytes": 25536,
+            "durationMs": 4224,
+            "sha256": "98590e0d020cae20f065bcea3c1d82036912e93e32f950a61c115d2d1d498f0d"
+          },
+          "marin": {
+            "file": "en/gpt-realtime/marin.mp3",
+            "bytes": 25824,
+            "durationMs": 4272,
+            "sha256": "4285c50484c42d80b9c9d6af59b682feee50b3190f943f960a1c828a34c7f30b"
+          },
+          "sage": {
+            "file": "en/gpt-realtime/sage.mp3",
+            "bytes": 28704,
+            "durationMs": 4752,
+            "sha256": "243db8393d470a94f080b7efd2e44aace27f2e0dc14f6ad5a5f5692474aeba41"
+          },
+          "shimmer": {
+            "file": "en/gpt-realtime/shimmer.mp3",
+            "bytes": 23808,
+            "durationMs": 3936,
+            "sha256": "ec441e136298fca3faf3994fcb4ef0dcb8bc6090726f200aff9cf8bfe678b768"
+          },
+          "verse": {
+            "file": "en/gpt-realtime/verse.mp3",
+            "bytes": 29712,
+            "durationMs": 4920,
+            "sha256": "99f840c841a78c6ba00c0f3e5c2fc20a6772f0d029c038b7ae81e0b3a37d0656"
+          }
+        },
+        "gpt-realtime-1.5": {
+          "alloy": {
+            "file": "en/gpt-realtime-1.5/alloy.mp3",
+            "bytes": 23520,
+            "durationMs": 3888,
+            "sha256": "619520531e148a0c34e7a7aa7cf4f36f4e903e4962a236e2ce3f77eeccb534e7"
+          },
+          "ash": {
+            "file": "en/gpt-realtime-1.5/ash.mp3",
+            "bytes": 28848,
+            "durationMs": 4776,
+            "sha256": "9e898e10f49ca983b485f257e47589ae4c680eebc83042899b5f3d7f13a4f7bc"
+          },
+          "cedar": {
+            "file": "en/gpt-realtime-1.5/cedar.mp3",
+            "bytes": 21072,
+            "durationMs": 3480,
+            "sha256": "f2c22486c0a85e436facfb45d8c4a00eb5ad08231a3363fa78f13aad4baa8e9b"
+          },
+          "coral": {
+            "file": "en/gpt-realtime-1.5/coral.mp3",
+            "bytes": 21936,
+            "durationMs": 3624,
+            "sha256": "596635b3a90cb5ab90087e571b1faffdd98ec84e54c361c034c3e6ead5a93088"
+          },
+          "marin": {
+            "file": "en/gpt-realtime-1.5/marin.mp3",
+            "bytes": 22800,
+            "durationMs": 3768,
+            "sha256": "5230accfe5b5587e527d022e9951608bfc5dee103e550ab7339dbed5365efa0b"
+          },
+          "sage": {
+            "file": "en/gpt-realtime-1.5/sage.mp3",
+            "bytes": 26400,
+            "durationMs": 4368,
+            "sha256": "3fbca6f7e23d6d45ae493e835de1b00d799acf119c84fe51c669a3bfcf569d20"
+          },
+          "shimmer": {
+            "file": "en/gpt-realtime-1.5/shimmer.mp3",
+            "bytes": 23520,
+            "durationMs": 3888,
+            "sha256": "7b7c788e6e0ab54841f073ede9890981098ffae3f9e46fab72f39f13a9cf0b16"
+          },
+          "verse": {
+            "file": "en/gpt-realtime-1.5/verse.mp3",
+            "bytes": 24960,
+            "durationMs": 4128,
+            "sha256": "3f0f6b5053474bc648eeeb8f69ede52e79dd9d63d97c7b12e72fa464213c213a"
+          }
+        },
+        "gpt-realtime-2": {
+          "alloy": {
+            "file": "en/gpt-realtime-2/alloy.mp3",
+            "bytes": 28416,
+            "durationMs": 4704,
+            "sha256": "e665318ef717468878c4194debecccef70660f7501aa0ae8839e5e2673fea7f3"
+          },
+          "ash": {
+            "file": "en/gpt-realtime-2/ash.mp3",
+            "bytes": 26112,
+            "durationMs": 4320,
+            "sha256": "6083510b1867c3c74beaa91c8cd3092c74486cb47930fdf2facb24061785851c"
+          },
+          "cedar": {
+            "file": "en/gpt-realtime-2/cedar.mp3",
+            "bytes": 21936,
+            "durationMs": 3624,
+            "sha256": "e11d765491dde2923e454ed6fbfa7a3fbd928ff6e32e6d7f1a2db99aae4963ea"
+          },
+          "coral": {
+            "file": "en/gpt-realtime-2/coral.mp3",
+            "bytes": 25824,
+            "durationMs": 4272,
+            "sha256": "5418c56879602e6e70e23d9a0eb704c244afd52fd752efdde208a5d4c340e0e1"
+          },
+          "marin": {
+            "file": "en/gpt-realtime-2/marin.mp3",
+            "bytes": 22800,
+            "durationMs": 3768,
+            "sha256": "594db88de23848aa03a879ac59b6881229c3a2facf86792e0a145bdf8712c571"
+          },
+          "sage": {
+            "file": "en/gpt-realtime-2/sage.mp3",
+            "bytes": 25392,
+            "durationMs": 4200,
+            "sha256": "8a0d386cf8a0d54bdb8bb4d3a4dd96b5ee607b21b274a29ebd8cbdc924382485"
+          },
+          "shimmer": {
+            "file": "en/gpt-realtime-2/shimmer.mp3",
+            "bytes": 23952,
+            "durationMs": 3960,
+            "sha256": "3f84784e09247fc35313d7391c00e4ae42d712e6324607fd926edea124f8ea07"
+          },
+          "verse": {
+            "file": "en/gpt-realtime-2/verse.mp3",
+            "bytes": 25824,
+            "durationMs": 4272,
+            "sha256": "6ffae636a9192947dcc0de9756384f76b7d65b0d9edfba797b962068a258de9b"
+          }
+        },
+        "gpt-realtime-2.1": {
+          "alloy": {
+            "file": "en/gpt-realtime-2.1/alloy.mp3",
+            "bytes": 27696,
+            "durationMs": 4584,
+            "sha256": "62721ba5d7189ec62fee8c00226f9c0c1a2d18275aa860ac9a9292e1837e421f"
+          },
+          "ash": {
+            "file": "en/gpt-realtime-2.1/ash.mp3",
+            "bytes": 27552,
+            "durationMs": 4560,
+            "sha256": "322ad159d255f652fab533a1d344ac9b9c4400249eb1fe36c1910231b224b159"
+          },
+          "cedar": {
+            "file": "en/gpt-realtime-2.1/cedar.mp3",
+            "bytes": 22800,
+            "durationMs": 3768,
+            "sha256": "ce140df3757b12c44d1fd9c2cd89b92636198657f28e8b69465824237d6df700"
+          },
+          "coral": {
+            "file": "en/gpt-realtime-2.1/coral.mp3",
+            "bytes": 29280,
+            "durationMs": 4848,
+            "sha256": "d41411db88bc16a9a01102e1a9db54278b00220de2f0296730f08b369611ab95"
+          },
+          "marin": {
+            "file": "en/gpt-realtime-2.1/marin.mp3",
+            "bytes": 23520,
+            "durationMs": 3888,
+            "sha256": "c7d3676b0262aac7729e43e0f7b9e8c2271aba849c61d0a0bbb7a07f5bd15af3"
+          },
+          "sage": {
+            "file": "en/gpt-realtime-2.1/sage.mp3",
+            "bytes": 30000,
+            "durationMs": 4968,
+            "sha256": "720f18f0b67693e11ed582889a21d111c179759c00fa00074c954de8f26a87db"
+          },
+          "shimmer": {
+            "file": "en/gpt-realtime-2.1/shimmer.mp3",
+            "bytes": 25392,
+            "durationMs": 4200,
+            "sha256": "61835d903f677fb372bcdf93ff78a33b80f06b5f6977b4da37ab7c4875567881"
+          },
+          "verse": {
+            "file": "en/gpt-realtime-2.1/verse.mp3",
+            "bytes": 31728,
+            "durationMs": 5256,
+            "sha256": "87089b414772d7143ca87a91c8a5b614d8423b42daecfd3c3fea3a11c21a0b75"
+          }
+        },
+        "gpt-realtime-2.1-mini": {
+          "alloy": {
+            "file": "en/gpt-realtime-2.1-mini/alloy.mp3",
+            "bytes": 23376,
+            "durationMs": 3864,
+            "sha256": "bce1d07fbbbc7c10727942c714e37134c1f7582900a4cea1ac31b421afba975a"
+          },
+          "ash": {
+            "file": "en/gpt-realtime-2.1-mini/ash.mp3",
+            "bytes": 26112,
+            "durationMs": 4320,
+            "sha256": "320c2b130f9e8c9fd8ecf9a527b3d801b8a868c87d636f6bb031be4813eaec83"
+          },
+          "cedar": {
+            "file": "en/gpt-realtime-2.1-mini/cedar.mp3",
+            "bytes": 22080,
+            "durationMs": 3648,
+            "sha256": "c501ac0e03938cc512c96ddd2672319dccf79e88a9399e99c8a1c618f45230d4"
+          },
+          "coral": {
+            "file": "en/gpt-realtime-2.1-mini/coral.mp3",
+            "bytes": 23088,
+            "durationMs": 3816,
+            "sha256": "f43aab7d485a2cd8e3e6571656340259f3dd20255c3cde1c4de1f6e98992b271"
+          },
+          "marin": {
+            "file": "en/gpt-realtime-2.1-mini/marin.mp3",
+            "bytes": 24240,
+            "durationMs": 4008,
+            "sha256": "2fd84ed9ae68946527149a292078f0353a0092e63e51b03193959d21ecc901c6"
+          },
+          "sage": {
+            "file": "en/gpt-realtime-2.1-mini/sage.mp3",
+            "bytes": 27696,
+            "durationMs": 4584,
+            "sha256": "717f91a5fb780e1e16440c1dca69ae9182b2f3c5fdb97276ced983979c8d7132"
+          },
+          "shimmer": {
+            "file": "en/gpt-realtime-2.1-mini/shimmer.mp3",
+            "bytes": 23808,
+            "durationMs": 3936,
+            "sha256": "1ff893b08420aadb683382f170e8b0a7852634a6ada039317e22294888f38b0b"
+          },
+          "verse": {
+            "file": "en/gpt-realtime-2.1-mini/verse.mp3",
+            "bytes": 26544,
+            "durationMs": 4392,
+            "sha256": "9f8eef1d376f36eb6e7e3f80bfec136079676e00199504df37fa33635860232e"
+          }
+        },
+        "gpt-realtime-mini": {
+          "alloy": {
+            "file": "en/gpt-realtime-mini/alloy.mp3",
+            "bytes": 24816,
+            "durationMs": 4104,
+            "sha256": "1bccf8078348da15ca5154195cf46f2485298f528f9bd8952985069f0c40edf4"
+          },
+          "ash": {
+            "file": "en/gpt-realtime-mini/ash.mp3",
+            "bytes": 25680,
+            "durationMs": 4248,
+            "sha256": "7231a972585fe6f599bfc89e559d8ee5f1574103bf87a1633b8afd6670a86810"
+          },
+          "cedar": {
+            "file": "en/gpt-realtime-mini/cedar.mp3",
+            "bytes": 24528,
+            "durationMs": 4056,
+            "sha256": "2938763dc44a73dd32e8c6267386097ea3e258299711a443ff1ca92b17125a74"
+          },
+          "coral": {
+            "file": "en/gpt-realtime-mini/coral.mp3",
+            "bytes": 23520,
+            "durationMs": 3888,
+            "sha256": "d25cb7e42ee1d5e724266d6c46ca27303a0f394b7c1c649dd50c82daef9951e4"
+          },
+          "marin": {
+            "file": "en/gpt-realtime-mini/marin.mp3",
+            "bytes": 22944,
+            "durationMs": 3792,
+            "sha256": "92caac2af701fb369163996424e8871f79607927723ba98a85fcd2edf3e27de9"
+          },
+          "sage": {
+            "file": "en/gpt-realtime-mini/sage.mp3",
+            "bytes": 24672,
+            "durationMs": 4080,
+            "sha256": "1910a9956f49fc64a3a36d5537f5fdbfa60415cf2fd2e69d33b0ac97c35959c5"
+          },
+          "shimmer": {
+            "file": "en/gpt-realtime-mini/shimmer.mp3",
+            "bytes": 24240,
+            "durationMs": 4008,
+            "sha256": "4111abe1ccdd3adfe0808a9a644cb104c066a5be81ee18a3cb24e468fe761e30"
+          },
+          "verse": {
+            "file": "en/gpt-realtime-mini/verse.mp3",
+            "bytes": 26976,
+            "durationMs": 4464,
+            "sha256": "93443edee709bede09ef7368f342a2f77ba37a5956f71535670fab18beec03f1"
+          }
+        }
+      }
+    }
+  }
+}

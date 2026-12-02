@@ -71,11 +71,7 @@ import { createEntityStore } from '@/session/chat/extensions/memory/writer/entit
 import { createNameLoaderExt } from '@/session/chat/extensions/name-loader';
 import { createReadAttachmentExt } from '@/session/chat/extensions/read-attachment/read-attachment';
 import { createSkillsExt } from '@/session/chat/extensions/skills';
-import {
-  createSoul,
-  createSoulExt,
-  readSoul,
-} from '@/session/chat/extensions/soul';
+import { createSoul, createSoulExt } from '@/session/chat/extensions/soul';
 import { createTimeExt } from '@/session/chat/extensions/time';
 import {
   createTodoList,
@@ -592,8 +588,6 @@ class ApplicationModule implements Application {
       logging,
       config,
       definitions: builtInProviderDefinitions,
-      getSoul: () =>
-        readSoul(join(dataDirectory, 'extensions', createSoulExt.identifier)),
       credentials: new ProviderCredentialStore(
         join(dataDirectory, PROVIDER_CREDENTIALS_STORE_DEFINITION.relativePath),
       ),

@@ -85,7 +85,7 @@ export async function discoverOpenAiVoices(
       voices: ids.map((voiceId) => ({
         voiceId,
         displayName: voiceId,
-        isPreviewAvailable: true,
+        isPreviewAvailable: false,
       })),
     });
   } catch {
@@ -276,7 +276,7 @@ export async function discoverGeminiVoices(
             : typeof item.persona === 'string' && {
                 description: item.persona,
               }),
-          isPreviewAvailable: true,
+          isPreviewAvailable: false,
         });
         if (voices.size > 10_000)
           return unavailable('discovery_failed', 'Voice catalog too large');

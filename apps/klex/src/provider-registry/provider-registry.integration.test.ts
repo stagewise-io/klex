@@ -9,16 +9,16 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { RootLogger } from '@stagewise/logger';
 
 import {
+  getProviderModels,
+  getProviderModelsRoute,
+} from '@/admin-api/routes/v1/providers';
+import { setupTestApp } from '@/admin-api/routes/v1/test-utils';
+import {
   CONFIG_FILE_NAME,
   CONFIG_STORE_DEFINITION,
   createConfig,
 } from '@/config';
 import { completeV4StoredConfig } from '@/config/config.test-fixtures';
-import {
-  getProviderModels,
-  getProviderModelsRoute,
-} from '@/admin-api/routes/v1/providers';
-import { setupTestApp } from '@/admin-api/routes/v1/test-utils';
 import { createLocalData } from '@/local-data';
 import { KLEX_VERSION } from '@/release';
 
@@ -28,10 +28,8 @@ import {
 } from './provider-registry';
 import { azureOpenAiProviderDefinition } from './providers/azure-openai';
 import { klexCloudProviderDefinition } from './providers/klex-cloud';
-import { openAiProviderDefinition } from './providers/openai';
 import { openRouterProviderDefinition } from './providers/openrouter';
 import { vercelAiGatewayProviderDefinition } from './providers/vercel-ai-gateway';
-import { voicePreviewInstructions } from './providers/voice-preview-context';
 
 const directories: string[] = [];
 const logging = {
@@ -789,334 +787,6 @@ describe('provider registry module integration', () => {
     await registry.close();
     await config.close();
   });
-  it('reads current identity and soul, refreshes personalized caches, and uses configured chat for Live', async () => {
-    const config = createConfig({
-      logging,
-      dataDirectory: await createDataDirectory(),
-    });
-    await config.start();
-    let soul: string | null = 'Help organize projects.';
-    const model = new MockLanguageModelV4({
-      doGenerate: async () => ({
-        content: [
-          {
-            type: 'text',
-            text: "Hi, I'm Integration Agent, your Klex bot. I help organize projects.",
-          },
-        ],
-        finishReason: { unified: 'stop', raw: 'stop' },
-        usage: {
-          inputTokens: { total: 1, noCache: 1, cacheRead: 0, cacheWrite: 0 },
-          outputTokens: { total: 1, text: 1, reasoning: 0 },
-        },
-        warnings: [],
-      }),
-    });
-    const getVoicePreview = vi.fn<
-      NonNullable<ProviderDefinition['getVoicePreview']>
-    >(async (_instance, modelId, voiceId, signal, context) => {
-      expect(context).toBeDefined();
-      if (modelId.startsWith('gpt-live-') && context?.generateIntroduction) {
-        expect(
-          await context.generateIntroduction(
-            voicePreviewInstructions(context, voiceId),
-            signal,
-          ),
-        ).toContain('Integration Agent');
-      }
-      return {
-        ok: true,
-        code: 'available',
-        value: {
-          audio: new Uint8Array(48),
-          mimeType: 'audio/wav',
-          sourceModelId: modelId,
-          mode: 'live',
-        },
-      };
-    });
-    const registry = createProviderRegistry({
-      logging,
-      config,
-      getSoul: () => soul,
-      definitions: [
-        {
-          type: 'openai',
-          usageGuidance:
-            'Use this injected provider to verify personalized preview generation.',
-          metadata: {
-            displayName: 'Preview Test',
-            description: 'Preview Test',
-          },
-          createLanguageModel: () => model,
-          resolveModelMetadata: (modelId) => ({
-            kind: modelId === 'chat' ? 'language' : 'speech-to-speech',
-            capabilities: modelId === 'chat' ? {} : { voice: { sts: true } },
-          }),
-          testConnection: async () => ({
-            ok: true,
-            code: 'available',
-            value: { latencyMs: 0 },
-          }),
-          listVoices: async () => ({
-            ok: true,
-            code: 'available',
-            value: {
-              voices: [
-                {
-                  voiceId: 'cedar',
-                  displayName: 'Cedar',
-                  isPreviewAvailable: true,
-                },
-              ],
-            },
-          }),
-          getVoicePreview,
-        },
-      ],
-    });
-    await registry.start();
-    try {
-      await config.writeProviderInstance('voice', {
-        type: 'openai',
-        settings: { apiKey: 'voice-key' },
-      });
-      await config.writeProviderInstance('chat', {
-        type: 'openai',
-        settings: { apiKey: 'chat-key' },
-      });
-      await config.mutate((value) => ({
-        ...value,
-        modelSelection: {
-          ...value.modelSelection,
-          chat: [
-            {
-              providerId: 'chat',
-              modelId: 'chat',
-              providerOptions: { openai: { reasoningEffort: 'low' } },
-            },
-          ],
-        },
-      }));
-      for (let index = 0; index < 2; index++) {
-        expect(
-          (await registry.getVoicePreview('voice', 'gpt-realtime', 'cedar')).ok,
-        ).toBe(true);
-      }
-      expect(getVoicePreview).toHaveBeenCalledTimes(1);
-      expect(getVoicePreview.mock.calls[0]?.[4]).toMatchObject({
-        name: 'Integration Agent',
-        soul: 'Help organize projects.',
-      });
-      expect(
-        getVoicePreview.mock.calls[0]?.[4]?.generateIntroduction,
-      ).toBeUndefined();
-      soul = 'Help plan the week.';
-      await registry.getVoicePreview('voice', 'gpt-realtime', 'cedar');
-      expect(getVoicePreview).toHaveBeenCalledTimes(2);
-      expect(getVoicePreview.mock.calls[1]?.[4]?.soul).toBe(soul);
-      await config.mutate((value) => ({ ...value, officialName: 'Ada' }));
-      await registry.getVoicePreview('voice', 'gpt-realtime', 'cedar');
-      expect(getVoicePreview).toHaveBeenCalledTimes(3);
-      expect(getVoicePreview.mock.calls[2]?.[4]?.name).toBe('Ada');
-      soul = null;
-      await registry.getVoicePreview('voice', 'gpt-realtime', 'cedar');
-      expect(getVoicePreview.mock.calls[3]?.[4]?.soul).toBeNull();
-      expect(
-        (await registry.getVoicePreview('voice', 'gpt-live-1', 'cedar')).ok,
-      ).toBe(true);
-      expect(
-        (await registry.getVoicePreview('voice', 'gpt-live-1', 'cedar')).ok,
-      ).toBe(true);
-      expect(model.doGenerateCalls).toHaveLength(1);
-      expect(model.doGenerateCalls[0]?.tools).toBeUndefined();
-      expect(model.doGenerateCalls[0]?.providerOptions).toMatchObject({
-        openai: { reasoningEffort: 'low' },
-      });
-      expect(JSON.stringify(model.doGenerateCalls[0]?.prompt)).toContain('Ada');
-      await config.writeProviderInstance('chat', {
-        type: 'openai',
-        settings: { apiKey: 'new-chat-key' },
-      });
-      await registry.getVoicePreview('voice', 'gpt-live-1', 'cedar');
-      expect(model.doGenerateCalls).toHaveLength(2);
-
-      // Chat credentials are a dependency even when speech settings are unchanged.
-      await config.writeProviderInstance('chat', {
-        type: 'openai',
-        settings: { apiKey: 'pending-chat-key' },
-      });
-      const originalGenerate = model.doGenerate.bind(model);
-      let started!: () => void;
-      const generationStarted = new Promise<void>((resolve) => {
-        started = resolve;
-      });
-      let release!: () => void;
-      const gate = new Promise<void>((resolve) => {
-        release = resolve;
-      });
-      let upstream: AbortSignal | undefined;
-      const spy = vi
-        .spyOn(model, 'doGenerate')
-        .mockImplementationOnce(async (options) => {
-          upstream = options.abortSignal;
-          started();
-          await gate;
-          return originalGenerate(options);
-        });
-      const pending = registry.getVoicePreview('voice', 'gpt-live-1', 'cedar');
-      await generationStarted;
-      await config.mutate((value) => ({
-        ...value,
-        officialName: 'Ada Updated',
-      }));
-      expect(upstream?.aborted).toBe(false);
-      await config.writeProviderInstance('chat', {
-        type: 'openai',
-        settings: { apiKey: 'latest-chat-key' },
-      });
-      expect(upstream?.aborted).toBe(true);
-      expect((await pending).ok).toBe(false);
-      release();
-      await vi.waitFor(() => expect(model.doGenerateCalls).toHaveLength(3));
-      spy.mockRestore();
-      expect(
-        (await registry.getVoicePreview('voice', 'gpt-live-1', 'cedar')).ok,
-      ).toBe(true);
-      expect(model.doGenerateCalls).toHaveLength(4);
-    } finally {
-      await registry.close();
-      await config.close();
-    }
-  });
-
-  it('supplies the chat introduction to Klex Cloud gpt-live previews only', async () => {
-    const config = createConfig({
-      logging,
-      dataDirectory: await createDataDirectory(),
-    });
-    await config.start();
-    const getVoicePreview = vi.fn<
-      NonNullable<ProviderDefinition['getVoicePreview']>
-    >(async (_instance, modelId) => ({
-      ok: true,
-      code: 'available',
-      value: {
-        audio: new Uint8Array(48),
-        mimeType: 'audio/wav',
-        sourceModelId: modelId,
-        mode: 'live',
-      },
-    }));
-    const registry = createProviderRegistry({
-      logging,
-      config,
-      definitions: [
-        {
-          ...klexCloudProviderDefinition,
-          listVoices: async () => ({
-            ok: true,
-            code: 'available',
-            value: {
-              voices: [
-                {
-                  voiceId: 'marin',
-                  displayName: 'Marin',
-                  isPreviewAvailable: true,
-                },
-              ],
-            },
-          }),
-          getVoicePreview,
-        },
-      ],
-    });
-    await registry.start();
-    try {
-      await config.writeProviderInstance('stagewise-managed-cloud', {
-        type: 'klex-cloud',
-        settings: {
-          baseUrl: 'https://gateway.example/v1',
-          apiKey: 'sk_sw_synthetic',
-          protocols: { 'vendor/voice': 'responses' },
-        },
-      });
-      await config.mutate((value) => ({
-        ...value,
-        modelSelection: {
-          ...value.modelSelection,
-          chat: [
-            { providerId: 'stagewise-managed-cloud', modelId: 'gpt-6-luna' },
-          ],
-        },
-      }));
-      for (const modelId of ['gpt-live-1', 'vendor/voice'])
-        expect(
-          (
-            await registry.getVoicePreview(
-              'stagewise-managed-cloud',
-              modelId,
-              'marin',
-            )
-          ).ok,
-        ).toBe(true);
-      expect(
-        getVoicePreview.mock.calls[0]?.[4]?.generateIntroduction,
-      ).toBeTypeOf('function');
-      expect(
-        getVoicePreview.mock.calls[1]?.[4]?.generateIntroduction,
-      ).toBeUndefined();
-    } finally {
-      await registry.close();
-      await config.close();
-    }
-  });
-
-  it.each(['gpt-live-1', 'gpt-live-1.1'])(
-    'resolves a saved %s realtime selection unchanged',
-    async (modelId) => {
-      const config = createConfig({
-        logging,
-        dataDirectory: await createDataDirectory(),
-      });
-      await config.start();
-      const registry = createProviderRegistry({
-        logging,
-        config,
-        definitions: [openAiProviderDefinition],
-      });
-      await registry.start();
-      try {
-        await config.writeProviderInstance('openai-voice', {
-          type: 'openai',
-          settings: { apiKey: 'sk-synthetic' },
-        });
-        await config.mutate((value) => ({
-          ...value,
-          modelSelection: {
-            ...value.modelSelection,
-            voice: {
-              ...value.modelSelection.voice,
-              sts: [{ providerId: 'openai-voice', modelId }],
-            },
-          },
-        }));
-        expect(registry.resolveRealtimeProvider()).toMatchObject({
-          kind: 'openai-live',
-          model: {
-            modelId,
-            displayName:
-              modelId === 'gpt-live-1.1' ? 'GPT-Live-1.1' : 'GPT-Live-1',
-          },
-          config: { modelId },
-        });
-      } finally {
-        await registry.close();
-        await config.close();
-      }
-    },
-  );
-
   it('lists bare gpt-live-1.1 and gpt-live-1 for the managed Klex Cloud provider over the admin API', async () => {
     const config = createConfig({
       logging,
@@ -1190,7 +860,7 @@ describe('provider registry module integration', () => {
     }
   });
 
-  it('validates new choices atomically and retains unchanged choices offline without previewing', async () => {
+  it('validates new choices atomically and retains unchanged choices offline', async () => {
     const config = createConfig({
       logging,
       dataDirectory: await createDataDirectory(),
@@ -1211,7 +881,6 @@ describe('provider registry module integration', () => {
         },
       }),
     );
-    const getVoicePreview = vi.fn();
     const registry = createProviderRegistry({
       logging,
       config,
@@ -1232,7 +901,6 @@ describe('provider registry module integration', () => {
             capabilities: { voice: { sts: true } },
           }),
           listVoices,
-          getVoicePreview,
         },
       ],
     });
@@ -1262,24 +930,12 @@ describe('provider registry module integration', () => {
       },
     });
     await registry.listVoices('voice', reference.modelId, true);
-    expect(
-      await registry.getVoicePreview('voice', reference.modelId, 'cedar'),
-    ).toMatchObject({
-      ok: false,
-      code: 'unsupported_operation',
-    });
     listVoices.mockResolvedValueOnce({
       ok: true,
       code: 'available',
       value: { voices: [] },
     });
     await registry.listVoices('voice', reference.modelId, true);
-    expect(
-      await registry.getVoicePreview('voice', reference.modelId, 'cedar'),
-    ).toMatchObject({
-      ok: false,
-      code: 'invalid_configuration',
-    });
     listVoices.mockResolvedValue({
       ok: false,
       code: 'discovery_failed',
@@ -1297,7 +953,6 @@ describe('provider registry module integration', () => {
       }),
     ).toMatchObject({ ok: false, code: 'invalid_configuration' });
     expect(config.get()).toEqual(before);
-    expect(getVoicePreview).not.toHaveBeenCalled();
     expect(
       await registry.updateModelSelection({
         voice: { ...voice, sts: [reference] },

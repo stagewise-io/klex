@@ -701,7 +701,9 @@ const providerMetadataSchema = z.object({
   capabilities: z.object({
     modelDiscovery: z.boolean(),
     voiceDiscovery: z.boolean(),
-    voicePreview: z.boolean(),
+    voicePreview: z.boolean().openapi({
+      description: 'Deprecated: always false. See ProviderVoices.',
+    }),
     connectivityTest: z.boolean(),
     customModels: z.boolean(),
     generation: z.boolean(),
@@ -970,15 +972,6 @@ const providerVoicesQuerySchema = z
     refresh: z.enum(['true', 'false']).optional(),
   })
   .strict();
-const voicePreviewBodySchema = z
-  .object({
-    modelId: z.string().min(1),
-    voiceId: z
-      .string()
-      .min(1)
-      .refine((value) => value.trim() === value),
-  })
-  .strict();
 const providerVoicesResponseSchema = z
   .object({
     defaultVoiceId: z.string().optional(),
@@ -988,14 +981,14 @@ const providerVoicesResponseSchema = z
         voiceId: z.string(),
         displayName: z.string(),
         description: z.string().optional(),
-        isPreviewAvailable: z.boolean(),
+        isPreviewAvailable: z.boolean().openapi({
+          description:
+            'Deprecated: always false. Klex no longer generates previews; clients play the static samples published on the Klex website.',
+        }),
       }),
     ),
   })
   .openapi('ProviderVoices');
-const voicePreviewAudioSchema = z
-  .string()
-  .openapi({ type: 'string', format: 'binary' });
 
 const providerModelsQuerySchema = z.object({
   refresh: z.enum(['true', 'false']).optional(),
@@ -1777,6 +1770,4 @@ export {
   usageQuerySchema,
   usageResponseSchema,
   usageSplitBySchema,
-  voicePreviewAudioSchema,
-  voicePreviewBodySchema,
 };

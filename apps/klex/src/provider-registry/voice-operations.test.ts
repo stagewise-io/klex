@@ -3,17 +3,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type {
   ProviderOperationResult,
   ProviderVoiceList,
-  ProviderVoicePreview,
 } from './provider-registry';
 import { createVoiceOperations } from './voice-operations';
 
 const list: ProviderVoiceList = { voices: [], defaultVoiceId: 'original' };
-const audio: ProviderVoicePreview = {
-  audio: new Uint8Array(48),
-  mimeType: 'audio/wav',
-  sourceModelId: 'model',
-  mode: 'live',
-};
 const ok = <T>(value: T): ProviderOperationResult<T> => ({
   ok: true,
   code: 'available',
@@ -105,65 +98,6 @@ describe('voice operations', () => {
     operations.close();
   });
 
-  it('invalidates dependent preview work and caches without cancelling independent previews', async () => {
-    const operations = createVoiceOperations();
-    const dependencies = [{ id: 'chat', signature: 'old' }];
-    const hook = vi.fn(async () => ok(audio));
-    await operations.preview(
-      'speech',
-      's',
-      'm',
-      'cached',
-      hook,
-      undefined,
-      'context',
-      dependencies,
-    );
-    let upstream!: AbortSignal;
-    let release!: () => void;
-    const pending = operations.preview(
-      'speech',
-      's',
-      'm',
-      'pending',
-      (signal) => {
-        upstream = signal;
-        return new Promise<ProviderOperationResult<ProviderVoicePreview>>(
-          (resolve) => {
-            release = () => resolve(ok(audio));
-          },
-        );
-      },
-      undefined,
-      'context',
-      dependencies,
-    );
-    await operations.preview('speech', 's', 'm', 'independent', hook);
-    operations.invalidate(() => true);
-    expect(upstream.aborted).toBe(false);
-    operations.invalidate(
-      (id, signature) => id !== 'chat' || signature === 'new',
-    );
-    expect(upstream.aborted).toBe(true);
-    expect((await pending).ok).toBe(false);
-    release();
-    await Promise.resolve();
-    await operations.preview('speech', 's', 'm', 'independent', hook);
-    expect(hook).toHaveBeenCalledTimes(2);
-    await operations.preview(
-      'speech',
-      's',
-      'm',
-      'cached',
-      hook,
-      undefined,
-      'context',
-      [{ id: 'chat', signature: 'new' }],
-    );
-    expect(hook).toHaveBeenCalledTimes(3);
-    operations.close();
-  });
-
   it('cancels one waiter without aborting shared work', async () => {
     const operations = createVoiceOperations();
     let complete!: (value: ProviderOperationResult<ProviderVoiceList>) => void;
@@ -235,105 +169,7 @@ describe('voice operations', () => {
     operations.close();
   });
 
-  it('limits concurrent uncached previews, but shares identical work', async () => {
-    const operations = createVoiceOperations();
-    const hook = vi.fn(
-      (signal: AbortSignal) =>
-        new Promise<ProviderOperationResult<ProviderVoicePreview>>((resolve) =>
-          signal.addEventListener(
-            'abort',
-            () =>
-              resolve({
-                ok: false,
-                code: 'preview_failed',
-                message: 'cancelled',
-              }),
-            { once: true },
-          ),
-        ),
-    );
-    const a = operations.preview('p', 's', 'm', 'a', hook);
-    const shared = operations.preview('p', 's', 'm', 'a', hook);
-    const b = operations.preview('p', 's', 'm', 'b', hook);
-    expect(await operations.preview('p', 's', 'm', 'c', hook)).toMatchObject({
-      code: 'rate_limited',
-    });
-    await Promise.resolve();
-    expect(hook).toHaveBeenCalledTimes(2);
-    operations.close();
-    await Promise.all([a, b, shared]);
-  });
-
-  it('caches preview bytes across selection updates but invalidates credentials', async () => {
-    const operations = createVoiceOperations();
-    const hook = vi.fn(async () => ok(audio));
-    await operations.preview('p', 's', 'm', 'a', hook);
-    operations.invalidate((id, signature) => id === 'p' && signature === 's');
-    await operations.preview('p', 's', 'm', 'a', hook);
-    expect(hook).toHaveBeenCalledTimes(1);
-    operations.invalidate(() => false);
-    await operations.preview('p', 'new', 'm', 'a', hook);
-    expect(hook).toHaveBeenCalledTimes(2);
-    operations.close();
-  });
-
-  it('separates previews by context while preserving cache hits and provider invalidation', async () => {
-    const operations = createVoiceOperations();
-    const hook = vi.fn(async () => ok(audio));
-    await operations.preview(
-      'p',
-      's',
-      'm',
-      'a',
-      hook,
-      undefined,
-      'name-and-soul-v1',
-    );
-    await operations.preview(
-      'p',
-      's',
-      'm',
-      'a',
-      hook,
-      undefined,
-      'name-and-soul-v1',
-    );
-    await operations.preview(
-      'p',
-      's',
-      'm',
-      'a',
-      hook,
-      undefined,
-      'name-and-soul-v2',
-    );
-    expect(hook).toHaveBeenCalledTimes(2);
-    operations.invalidate((id, signature) => id === 'p' && signature === 's');
-    await operations.preview(
-      'p',
-      's',
-      'm',
-      'a',
-      hook,
-      undefined,
-      'name-and-soul-v2',
-    );
-    expect(hook).toHaveBeenCalledTimes(2);
-    operations.invalidate(() => false);
-    await operations.preview(
-      'p',
-      's',
-      'm',
-      'a',
-      hook,
-      undefined,
-      'name-and-soul-v2',
-    );
-    expect(hook).toHaveBeenCalledTimes(3);
-    operations.close();
-  });
-
-  it('expires discovery, times out silent hooks, and enforces preview quotas', async () => {
+  it('expires discovery and times out silent hooks', async () => {
     vi.useFakeTimers();
     const operations = createVoiceOperations();
     const hook = vi.fn(async () => ok(list));
@@ -350,16 +186,6 @@ describe('voice operations', () => {
     );
     await vi.advanceTimersByTimeAsync(10_001);
     expect((await silent).ok).toBe(false);
-    for (let index = 0; index < 10; index++)
-      await operations.preview('p', 's', 'm', String(index), async () =>
-        ok(audio),
-      );
-    expect(
-      await operations.preview('p', 's', 'm', 'new', async () => ok(audio)),
-    ).toMatchObject({ code: 'rate_limited' });
-    expect(
-      (await operations.preview('p', 's', 'm', '0', async () => ok(audio))).ok,
-    ).toBe(true);
     operations.close();
   });
 });

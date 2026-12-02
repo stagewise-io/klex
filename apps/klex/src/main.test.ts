@@ -51,7 +51,6 @@ const mocks = vi.hoisted(() => {
     selectedDirectory: 'agents/selected agent',
     createMemoryWriterExt:
       vi.fn<(options: { legacyLearningDirectory: string }) => void>(),
-    readSoul: vi.fn((_directory: string) => 'Current soul'),
     removeDirectory: vi.fn(async () => {
       await resource.release();
     }),
@@ -190,7 +189,6 @@ vi.mock('@/session/chat/extensions/read-attachment/read-attachment', () => ({
 vi.mock('@/session/chat/extensions/soul', () => ({
   createSoul: vi.fn(() => ({ get: () => null })),
   createSoulExt: { identifier: 'io.stagewise/soul', create: vi.fn() },
-  readSoul: mocks.readSoul,
 }));
 vi.mock('@/session/chat/extensions/time', () => ({
   createTimeExt: vi.fn(),

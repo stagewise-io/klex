@@ -164,6 +164,22 @@ describe('built routing over HTTP', () => {
     );
     expect(await response.json()).toHaveProperty('linkset');
   });
+  it('serves voice preview samples to other origins with daily revalidation', async () => {
+    const manifest = await get('marketing', '/voice-previews/manifest.json');
+    expect(manifest.status).toBe(200);
+    const { locales } = await manifest.json();
+    const [model, voices] = Object.entries(locales.en.models)[0];
+    const response = await get(
+      'marketing',
+      `/voice-previews/en/${model}/${Object.keys(voices)[0]}.mp3`,
+    );
+    expect(response.status).toBe(200);
+    expect(response.headers.get('content-type')).toBe('audio/mpeg');
+    expect(response.headers.get('access-control-allow-origin')).toBe('*');
+    expect(response.headers.get('cache-control')).toBe(
+      'public, max-age=86400, stale-while-revalidate=604800',
+    );
+  });
   it('serves content-hashed static geometry with immutable caching', async () => {
     const html = await (await get('marketing', '/')).text();
     const path = html.match(

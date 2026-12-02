@@ -1,14 +1,11 @@
 import type {
   ProviderOperationResult,
   ProviderVoiceList,
-  ProviderVoicePreview,
 } from './provider-registry';
-import { VOICE_PREVIEW_VERSION } from './providers/voice-preview-context';
 
 interface Owned {
   id: string;
   signature: string;
-  dependencies?: readonly { id: string; signature: string }[];
 }
 interface Cached<T> extends Owned {
   expires: number;
@@ -20,7 +17,7 @@ interface Pending<T> extends Owned {
   waiters: number;
 }
 const failure = (
-  code: 'discovery_failed' | 'preview_failed' | 'rate_limited',
+  code: 'discovery_failed' | 'rate_limited',
   message: string,
 ) => ({ ok: false as const, code, message });
 const success = <T>(value: T): ProviderOperationResult<T> => ({
@@ -32,43 +29,21 @@ const success = <T>(value: T): ProviderOperationResult<T> => ({
 /** Registry-owned ephemeral work; does not read or write persistent data. */
 class VoiceOperations {
   private readonly lists = new Map<string, Cached<ProviderVoiceList>>();
-  private readonly previews = new Map<string, Cached<ProviderVoicePreview>>();
   private readonly pendingLists = new Map<string, Pending<ProviderVoiceList>>();
-  private readonly pendingPreviews = new Map<
-    string,
-    Pending<ProviderVoicePreview>
-  >();
-  private readonly starts = new Map<
-    string,
-    { signature: string; times: number[] }
-  >();
-  private active = 0;
   private activeLists = 0;
 
   invalidate(valid: (id: string, signature: string) => boolean): void {
-    const isValid = (entry: Owned) =>
-      valid(entry.id, entry.signature) &&
-      (entry.dependencies ?? []).every((dependency) =>
-        valid(dependency.id, dependency.signature),
-      );
-    for (const cache of [this.lists, this.previews]) {
-      for (const [key, entry] of cache) if (!isValid(entry)) cache.delete(key);
-    }
-    for (const pending of [this.pendingLists, this.pendingPreviews]) {
-      for (const [key, entry] of pending)
-        if (!isValid(entry)) {
-          entry.controller.abort();
-          pending.delete(key);
-        }
-    }
-    for (const [id, entry] of this.starts) {
-      if (!valid(id, entry.signature)) this.starts.delete(id);
-    }
+    for (const [key, entry] of this.lists)
+      if (!valid(entry.id, entry.signature)) this.lists.delete(key);
+    for (const [key, entry] of this.pendingLists)
+      if (!valid(entry.id, entry.signature)) {
+        entry.controller.abort();
+        this.pendingLists.delete(key);
+      }
   }
 
   close(): void {
     this.invalidate(() => false);
-    this.starts.clear();
   }
 
   async list(
@@ -132,92 +107,6 @@ class VoiceOperations {
     return result.ok ? success(structuredClone(result.value)) : result;
   }
 
-  async preview(
-    id: string,
-    signature: string,
-    modelId: string,
-    voiceId: string,
-    hook: (
-      signal: AbortSignal,
-    ) => Promise<ProviderOperationResult<ProviderVoicePreview>>,
-    signal?: AbortSignal,
-    contextSignature = '',
-    dependencies: Owned['dependencies'] = [],
-  ): Promise<ProviderOperationResult<ProviderVoicePreview>> {
-    const key = JSON.stringify([
-      id,
-      signature,
-      modelId,
-      voiceId,
-      VOICE_PREVIEW_VERSION,
-      contextSignature,
-    ]);
-    const cached = this.previews.get(key);
-    if (cached && cached.expires > Date.now() && !signal?.aborted)
-      return success(structuredClone(cached.value));
-    if (!this.pendingPreviews.has(key) && !signal?.aborted) {
-      const now = Date.now();
-      const starts = (this.starts.get(id)?.times ?? []).filter(
-        (time) => now - time < 60_000,
-      );
-      if (
-        this.active >= 2 ||
-        this.pendingPreviews.size >= 2 ||
-        starts.length >= 10
-      )
-        return failure(
-          'rate_limited',
-          'Voice preview generation limit reached; retry later',
-        );
-      this.starts.set(id, { signature, times: [...starts, now] });
-    }
-    const result = await this.work(
-      key,
-      { id, signature, dependencies },
-      this.pendingPreviews,
-      async (abort) => {
-        this.active++;
-        try {
-          const result = await hook(abort);
-          if (
-            result.ok &&
-            (result.value.audio.byteLength < 44 ||
-              result.value.audio.byteLength > 1_048_576)
-          )
-            return failure('preview_failed', 'Invalid preview audio');
-          return result;
-        } finally {
-          this.active--;
-        }
-      },
-      30_000,
-      signal,
-      (value) => {
-        if (value.audio.byteLength === 0 || value.audio.byteLength > 1_048_576)
-          return;
-        this.previews.delete(key);
-        this.previews.set(key, {
-          id,
-          signature,
-          dependencies,
-          value: structuredClone(value),
-          expires: Date.now() + 86_400_000,
-        });
-        let bytes = [...this.previews.values()].reduce(
-          (sum, item) => sum + item.value.audio.byteLength,
-          0,
-        );
-        while (this.previews.size > 64 || bytes > 16 * 1024 * 1024) {
-          const oldest = this.previews.keys().next().value!;
-          bytes -= this.previews.get(oldest)!.value.audio.byteLength;
-          this.previews.delete(oldest);
-        }
-      },
-      'preview_failed',
-    );
-    return result.ok ? success(structuredClone(result.value)) : result;
-  }
-
   private work<T>(
     key: string,
     owner: Owned,
@@ -226,7 +115,7 @@ class VoiceOperations {
     timeoutMs: number,
     signal: AbortSignal | undefined,
     cache: (value: T) => void,
-    code: 'discovery_failed' | 'preview_failed',
+    code: 'discovery_failed',
   ): Promise<ProviderOperationResult<T>> {
     if (signal?.aborted)
       return Promise.resolve(failure(code, 'Voice operation cancelled'));

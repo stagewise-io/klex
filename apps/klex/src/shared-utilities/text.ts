@@ -88,7 +88,10 @@ function wellFormed(value: unknown, ancestors: WeakSet<object>): unknown {
     }
     if (!changed) return value;
     return isArray
-      ? Object.defineProperties([], descriptors)
+      ? Object.setPrototypeOf(
+          Object.defineProperties([], descriptors),
+          prototype,
+        )
       : Object.create(prototype, descriptors);
   } finally {
     ancestors.delete(value);

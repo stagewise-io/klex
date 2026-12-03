@@ -13,10 +13,10 @@ export const heroMarkup = `
       <section class="new-hero" aria-labelledby="new-hero-title">
         <p class="new-eyebrow"><span class="new-eyebrow-word">${html('Meet')}</span> <span class="new-eyebrow-word">Klex Bots</span></p>
         <h1 id="new-hero-title">${html('AI teammates for your business.')}</h1>
-        <p class="new-description">${html('Klex Bots work with their own identities and computers in the tools your team already uses.')}</p>
+        <p class="new-description">${html('ChatGPT and Claude make you faster. Klex Bots take whole jobs off your team’s plate, with their own accounts, on their own schedule.')}</p>
         <a class="new-hero-cta ${buttonVariants({ size: 'lg' })}" data-slot="button" href="https://cloud.klex.bot">${html('Create a Klex Bot')}</a>
         <div class="new-hero-mount"></div>
-        <a class="new-hero-next ${buttonVariants({ variant: 'outline', size: 'lg' })}" data-slot="button" href="#how-it-works">${html('How Klex Bots work together')} <span aria-hidden="true">↓</span></a>
+        <a class="new-hero-next ${buttonVariants({ variant: 'outline', size: 'lg' })}" data-slot="button" href="#use-cases">${html('See what teams hire Klex Bots for')} <span aria-hidden="true">↓</span></a>
       </section>
 `;
 

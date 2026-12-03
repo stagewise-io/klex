@@ -9,10 +9,12 @@ import { pullRequestMarkup } from './sections/pull-request';
 import { reportMarkup } from './sections/report';
 import { slackMarkup } from './sections/slack';
 import { trustMarkup } from './sections/trust';
+import { useCasesMarkup } from './sections/use-cases';
 import { workflowMarkup } from './sections/workflow';
 
 export const pageMarkup = `${headerMarkup}  <main id="main">
     ${heroMarkup}
+    ${useCasesMarkup}
     ${workflowMarkup([
       slackMarkup,
       buildMarkup,

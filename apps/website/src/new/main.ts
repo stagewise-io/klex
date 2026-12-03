@@ -39,6 +39,11 @@ const disposers = [
   mountHero(),
   mountNearViewport([
     [
+      '.new-use-cases',
+      () =>
+        import('./sections/use-cases').then((module) => module.mountUseCases),
+    ],
+    [
       '.new-workflow',
       async () => {
         const [slack, build, pr, report, workflow] = await Promise.all([

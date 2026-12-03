@@ -27,45 +27,79 @@ export const coworkersMarkup = `
 
 const comparisons = [
   {
-    topic: 'Accounts',
-    sectionTitle: 'Identity management',
+    topic: 'Trigger',
+    sectionTitle: 'Who starts the work',
     assistant: {
-      title: 'Uses your accounts',
-      text: 'Works through your accounts and access.',
+      title: 'You prompt it, every time',
+      text: 'It waits for your next message.',
     },
     coworker: {
-      title: 'Have their own accounts',
-      text: 'Show up as themselves in Slack, GitHub, and more.',
+      title: 'Starts on its own',
+      text: 'Events, schedules, and teammates set it off, even while you’re away.',
+    },
+  },
+  {
+    topic: 'Accounts',
+    sectionTitle: 'Identity',
+    assistant: {
+      title: 'Works as you',
+      text: 'Uses your accounts and access.',
+    },
+    coworker: {
+      title: 'Has its own accounts',
+      text: 'Shows up as itself in Slack, GitHub, and more.',
     },
   },
   {
     topic: 'Teamwork',
     sectionTitle: 'Collaboration',
     assistant: {
-      title: 'Works one-on-one with you',
+      title: 'One-on-one with you',
       text: 'You pass on context and coordinate the work.',
     },
     coworker: {
-      title: 'Teamwork with each other',
-      text: 'They coordinate work and share context with each other.',
+      title: 'Works with your whole team',
+      text: 'Coordinates and shares context with people and other bots.',
     },
   },
   {
     topic: 'Learning',
-    sectionTitle: 'Learning',
+    sectionTitle: 'Memory',
     assistant: {
-      title: 'Learns about you',
-      text: 'Basic memory centered on your preferences and tasks.',
+      title: 'Remembers your chats',
+      text: 'Memory centered on your preferences and projects.',
     },
     coworker: {
-      title: 'Continuously learn and adapt',
-      text: 'Learn skills, relationships, and ways of working.',
+      title: 'Learns your company',
+      text: 'People, processes, and decisions, growing with every job.',
     },
   },
 ] as const;
 
+const guidance = [
+  {
+    side: 'assistant',
+    title: 'Use ChatGPT, Claude, or Claude Code when…',
+    items: [
+      'You’re doing the work yourself and want it done faster.',
+      'You’re drafting, researching, or coding at the keyboard.',
+      'It’s a one-off question or a personal task.',
+    ],
+  },
+  {
+    side: 'coworker',
+    title: 'Hire a Klex Bot when…',
+    items: [
+      'You’d otherwise hire someone for it.',
+      'The job comes back every day or week, or something sets it off.',
+      'It needs its own accounts and should happen without you.',
+      'Several people or tools are involved.',
+    ],
+  },
+] as const;
+
 type BotName = 'jonathan' | 'kristine' | 'monica' | 'jeff';
-type Kind = 'you' | 'person' | 'company' | 'assistant' | BotName;
+type Kind = 'you' | 'person' | 'company' | 'clock' | 'assistant' | BotName;
 type Member = {
   x: number;
   y: number;
@@ -83,6 +117,26 @@ type Scene = {
 // Coordinates are in a 160 x 64 stage. Every scene uses the same symbols:
 // people, the assistant, and Klex Bots, joined by plain links or one-way arrows.
 const scenes: Record<string, { personal: Scene; team: Scene }> = {
+  Trigger: {
+    personal: {
+      members: [
+        { x: 54, y: 32, kind: 'you' },
+        { x: 106, y: 32, kind: 'assistant' },
+      ],
+      arrows: [[0, 1]],
+    },
+    team: {
+      members: [
+        { x: 34, y: 32, kind: 'clock' },
+        { x: 80, y: 32, kind: 'monica' },
+        { x: 126, y: 32, kind: 'person' },
+      ],
+      arrows: [
+        [0, 1],
+        [2, 1],
+      ],
+    },
+  },
   Accounts: {
     personal: { members: [{ x: 80, y: 32, kind: 'you', assisted: true }] },
     team: {
@@ -100,7 +154,7 @@ const scenes: Record<string, { personal: Scene; team: Scene }> = {
         { x: 54, y: 32, kind: 'you' },
         { x: 106, y: 32, kind: 'assistant' },
       ],
-      arrows: [[0, 1]],
+      links: [[0, 1]],
     },
     team: {
       members: [
@@ -162,6 +216,19 @@ function Glyph({ kind, small }: { kind: Kind; small?: boolean }) {
         aria-hidden="true"
       >
         <path d="M5 16V5.5h7V16M12 8.5h3V16M3.5 16h13M7.5 8h2M7.5 10.5h2M7.5 13h2" />
+      </svg>
+    );
+  }
+  if (kind === 'clock') {
+    return (
+      <svg
+        viewBox="0 0 20 20"
+        fill="none"
+        className="coworkers-person"
+        aria-hidden="true"
+      >
+        <circle cx="10" cy="10" r="6" />
+        <path d="M10 6.75V10l2.25 1.5" />
       </svg>
     );
   }
@@ -227,15 +294,17 @@ function MiniDiagram({ topic, team }: { topic: string; team: boolean }) {
             />
           ))}
           {arrows.map(([from, to]) => {
-            const start = members[from].x + 19;
-            const end = members[to].x - 19;
+            const direction = Math.sign(members[to].x - members[from].x);
+            const start = members[from].x + 19 * direction;
+            const end = members[to].x - 19 * direction;
+            const tip = end - 4 * direction;
             const y = members[from].y;
             return (
               <path
                 key={`${from}-${to}`}
                 className="coworkers-arrow"
                 vectorEffect="non-scaling-stroke"
-                d={`M${start} ${y}H${end}M${end - 4} ${y - 4}L${end} ${y}L${end - 4} ${y + 4}`}
+                d={`M${start} ${y}H${end}M${tip} ${y - 4}L${end} ${y}L${tip} ${y + 4}`}
               />
             );
           })}
@@ -264,14 +333,14 @@ export function Coworkers() {
   return (
     <>
       <h2 id="coworkers-title" className="coworkers-title">
-        <span>{t('Personal AI Assistants don’t work for your business.')}</span>{' '}
-        <span>{t('Klex Bots are AI teammates that do.')}</span>
+        <span>{t('ChatGPT, Claude, and Claude Code make you faster.')}</span>{' '}
+        <span>{t('Klex Bots add a teammate.')}</span>
       </h2>
       <Card className="coworkers-card ring-0">
         <CardContent className="px-0">
           <Table className="coworkers-comparison">
             <TableCaption className="sr-only">
-              {t('Personal AI Assistant compared with Klex Bots')}
+              {t('ChatGPT, Claude, and Claude Code compared with Klex Bots')}
             </TableCaption>
             <TableHeader>
               <TableRow>
@@ -284,9 +353,11 @@ export function Coworkers() {
                     className="coworkers-column-title"
                     data-font="plain"
                   >
-                    {t('Personal AI Assistant')}
+                    ChatGPT, Claude &amp; Claude Code
                   </span>
-                  <p data-markdown="exclude">{t('Built around you.')}</p>
+                  <p data-markdown="exclude">
+                    {t('Built to make you faster.')}
+                  </p>
                 </TableHead>
                 <TableHead scope="col">
                   <div className="coworkers-product" aria-hidden="true">
@@ -304,7 +375,7 @@ export function Coworkers() {
                     )}
                   </div>
                   <span className="coworkers-column-title">Klex Bots</span>
-                  <p data-markdown="exclude">{t('Built into your team.')}</p>
+                  <p data-markdown="exclude">{t('Built to do the job.')}</p>
                   <Button
                     size="lg"
                     data-markdown="exclude"
@@ -349,6 +420,34 @@ export function Coworkers() {
           </Table>
         </CardContent>
       </Card>
+      <div className="coworkers-guidance">
+        <h3 className="coworkers-guidance-title">
+          {t('Most teams need both.')}{' '}
+          <span>{t('Here’s how to tell which one a job needs.')}</span>
+        </h3>
+        <div className="coworkers-guidance-columns">
+          {guidance.map(({ side, title, items }) => (
+            <section
+              key={side}
+              className="coworkers-guidance-column"
+              data-side={side}
+              aria-label={t(title)}
+            >
+              <h4>{t(title)}</h4>
+              <ul>
+                {items.map((item) => (
+                  <li key={item}>{t(item)}</li>
+                ))}
+              </ul>
+            </section>
+          ))}
+        </div>
+        <p className="coworkers-guidance-test">
+          {t(
+            'Quick test: would you write a prompt for it, or a job description?',
+          )}
+        </p>
+      </div>
     </>
   );
 }

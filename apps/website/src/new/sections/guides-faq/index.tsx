@@ -34,6 +34,16 @@ const questions = [
       'By connecting the tools your company uses, Klex Bots perform tasks and deliver work in those tools.',
   },
   {
+    question: 'Do I still need ChatGPT or Claude?',
+    answer:
+      'Yes. They’re great for doing your own work faster. Klex Bots take on the recurring jobs you’d otherwise hire someone for.',
+  },
+  {
+    question: 'What’s a good first Klex Bot?',
+    answer:
+      'A job you’ve explained to a new hire more than once: a daily report, ticket triage, or testing every pull request.',
+  },
+  {
     question: 'How can I connect the apps my company uses?',
     answer:
       "The Klex Cloud lets you create and connect a new identity for every new Klex Bot per app. That way, a Klex Bot called Jonathan will become @jonathan on your team's Slack.",

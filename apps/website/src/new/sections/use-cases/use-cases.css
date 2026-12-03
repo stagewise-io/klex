@@ -1,0 +1,203 @@
+.new-use-cases {
+  padding: clamp(5rem, 12vw, 9rem) var(--page-inline);
+  border-bottom: 1px solid var(--border);
+}
+
+.use-cases-header {
+  max-width: 44rem;
+  margin: 0 auto clamp(2.5rem, 5vw, 4rem);
+  text-align: center;
+}
+
+.use-cases-title {
+  margin: 0;
+  font-family: "Fraunces", Georgia, serif;
+  font-size: clamp(2rem, 4vw, 3.25rem);
+  font-weight: 500;
+  letter-spacing: -0.04em;
+  line-height: 1.08;
+  text-wrap: balance;
+}
+
+.use-cases-lede {
+  max-width: 34rem;
+  margin: 1.25rem auto 0;
+  color: var(--muted-foreground);
+  font-size: clamp(1rem, 1.5vw, 1.125rem);
+  line-height: 1.6;
+  text-wrap: pretty;
+}
+
+.use-cases-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 20rem), 1fr));
+  gap: 1rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* A job posting: who the role is, what sets it off, what it hands back. */
+.use-case > article {
+  display: flex;
+  flex-direction: column;
+  gap: 1.25rem;
+  height: 100%;
+  padding: 1.5rem;
+  border-radius: 1rem;
+  background: color-mix(in oklab, var(--foreground) 3%, var(--card));
+}
+
+.use-case-head {
+  display: flex;
+  align-items: center;
+  gap: 0.875rem;
+}
+
+.use-case-head > div {
+  flex: 1;
+  min-width: 0;
+}
+
+.use-case-head h3 {
+  margin: 0;
+  font-family: "Fraunces", Georgia, serif;
+  font-size: 1.25rem;
+  font-weight: 500;
+  letter-spacing: -0.025em;
+  line-height: 1.2;
+}
+
+.use-case-team {
+  margin: 0.125rem 0 0;
+  color: var(--muted-foreground);
+  font-size: 0.8125rem;
+}
+
+.use-case-badge {
+  align-self: flex-start;
+  padding: 0.1875rem 0.5rem;
+  border: 1px dashed color-mix(in oklab, var(--foreground) 22%, transparent);
+  border-radius: 999px;
+  color: var(--muted-foreground);
+  font-size: 0.6875rem;
+  line-height: 1.3;
+  cursor: help;
+}
+
+.use-case-steps {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+}
+
+/* The three steps read as one line of work, joined by a hairline. */
+.use-case-steps > div {
+  position: relative;
+  display: grid;
+  grid-template-columns: 4.75rem 1fr;
+  gap: 0.75rem;
+  padding-bottom: 0.875rem;
+}
+
+.use-case-steps > div:last-child {
+  padding-bottom: 0;
+}
+
+.use-case-steps > div::before {
+  content: "";
+  position: absolute;
+  top: 0.5rem;
+  left: 0.1875rem;
+  width: 0.4375rem;
+  height: 0.4375rem;
+  border-radius: 50%;
+  background: color-mix(in oklab, var(--foreground) 30%, transparent);
+}
+
+.use-case-steps > div:last-child::before {
+  background: var(--primary);
+}
+
+.use-case-steps > div:not(:last-child)::after {
+  content: "";
+  position: absolute;
+  top: 1.125rem;
+  bottom: 0.125rem;
+  left: 0.375rem;
+  width: 1px;
+  background: color-mix(in oklab, var(--foreground) 14%, transparent);
+}
+
+.use-case-steps dt {
+  padding-left: 1.25rem;
+  color: var(--muted-foreground);
+  font-size: 0.8125rem;
+  line-height: 1.55;
+}
+
+.use-case-steps dd {
+  margin: 0;
+  font-size: 0.9375rem;
+  line-height: 1.5;
+  text-wrap: pretty;
+}
+
+.use-case-why {
+  margin: auto 0 0;
+  padding-top: 1rem;
+  border-top: 1px solid var(--border);
+  color: var(--muted-foreground);
+  font-size: 0.875rem;
+  line-height: 1.55;
+  text-wrap: pretty;
+}
+
+.use-case-why strong {
+  color: var(--foreground);
+  font-weight: 500;
+}
+
+.use-case-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.375rem;
+  margin: 0;
+}
+
+.use-case-tools > span {
+  padding: 0.125rem 0.5rem;
+  border-radius: 0.375rem;
+  background: color-mix(in oklab, var(--foreground) 6%, transparent);
+  color: color-mix(in oklab, var(--foreground) 72%, transparent);
+  font-size: 0.75rem;
+  line-height: 1.5;
+}
+
+.use-cases-prompt {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1rem;
+  max-width: 40rem;
+  margin: clamp(3rem, 6vw, 5rem) auto 0;
+  text-align: center;
+}
+
+.use-cases-prompt-title {
+  margin: 0;
+  font-family: "Fraunces", Georgia, serif;
+  font-size: clamp(1.5rem, 2.5vw, 2rem);
+  font-weight: 500;
+  letter-spacing: -0.03em;
+  line-height: 1.15;
+  text-wrap: balance;
+}
+
+.use-cases-prompt-text {
+  max-width: 30rem;
+  margin: 0 0 0.5rem;
+  color: var(--muted-foreground);
+  line-height: 1.6;
+  text-wrap: pretty;
+}

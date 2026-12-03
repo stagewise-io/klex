@@ -50,3 +50,13 @@ export const heroLooks: Record<
   monica: { color: '#b9a4e3', shape: capabilityShapes.Momo },
   jeff: { color: '#fdfdfc', shape: capabilityShapes.Harry },
 };
+
+/** Illustrative roles in the use-case section, not named team members. */
+export const useCaseLooks = {
+  marketer: { color: '#ffbdd7', shape: collaborationShapes.antenna },
+  marketplace: { color: '#c8e7a7', shape: BODY_SHAPES[1] },
+  qa: heroLooks.jeff,
+  pm: heroLooks.kristine,
+  recruiting: heroLooks.monica,
+  support: { color: '#a5caff', shape: collaborationShapes.fin },
+} satisfies typeof heroLooks;

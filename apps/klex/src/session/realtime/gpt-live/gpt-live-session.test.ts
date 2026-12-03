@@ -356,16 +356,22 @@ describe('GPT-Live model session', () => {
       });
       expect((await first).value?.data).toHaveLength(1_920);
 
-      let secondSettled = false;
-      const second = iterator.next().then((result) => {
-        secondSettled = true;
+      // The LiveKit sink gets the 60 ms lead up front.
+      for (let sequence = 1; sequence <= 3; sequence += 1) {
+        await expect(iterator.next()).resolves.toMatchObject({
+          value: { sequence },
+        });
+      }
+      let pacedSettled = false;
+      const paced = iterator.next().then((result) => {
+        pacedSettled = true;
         return result;
       });
       await vi.advanceTimersByTimeAsync(19);
-      expect(secondSettled).toBe(false);
+      expect(pacedSettled).toBe(false);
       await vi.advanceTimersByTimeAsync(1);
-      await expect(second).resolves.toMatchObject({
-        value: { sequence: 1, timestampUs: 20_000 },
+      await expect(paced).resolves.toMatchObject({
+        value: { sequence: 4, timestampUs: 80_000 },
       });
     } finally {
       vi.useRealTimers();

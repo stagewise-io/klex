@@ -93,12 +93,20 @@ const OUTPUT_DRAIN_TIMEOUT_MS = 2_000;
 // leaves 160 ms of margin for a late delta after the trim. Its clock runs up to
 // about 0.2% slow, so padding silence below 80 ms keeps that margin from
 // draining into a mid-speech underrun. A higher threshold pads on ordinary
-// delta jitter and ratchets latency up to the trim cap.
+// delta jitter and ratchets latency up to the trim cap. Because the pad keeps
+// the queue near 80–180 ms, it is the pad, not the target, that decides how
+// late a delta may be. Some sessions see deltas 200–350 ms late about once a
+// minute, so each underrun deepens the pad and trim thresholds by 120 ms, up
+// to 240 ms, rebuilt from silence in the next pause; five clean minutes undo
+// one step. The 60 ms sink lead keeps LiveKit's native queue playing through
+// event-loop stalls.
 export const GPT_LIVE_OUTPUT_PLAYOUT = {
   targetBufferMs: 140,
   maxBufferMs: 1_000,
   trimSilenceHeadroomMs: 120,
   padSilenceBelowMs: 80,
+  underrunBackoff: { stepMs: 120, maxMs: 240, decayAfterMs: 300_000 },
+  leadMs: 60,
 } as const;
 const MAX_REPLAYED_UPDATES = 256;
 const MAX_PENDING_OUTPUT_BYTES = 480_000;

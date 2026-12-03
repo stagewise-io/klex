@@ -216,6 +216,145 @@ describe('PcmAudioPlayoutBuffer', () => {
     await buffer.close();
   });
 
+  it('hands frames to the sink one lead ahead of the playout clock', async () => {
+    vi.useFakeTimers();
+    let nowMs = 0;
+    const buffer = createPcmAudioPlayoutBuffer({
+      targetBufferMs: 60,
+      maxBufferMs: 200,
+      leadMs: 40,
+      now: () => nowMs,
+    });
+    const iterator = buffer.audioOutput[Symbol.asyncIterator]();
+    for (let value = 1; value <= 6; value += 1)
+      await buffer.write(frame(value));
+
+    // The lead plus the frame due now go out without waiting.
+    for (let value = 1; value <= 3; value += 1)
+      expect(sample(await nextFrame(iterator))).toBe(value);
+    let settled = false;
+    const paced = iterator.next().then((result) => {
+      settled = true;
+      return result;
+    });
+    nowMs = 19;
+    await vi.advanceTimersByTimeAsync(19);
+    expect(settled).toBe(false);
+    nowMs = 20;
+    await vi.advanceTimersByTimeAsync(1);
+    expect(sample(await nextFrameFrom(paced))).toBe(4);
+    await buffer.close();
+  });
+
+  it('catches up on owed frames after a stall shorter than the lead', async () => {
+    vi.useFakeTimers();
+    let nowMs = 0;
+    const events: PcmAudioPlayoutEvent[] = [];
+    const buffer = createPcmAudioPlayoutBuffer({
+      targetBufferMs: 40,
+      maxBufferMs: 400,
+      leadMs: 60,
+      now: () => nowMs,
+      onEvent: (event) => events.push(event),
+    });
+    const iterator = buffer.audioOutput[Symbol.asyncIterator]();
+    for (let value = 1; value <= 12; value += 1)
+      await buffer.write(frame(value));
+    for (let value = 1; value <= 4; value += 1)
+      expect(sample(await nextFrame(iterator))).toBe(value);
+
+    // The event loop stalls for 50 ms past the next deadline: the sink plays
+    // from its lead, and the owed frames follow back to back.
+    nowMs = 70;
+    await vi.advanceTimersByTimeAsync(70);
+    for (let value = 5; value <= 7; value += 1)
+      expect(sample(await nextFrame(iterator))).toBe(value);
+    let settled = false;
+    const paced = iterator.next().then((result) => {
+      settled = true;
+      return result;
+    });
+    await Promise.resolve();
+    expect(settled).toBe(false);
+    nowMs = 80;
+    await vi.advanceTimersByTimeAsync(10);
+    expect(sample(await nextFrameFrom(paced))).toBe(8);
+    expect(
+      events.filter((event) => event.type === 'frame' && event.silence),
+    ).toHaveLength(0);
+    await buffer.close();
+  });
+
+  it('re-anchors one lead ahead after a stall longer than the lead', async () => {
+    vi.useFakeTimers();
+    let nowMs = 0;
+    const buffer = createPcmAudioPlayoutBuffer({
+      targetBufferMs: 40,
+      maxBufferMs: 400,
+      leadMs: 40,
+      now: () => nowMs,
+    });
+    const iterator = buffer.audioOutput[Symbol.asyncIterator]();
+    for (let value = 1; value <= 12; value += 1)
+      await buffer.write(frame(value));
+    for (let value = 1; value <= 3; value += 1)
+      expect(sample(await nextFrame(iterator))).toBe(value);
+
+    // 300 ms stall: the sink ran dry, so only a fresh lead goes out at once.
+    nowMs = 300;
+    await vi.advanceTimersByTimeAsync(300);
+    for (let value = 4; value <= 6; value += 1)
+      expect(sample(await nextFrame(iterator))).toBe(value);
+    let settled = false;
+    const paced = iterator.next().then((result) => {
+      settled = true;
+      return result;
+    });
+    await Promise.resolve();
+    expect(settled).toBe(false);
+    nowMs = 320;
+    await vi.advanceTimersByTimeAsync(20);
+    expect(sample(await nextFrameFrom(paced))).toBe(7);
+    await buffer.close();
+  });
+
+  it('deepens the silence pad after an underrun until the margin decays', async () => {
+    vi.useFakeTimers();
+    const buffer = createPcmAudioPlayoutBuffer({
+      targetBufferMs: 40,
+      maxBufferMs: 400,
+      trimSilenceHeadroomMs: 40,
+      padSilenceBelowMs: 20,
+      underrunBackoff: { stepMs: 40, maxMs: 40, decayAfterMs: 1_000 },
+      now: () => Date.now(),
+    });
+    const played: AudioFrame[] = [];
+    const consuming = (async () => {
+      for await (const output of buffer.audioOutput) played.push(output);
+    })();
+    await buffer.write(frame(1_000));
+    await buffer.write(frame(1_000));
+    await vi.advanceTimersByTimeAsync(60);
+    expect(buffer.stats().underrunCount).toBe(1);
+
+    // The underrun raised the pad threshold from one frame to three, so two
+    // queued silent frames are held while padding instead of played.
+    await buffer.write(frame(0));
+    await buffer.write(frame(0));
+    const playedBeforePad = played.length;
+    await vi.advanceTimersByTimeAsync(100);
+    expect(buffer.stats().bufferedDurationMs).toBe(40);
+    expect(played.length - playedBeforePad).toBe(5);
+
+    // A clean second later the margin decays and the pad threshold is one
+    // frame again, so the held silence plays out.
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(buffer.stats().bufferedDurationMs).toBe(0);
+
+    await buffer.close();
+    await consuming;
+  });
+
   it('inserts paced silence on underrun and rebuffers before resuming', async () => {
     vi.useFakeTimers();
     const buffer = createPcmAudioPlayoutBuffer({

@@ -77,6 +77,31 @@ export interface PcmAudioPlayoutBufferOptions {
    * Counted as inserted silence, not as an underrun. Disabled when omitted.
    */
   readonly padSilenceBelowMs?: number;
+  /**
+   * For continuously clocked sources with bursty delivery: each underrun
+   * during playback raises the silence pad and trim thresholds by `stepMs`,
+   * up to `maxMs`. Rebuffering after the underrun still stops at the target;
+   * padding then rebuilds the deeper queue from silence in the next pause, so
+   * the extra margin costs no further gap. Each `decayAfterMs` without an
+   * underrun lowers the margin one step, and silence trimming returns latency
+   * to normal.
+   */
+  readonly underrunBackoff?: {
+    readonly stepMs: number;
+    readonly maxMs: number;
+    readonly decayAfterMs: number;
+  };
+  /**
+   * For sinks that queue audio and play it on their own clock, such as
+   * LiveKit's native audio source: hand frames to the sink this far ahead of
+   * the playout clock, and after a late tick catch up on owed frames instead
+   * of skipping them. The sink keeps playing from that lead while the event
+   * loop stalls, so stalls shorter than the lead stay inaudible. Adds the lead
+   * to output latency and must stay below the sink's queue capacity. Without
+   * it, a late tick re-anchors the clock and a stall longer than the sink's
+   * own queue plays as a gap.
+   */
+  readonly leadMs?: number;
   readonly silenceRmsThreshold?: number;
   readonly onEvent?: (event: PcmAudioPlayoutEvent) => void;
   readonly now?: () => number;
@@ -91,6 +116,16 @@ class PcmAudioPlayoutBufferModule implements PcmAudioPlayoutBuffer {
   private readonly maxFrames: number;
   private readonly trimAboveFrames: number | undefined;
   private readonly padBelowFrames: number | undefined;
+  private readonly leadMs: number;
+  private readonly backoff:
+    | {
+        readonly stepFrames: number;
+        readonly maxFrames: number;
+        readonly decayAfterMs: number;
+      }
+    | undefined;
+  private backoffFrames = 0;
+  private backoffChangedAtMs = 0;
   private readonly silenceRmsThreshold: number;
   private readonly now: () => number;
   private readonly task: Promise<void>;
@@ -126,6 +161,23 @@ class PcmAudioPlayoutBufferModule implements PcmAudioPlayoutBuffer {
       if (options.padSilenceBelowMs > targetBufferMs)
         throw new Error('Silence pad threshold cannot exceed target buffer');
       this.padBelowFrames = options.padSilenceBelowMs / FRAME_DURATION_MS;
+    }
+    if (options.leadMs !== undefined && options.leadMs !== 0)
+      validateDuration('Sink lead', options.leadMs);
+    this.leadMs = options.leadMs ?? 0;
+    if (options.underrunBackoff !== undefined) {
+      const { stepMs, maxMs, decayAfterMs } = options.underrunBackoff;
+      validateDuration('Underrun backoff step', stepMs);
+      validateDuration('Underrun backoff maximum', maxMs);
+      if (targetBufferMs + maxMs > maxBufferMs)
+        throw new Error('Underrun backoff cannot exceed maximum buffer');
+      if (!(decayAfterMs > 0))
+        throw new Error('Underrun backoff decay must be positive');
+      this.backoff = {
+        stepFrames: stepMs / FRAME_DURATION_MS,
+        maxFrames: maxMs / FRAME_DURATION_MS,
+        decayAfterMs,
+      };
     }
     this.silenceRmsThreshold =
       options.silenceRmsThreshold ?? DEFAULT_SILENCE_RMS_THRESHOLD;
@@ -209,13 +261,14 @@ class PcmAudioPlayoutBufferModule implements PcmAudioPlayoutBuffer {
           }
           this.started = true;
           this.setState('playing');
-          deadlineMs = this.now();
+          deadlineMs = this.now() - this.leadMs;
         }
 
         if (this.closing === 'drain' && this.frames.length === 0) break;
         await this.waitUntil(deadlineMs);
         if (this.shouldDiscard()) break;
         if (this.closing === 'drain' && this.frames.length === 0) break;
+        this.decayBackoff();
         if (this.trimSilence()) this.wake();
 
         const hasBufferedTarget = this.frames.length >= this.targetFrames;
@@ -234,6 +287,7 @@ class PcmAudioPlayoutBufferModule implements PcmAudioPlayoutBuffer {
           this.setState('playing');
         } else {
           this.underrunCount += 1;
+          this.raiseBackoff();
           this.setState('underrun');
           silence = true;
           data = new Uint8Array(FRAME_BYTES);
@@ -269,11 +323,17 @@ class PcmAudioPlayoutBufferModule implements PcmAudioPlayoutBuffer {
           underrunCount: this.underrunCount,
           insertedSilenceCount: this.insertedSilenceCount,
           trimmedSilenceCount: this.trimmedSilenceCount,
-          deadlineLatenessMs: Math.max(0, emittedAtMs - deadlineMs),
+          deadlineLatenessMs: Math.max(
+            0,
+            emittedAtMs - deadlineMs - this.leadMs,
+          ),
         });
+        // Up to the lead, owed frames go out back to back; the sink still
+        // holds that much. Past it, the sink has run dry and the lost time is
+        // gone, so the clock re-anchors one lead ahead of now.
         deadlineMs =
-          emittedAtMs - deadlineMs >= FRAME_DURATION_MS
-            ? emittedAtMs + FRAME_DURATION_MS
+          emittedAtMs - deadlineMs >= this.leadMs + FRAME_DURATION_MS
+            ? emittedAtMs - this.leadMs + FRAME_DURATION_MS
             : deadlineMs + FRAME_DURATION_MS;
       }
       if (this.failure !== undefined || this.closing === 'discard')
@@ -289,8 +349,8 @@ class PcmAudioPlayoutBufferModule implements PcmAudioPlayoutBuffer {
   }
 
   private trimSilence(): boolean {
-    const trimAbove = this.trimAboveFrames;
-    if (trimAbove === undefined) return false;
+    if (this.trimAboveFrames === undefined) return false;
+    const trimAbove = this.trimAboveFrames + this.backoffFrames;
     let trimmed = false;
     while (this.frames.length > trimAbove) {
       const next = this.frames[0];
@@ -309,9 +369,28 @@ class PcmAudioPlayoutBufferModule implements PcmAudioPlayoutBuffer {
     return (
       padBelow !== undefined &&
       next !== undefined &&
-      this.frames.length < padBelow &&
+      this.frames.length < padBelow + this.backoffFrames &&
       isSilent(next, this.silenceRmsThreshold)
     );
+  }
+
+  private raiseBackoff(): void {
+    const backoff = this.backoff;
+    if (backoff === undefined) return;
+    this.backoffFrames = Math.min(
+      backoff.maxFrames,
+      this.backoffFrames + backoff.stepFrames,
+    );
+    this.backoffChangedAtMs = this.now();
+  }
+
+  private decayBackoff(): void {
+    const backoff = this.backoff;
+    if (backoff === undefined || this.backoffFrames === 0) return;
+    const nowMs = this.now();
+    if (nowMs - this.backoffChangedAtMs < backoff.decayAfterMs) return;
+    this.backoffFrames = Math.max(0, this.backoffFrames - backoff.stepFrames);
+    this.backoffChangedAtMs = nowMs;
   }
 
   private shouldDiscard(): boolean {

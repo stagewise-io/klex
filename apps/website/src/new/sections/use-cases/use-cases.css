@@ -1,5 +1,5 @@
 .new-use-cases {
-  padding: clamp(5rem, 12vw, 9rem) var(--page-inline);
+  padding: clamp(3rem, 7vw, 6rem) var(--page-inline) clamp(5rem, 10vw, 8rem);
   border-bottom: 1px solid var(--border);
 }
 
@@ -30,52 +30,290 @@
 
 .use-cases-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 20rem), 1fr));
-  gap: 1rem;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 30rem), 1fr));
+  gap: 1.25rem;
   margin: 0;
   padding: 0;
   list-style: none;
 }
 
-/* A job posting: who the role is, what sets it off, what it hands back. */
 .use-case > article {
   display: flex;
   flex-direction: column;
-  gap: 1.25rem;
   height: 100%;
-  padding: 1.5rem;
-  border-radius: 1rem;
+  overflow: hidden;
+  border-radius: 1.25rem;
   background: color-mix(in oklab, var(--foreground) 3%, var(--card));
+}
+
+/* The bot's finished work, frozen at the moment it pays off. */
+.use-case-visual {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 15.5rem;
+  padding: clamp(1.25rem, 3vw, 2rem) clamp(1rem, 3vw, 2.5rem) 0;
+  overflow: hidden;
+}
+
+.use-case-frame {
+  align-self: flex-end;
+  width: 100%;
+  max-width: 26rem;
+  border-radius: 0.75rem 0.75rem 0 0;
+  background: var(--background);
+  box-shadow:
+    0 0 0 1px color-mix(in oklab, var(--foreground) 8%, transparent),
+    0 12px 32px -16px color-mix(in oklab, var(--foreground) 22%, transparent);
+  font-size: 0.8125rem;
+  line-height: 1.45;
+  text-align: left;
+}
+
+.use-case-frame-bar {
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+  margin: 0;
+  padding: 0.5rem 0.75rem;
+  border-bottom: 1px solid var(--border);
+  color: var(--muted-foreground);
+  font-size: 0.75rem;
+}
+
+.use-case-frame-icon {
+  display: inline-flex;
+  width: 0.875rem;
+  height: 0.875rem;
+}
+
+.use-case-frame-icon > svg {
+  width: 100%;
+  height: 100%;
+}
+
+.use-case-frame-place {
+  margin-left: auto;
+  overflow: hidden;
+  color: color-mix(in oklab, var(--foreground) 70%, transparent);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.use-case-frame-body {
+  display: flex;
+  flex-direction: column;
+  gap: 0.875rem;
+  padding: 0.875rem 0.875rem 1.125rem;
+}
+
+.use-case-frame-body p {
+  margin: 0;
+}
+
+.use-case-post {
+  display: grid;
+  grid-template-columns: 1.75rem 1fr;
+  gap: 0.625rem;
+}
+
+.use-case-post > div {
+  display: flex;
+  flex-direction: column;
+  gap: 0.375rem;
+  min-width: 0;
+}
+
+.use-case-post-avatar {
+  display: grid;
+  place-items: center;
+  width: 1.75rem;
+  height: 1.75rem;
+  overflow: hidden;
+  border-radius: 0.4375rem;
+  background: color-mix(in oklab, var(--foreground) 6%, var(--background));
+  color: var(--muted-foreground);
+  font-size: 0.75rem;
+  font-weight: 500;
+}
+
+.use-case-post-meta {
+  display: flex;
+  align-items: baseline;
+  gap: 0.375rem;
+}
+
+.use-case-post-meta strong {
+  font-weight: 600;
+}
+
+.use-case-post-app {
+  padding: 0 0.25rem;
+  border-radius: 0.1875rem;
+  background: color-mix(in oklab, var(--foreground) 8%, transparent);
+  color: var(--muted-foreground);
+  font-size: 0.625rem;
+  font-weight: 600;
+  line-height: 1.5;
+}
+
+.use-case-post-meta time {
+  color: var(--muted-foreground);
+  font-size: 0.6875rem;
+}
+
+.use-case-metrics {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 0.375rem;
+  margin: 0.125rem 0;
+}
+
+.use-case-metrics > div {
+  padding: 0.375rem 0.5rem;
+  border-radius: 0.5rem;
+  background: color-mix(in oklab, var(--foreground) 4%, var(--background));
+}
+
+.use-case-metrics dt {
+  color: var(--muted-foreground);
+  font-size: 0.6875rem;
+}
+
+.use-case-metrics dd {
+  margin: 0;
+  font-size: 1rem;
+  font-variant-numeric: tabular-nums;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+}
+
+.use-case-metrics dd[data-trend="down"] {
+  color: oklch(0.55 0.15 150);
+}
+
+.use-case-status {
+  align-self: flex-start;
+  padding: 0.0625rem 0.5rem;
+  border-radius: 999px;
+  background: color-mix(in oklab, oklch(0.6 0.2 25) 14%, transparent);
+  color: oklch(0.5 0.18 25);
+  font-size: 0.6875rem;
+  font-weight: 500;
+}
+
+.use-case-attachment {
+  align-self: flex-start;
+  padding: 0.25rem 0.5rem;
+  border: 1px solid var(--border);
+  border-radius: 0.375rem;
+  color: var(--muted-foreground);
+  font-size: 0.75rem;
+}
+
+.use-case-ticket {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.use-case-ticket-id {
+  color: var(--muted-foreground);
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.use-case-ticket-title {
+  font-size: 0.9375rem;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+}
+
+.use-case-ticket-labels {
+  display: flex;
+  gap: 0.375rem;
+}
+
+.use-case-ticket-labels > span {
+  padding: 0.0625rem 0.5rem;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  font-size: 0.6875rem;
+}
+
+.use-case-ticket-labels > span:first-child {
+  border-color: color-mix(in oklab, oklch(0.65 0.18 50) 40%, transparent);
+  color: oklch(0.52 0.15 50);
+}
+
+.use-case-ticket-note {
+  padding-top: 0.5rem;
+  border-top: 1px solid var(--border);
+  color: var(--muted-foreground);
+  font-size: 0.75rem;
+}
+
+.use-case-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  margin: 0;
+  padding-left: 1rem;
+}
+
+.use-case-stock {
+  height: 0.375rem;
+  overflow: hidden;
+  border-radius: 999px;
+  background: color-mix(in oklab, var(--foreground) 8%, transparent);
+}
+
+.use-case-stock > span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: oklch(0.65 0.18 50);
+}
+
+.use-case-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 1rem;
+  padding: clamp(1.25rem, 3vw, 1.75rem);
+  border-top: 1px solid var(--border);
+  background: var(--card);
 }
 
 .use-case-head {
   display: flex;
-  align-items: center;
-  gap: 0.875rem;
-}
-
-.use-case-head > div {
-  flex: 1;
-  min-width: 0;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 1rem;
 }
 
 .use-case-head h3 {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.25rem 0.625rem;
   margin: 0;
   font-family: "Fraunces", Georgia, serif;
-  font-size: 1.25rem;
+  font-size: 1.375rem;
   font-weight: 500;
   letter-spacing: -0.025em;
   line-height: 1.2;
 }
 
 .use-case-team {
-  margin: 0.125rem 0 0;
   color: var(--muted-foreground);
+  font-family: "Geist Variable", ui-sans-serif, system-ui, sans-serif;
   font-size: 0.8125rem;
+  letter-spacing: 0;
 }
 
 .use-case-badge {
-  align-self: flex-start;
+  flex: none;
   padding: 0.1875rem 0.5rem;
   border: 1px dashed color-mix(in oklab, var(--foreground) 22%, transparent);
   border-radius: 999px;
@@ -85,68 +323,93 @@
   cursor: help;
 }
 
-.use-case-steps {
+.use-case-job {
+  margin: -0.25rem 0 0;
+  font-size: 0.9375rem;
+  line-height: 1.55;
+  text-wrap: pretty;
+}
+
+.use-case-quote {
   display: flex;
   flex-direction: column;
+  gap: 0.875rem;
   margin: 0;
 }
 
-/* The three steps read as one line of work, joined by a hairline. */
-.use-case-steps > div {
-  position: relative;
-  display: grid;
-  grid-template-columns: 4.75rem 1fr;
-  gap: 0.75rem;
-  padding-bottom: 0.875rem;
-}
-
-.use-case-steps > div:last-child {
-  padding-bottom: 0;
-}
-
-.use-case-steps > div::before {
-  content: "";
-  position: absolute;
-  top: 0.5rem;
-  left: 0.1875rem;
-  width: 0.4375rem;
-  height: 0.4375rem;
-  border-radius: 50%;
-  background: color-mix(in oklab, var(--foreground) 30%, transparent);
-}
-
-.use-case-steps > div:last-child::before {
-  background: var(--primary);
-}
-
-.use-case-steps > div:not(:last-child)::after {
-  content: "";
-  position: absolute;
-  top: 1.125rem;
-  bottom: 0.125rem;
-  left: 0.375rem;
-  width: 1px;
-  background: color-mix(in oklab, var(--foreground) 14%, transparent);
-}
-
-.use-case-steps dt {
-  padding-left: 1.25rem;
-  color: var(--muted-foreground);
-  font-size: 0.8125rem;
-  line-height: 1.55;
-}
-
-.use-case-steps dd {
+.use-case-quote blockquote {
   margin: 0;
-  font-size: 0.9375rem;
-  line-height: 1.5;
+  font-family: "Fraunces", Georgia, serif;
+  font-size: 1.0625rem;
+  letter-spacing: -0.01em;
+  line-height: 1.45;
   text-wrap: pretty;
+}
+
+.use-case-quote figcaption {
+  display: flex;
+  align-items: center;
+  gap: 0.625rem;
+  font-size: 0.8125rem;
+  line-height: 1.35;
+}
+
+.use-case-quote-photo {
+  flex: none;
+  width: 2rem;
+  height: 2rem;
+  border-radius: 50%;
+  object-fit: cover;
+}
+
+.use-case-quote-person {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+}
+
+.use-case-quote-person strong {
+  font-weight: 500;
+}
+
+.use-case-quote-person > span {
+  color: var(--muted-foreground);
+}
+
+.use-case-quote-logo {
+  flex: none;
+  height: 1.25rem;
+  max-width: 6rem;
+  object-fit: contain;
+}
+
+/* An empty slot until the customer approves their quote, logo, and photo. */
+.use-case-quote[data-placeholder] {
+  padding: 0.875rem 1rem;
+  border: 1px dashed color-mix(in oklab, var(--foreground) 18%, transparent);
+  border-radius: 0.75rem;
+  color: var(--muted-foreground);
+}
+
+.use-case-quote[data-placeholder] blockquote {
+  font-style: italic;
+}
+
+.use-case-quote[data-placeholder] .use-case-quote-photo {
+  border: 1px dashed color-mix(in oklab, var(--foreground) 22%, transparent);
+}
+
+.use-case-quote[data-placeholder] .use-case-quote-logo {
+  display: grid;
+  place-items: center;
+  width: 4rem;
+  border: 1px dashed color-mix(in oklab, var(--foreground) 22%, transparent);
+  border-radius: 0.25rem;
+  font-size: 0.625rem;
 }
 
 .use-case-why {
   margin: auto 0 0;
-  padding-top: 1rem;
-  border-top: 1px solid var(--border);
   color: var(--muted-foreground);
   font-size: 0.875rem;
   line-height: 1.55;
@@ -156,22 +419,6 @@
 .use-case-why strong {
   color: var(--foreground);
   font-weight: 500;
-}
-
-.use-case-tools {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.375rem;
-  margin: 0;
-}
-
-.use-case-tools > span {
-  padding: 0.125rem 0.5rem;
-  border-radius: 0.375rem;
-  background: color-mix(in oklab, var(--foreground) 6%, transparent);
-  color: color-mix(in oklab, var(--foreground) 72%, transparent);
-  font-size: 0.75rem;
-  line-height: 1.5;
 }
 
 .use-cases-prompt {

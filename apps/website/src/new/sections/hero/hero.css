@@ -1,40 +1,12 @@
 .new-hero {
-  --hero-bottom-space: 3rem;
   position: relative;
   display: flex;
   flex-direction: column;
   align-items: center;
   width: 100%;
-  min-height: var(--new-section-height);
   margin: auto;
-  padding: clamp(3rem, 8vh, 6rem) 1.5rem var(--hero-bottom-space);
+  padding: clamp(4rem, 12vh, 8rem) 1.5rem clamp(2rem, 5vh, 3rem);
   text-align: center;
-}
-
-/* End the floor halfway between the next-section link and the viewport edge. */
-.new-hero::before,
-.new-hero::after {
-  content: "";
-  position: absolute;
-  z-index: 1;
-  right: 0;
-  bottom: 0;
-  left: 0;
-  height: calc(var(--hero-bottom-space) / 2 + 6px);
-  pointer-events: none;
-  mask:
-    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 17 8'%3E%3Cpath d='M0 6C4.25 6 4.25 2 8.5 2S12.75 6 17 6V8H0Z'/%3E%3C/svg%3E")
-    left top / 25.5px 12px repeat-x,
-    linear-gradient(#000 0 0) left bottom / 100% calc(100% - 11px) no-repeat;
-}
-
-.new-hero::before {
-  bottom: 1px;
-  background: var(--border);
-}
-
-.new-hero::after {
-  background: var(--background);
 }
 
 .new-hero .new-eyebrow,

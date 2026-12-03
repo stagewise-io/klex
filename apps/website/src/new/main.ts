@@ -44,31 +44,6 @@ const disposers = [
         import('./sections/use-cases').then((module) => module.mountUseCases),
     ],
     [
-      '.new-workflow',
-      async () => {
-        const [slack, build, pr, report, workflow] = await Promise.all([
-          import('./sections/slack'),
-          import('./sections/build'),
-          import('./sections/pull-request'),
-          import('./sections/report'),
-          import('./sections/workflow'),
-        ]);
-        // Scene listeners must exist before the coordinator sends STEP_ENTER.
-        return () => {
-          const cleanup = [
-            slack.mountSlack(),
-            build.mountBuild(),
-            pr.mountPullRequest(),
-            report.mountReport(),
-            workflow.mountWorkflow(),
-          ];
-          return () => {
-            for (const dispose of cleanup.reverse()) dispose();
-          };
-        };
-      },
-    ],
-    [
       '.new-coworkers',
       () =>
         import('./sections/coworkers').then((module) => module.mountCoworkers),

@@ -85,6 +85,10 @@ const guidance = [
       'You’re drafting, researching, or coding at the keyboard.',
       'It’s a one-off question or a personal task.',
     ],
+    examples: [
+      'Summarize this contract for me.',
+      'Help me fix this failing test.',
+    ],
   },
   {
     side: 'coworker',
@@ -94,6 +98,10 @@ const guidance = [
       'The job comes back every day or week, or something sets it off.',
       'It needs its own accounts and should happen without you.',
       'Several people or tools are involved.',
+    ],
+    examples: [
+      'Every morning, check our ad spend and pause what’s burning budget.',
+      'Test every pull request before it’s merged.',
     ],
   },
 ] as const;
@@ -336,6 +344,44 @@ export function Coworkers() {
         <span>{t('ChatGPT, Claude, and Claude Code make you faster.')}</span>{' '}
         <span>{t('Klex Bots add a teammate.')}</span>
       </h2>
+      <div className="coworkers-guidance">
+        <p className="coworkers-guidance-lede">
+          {t('Most teams need both. Here’s how to tell which one a job needs.')}
+        </p>
+        <div className="coworkers-guidance-columns">
+          {guidance.map(({ side, title, items, examples }) => (
+            <section
+              key={side}
+              className="coworkers-guidance-column"
+              data-side={side}
+              aria-label={t(title)}
+            >
+              <h4>{t(title)}</h4>
+              <ul>
+                {items.map((item) => (
+                  <li key={item}>{t(item)}</li>
+                ))}
+              </ul>
+              <p className="coworkers-guidance-examples-title">
+                {side === 'assistant'
+                  ? t('Sounds like a prompt:')
+                  : t('Sounds like a job description:')}
+              </p>
+              <ul className="coworkers-guidance-examples">
+                {examples.map((example) => (
+                  <li key={example}>“{t(example)}”</li>
+                ))}
+              </ul>
+            </section>
+          ))}
+        </div>
+        <p className="coworkers-guidance-test">
+          {t(
+            'Quick test: would you write a prompt for it, or a job description?',
+          )}
+        </p>
+      </div>
+      <h3 className="coworkers-why-title">{t('Why the difference matters')}</h3>
       <Card className="coworkers-card ring-0">
         <CardContent className="px-0">
           <Table className="coworkers-comparison">
@@ -420,34 +466,6 @@ export function Coworkers() {
           </Table>
         </CardContent>
       </Card>
-      <div className="coworkers-guidance">
-        <h3 className="coworkers-guidance-title">
-          {t('Most teams need both.')}{' '}
-          <span>{t('Here’s how to tell which one a job needs.')}</span>
-        </h3>
-        <div className="coworkers-guidance-columns">
-          {guidance.map(({ side, title, items }) => (
-            <section
-              key={side}
-              className="coworkers-guidance-column"
-              data-side={side}
-              aria-label={t(title)}
-            >
-              <h4>{t(title)}</h4>
-              <ul>
-                {items.map((item) => (
-                  <li key={item}>{t(item)}</li>
-                ))}
-              </ul>
-            </section>
-          ))}
-        </div>
-        <p className="coworkers-guidance-test">
-          {t(
-            'Quick test: would you write a prompt for it, or a job description?',
-          )}
-        </p>
-      </div>
     </>
   );
 }

@@ -12,6 +12,7 @@ import {
 import type { ExtendedUIMessage } from '../../message-types';
 import { convertToModelMessagesExtended } from '../../utils/convert-to-model-messages';
 import { startChildSpan } from '../../utils/tracing';
+import { latestUserInputIndex } from '../../utils/user-input';
 import { collectMedia } from '../content-adaptation/media-projection';
 import type { GenerateTextResult } from '../extension-api';
 import {
@@ -165,18 +166,7 @@ export function selectCheckpointAnchor(
   // UI tool parts contain both call and result, so message boundaries are
   // atomic. Keep the initiating user input too, even for a long tool loop.
   // Metadata-only user messages (time, reminders, summaries) are not turns.
-  const latestUser = window.findLastIndex(
-    (message, index) =>
-      index >= firstRawIndex &&
-      message.role === 'user' &&
-      message.parts.some(
-        (part) =>
-          part.type === 'file' ||
-          part.type === 'data-context' ||
-          (part.type === 'text' &&
-            !/<(?:todo-reminder|resource|time|timezone)>/.test(part.text)),
-      ),
-  );
+  const latestUser = latestUserInputIndex(window);
   // Defer if the active input is first: no raw anchor can preserve that turn.
   if (latestUser >= firstRawIndex) {
     let pinnedChars = 0;

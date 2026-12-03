@@ -10,7 +10,11 @@ import type { ExtendedUIMessage } from '@/session/chat/message-types';
 import type { ChildSessionHandle, ChildSessionOptions } from '@/session/types';
 import { makeDeps } from '@/shared-utilities/test-utils';
 
-import { createMemoryRecall, RECALL_LIMITS } from './recall';
+import {
+  createMemoryRecall,
+  MAX_RECALLS_PER_QUESTION_PER_TASK,
+  RECALL_LIMITS,
+} from './recall';
 
 vi.mock('./system-prompt.md', () => ({
   default: 'Recall until answerRecall.',
@@ -89,7 +93,9 @@ function setup() {
     }),
   };
   const readerInbox = { sendMessage: vi.fn(() => true) };
+  const history: ExtendedUIMessage[] = [userText('task-1', 'Hi there')];
   const deps = makeDeps({
+    getHistory: () => history,
     createChildSession: vi.fn(async (requested: ChildSessionOptions) => {
       options = requested;
       const factory = requested.extensions.find((factory) =>
@@ -118,9 +124,20 @@ function setup() {
     source,
     deps,
     messages,
+    history,
     reader: () => reader,
     options: () => options,
   };
+}
+function userText(id: string, text: string): ExtendedUIMessage {
+  return { id, role: 'user', parts: [{ type: 'text', text }] };
+}
+function ask(
+  extension: Extension,
+  question: string,
+  abortSignal?: AbortSignal,
+): Promise<unknown> {
+  return call(tools(extension), 'recallFromMemory', { question }, abortSignal);
 }
 
 describe('temporary memory recall', () => {
@@ -921,5 +938,181 @@ describe('temporary memory recall', () => {
     await expect(
       call(tools(h.extension), 'recallFromMemory', { question: 'Recall' }),
     ).resolves.toHaveProperty('answer');
+  });
+});
+
+describe('recall repeat guard', () => {
+  const question = 'Who owns deployment?';
+  const refusal = {
+    error:
+      'Already asked this in the current task. Continue with what you know, or ask a more specific question.',
+  };
+
+  it('answers the same question at most twice per task and tells the model so', () => {
+    const h = setup();
+    expect(MAX_RECALLS_PER_QUESTION_PER_TASK).toBe(2);
+    expect(tools(h.extension).recallFromMemory?.description).toContain(
+      'The same question is answered at most 2 times per task',
+    );
+  });
+
+  it('refuses the third identical question without starting a helper', async () => {
+    const h = setup();
+    await expect(ask(h.extension, question)).resolves.toHaveProperty('answer');
+    await expect(ask(h.extension, question)).resolves.toHaveProperty('answer');
+    await expect(ask(h.extension, question)).resolves.toEqual(refusal);
+    expect(h.deps.createChildSession).toHaveBeenCalledTimes(2);
+    expect(h.child.close).toHaveBeenCalledTimes(2);
+  });
+
+  it('counts case, spacing and trailing punctuation variants as the same question', async () => {
+    const h = setup();
+    await ask(h.extension, 'Who owns deployment?');
+    await ask(h.extension, 'who  owns\tDEPLOYMENT');
+    await expect(ask(h.extension, ' WHO OWNS deployment ?! ')).resolves.toEqual(
+      refusal,
+    );
+    expect(h.deps.createChildSession).toHaveBeenCalledTimes(2);
+  });
+
+  it('allows a different question in the same task', async () => {
+    const h = setup();
+    await ask(h.extension, question);
+    await ask(h.extension, question);
+    await expect(ask(h.extension, 'Who owns billing?')).resolves.toHaveProperty(
+      'answer',
+    );
+    expect(h.deps.createChildSession).toHaveBeenCalledTimes(3);
+  });
+
+  it('resets the counts when a new real user message starts a new task', async () => {
+    const h = setup();
+    await ask(h.extension, question);
+    await ask(h.extension, question);
+    h.history.push(
+      { id: 'reply-1', role: 'assistant', parts: [] },
+      userText('task-2', 'Check deployment ownership again'),
+    );
+    await expect(ask(h.extension, question)).resolves.toHaveProperty('answer');
+    expect(h.deps.createChildSession).toHaveBeenCalledTimes(3);
+  });
+
+  it.each([
+    '<time>2026-12-03T10:00:00Z</time>',
+    '<timezone>Europe/Berlin</timezone>',
+    '<todo-reminder>Follow up on deployment</todo-reminder>',
+    '<resource>deploy.log</resource>',
+  ])(
+    'keeps the counts when a metadata note arrives mid-task: %s',
+    async (note) => {
+      const h = setup();
+      await ask(h.extension, question);
+      await ask(h.extension, question);
+      h.history.push(userText('note', note));
+      await expect(ask(h.extension, question)).resolves.toEqual(refusal);
+      expect(h.deps.createChildSession).toHaveBeenCalledTimes(2);
+    },
+  );
+
+  it('lets only one of two parallel identical calls through when one attempt is left', async () => {
+    const h = setup();
+    vi.mocked(h.deps.createChildSession).mockImplementation(
+      async (requested) => {
+        const factory = requested.extensions.find(({ identifier }) =>
+          identifier.endsWith('-reader'),
+        );
+        if (!factory) throw new Error('Missing reader');
+        const reader = factory.create(makeDeps());
+        return {
+          ...h.child,
+          waitForIdle: async () => {
+            await call(tools(reader), 'answerRecall', { answer: 'Ada.' });
+            return true;
+          },
+        } as unknown as ChildSessionHandle;
+      },
+    );
+    await ask(h.extension, question);
+    const results = await Promise.all([
+      ask(h.extension, question),
+      ask(h.extension, question),
+    ]);
+    expect(results).toContainEqual(refusal);
+    expect(results).toContainEqual(expect.objectContaining({ answer: 'Ada.' }));
+    expect(h.deps.createChildSession).toHaveBeenCalledTimes(2);
+  });
+
+  it('gives the attempt back when the caller cancels', async () => {
+    const h = setup();
+    const abort = new AbortController();
+    h.child.waitForIdle.mockImplementationOnce(async () => {
+      abort.abort();
+      return false;
+    });
+    await expect(ask(h.extension, question, abort.signal)).resolves.toEqual({
+      error: 'Recall cancelled',
+    });
+    await expect(ask(h.extension, question)).resolves.toHaveProperty('answer');
+    await expect(ask(h.extension, question)).resolves.toHaveProperty('answer');
+    await expect(ask(h.extension, question)).resolves.toEqual(refusal);
+    expect(h.deps.createChildSession).toHaveBeenCalledTimes(3);
+  });
+
+  it('counts a call that hit the hard deadline', async () => {
+    vi.useFakeTimers();
+    try {
+      const h = setup();
+      h.child.waitForIdle.mockImplementationOnce(async () => {
+        await vi.advanceTimersByTimeAsync(RECALL_LIMITS.hardMs);
+        return false;
+      });
+      await expect(ask(h.extension, question)).resolves.toEqual({
+        error:
+          'Recall exceeded its time budget; no answer available. Do not retry the same question.',
+      });
+      await expect(ask(h.extension, question)).resolves.toHaveProperty(
+        'answer',
+      );
+      await expect(ask(h.extension, question)).resolves.toEqual(refusal);
+      expect(h.deps.createChildSession).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('reports a closed extension as closed, not as a repeat', async () => {
+    const h = setup();
+    await ask(h.extension, question);
+    await ask(h.extension, question);
+    await h.extension.onClose?.();
+    await expect(ask(h.extension, question)).resolves.toEqual({
+      error: 'Recall is closed',
+    });
+  });
+
+  it('keeps separate counts for a consult-owned recall extension', async () => {
+    const h = setup();
+    await ask(h.extension, question);
+    await ask(h.extension, question);
+    const consult = h.recall.extension.create(
+      makeDeps({
+        getHistory: () => h.history,
+        createChildSession: h.deps.createChildSession,
+      }),
+    );
+    await expect(ask(consult, question)).resolves.toHaveProperty('answer');
+    await expect(ask(h.extension, question)).resolves.toEqual(refusal);
+  });
+
+  it('keeps the question text out of the refusal log', async () => {
+    const h = setup();
+    const secret = 'What is the launch code for project Nightjar?';
+    await ask(h.extension, secret);
+    await ask(h.extension, secret);
+    await expect(ask(h.extension, secret)).resolves.toEqual(refusal);
+    expect(h.deps.logger.debug).toHaveBeenCalledOnce();
+    expect(
+      JSON.stringify(vi.mocked(h.deps.logger.debug).mock.calls),
+    ).not.toContain('Nightjar');
   });
 });

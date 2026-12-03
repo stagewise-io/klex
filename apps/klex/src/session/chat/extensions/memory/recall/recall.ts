@@ -34,10 +34,12 @@ import {
   createHistoryView,
   LINES_FORMAT_PROMPT,
 } from '@/session/chat/utils/history-view';
+import { latestUserInputIndex } from '@/session/chat/utils/user-input';
 import { SessionInboxUrgency } from '@/session/inbox';
 import type { ChildSessionHandle } from '@/session/types';
 import type { SkillRegistry } from '@/skills';
 
+import { normalizeRecallQuestion } from './normalize-question';
 import {
   parseRecallAnswer,
   type RecallAnswer,
@@ -137,6 +139,14 @@ export const RECALL_LIMITS = {
   hardMs: 120000,
   finalSteps: 2,
 } as const;
+
+/** Matches the legacy per-task recall limit: one honest retry, then no loops. */
+export const MAX_RECALLS_PER_QUESTION_PER_TASK = 2;
+
+interface RecallAttempt {
+  task: string | undefined;
+  key: string;
+}
 
 class RecallReader implements Extension {
   private answered = false;
@@ -621,6 +631,8 @@ class RecallExtension implements Extension {
   private closed = false;
   private readonly pending = new Set<AbortController>();
   private readonly operations = new Set<Promise<unknown>>();
+  private task: string | undefined;
+  private readonly attempts = new Map<string, number>();
   constructor(
     private readonly deps: ExtensionDeps,
     private readonly options: MemoryRecallOptions,
@@ -634,8 +646,7 @@ class RecallExtension implements Extension {
   getTools(): ToolSet {
     return {
       recallFromMemory: {
-        description:
-          'Ask a temporary read-only helper to recall evidence from memories, skills and retained activity history. Waits for its answer, then closes the helper.',
+        description: `Ask a temporary read-only helper to recall evidence from memories, skills and retained activity history. Waits for its answer, then closes the helper. The same question is answered at most ${MAX_RECALLS_PER_QUESTION_PER_TASK} times per task; ask a more specific question instead of repeating it.`,
         inputSchema: z
           .object({ question: z.string().trim().min(1).max(12000) })
           .strict(),
@@ -664,6 +675,16 @@ class RecallExtension implements Extension {
     const source = this.source();
     if (this.closed) return { error: 'Recall is closed' };
     if (!source) return { error: 'Memory source unavailable' };
+    const attempt = this.startAttempt(question);
+    if (!attempt) {
+      this.deps.logger.debug(
+        'Memory recall refused; question already asked in this task',
+      );
+      return {
+        error:
+          'Already asked this in the current task. Continue with what you know, or ask a more specific question.',
+      };
+    }
     const abort = new AbortController();
     let child: ChildSessionHandle | undefined;
     let closing: Promise<void> | undefined;
@@ -760,6 +781,7 @@ class RecallExtension implements Extension {
       return answer;
     } catch (error) {
       this.deps.logger.warn({ error }, 'Memory recall failed');
+      if (abort.signal.aborted && !budgetExceeded) this.releaseAttempt(attempt);
       return {
         error: budgetExceeded
           ? 'Recall exceeded its time budget; no answer available. Do not retry the same question.'
@@ -775,10 +797,35 @@ class RecallExtension implements Extension {
     }
   }
 
+  /** Checks and counts with no await in between, so parallel identical calls cannot both pass. */
+  private startAttempt(question: string): RecallAttempt | undefined {
+    const history = this.deps.getHistory();
+    const task = history[latestUserInputIndex(history)]?.id;
+    if (task !== this.task) {
+      this.task = task;
+      this.attempts.clear();
+    }
+    const key = normalizeRecallQuestion(question);
+    const count = this.attempts.get(key) ?? 0;
+    if (count >= MAX_RECALLS_PER_QUESTION_PER_TASK) return undefined;
+    this.attempts.set(key, count + 1);
+    return { task, key };
+  }
+
+  /** A caller cancel is not a fair try. A newer task has already reset the counts. */
+  private releaseAttempt({ task, key }: RecallAttempt): void {
+    const count = this.attempts.get(key);
+    if (task !== this.task || !count) return;
+    if (count > 1) this.attempts.set(key, count - 1);
+    else this.attempts.delete(key);
+  }
+
   async onClose(): Promise<void> {
     this.closed = true;
     for (const abort of this.pending) abort.abort();
     await Promise.allSettled(this.operations);
+    this.task = undefined;
+    this.attempts.clear();
   }
 }
 

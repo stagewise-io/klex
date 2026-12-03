@@ -96,16 +96,17 @@ const OUTPUT_DRAIN_TIMEOUT_MS = 2_000;
 // delta jitter and ratchets latency up to the trim cap. Because the pad keeps
 // the queue near 80–180 ms, it is the pad, not the target, that decides how
 // late a delta may be. Some sessions see deltas 200–350 ms late about once a
-// minute, so each underrun deepens the pad and trim thresholds by 120 ms, up
-// to 240 ms, rebuilt from silence in the next pause; five clean minutes undo
-// one step. The 60 ms sink lead keeps LiveKit's native queue playing through
+// minute, so an underrun deepens the pad and trim thresholds by 120 ms,
+// rebuilt from silence in the next pause, until five clean minutes pass. A
+// second step cut few more gaps in replayed sessions but held the queue near
+// 330 ms. The 60 ms sink lead keeps LiveKit's native queue playing through
 // event-loop stalls.
 export const GPT_LIVE_OUTPUT_PLAYOUT = {
   targetBufferMs: 140,
   maxBufferMs: 1_000,
   trimSilenceHeadroomMs: 120,
   padSilenceBelowMs: 80,
-  underrunBackoff: { stepMs: 120, maxMs: 240, decayAfterMs: 300_000 },
+  underrunBackoff: { stepMs: 120, maxMs: 120, decayAfterMs: 300_000 },
   leadMs: 60,
 } as const;
 const MAX_REPLAYED_UPDATES = 256;

@@ -101,6 +101,17 @@
 .legal-document-header {
   margin-bottom: 2.5rem;
 }
+.legal-changes {
+  margin-bottom: 2.5rem;
+  border-block: 1px solid var(--border);
+  padding-block: 1.25rem 0.25rem;
+  font-size: 0.9375rem;
+  scroll-margin-top: calc(var(--new-header-height) + 1rem);
+}
+.legal-main .legal-changes h2 {
+  margin-top: 0;
+  font-size: 1.5rem;
+}
 .legal-main .legal-center-list {
   list-style: none;
   padding: 0;
@@ -277,6 +288,7 @@
     break-after: avoid;
   }
   .legal-metadata,
+  .legal-changes,
   .legal-source {
     break-inside: avoid;
   }

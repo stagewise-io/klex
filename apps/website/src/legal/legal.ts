@@ -2,9 +2,13 @@ export interface Revision {
   revision: string;
   effectiveDate: string;
   requiresConsent: boolean;
+  /** Explicit email-notice decision, independent of consent and change summaries. */
+  requiresNotification?: boolean;
   url: string;
   markdownUrl: string;
   sha256: string;
+  /** Most important changes from the previous revision, when published. */
+  changes?: string[];
 }
 
 export interface Catalog {
@@ -121,14 +125,18 @@ export function validateCatalog(
     let previous = '9999-12-32';
     result.policies[policy] = values.map((value) => {
       const record = object(value);
-      keys(record, [
-        'revision',
-        'effectiveDate',
-        'requiresConsent',
-        'url',
-        'markdownUrl',
-        'sha256',
-      ]);
+      keys(
+        record,
+        [
+          'revision',
+          'effectiveDate',
+          'requiresConsent',
+          'url',
+          'markdownUrl',
+          'sha256',
+        ],
+        ['changes', 'requiresNotification'],
+      );
       const revision = date(record.revision);
       const effectiveDate = date(record.effectiveDate);
       assert(
@@ -151,13 +159,40 @@ export function validateCatalog(
         typeof record.requiresConsent === 'boolean',
         'requiresConsent must be a boolean',
       );
+      assert(
+        record.requiresNotification === undefined ||
+          typeof record.requiresNotification === 'boolean',
+        'requiresNotification must be a boolean',
+      );
+      const changes = record.changes;
+      assert(
+        changes === undefined ||
+          (Array.isArray(changes) &&
+            changes.length > 0 &&
+            changes.length <= 12 &&
+            changes.every(
+              (entry) =>
+                typeof entry === 'string' &&
+                entry.trim().length > 0 &&
+                entry.length <= 300,
+            )),
+        'changes must be a list of 1 to 12 short strings',
+      );
+      assert(
+        record.requiresNotification !== true || changes !== undefined,
+        'Notification revisions must include changes',
+      );
       return {
         revision,
         effectiveDate,
         requiresConsent: record.requiresConsent,
+        ...(record.requiresNotification === undefined
+          ? {}
+          : { requiresNotification: record.requiresNotification }),
         url: record.url as string,
         markdownUrl: record.markdownUrl as string,
         sha256: record.sha256,
+        ...(changes === undefined ? {} : { changes: [...changes] }),
       };
     });
   }

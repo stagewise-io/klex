@@ -154,6 +154,86 @@ describe('source discovery, validation and build-time hashes', () => {
     );
     expect(() => parse(bytes)).toThrow();
   });
+  it.each([true, false])(
+    'parses requiresNotification %s independently of consent',
+    (flag) => {
+      const bytes = Buffer.from(
+        original
+          .toString()
+          .replace(
+            'changeSummary:',
+            `requiresNotification: ${flag}\nchanges:\n  - Notice change\nchangeSummary:`,
+          ),
+      );
+      const revision = parse(bytes);
+      expect(revision.requiresNotification).toBe(flag);
+      expect(parse(original).requiresNotification).toBeUndefined();
+    },
+  );
+  it.each(['"true"', 'yes', '1', 'null', '', '[true]', '!!bool true'])(
+    'rejects invalid requiresNotification %s',
+    (value) => {
+      expect(() =>
+        parse(
+          Buffer.from(
+            original
+              .toString()
+              .replace(
+                'changeSummary:',
+                `requiresNotification: ${value}\nchangeSummary:`,
+              ),
+          ),
+        ),
+      ).toThrow();
+    },
+  );
+  it('requires a summary for a notifiable revision', () => {
+    expect(() =>
+      parse(
+        Buffer.from(
+          original
+            .toString()
+            .replace(
+              'changeSummary:',
+              'requiresNotification: true\nchangeSummary:',
+            ),
+        ),
+      ),
+    ).toThrow('Notification revisions must include changes');
+  });
+  it('parses a changes list without changing source bytes or the digest', () => {
+    const bytes = Buffer.from(
+      original
+        .toString()
+        .replace(
+          'changeSummary:',
+          'changes:\n  - First\n  - Second\nchangeSummary:',
+        ),
+    );
+    const revision = parse(bytes);
+    expect(revision.changes).toEqual(['First', 'Second']);
+    expect(revision.sha256).toBe(
+      createHash('sha256').update(bytes).digest('hex'),
+    );
+    expect(parse(original).changes).toBeUndefined();
+  });
+  it.each([
+    'changes: []',
+    'changes: First',
+    'changes:\n  - ""',
+    'changes:\n  - [nested]',
+    'changes:\n  - { a: b }',
+    'changes: !!seq\n  - First',
+    'changes: &list\n  - First',
+    `changes:\n${'  - Entry\n'.repeat(13)}`.trimEnd(),
+    `changes:\n  - ${'x'.repeat(301)}`,
+    'title2:\n  - First',
+  ])('rejects malformed changes lists: %s', (value) => {
+    const bytes = Buffer.from(
+      original.toString().replace('changeSummary:', `${value}\nchangeSummary:`),
+    );
+    expect(() => parse(bytes)).toThrow();
+  });
   it.each([
     Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), original]),
     Buffer.from(original.toString().replaceAll('\n', '\r\n')),
@@ -303,6 +383,58 @@ describe('generated HTML, Markdown and catalog', () => {
       ['2020-01-01', true],
       ['2019-01-01', false],
     ]);
+  });
+  it('publishes changes in the catalog and a hidden What changed section on the page', () => {
+    const sources = fixtureSources(['2020-01-01']);
+    sources.revisions.push(
+      parseSource(
+        Buffer.from(
+          syntheticMarkdown('privacy', '2021-01-01')
+            .toString()
+            .replace(
+              'changeSummary:',
+              'changes:\n  - <b>New</b> rule\nchangeSummary:',
+            ),
+        ),
+        'privacy/2021-01-01.md',
+        registry,
+      ),
+    );
+    const artifacts = generateArtifacts(
+      sources,
+      template,
+      undefined,
+      new Date('2021-06-01T00:00:00Z'),
+    );
+    const catalog = JSON.parse(String(artifacts.get('legal/policies.json')));
+    expect(catalog.policies.privacy[0].changes).toEqual(['<b>New</b> rule']);
+    expect(catalog.policies.privacy[1]).not.toHaveProperty('changes');
+    for (const path of [
+      'legal/privacy/2021-01-01/index.html',
+      'legal/privacy/index.html',
+    ]) {
+      const html = String(artifacts.get(path));
+      expect(html).toContain(
+        '<section id="changes" class="legal-changes" data-legal-changes aria-labelledby="changes-title" hidden>',
+      );
+      expect(html).toContain('<li>&lt;b&gt;New&lt;/b&gt; rule</li>');
+      expect(html).toContain('href="/legal/privacy/2020-01-01"');
+    }
+    expect(
+      String(artifacts.get('legal/privacy/2020-01-01/index.html')),
+    ).not.toContain('data-legal-changes');
+  });
+  it('lists the most important changes in the 2026-12-07 Terms', async () => {
+    const sources = await createLegalSource(
+      fileURLToPath(new URL('../../../content/legal/', import.meta.url)),
+    ).load();
+    const terms = sources.revisions.find(
+      (entry) => entry.source === 'terms/2026-12-07.md',
+    );
+    expect(terms?.changes?.length).toBeGreaterThan(0);
+    expect(terms?.requiresNotification).toBe(true);
+    const catalog = createCatalog(sources);
+    expect(catalog.policies.terms[0].requiresNotification).toBe(true);
   });
   it('computes catalog hashes from the complete source, including consent metadata', async () => {
     const { directory, source } = await content();

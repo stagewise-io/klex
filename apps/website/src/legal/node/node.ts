@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { lstat, readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
-import { isMap, isScalar, parseDocument } from 'yaml';
+import { isMap, isScalar, isSeq, parseDocument } from 'yaml';
 
 import {
   assert,
@@ -34,8 +34,10 @@ export interface SourceRevision {
   effectiveDate: string;
   sha256: string;
   requiresConsent: boolean;
+  requiresNotification?: boolean;
   title: string;
   changeSummary?: string;
+  changes?: string[];
   body: string;
   bytes: Buffer;
 }
@@ -56,6 +58,8 @@ function text(value: unknown, max = 300): string {
   );
   return value;
 }
+
+export const MAX_CHANGES = 12;
 
 export function validateRegistry(value: unknown): Registry {
   const root = object(value);
@@ -110,20 +114,35 @@ export function parseSource(
       isMap(document.contents),
     'Invalid YAML frontmatter',
   );
+  const plain = (node: unknown) => isScalar(node) && !node.anchor && !node.tag;
   assert(
     document.contents.items.every(
       (pair) =>
-        isScalar(pair.key) &&
-        isScalar(pair.value) &&
-        !pair.key.anchor &&
-        !pair.value.anchor &&
-        !pair.key.tag &&
-        !pair.value.tag,
+        plain(pair.key) &&
+        (plain(pair.value) ||
+          (isScalar(pair.key) &&
+            pair.key.value === 'changes' &&
+            isSeq(pair.value) &&
+            !pair.value.anchor &&
+            !pair.value.tag &&
+            pair.value.items.every(plain))),
     ),
-    'Frontmatter must be a flat, untagged scalar map without aliases',
+    'Frontmatter must be a flat, untagged scalar map without aliases; only changes may be a list of plain strings',
   );
   const metadata = object(document.toJS({ maxAliasCount: 0 }));
-  keys(metadata, ['title'], ['changeSummary', 'requiresConsent']);
+  keys(
+    metadata,
+    ['title'],
+    ['changeSummary', 'changes', 'requiresConsent', 'requiresNotification'],
+  );
+  const changes = metadata.changes;
+  assert(
+    changes === undefined ||
+      (Array.isArray(changes) &&
+        changes.length > 0 &&
+        changes.length <= MAX_CHANGES),
+    `changes must list 1 to ${MAX_CHANGES} entries`,
+  );
   // The failsafe YAML schema preserves text scalars; accept only plain boolean literals here.
   const consent = document.get('requiresConsent', true);
   assert(
@@ -132,6 +151,18 @@ export function parseSource(
         consent.type === 'PLAIN' &&
         (consent.value === 'true' || consent.value === 'false')),
     'requiresConsent must be an unquoted true or false',
+  );
+  const notification = document.get('requiresNotification', true);
+  assert(
+    notification === undefined ||
+      (isScalar(notification) &&
+        notification.type === 'PLAIN' &&
+        (notification.value === 'true' || notification.value === 'false')),
+    'requiresNotification must be an unquoted true or false',
+  );
+  assert(
+    notification?.value !== 'true' || changes !== undefined,
+    'Notification revisions must include changes',
   );
   const identity = /^([a-z][a-z0-9-]*)\/([1-9]\d{3}-\d{2}-\d{2})\.md$/.exec(
     source,
@@ -155,10 +186,16 @@ export function parseSource(
     source,
     effectiveDate: revision,
     requiresConsent: consent?.value === 'true',
+    ...(notification === undefined
+      ? {}
+      : { requiresNotification: notification.value === 'true' }),
     title: text(metadata.title),
     ...(metadata.changeSummary === undefined
       ? {}
       : { changeSummary: text(metadata.changeSummary, 1000) }),
+    ...(changes === undefined
+      ? {}
+      : { changes: changes.map((entry) => text(entry)) }),
     body,
     bytes,
     sha256: createHash('sha256').update(bytes).digest('hex'),
@@ -248,9 +285,13 @@ export function createCatalog(
         revision: entry.revision,
         effectiveDate: entry.effectiveDate,
         requiresConsent: entry.requiresConsent,
+        ...(entry.requiresNotification === undefined
+          ? {}
+          : { requiresNotification: entry.requiresNotification }),
         url: `${siteOrigin}${revisionPath(entry.policy, entry.revision)}`,
         markdownUrl: `${siteOrigin}${revisionPath(entry.policy, entry.revision)}.md`,
         sha256: entry.sha256,
+        ...(entry.changes ? { changes: [...entry.changes] } : {}),
       }));
   }
   return { schemaVersion: 1, policies };

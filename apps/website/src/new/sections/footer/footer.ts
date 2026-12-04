@@ -1,6 +1,9 @@
 import { buttonVariants } from '@stagewise/ui';
 
-import { createFooterMarkup as renderFooter } from './markup.ts';
+import {
+  createCtaMarkup as renderCta,
+  createFooterMarkup as renderFooter,
+} from './markup.ts';
 
 export function createFooterMarkup({
   showCta = true,
@@ -11,3 +14,5 @@ export function createFooterMarkup({
 }
 
 export const footerMarkup = createFooterMarkup();
+
+export const ctaMarkup = renderCta(buttonVariants({ size: 'lg' }));

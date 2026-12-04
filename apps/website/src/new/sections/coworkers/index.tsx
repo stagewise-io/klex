@@ -5,6 +5,7 @@ import { docsUrl, t } from '@/i18n';
 import { heroLooks } from '../../bot-looks';
 import { mountIsland } from '../../island';
 import { ProgressiveMascot } from '../../static-mascot';
+import { MemoryGraph } from './memory-graph';
 
 export const coworkersMarkup = `
   <section class="new-coworkers" id="coworkers" aria-labelledby="coworkers-title">
@@ -70,65 +71,21 @@ const examples = {
     'Every morning, check our ad spend and pause what’s burning budget.',
 } as const;
 
-// Illustrative, not a customer's data: the four kinds of memory from the docs.
-const memories = [
-  {
-    kind: 'Person',
-    text: 'Kristine signs off on every offer above the salary band.',
-    source: 'Learned in #hiring',
-  },
-  {
-    kind: 'Decision',
-    text: 'Take-home tasks are capped at two hours.',
-    source: 'Agreed with Jonathan',
-  },
-  {
-    kind: 'Project',
-    text: 'Backend role: three final rounds booked, offer due Friday.',
-    source: 'From the hiring board',
-  },
-  {
-    kind: 'Skill',
-    text: 'Reply to every candidate within 24 hours, from Monica’s own email.',
-    source: 'Learned from feedback',
-  },
-] as const;
-
-function MemorySnippet() {
+function GraphWindow() {
   return (
-    <aside
-      className="coworkers-memory"
-      aria-labelledby="coworkers-memory-title"
-    >
-      <header className="coworkers-memory-header">
-        <ProgressiveMascot
-          snapshot="monica"
-          {...heroLooks.monica}
-          size={36}
-          layout="avatar"
-          idle={false}
-        />
-        <div>
-          <h3 id="coworkers-memory-title">{t('Monica’s memory')}</h3>
-          <p>{t('Recruiting bot, a few weeks into the job')}</p>
-        </div>
-      </header>
-      <ul className="coworkers-memory-list">
-        {memories.map(({ kind, text, source }) => (
-          <li key={kind}>
-            <span className="coworkers-memory-kind">{t(kind)}</span>
-            <p>{t(text)}</p>
-            <span className="coworkers-memory-source">{t(source)}</span>
-          </li>
-        ))}
-      </ul>
-      <p className="coworkers-memory-note">
-        {t('Illustrative example.')}{' '}
+    <>
+      <div className="coworkers-graph">
+        <MemoryGraph />
+      </div>
+      <p className="coworkers-graph-note">
+        {t(
+          'Illustrative: what a Klex Bot’s memory connects after a few weeks.',
+        )}{' '}
         <a href={docsUrl('/bot/concepts/memory')}>
           {t('How memory works')} <span aria-hidden="true">→</span>
         </a>
       </p>
-    </aside>
+    </>
   );
 }
 
@@ -202,7 +159,7 @@ export function Coworkers() {
             </tr>
           </tbody>
         </table>
-        <MemorySnippet />
+        <GraphWindow />
       </div>
     </>
   );

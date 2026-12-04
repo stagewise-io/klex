@@ -1,5 +1,12 @@
 import { html } from '../../../i18n/i18n.ts';
 
+export function createCtaMarkup(buttonClass = ''): string {
+  return `<div class="new-footer-main">
+      <h2>${html('Make room for a new AI teammate.')}</h2>
+      <a class="new-footer-cta ${buttonClass}" data-slot="button" href="https://cloud.klex.bot">${html('Create a Klex Bot')}</a>
+    </div>`;
+}
+
 export function createFooterMarkup({
   showCta = false,
   buttonClass = '',
@@ -9,14 +16,7 @@ export function createFooterMarkup({
 } = {}): string {
   return `
   <footer class="new-footer">
-    ${
-      showCta
-        ? `<div class="new-footer-main">
-      <h2>${html('Make room for a new AI teammate.')}</h2>
-      <a class="new-footer-cta ${buttonClass}" data-slot="button" href="https://cloud.klex.bot">${html('Create a Klex Bot')}</a>
-    </div>`
-        : ''
-    }
+    ${showCta ? createCtaMarkup(buttonClass) : ''}
     <div class="new-footer-bottom">
       <div class="new-footer-about">
         <a class="new-brand" href="/" aria-label="${html('Klex home')}">

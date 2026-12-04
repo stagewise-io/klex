@@ -11,11 +11,11 @@ Each directory under `sections/` owns its section markup, behavior, and CSS:
 - `build/`: code animation, careers preview, and opening the pull request on GitHub
 - `pull-request/`: Jeff tests the preview, reports a bug on the pull request, and Jonathan fixes it
 - `report/`: Monica reports back in Slack
-- `coworkers/`: why autonomous bots rather than chat AI, as one compact comparison of ChatGPT, Claude, and Claude Code with Klex Bots, next to an illustrative memory excerpt
+- `coworkers/`: why autonomous bots rather than chat AI, as one compact comparison of ChatGPT, Claude, and Claude Code with Klex Bots. `memory-graph.tsx` draws an illustrative net of remembered facts behind it: an SVG that drifts and pulses only while visible and stays still under reduced motion. The table is an opaque surface so the net never crosses its text.
 - `features/`: animated feature bento of what makes Klex unique, with a shared Klex Bot rig for its illustrations
 - `guides-faq/`: grouped links to use cases, guides, and docs, then a responsive FAQ accordion that always closes the page
 - `trust/`: the ownership, isolation, and update guarantees and the Cloud compliance status, with a Trust Center link. It follows the feature bento as one security and features chapter.
-- `cta/`: the call to try a Klex Bot, between the security chapter and the guides
+- `cta/`: the closing call to action from `footer/markup.ts` ("Make room for a new AI teammate."), placed between the security chapter and the guides
 - `footer/`: links, plus a closing call to action on the press and brand pages (the homepage uses `cta/` instead)
 
 Changes to an existing section should stay in its directory. `page-markup.ts` and `main.ts` only need an edit when the page gains, removes, or reorders a section. The earlier `/old/` homepage has been removed. `src/mascot/` renders static avatars for Slack messages and cards; it and the shapes in `src/shared/` also serve the development demos.

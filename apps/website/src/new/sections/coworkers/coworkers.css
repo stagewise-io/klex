@@ -1,4 +1,5 @@
 .new-coworkers {
+  overflow-x: clip;
   padding: clamp(4rem, 9vw, 8rem) var(--page-inline);
   border-bottom: 1px solid var(--border);
 }
@@ -46,13 +47,17 @@
 .coworkers-layout {
   --coworkers-surface: color-mix(in oklab, var(--foreground) 3%, var(--card));
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(17rem, 22rem);
+  grid-template-columns: minmax(0, 1fr) minmax(16rem, 24rem);
   align-items: start;
   gap: clamp(1.5rem, 3vw, 2.5rem);
 }
 
 .coworkers-comparison {
+  position: relative;
+  z-index: 1;
   width: 100%;
+  background: var(--background);
+  box-shadow: 0 0 2rem 1.5rem var(--background);
   border-collapse: collapse;
   table-layout: fixed;
   font-size: 0.875rem;
@@ -163,76 +168,103 @@
   background: var(--background);
 }
 
-.coworkers-memory {
-  padding: 1.25rem;
-  border-radius: 1rem;
-  box-shadow: inset 0 0 0 1px var(--border);
-  font-size: 0.875rem;
+/* The memory net sits behind the comparison: the table is an opaque surface
+   with a feathered edge, so nodes slip under it without touching the text. */
+.coworkers-graph {
+  position: relative;
+  align-self: stretch;
+  min-height: 26rem;
 }
 
-.coworkers-memory-header {
-  display: flex;
-  align-items: center;
-  gap: 0.75rem;
-  padding-bottom: 1rem;
-  border-bottom: 1px solid var(--border);
+.memory-graph {
+  position: absolute;
+  top: -4rem;
+  bottom: -4rem;
+  left: -70%;
+  /* Bleed from the content column to the viewport edge. */
+  right: calc((100cqw - 100vw) / 2);
+  color: var(--foreground);
+  pointer-events: none;
+  mask-image: linear-gradient(
+    to bottom,
+    transparent,
+    #000 14%,
+    #000 86%,
+    transparent
+  );
 }
 
-.coworkers-memory-header h3 {
-  margin: 0;
-  font-size: 1rem;
-  font-weight: 500;
-  letter-spacing: -0.01em;
+.memory-graph svg {
+  display: block;
+  overflow: visible;
 }
 
-.coworkers-memory-header p {
-  margin: 0;
+.memory-graph-edges line {
+  stroke: currentColor;
+  stroke-opacity: 0.1;
+  stroke-width: 1;
+}
+
+.memory-graph [data-node] {
+  fill: currentColor;
+  opacity: 0.34;
+  transition: opacity 600ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.memory-graph [data-kind="person"],
+.memory-graph [data-kind="project"] {
+  opacity: 0.48;
+}
+
+.memory-graph [data-kind="dot"] {
+  opacity: 0.3;
+}
+
+.memory-graph [data-node][data-lit] {
+  opacity: 0.85;
+}
+
+.memory-graph-ring {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1;
+}
+
+.memory-graph text {
+  font-size: 0.75rem;
+  letter-spacing: -0.005em;
+  paint-order: stroke;
+  stroke: var(--background);
+  stroke-width: 4px;
+  stroke-linejoin: round;
+}
+
+.memory-graph-pulse {
+  fill: var(--primary);
+}
+
+/* Below the net, under the graph column. */
+.coworkers-graph-note {
+  position: relative;
+  z-index: 1;
+  grid-column: 2;
+  justify-self: end;
+  max-width: 20rem;
+  margin: -0.5rem 0 0;
   color: var(--muted-foreground);
-  font-size: 0.8125rem;
-}
-
-.coworkers-memory-list {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.coworkers-memory-list li {
-  padding-block: 0.875rem;
-  border-bottom: 1px dashed var(--border);
-}
-
-.coworkers-memory-list p {
-  margin: 0.25rem 0;
+  font-size: 0.75rem;
   line-height: 1.5;
+  text-align: end;
   text-wrap: pretty;
 }
 
-.coworkers-memory-kind {
-  color: var(--primary);
-  font-size: 0.6875rem;
-  font-weight: 500;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-}
-
-.coworkers-memory-source {
-  color: var(--muted-foreground);
-  font-size: 0.75rem;
-}
-
-.coworkers-memory-note {
-  margin: 0.875rem 0 0;
-  color: var(--muted-foreground);
-  font-size: 0.75rem;
-}
-
-.coworkers-memory-note a {
+.coworkers-graph-note a {
   color: var(--foreground);
   text-decoration: none;
+  white-space: nowrap;
 }
 
-.coworkers-memory-note a:hover {
+.coworkers-graph-note a:hover {
   text-decoration: underline;
   text-underline-offset: 0.2em;
 }
@@ -241,13 +273,23 @@
   .coworkers-layout {
     grid-template-columns: minmax(0, 1fr);
   }
-  .coworkers-memory {
-    max-width: 32rem;
+  .coworkers-graph {
+    min-height: 22rem;
+  }
+  .coworkers-graph-note {
+    grid-column: 1;
+  }
+  .memory-graph {
+    top: -3rem;
+    left: calc((100cqw - 100vw) / 2);
   }
 }
 
 /* Narrow screens: the topic becomes a label above both cells. */
 @media (max-width: 600px) {
+  .memory-graph [data-minor] {
+    display: none;
+  }
   .coworkers-comparison thead td {
     display: none;
   }

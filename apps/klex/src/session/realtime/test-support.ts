@@ -310,6 +310,7 @@ class DeterministicEchoProcessorModule implements DeterministicEchoProcessor {
   /** Discards frames; tests only check its wiring. */
   readonly videoInput: RealtimeVideoInput = {
     maxFps: 1,
+    clear: () => {},
     write: async () => {},
     describe: async () => {},
   };

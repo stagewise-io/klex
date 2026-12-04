@@ -13,37 +13,32 @@ export type AppWindow = { app: App; place: string; body: ReactNode };
 
 /** Clockwise only: it lifts each window's left edge, where its app name sits. */
 const tilts = [0, 1, 2.5, 4.5];
-const leaveDelay = 150;
-
-const reducedMotion = () =>
-  window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+/** How long the pointer must rest on a window before it opens the fan. */
+const hoverIntent = 280;
+const closeDelay = 120;
 
 /**
  * The bot's apps as a fanned stack of windows. Hovering, tapping, or focusing a
- * window behind the front one raises it above the others in its own slot; it
- * never changes position, and it sinks back when the pointer or focus leaves.
+ * window behind the front one swipes the windows in front of it away to the
+ * left, so it shows in full without moving. Swiped windows take no pointer
+ * events, so they can't steal hover while the fan is open. A mouse opens it
+ * only after resting on a window, so sweeping across the stack does nothing.
  */
 export function AppStack({ windows }: { windows: AppWindow[] }) {
   const stack = useRef<HTMLDivElement>(null);
-  const [raised, setRaised] = useState<number | null>(null);
-  // A window that is sinking back keeps its high z-index until its conceal
-  // animation ends, so nothing pops in front of it halfway.
-  const [sinking, setSinking] = useState<number | null>(null);
-  const raisedRef = useRef<number | null>(null);
-  const leave = useRef<number>(undefined);
+  const [open, setOpen] = useState(0);
+  const closing = useRef<number>(undefined);
+  const opening = useRef<number>(undefined);
 
-  const raise = useCallback((index: number | null) => {
-    window.clearTimeout(leave.current);
-    const current = raisedRef.current;
-    if (current === index) return;
-    if (current !== null && !reducedMotion()) setSinking(current);
-    raisedRef.current = index;
-    setRaised(index);
+  const show = useCallback((index: number) => {
+    window.clearTimeout(closing.current);
+    window.clearTimeout(opening.current);
+    setOpen(index);
   }, []);
 
-  const scheduleLower = () => {
-    window.clearTimeout(leave.current);
-    leave.current = window.setTimeout(() => raise(null), leaveDelay);
+  const scheduleClose = () => {
+    window.clearTimeout(closing.current);
+    closing.current = window.setTimeout(() => setOpen(0), closeDelay);
   };
 
   useEffect(() => {
@@ -53,82 +48,83 @@ export function AppStack({ windows }: { windows: AppWindow[] }) {
     document.addEventListener(
       'pointerdown',
       (event) => {
-        if (!element.contains(event.target as Node)) raise(null);
+        if (!element.contains(event.target as Node)) show(0);
       },
       { signal: events.signal },
     );
     element.addEventListener(
       'focusout',
+      // A tap inside moves focus to nothing or to the focusable carousel
+      // around the stack; pointerdown above handles taps, so only close when
+      // keyboard focus moves somewhere else.
       (event) => {
-        if (!element.contains(event.relatedTarget as Node | null)) raise(null);
+        const next = event.relatedTarget as Node | null;
+        if (next && !element.contains(next) && !next.contains(element)) show(0);
       },
       { signal: events.signal },
     );
     return () => {
       events.abort();
-      window.clearTimeout(leave.current);
+      window.clearTimeout(closing.current);
+      window.clearTimeout(opening.current);
     };
-  }, [raise]);
+  }, [show]);
 
   return (
     <div ref={stack} className="use-case-stack">
-      {windows.map((appWindow, index) => {
-        const isRaised = raised === index;
-        const visible = raised === null ? index === 0 : isRaised;
-        return (
-          <div
-            className="use-case-window"
-            key={appWindow.app}
-            data-raised={isRaised || undefined}
-            data-sinking={(!isRaised && sinking === index) || undefined}
-            style={
-              {
-                '--depth': index,
-                '--tilt': `${tilts[index]}deg`,
-              } as CSSProperties
-            }
-            onAnimationEnd={(event) => {
-              if (event.animationName === 'use-case-window-conceal')
-                setSinking((current) => (current === index ? null : current));
+      {windows.map((appWindow, index) => (
+        <div
+          className="use-case-window"
+          key={appWindow.app}
+          data-swiped={index < open || undefined}
+          style={
+            {
+              '--depth': index,
+              '--away': open - index,
+              '--tilt': `${tilts[index]}deg`,
+            } as CSSProperties
+          }
+          onPointerEnter={(event) => {
+            if (event.pointerType !== 'mouse') return;
+            window.clearTimeout(closing.current);
+            window.clearTimeout(opening.current);
+            if (index === open) return;
+            opening.current = window.setTimeout(() => show(index), hoverIntent);
+          }}
+          onPointerLeave={(event) => {
+            if (event.pointerType !== 'mouse') return;
+            window.clearTimeout(opening.current);
+            if (open !== 0) scheduleClose();
+          }}
+        >
+          <button
+            type="button"
+            className="use-case-frame-bar"
+            aria-pressed={index === open}
+            // A mouse already opened the fan on hover.
+            onClick={(event) => {
+              if ((event.nativeEvent as PointerEvent).pointerType === 'mouse')
+                return;
+              show(index === open ? 0 : index);
             }}
-            onPointerEnter={(event) => {
-              if (event.pointerType !== 'mouse') return;
-              raise(index === 0 ? null : index);
-            }}
-            onPointerLeave={(event) => {
-              if (event.pointerType === 'mouse' && isRaised) scheduleLower();
+            onFocus={(event) => {
+              if (event.currentTarget.matches(':focus-visible')) show(index);
             }}
           >
-            <button
-              type="button"
-              className="use-case-frame-bar"
-              aria-pressed={visible}
-              // A mouse already raised the window on hover.
-              onClick={(event) => {
-                if ((event.nativeEvent as PointerEvent).pointerType === 'mouse')
-                  return;
-                raise(index === 0 || isRaised ? null : index);
-              }}
-              onFocus={(event) => {
-                if (event.currentTarget.matches(':focus-visible'))
-                  raise(index === 0 ? null : index);
-              }}
-            >
-              <span className="use-case-frame-icon">
-                {apps[appWindow.app].icon}
-              </span>
-              {apps[appWindow.app].name}
-              <span className="use-case-frame-place">{appWindow.place}</span>
-            </button>
-            <div
-              className="use-case-frame-body"
-              aria-hidden={visible ? undefined : true}
-            >
-              {appWindow.body}
-            </div>
+            <span className="use-case-frame-icon">
+              {apps[appWindow.app].icon}
+            </span>
+            {apps[appWindow.app].name}
+            <span className="use-case-frame-place">{appWindow.place}</span>
+          </button>
+          <div
+            className="use-case-frame-body"
+            aria-hidden={index === open ? undefined : true}
+          >
+            {appWindow.body}
           </div>
-        );
-      })}
+        </div>
+      ))}
     </div>
   );
 }

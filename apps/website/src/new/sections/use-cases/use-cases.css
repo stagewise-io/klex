@@ -63,28 +63,22 @@
 }
 
 /*
- * Every window has the same height and the stack reserves room for the widest
- * fan, so bringing another window forward never changes the card's height.
+ * Every window has the same height and keeps its slot in the fan, so raising
+ * one never changes the card's height or moves the others.
  */
 .use-case-stack {
   --window-height: 14rem;
   --lift: 1.75rem;
-  --spread: 1;
   position: relative;
   width: 100%;
   max-width: 26rem;
-  height: calc(var(--window-height) + 6.5rem);
+  height: calc(var(--window-height) + 6rem);
 }
 
 @media (max-width: 40rem) {
   .use-case-stack {
     --window-height: 16rem;
   }
-}
-
-.use-case:hover .use-case-stack {
-  --lift: 2rem;
-  --spread: 1.3;
 }
 
 /* Windows behind the front one fan out upward so only their title bars show. */
@@ -105,11 +99,52 @@
   font-size: 0.8125rem;
   line-height: 1.45;
   text-align: left;
-  transform: translateY(calc(var(--depth) * -1 * var(--lift)))
-    scale(calc(1 - var(--depth) * 0.015))
-    rotate(calc(var(--tilt) * var(--spread)));
+  transform: translateY(
+      calc(var(--depth) * -1 * var(--lift) + var(--raise, 0rem))
+    )
+    scale(calc(1 - var(--depth) * 0.015)) rotate(var(--tilt));
   transform-origin: 50% 100%;
-  transition: transform 0.5s cubic-bezier(0.32, 0.72, 0, 1);
+  transition:
+    transform 0.45s cubic-bezier(0.32, 0.72, 0, 1),
+    box-shadow 0.45s cubic-bezier(0.32, 0.72, 0, 1);
+}
+
+/*
+ * A raised window stays in its slot and only lifts slightly. The part that was
+ * hidden behind the windows in front of it is revealed top to bottom, so it
+ * slides over them instead of popping in front.
+ */
+.use-case-window[data-raised] {
+  --raise: -0.25rem;
+  z-index: 21;
+  box-shadow:
+    0 0 0 1px color-mix(in oklab, var(--foreground) 10%, transparent),
+    0 20px 40px -18px color-mix(in oklab, var(--foreground) 34%, transparent);
+  animation: use-case-window-reveal 0.45s cubic-bezier(0.32, 0.72, 0, 1);
+}
+
+/* Keeps its z-index until it is concealed again, then drops back into place. */
+.use-case-window[data-sinking] {
+  z-index: 20;
+  animation: use-case-window-conceal 0.3s cubic-bezier(0.32, 0.72, 0, 1) both;
+}
+
+@keyframes use-case-window-reveal {
+  from {
+    clip-path: inset(-3rem -3rem calc(100% - var(--lift) - 0.5rem) -3rem);
+  }
+  to {
+    clip-path: inset(-3rem);
+  }
+}
+
+@keyframes use-case-window-conceal {
+  from {
+    clip-path: inset(-3rem);
+  }
+  to {
+    clip-path: inset(-3rem -3rem calc(100% - var(--lift) - 0.5rem) -3rem);
+  }
 }
 
 /* Tints windows the deeper they sit, without animating their background. */
@@ -121,7 +156,16 @@
   content: "";
   opacity: calc(var(--depth) * 0.025);
   pointer-events: none;
-  transition: opacity 0.5s cubic-bezier(0.32, 0.72, 0, 1);
+  transition: opacity 0.45s cubic-bezier(0.32, 0.72, 0, 1);
+}
+
+.use-case-window[data-raised]::after {
+  opacity: 0;
+}
+
+/* The title bars it covers stay hoverable, so each slot always means one app. */
+.use-case-window:is([data-raised], [data-sinking]) {
+  pointer-events: none;
 }
 
 .use-case-frame-bar {
@@ -140,6 +184,7 @@
   font-size: 0.75rem;
   text-align: left;
   cursor: pointer;
+  pointer-events: auto;
 }
 
 .use-case-frame-bar[aria-pressed="true"] {
@@ -184,7 +229,10 @@
 
 @media (prefers-reduced-motion: reduce) {
   .use-case-window,
+  .use-case-window[data-raised],
+  .use-case-window[data-sinking],
   .use-case-window::after {
+    animation: none;
     transition: none;
   }
 }

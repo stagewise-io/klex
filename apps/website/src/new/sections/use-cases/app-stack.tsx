@@ -1,6 +1,7 @@
 import {
   type CSSProperties,
   type ReactNode,
+  useCallback,
   useEffect,
   useRef,
   useState,
@@ -12,94 +13,105 @@ export type AppWindow = { app: App; place: string; body: ReactNode };
 
 /** Clockwise only: it lifts each window's left edge, where its app name sits. */
 const tilts = [0, 1, 2.5, 4.5];
-const resetDelay = 900;
+const leaveDelay = 150;
+
+const reducedMotion = () =>
+  window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 /**
- * The bot's apps as a fanned stack of windows. The first window is in front by
- * default; hovering, tapping, or focusing another brings it forward, and the
- * previous front window takes its place in the fan.
+ * The bot's apps as a fanned stack of windows. Hovering, tapping, or focusing a
+ * window behind the front one raises it above the others in its own slot; it
+ * never changes position, and it sinks back when the pointer or focus leaves.
  */
 export function AppStack({ windows }: { windows: AppWindow[] }) {
   const stack = useRef<HTMLDivElement>(null);
-  const [active, setActive] = useState(0);
-  // The fan slot that last brought a window forward. The window swapped into
-  // that slot ends up under the pointer and must not swap straight back.
-  const lockedDepth = useRef<number | null>(null);
-  const reset = useRef<number>(undefined);
+  const [raised, setRaised] = useState<number | null>(null);
+  // A window that is sinking back keeps its high z-index until its conceal
+  // animation ends, so nothing pops in front of it halfway.
+  const [sinking, setSinking] = useState<number | null>(null);
+  const raisedRef = useRef<number | null>(null);
+  const leave = useRef<number>(undefined);
 
-  const show = (index: number) => {
-    window.clearTimeout(reset.current);
-    setActive(index);
+  const raise = useCallback((index: number | null) => {
+    window.clearTimeout(leave.current);
+    const current = raisedRef.current;
+    if (current === index) return;
+    if (current !== null && !reducedMotion()) setSinking(current);
+    raisedRef.current = index;
+    setRaised(index);
+  }, []);
+
+  const scheduleLower = () => {
+    window.clearTimeout(leave.current);
+    leave.current = window.setTimeout(() => raise(null), leaveDelay);
   };
 
   useEffect(() => {
-    const card = stack.current?.closest('article');
-    if (!card) return;
+    const element = stack.current;
+    if (!element) return;
     const events = new AbortController();
-    const scheduleReset = () => {
-      lockedDepth.current = null;
-      window.clearTimeout(reset.current);
-      reset.current = window.setTimeout(() => setActive(0), resetDelay);
-    };
-    card.addEventListener(
-      'pointerleave',
-      (event) => event.pointerType === 'mouse' && scheduleReset(),
+    document.addEventListener(
+      'pointerdown',
+      (event) => {
+        if (!element.contains(event.target as Node)) raise(null);
+      },
       { signal: events.signal },
     );
-    card.addEventListener(
-      'pointerenter',
-      () => window.clearTimeout(reset.current),
-      { signal: events.signal },
-    );
-    card.addEventListener(
+    element.addEventListener(
       'focusout',
       (event) => {
-        if (!card.contains(event.relatedTarget as Node | null)) scheduleReset();
+        if (!element.contains(event.relatedTarget as Node | null)) raise(null);
       },
       { signal: events.signal },
     );
     return () => {
       events.abort();
-      window.clearTimeout(reset.current);
+      window.clearTimeout(leave.current);
     };
-  }, []);
-
-  const depthOf = (index: number) =>
-    index === active ? 0 : index === 0 ? active : index;
+  }, [raise]);
 
   return (
     <div ref={stack} className="use-case-stack">
       {windows.map((appWindow, index) => {
-        const depth = depthOf(index);
+        const isRaised = raised === index;
+        const visible = raised === null ? index === 0 : isRaised;
         return (
           <div
             className="use-case-window"
             key={appWindow.app}
+            data-raised={isRaised || undefined}
+            data-sinking={(!isRaised && sinking === index) || undefined}
             style={
               {
-                '--depth': depth,
-                '--tilt': `${tilts[depth]}deg`,
+                '--depth': index,
+                '--tilt': `${tilts[index]}deg`,
               } as CSSProperties
             }
+            onAnimationEnd={(event) => {
+              if (event.animationName === 'use-case-window-conceal')
+                setSinking((current) => (current === index ? null : current));
+            }}
             onPointerEnter={(event) => {
               if (event.pointerType !== 'mouse') return;
-              if (lockedDepth.current === depth) return;
-              lockedDepth.current = depth;
-              if (depth) show(index);
+              raise(index === 0 ? null : index);
+            }}
+            onPointerLeave={(event) => {
+              if (event.pointerType === 'mouse' && isRaised) scheduleLower();
             }}
           >
             <button
               type="button"
               className="use-case-frame-bar"
-              aria-pressed={depth === 0}
-              // A mouse already swapped windows on hover; its click lands on the
-              // window that moved into that slot and must not swap it back.
+              aria-pressed={visible}
+              // A mouse already raised the window on hover.
               onClick={(event) => {
-                if ((event.nativeEvent as PointerEvent).pointerType !== 'mouse')
-                  show(index);
+                if ((event.nativeEvent as PointerEvent).pointerType === 'mouse')
+                  return;
+                raise(index === 0 || isRaised ? null : index);
               }}
               onFocus={(event) => {
-                if (event.currentTarget.matches(':focus-visible')) show(index);
+                if (event.currentTarget.matches(':focus-visible'))
+                  raise(index === 0 ? null : index);
               }}
             >
               <span className="use-case-frame-icon">
@@ -110,7 +122,7 @@ export function AppStack({ windows }: { windows: AppWindow[] }) {
             </button>
             <div
               className="use-case-frame-body"
-              aria-hidden={depth === 0 ? undefined : true}
+              aria-hidden={visible ? undefined : true}
             >
               {appWindow.body}
             </div>

@@ -74,7 +74,6 @@ export interface ResolvedOpenAILiveConfig {
   modelId: string;
   apiKey: string;
   baseUrl: string;
-  responsesModelId: string;
 }
 
 /**
@@ -396,10 +395,6 @@ class ConfigModule implements Config {
           modelId: resolved.modelId,
           apiKey,
           baseUrl: klexCloudRealtimeBaseUrl(resolved.settings),
-          responsesModelId: resolveOpenAILiveResponsesModel(
-            resolved.providerOptions,
-            'klex-cloud',
-          ),
         },
       };
     }
@@ -435,10 +430,6 @@ class ConfigModule implements Config {
           modelId: resolved.modelId,
           apiKey,
           baseUrl,
-          responsesModelId: resolveOpenAILiveResponsesModel(
-            resolved.providerOptions,
-            'openai',
-          ),
         },
       };
     }
@@ -721,48 +712,6 @@ export function klexCloudRealtimeBaseUrl(
       'Realtime Klex Cloud provider requires a baseUrl',
     );
   return root;
-}
-
-// Klex Cloud reads its own provider-options namespace first and accepts the
-// `openai` namespace written for `openai` providers. Its default is the
-// gateway's default delegation model.
-const OPENAI_LIVE_RESPONSES_DEFAULTS = {
-  openai: 'gpt-5.6-luna',
-  'klex-cloud': 'gpt-6-luna',
-} as const;
-
-function resolveOpenAILiveResponsesModel(
-  providerOptions:
-    | Readonly<Record<string, Record<string, unknown>>>
-    | undefined,
-  namespace: keyof typeof OPENAI_LIVE_RESPONSES_DEFAULTS,
-): string {
-  const namespaces =
-    namespace === 'openai' ? ['openai'] : [namespace, 'openai'];
-  let responsesModelId: unknown;
-  for (const name of namespaces) {
-    const live = providerOptions?.[name]?.live;
-    if (live === undefined) continue;
-    if (typeof live !== 'object' || live === null || Array.isArray(live)) {
-      throw new ConfigValidationError(
-        'OpenAI Live provider option must be an object',
-      );
-    }
-    responsesModelId = (live as Record<string, unknown>).responsesModelId;
-    if (responsesModelId !== undefined) break;
-  }
-  if (responsesModelId === undefined)
-    return OPENAI_LIVE_RESPONSES_DEFAULTS[namespace];
-  if (
-    typeof responsesModelId !== 'string' ||
-    responsesModelId.trim().length === 0 ||
-    responsesModelId !== responsesModelId.trim()
-  ) {
-    throw new ConfigValidationError(
-      'OpenAI Live responsesModelId must be a non-empty string without surrounding whitespace',
-    );
-  }
-  return responsesModelId;
 }
 
 function resolveGeminiLiveThinkingLevel(

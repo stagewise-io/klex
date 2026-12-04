@@ -4,9 +4,7 @@ import { useEffect, useRef } from 'react';
 
 import { html, type Message, t } from '@/i18n';
 
-import { useCaseLooks } from '../../bot-looks';
 import { mountIsland } from '../../island';
-import { ProgressiveMascot } from '../../static-mascot';
 import { AppStack, type AppWindow } from './app-stack';
 import { loopCarousel } from './carousel';
 import { Email, type Look, Note, Post, Table } from './mockups';
@@ -36,16 +34,12 @@ const useCases: {
   look: Look;
   /** The use case is confirmed by Julian (KLEX-116); the quote may still be a draft. */
   confirmed?: true;
-  role: Message;
-  job: Message;
   customer: Customer;
   /** The first window is in front; the rest fan out behind it, nearest first. */
   windows: AppWindow[];
 }[] = [
   {
     look: 'onboarding',
-    role: 'Implementation Specialist',
-    job: 'Imports new terminal data and chases every mismatch.',
     customer: {
       company: 'Rebulk',
       logo: { src: '/customers/rebulk-logo.webp', width: 360, height: 88 },
@@ -143,8 +137,6 @@ const useCases: {
   },
   {
     look: 'sales',
-    role: 'Sales Development Rep',
-    job: 'Finds finance leads, emails them, and books demos.',
     customer: {
       company: 'kontori',
       logo: { src: '/customers/kontori-logo.svg', width: 447, height: 115 },
@@ -242,8 +234,6 @@ const useCases: {
   {
     look: 'service',
     confirmed: true,
-    role: 'E-commerce Analyst',
-    job: 'Watches Shopify sales and stock and flags reorders.',
     customer: {
       company: 'Miss Mineva’s',
       logo: {
@@ -329,8 +319,6 @@ const useCases: {
   {
     look: 'students',
     confirmed: true,
-    role: 'Support Engineer',
-    job: 'Turns support emails into root-caused GitHub issues.',
     customer: {
       company: 'UniStudents',
       logo: { src: '/customers/unistudents-logo.svg', width: 403, height: 75 },
@@ -436,54 +424,28 @@ function Testimonial({ customer }: { customer: Customer }) {
   );
 }
 
-function UseCaseCard({
-  useCase,
-  primary,
-}: {
-  useCase: (typeof useCases)[number];
-  primary: boolean;
-}) {
-  const id = primary ? `use-case-${useCase.look}` : undefined;
+function UseCaseCard({ useCase }: { useCase: (typeof useCases)[number] }) {
   const { customer } = useCase;
   return (
-    <article aria-labelledby={id}>
+    <article aria-label={customer.company}>
+      {customer.draft && (
+        <span
+          className="use-case-badge"
+          title={
+            useCase.confirmed
+              ? t('The quote is a draft awaiting the customer’s approval.')
+              : t(
+                  'Quote and use case are drafts awaiting the customer’s approval.',
+                )
+          }
+        >
+          {t('Draft')}
+        </span>
+      )}
       <div className="use-case-visual">
         <AppStack windows={useCase.windows} />
       </div>
       <div className="use-case-text">
-        <header className="use-case-head">
-          <span className="use-case-bot-avatar" aria-hidden="true">
-            <ProgressiveMascot
-              snapshot={`use-case-${useCase.look}`}
-              {...useCaseLooks[useCase.look]}
-              size={40}
-              layout="avatar"
-              idle={false}
-            />
-          </span>
-          <div className="use-case-role">
-            <div className="use-case-title">
-              <h3 id={id}>{t(useCase.role)}</h3>
-              {customer.draft && (
-                <span
-                  className="use-case-badge"
-                  title={
-                    useCase.confirmed
-                      ? t(
-                          'The quote is a draft awaiting the customer’s approval.',
-                        )
-                      : t(
-                          'Quote and use case are drafts awaiting the customer’s approval.',
-                        )
-                  }
-                >
-                  {t('Draft')}
-                </span>
-              )}
-            </div>
-            <p className="use-case-job">{t(useCase.job)}</p>
-          </div>
-        </header>
         <Testimonial customer={customer} />
       </div>
     </article>
@@ -513,7 +475,7 @@ export function UseCases() {
               aria-hidden={copy === 1 ? undefined : true}
               inert={copy !== 1}
             >
-              <UseCaseCard useCase={useCase} primary={copy === 1} />
+              <UseCaseCard useCase={useCase} />
             </li>
           )),
         )}

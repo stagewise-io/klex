@@ -11,11 +11,10 @@ class StaticArtwork {
     const visit = (node, hydrated = false) => {
       const className =
         node.attrs?.find((attr) => attr.name === 'class')?.value ?? '';
+      // `mountIsland` hydrates every `.new-<name>-mount`, so its markup must stay
+      // byte-for-byte what React rendered.
       const inHydratedIsland =
-        hydrated ||
-        /(?:^|\s)new-(?:features|coworkers|guides-faq)-mount(?:\s|$)/.test(
-          className,
-        );
+        hydrated || /(?:^|\s)new-[\w-]+-mount(?:\s|$)/.test(className);
       if (
         node.tagName === 'svg' &&
         !inHydratedIsland &&

@@ -1,6 +1,6 @@
 # Homepage structure
 
-The website's root `index.html` serves this page at `/`. `page-markup.ts` sets the section order: hero, use cases, why bots, features and security, call to action, guides, FAQ. `main.ts` mounts the interactive sections. Page-wide styles, theme handling, and navigation stay in this directory.
+The website's root `index.html` serves this page at `/`. `page-markup.ts` sets the section order: hero, use cases, why bots, the untapped-potential statement, then FAQ. The features and security chapter, the call to action, and the guides are hidden for now; set `showDeferredSections` in `deferred-sections.ts` to `true` to render them again between the statement and the FAQ. `main.ts` mounts the interactive sections. Page-wide styles, theme handling, and navigation stay in this directory.
 
 Each directory under `sections/` owns its section markup, behavior, and CSS:
 
@@ -12,6 +12,7 @@ Each directory under `sections/` owns its section markup, behavior, and CSS:
 - `pull-request/`: Jeff tests the preview, reports a bug on the pull request, and Jonathan fixes it
 - `report/`: Monica reports back in Slack
 - `coworkers/`: why autonomous bots rather than chat AI, as one compact comparison of ChatGPT, Claude, and Claude Code with Klex Bots. `memory-graph.tsx` draws an illustrative net of remembered facts behind it: an SVG that drifts and pulses only while visible and stays still under reduced motion. The table is an opaque surface so the net never crosses its text.
+- `potential/`: the one-line statement "Your organization has untapped automation potential." under the comparison
 - `features/`: animated feature bento of what makes Klex unique, with a shared Klex Bot rig for its illustrations
 - `guides-faq/`: grouped links to use cases, guides, and docs, then a responsive FAQ accordion that always closes the page
 - `trust/`: the ownership, isolation, and update guarantees and the Cloud compliance status, with a Trust Center link. It follows the feature bento as one security and features chapter.

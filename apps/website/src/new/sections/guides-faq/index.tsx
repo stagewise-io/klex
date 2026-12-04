@@ -10,10 +10,11 @@ import { IconPlusOutline18 } from '@stagewise/ui/icons/nucleo/ui-outline-18/Icon
 
 import { docsUrl, html, t } from '@/i18n';
 
+import { showDeferredSections } from '../../deferred-sections';
 import { mountIsland } from '../../island';
 
 export const guidesFaqMarkup = `
-  <section class="new-guides-faq" id="guides-faq" aria-label="${html('Guides and FAQs')}">
+  <section class="new-guides-faq" id="guides-faq" aria-label="${showDeferredSections ? html('Guides and FAQs') : html('Frequently Asked Questions')}">
     <div class="new-guides-faq-mount"></div>
   </section>
 `;
@@ -120,33 +121,35 @@ const questions = [
 export function GuidesFaq() {
   return (
     <>
-      <nav
-        data-markdown="include"
-        className="guides-intro"
-        id="guides"
-        aria-labelledby="guides-title"
-      >
-        <h2 id="guides-title">
-          {t('Best practices for building a Bot-native team.')}
-        </h2>
-        <div className="guides-groups">
-          {guideGroups.map(({ title, links }) => (
-            <section key={title} aria-label={t(title)}>
-              <h3>{t(title)}</h3>
-              <ul className="guides-links">
-                {links.map(({ title: label, path }) => (
-                  <li key={path}>
-                    <a href={docsUrl(path)}>
-                      <span>{t(label)}</span>
-                      <span aria-hidden="true">→</span>
-                    </a>
-                  </li>
-                ))}
-              </ul>
-            </section>
-          ))}
-        </div>
-      </nav>
+      {showDeferredSections && (
+        <nav
+          data-markdown="include"
+          className="guides-intro"
+          id="guides"
+          aria-labelledby="guides-title"
+        >
+          <h2 id="guides-title">
+            {t('Best practices for building a Bot-native team.')}
+          </h2>
+          <div className="guides-groups">
+            {guideGroups.map(({ title, links }) => (
+              <section key={title} aria-label={t(title)}>
+                <h3>{t(title)}</h3>
+                <ul className="guides-links">
+                  {links.map(({ title: label, path }) => (
+                    <li key={path}>
+                      <a href={docsUrl(path)}>
+                        <span>{t(label)}</span>
+                        <span aria-hidden="true">→</span>
+                      </a>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            ))}
+          </div>
+        </nav>
+      )}
       <section className="guides-faq" id="faq" aria-labelledby="faq-title">
         <h2 id="faq-title">{t('Frequently Asked Questions')}</h2>
         <Accordion defaultValue={[questions[0].question]}>

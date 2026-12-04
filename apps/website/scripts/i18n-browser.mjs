@@ -70,8 +70,9 @@ try {
           'English hero must wrap to multiple lines',
         );
       assert(
-        (await page.locator('#trust-title').textContent()) !==
-          'Bots you can trust.' || locale === 'en',
+        (await page.locator('#potential-title').textContent()) !==
+          'Your organization has untapped automation potential.' ||
+          locale === 'en',
       );
     }
     await context.clearCookies();
@@ -196,20 +197,10 @@ try {
     await page.waitForFunction(() => document.documentElement.dir === 'rtl');
     if (process.env.I18N_SCREENSHOTS)
       await page.screenshot({ path: `dist/i18n-ar-hero-${width}.png` });
-    await page.locator('#how-it-works').scrollIntoViewIfNeeded();
+    await page.locator('.new-coworkers').scrollIntoViewIfNeeded();
     await page.waitForTimeout(600);
-    if (width === 390) {
-      await page
-        .locator('.new-workflow-mobile-steps button[data-step="1"]')
-        .click();
-      await page.waitForTimeout(600);
-      assert.equal(
-        await page.locator('.new-workflow-step[data-active="true"]').count(),
-        1,
-      );
-    }
     if (process.env.I18N_SCREENSHOTS)
-      await page.screenshot({ path: `dist/i18n-ar-workflow-${width}.png` });
+      await page.screenshot({ path: `dist/i18n-ar-coworkers-${width}.png` });
     await page.locator('.new-footer').scrollIntoViewIfNeeded();
     const overflow = await page.evaluate(
       () => document.documentElement.scrollWidth > innerWidth + 1,

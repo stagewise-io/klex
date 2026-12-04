@@ -4,6 +4,7 @@ import './navigation.css';
 import { currentLocale, mountLanguage } from '@/i18n';
 
 import { mountCloudStatus } from './cloud-status';
+import { showDeferredSections } from './deferred-sections';
 import { mountLogoMenus } from './logo-menu';
 import { mountNearViewport } from './mount-near-viewport';
 import { mountNavigation } from './navigation';
@@ -30,6 +31,26 @@ theme.addEventListener(
   { signal: events.signal },
 );
 
+const deferredIslands: Parameters<typeof mountNearViewport>[0] =
+  showDeferredSections
+    ? [
+        [
+          '.new-features',
+          () =>
+            import('./sections/features').then(
+              (module) => module.mountFeatures,
+            ),
+        ],
+        [
+          '.new-trust',
+          () =>
+            import('./sections/trust/principles').then(
+              (module) => module.mountTrust,
+            ),
+        ],
+      ]
+    : [];
+
 const disposers = [
   mountLanguage(),
   mountLanguageSelector(),
@@ -48,18 +69,7 @@ const disposers = [
       () =>
         import('./sections/coworkers').then((module) => module.mountCoworkers),
     ],
-    [
-      '.new-features',
-      () =>
-        import('./sections/features').then((module) => module.mountFeatures),
-    ],
-    [
-      '.new-trust',
-      () =>
-        import('./sections/trust/principles').then(
-          (module) => module.mountTrust,
-        ),
-    ],
+    ...deferredIslands,
     [
       '.new-guides-faq',
       () =>

@@ -31,11 +31,13 @@ import {
   type InteractionToolResult,
   type InteractionUpdateEnvelope,
   type PreparedInferenceContext,
+  type RealtimeDelivery,
   renderInteractionUpdateText,
 } from '@/session/interaction';
 import { tailText } from '@/shared-utilities/text';
 
 import { monitorRealtimeAudio } from '../audio-telemetry';
+import { DELEGATION_TOOL, deliveryEnvelope } from '../delegation';
 import type {
   RealtimeModelEvent,
   RealtimeModelSession,
@@ -232,6 +234,34 @@ export class GeminiLiveSession implements RealtimeModelSession {
   private readonly inputTask: Promise<void>;
   private readonly functionNames = new Map<string, string>();
   private readonly pendingToolCalls = new Set<string>();
+  private readonly seenDelegations = new Set<string>();
+  private readonly delivered = new Set<string>();
+  private readonly scheduled: {
+    update: RealtimeDelivery;
+    isCurrent(): boolean;
+  }[] = [];
+
+  private get nonBlocking(): boolean {
+    return ['gemini-3.8-live', 'gemini-3.8-live-extended-thinking'].includes(
+      this.config.modelId.replace(/^models\//, ''),
+    );
+  }
+
+  async sendDelivery(
+    update: RealtimeDelivery,
+    isCurrent: () => boolean = () => true,
+  ): Promise<void> {
+    if (!isCurrent()) return;
+    if (this.delivered.has(update.eventId)) return;
+    this.delivered.add(update.eventId);
+    if (update.delivery === 'when-idle' && this.modelTurnActive) {
+      if (this.scheduled.length >= 256)
+        throw new Error('Voice delivery capacity exceeded');
+      this.scheduled.push({ update, isCurrent });
+      return;
+    }
+    await this.sendUpdate(deliveryEnvelope(update));
+  }
   private readonly callLog: CallLogEntry[] = [];
   private callLogChars = 0;
   private liveCallIds = new Set<string>();
@@ -436,12 +466,15 @@ export class GeminiLiveSession implements RealtimeModelSession {
 
   async sendToolResult(result: InteractionToolResult): Promise<void> {
     if (this.settled) return;
+    // Close the provider function immediately. Actual work continues in Chat;
+    // its eventual reply is separate context, never a second function response.
     this.pendingToolCalls.delete(result.executionId);
     const name =
       this.functionNames.get(result.executionId) ?? result.executionId;
     const responsePayload =
       result.status === 'success'
         ? {
+            ...(this.nonBlocking ? { scheduling: 'SILENT' } : {}),
             result:
               recallAnswerText(result.toolName, result.output) ??
               result.output ??
@@ -451,7 +484,7 @@ export class GeminiLiveSession implements RealtimeModelSession {
     const text = toolResultText(result.executionId, name, responsePayload);
     this.appendCallLog('user', 'context', text);
     this.trackUnconfirmed({ kind: 'tool-result', text });
-    this.awaitingResponse = true;
+    this.awaitingResponse = !this.nonBlocking;
     const outage = this.outage;
     if (outage) {
       await outage.ready.promise.catch(() => undefined);
@@ -481,7 +514,7 @@ export class GeminiLiveSession implements RealtimeModelSession {
 
   private handleOpen(token: number): void {
     if (token !== this.connectionToken || this.settled) return;
-    const tools = this.context?.tools ?? [];
+    const tools = [DELEGATION_TOOL];
     this.span.addEvent('gemini_live.socket_opened', {
       'gemini_live.connection': this.connectionCount,
       'gemini_live.resuming': this.connectionHandle !== undefined,
@@ -523,6 +556,7 @@ export class GeminiLiveSession implements RealtimeModelSession {
             {
               functionDeclarations: tools.map((tool) => ({
                 name: tool.name,
+                ...(this.nonBlocking ? { behavior: 'NON_BLOCKING' } : {}),
                 ...(tool.description !== undefined && {
                   description: tool.description,
                 }),
@@ -650,10 +684,21 @@ export class GeminiLiveSession implements RealtimeModelSession {
           this.awaitingResponse = false;
           this.finishAssistantTranscript(false);
           this.videoInput?.modelIdle();
+          for (const { update, isCurrent } of this.scheduled.splice(0))
+            if (isCurrent())
+              void this.sendUpdate(deliveryEnvelope(update)).catch(
+                (error: unknown) => this.fail(error),
+              );
           break;
         case 'tool-call':
           this.markModelOutput();
           for (const call of event.calls) {
+            if (this.seenDelegations.has(call.callId)) continue;
+            if (this.seenDelegations.size >= 4096) {
+              this.fail(new Error('Delegation capacity exceeded'));
+              return;
+            }
+            this.seenDelegations.add(call.callId);
             this.functionNames.set(call.callId, call.name);
             this.liveCallIds.add(call.callId);
             this.pendingToolCalls.add(call.callId);
@@ -681,7 +726,10 @@ export class GeminiLiveSession implements RealtimeModelSession {
           }
           break;
         case 'tool-call-cancellation':
-          for (const id of event.ids) this.pendingToolCalls.delete(id);
+          for (const id of event.ids) {
+            this.pendingToolCalls.delete(id);
+            this.liveCallIds.delete(id);
+          }
           this.maybeReconnectForGoAway();
           break;
         case 'session-resumption-update':

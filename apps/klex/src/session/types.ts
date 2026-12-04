@@ -8,7 +8,12 @@ import type { ExtensionFactory } from './chat/extensions/extension-api';
 import type { ChatSessionInbox } from './chat/inbox';
 import type { ExtendedUIMessage } from './chat/message-types';
 import type { SessionInboxEvent } from './inbox';
-import type { ActiveToolCall, ConversationHost } from './interaction';
+import type {
+  ActiveToolCall,
+  ConversationHost,
+  InteractionLeaseRequest,
+  PreparedInferenceContextHandle,
+} from './interaction';
 
 /** Stable identifier assigned to the default session. */
 export const DEFAULT_SESSION_ID = 'default';
@@ -183,6 +188,13 @@ export interface ChatSessionHandle extends AgentSession {
  * interaction-lease acquisition to the current default session.
  */
 export interface AgentSession extends ConversationHost {
+  /** Records passive voice evidence at a safe history boundary without waking generation. */
+  recordRealtimeObservation(message: ExtendedUIMessage): void;
+  /** Read-only, tool-free voice snapshot; does not acquire the generation lane. */
+  prepareRealtimeContext(
+    request: InteractionLeaseRequest,
+    captureWatermark?: () => number,
+  ): Promise<PreparedInferenceContextHandle>;
   /**
    * Current lifecycle status. The owner checks this before acquiring a lease
    * and may replace a terminated session.

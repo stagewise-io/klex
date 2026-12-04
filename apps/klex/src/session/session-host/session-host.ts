@@ -1,12 +1,18 @@
+import { randomUUID } from 'node:crypto';
+
 import type { ModuleLogger, RootLogger } from '@stagewise/logger';
 
 import type { RuntimeResource } from '@/composition/runtime';
 import type { IntrospectionScope } from '@/introspection';
 import type { Mcp } from '@/mcp';
+import type { ExtendedUIMessage } from '@/session/chat/message-types';
 import type { SessionInboxEvent } from '@/session/inbox';
-import type {
-  InteractionLease,
-  InteractionLeaseRequest,
+import {
+  type Interaction,
+  type InteractionLease,
+  type InteractionLeaseRequest,
+  type RealtimeConversationAttachment,
+  toCanonicalMessage,
 } from '@/session/interaction';
 import {
   type AgentSession,
@@ -25,6 +31,7 @@ export interface SessionHostDependencies {
   introspection: IntrospectionScope;
   sessionFactory: SessionFactory;
   basePrompt: string;
+  interaction?: Interaction;
 }
 
 /** Thrown when a lease is requested while the session host is not running. */
@@ -49,6 +56,10 @@ export class SessionHostDrainingError extends Error {
 const ACK_FLUSH_INTERVAL_MS = 1_000;
 
 export interface SessionHost extends RuntimeResource {
+  attachRealtime(
+    request: InteractionLeaseRequest,
+  ): Promise<RealtimeConversationAttachment>;
+  hasActiveRealtimeCall(): boolean;
   acquireInteractionLease(
     request: InteractionLeaseRequest,
   ): Promise<InteractionLease>;
@@ -76,12 +87,14 @@ class SessionHostModule implements SessionHost {
   private _session: AgentSession | null = null;
   private started = false;
   private draining = false;
+  private realtimeAttachment: RealtimeConversationAttachment | undefined;
   private ackFlushTimer: ReturnType<typeof setInterval> | null = null;
   private ackFlushInFlight: Promise<void> | null = null;
   private sessionsScope: IntrospectionScope | null = null;
 
   /** Events retained until an active replacement accepts them. */
   private pendingEvents: SessionInboxEvent[] = [];
+  private pendingObservations: ExtendedUIMessage[] = [];
 
   /**
    * Serializes every mutation of the session (creation, replacement)
@@ -101,6 +114,7 @@ class SessionHostModule implements SessionHost {
       introspection: IntrospectionScope;
       sessionFactory: SessionFactory;
       basePrompt: string;
+      interaction?: Interaction;
     },
   ) {}
 
@@ -145,6 +159,8 @@ class SessionHostModule implements SessionHost {
     // Cleared first so a concurrent lease acquisition is rejected instead of
     // handshaking with a session that is about to close.
     this.started = false;
+    this.realtimeAttachment?.detach('session-host-closed');
+    this.realtimeAttachment = undefined;
 
     // The lock drains any in-flight session creation so shutdown cannot race
     // a replacement into existence after the host stopped.
@@ -154,6 +170,7 @@ class SessionHostModule implements SessionHost {
         this.deps.logger.info('Session host closed session');
       }
       this._session = null;
+      this.pendingObservations = [];
     });
 
     this.deps.introspection.removeChild('sessions');
@@ -180,6 +197,10 @@ class SessionHostModule implements SessionHost {
     // discarded. The handshake itself runs outside the lock: it can wait
     // for the chat loop to reach a safe boundary, and blocking replacement
     // for that long would deadlock termination handling.
+    if (this.deps.interaction)
+      throw new Error(
+        'Exclusive realtime leases are retired; use attachRealtime',
+      );
     const session = await this.resolveDefaultSession();
     const lease = await session.acquireInteractionLease(request);
 
@@ -193,6 +214,59 @@ class SessionHostModule implements SessionHost {
       'Session host granted interaction lease on the default session',
     );
     return lease;
+  }
+
+  attachRealtime(
+    request: InteractionLeaseRequest,
+  ): Promise<RealtimeConversationAttachment> {
+    return this.withLifecycleLock(async () => {
+      if (!this.started || !this.deps.interaction)
+        throw new SessionHostUnavailableError();
+      if (this.draining) throw new SessionHostDrainingError();
+      request.signal.throwIfAborted();
+      await this.resolveDefaultSession();
+      request.signal.throwIfAborted();
+      const attachment = this.deps.interaction.attach(
+        `${request.namespace}:${request.externalSessionId}:${randomUUID()}`,
+      );
+      const conversation: RealtimeConversationAttachment = {
+        ...attachment,
+        get watermark() {
+          return attachment.watermark;
+        },
+        bootstrap: async () => {
+          if (this.deps.interaction?.activeCallId !== attachment.id)
+            throw new Error('Voice attachment is detached');
+          const session = await this.resolveDefaultSession();
+          return session.prepareRealtimeContext(
+            request,
+            () => attachment.watermark,
+          );
+        },
+        record: (event) => {
+          if (this.deps.interaction?.activeCallId !== attachment.id)
+            throw new Error('Voice attachment is detached');
+          const message = toCanonicalMessage(event);
+          if (message) {
+            const session = this._session;
+            if (!session || session.status === 'terminated') {
+              if (this.pendingObservations.length >= 4096)
+                throw new Error('Observation queue overflow');
+              this.pendingObservations.push(message);
+            } else session.recordRealtimeObservation(message);
+          }
+        },
+      };
+      this.realtimeAttachment = conversation;
+      return conversation;
+    });
+  }
+
+  hasActiveRealtimeCall(): boolean {
+    return (
+      this.deps.interaction?.activeCallId !== undefined ||
+      this.isInteractionLeased()
+    );
   }
 
   isQuiescent(): boolean {
@@ -216,6 +290,7 @@ class SessionHostModule implements SessionHost {
   beginDrain(): void {
     if (this.draining) return;
     this.draining = true;
+    this.deps.interaction?.beginDrain();
     this.deps.logger.info(
       'Session host draining: new interaction leases are rejected',
     );
@@ -373,6 +448,10 @@ class SessionHostModule implements SessionHost {
   }
 
   private restorePendingEvents(session: AgentSession): void {
+    while (this.pendingObservations.length) {
+      session.recordRealtimeObservation(this.pendingObservations[0]!);
+      this.pendingObservations.shift();
+    }
     if (this.pendingEvents.length === 0) return;
     const events = this.pendingEvents;
     session.restorePendingEvents(events);
@@ -390,5 +469,6 @@ export function createSessionHost(deps: SessionHostDependencies): SessionHost {
     introspection: deps.introspection,
     sessionFactory: deps.sessionFactory,
     basePrompt: deps.basePrompt,
+    interaction: deps.interaction,
   });
 }

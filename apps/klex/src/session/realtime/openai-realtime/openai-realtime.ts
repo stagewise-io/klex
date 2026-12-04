@@ -18,11 +18,13 @@ import {
   type InteractionToolResult,
   type InteractionUpdateEnvelope,
   type PreparedInferenceContext,
+  type RealtimeDelivery,
   renderInteractionUpdateText,
 } from '@/session/interaction';
 import { headText } from '@/shared-utilities/text';
 
 import { monitorRealtimeAudio } from '../audio-telemetry';
+import { DELEGATION_TOOL, deliveryEnvelope } from '../delegation';
 import type {
   RealtimeModelEvent,
   RealtimeModelSession,
@@ -153,6 +155,42 @@ class OpenAIRealtimeSession implements RealtimeModelSession {
   private sequence = 0;
   private timestampUs = 0;
   private activeResponseId: string | undefined;
+  private responseRequested = false;
+  private responsePending = false;
+  private readonly scheduledDeliveries: {
+    update: RealtimeDelivery;
+    isCurrent(): boolean;
+  }[] = [];
+
+  private requestResponse(): void {
+    if (this.activeResponseId || this.responseRequested) {
+      this.responsePending = true;
+      return;
+    }
+    this.responseRequested = true;
+    this.send({ type: 'response.create' });
+  }
+
+  async sendDelivery(
+    update: RealtimeDelivery,
+    isCurrent: () => boolean = () => true,
+  ): Promise<void> {
+    if (!isCurrent()) return;
+    if (
+      (update.delivery === 'when-idle' &&
+        (this.activeResponseId || this.responseRequested)) ||
+      (update.delivery === 'interrupt' && this.responseRequested)
+    ) {
+      if (this.scheduledDeliveries.length >= 256)
+        throw new Error('Voice delivery capacity exceeded');
+      this.scheduledDeliveries.push({ update, isCurrent });
+      return;
+    }
+    if (update.delivery === 'interrupt') {
+      this.interrupt();
+    }
+    await this.sendUpdate(deliveryEnvelope(update));
+  }
   private activeItemId: string | undefined;
   private activeTranscript: string | undefined;
   private generatedMs = 0;
@@ -275,7 +313,7 @@ class OpenAIRealtimeSession implements RealtimeModelSession {
       return;
     }
     this.createItem(item);
-    if (update.requestResponse) this.send({ type: 'response.create' });
+    if (update.requestResponse) this.requestResponse();
   }
 
   async sendToolResult(result: InteractionToolResult): Promise<void> {
@@ -302,7 +340,7 @@ class OpenAIRealtimeSession implements RealtimeModelSession {
       return;
     }
     this.createItem(this.toolResultItem(result.executionId, output));
-    this.send({ type: 'response.create' });
+    this.requestResponse();
   }
 
   /**
@@ -329,7 +367,7 @@ class OpenAIRealtimeSession implements RealtimeModelSession {
 
   private handleOpen(token: number): void {
     if (token !== this.connectionToken || this.settled) return;
-    const tools = toSessionTools(this.context?.tools ?? []);
+    const tools = toSessionTools([DELEGATION_TOOL]);
     this.send({
       type: 'session.update',
       session: {
@@ -377,11 +415,23 @@ class OpenAIRealtimeSession implements RealtimeModelSession {
         this.handleProviderError(event);
         return;
       case 'response-created':
+        this.responseRequested = false;
         this.activeResponseId = event.responseId;
         this.activeTranscript = undefined;
         this.generatedMs = 0;
         this.playedMs = 0;
         this.generation += 1;
+        // An interrupt admitted before response.created must wait for its ID.
+        for (const queued of this.scheduledDeliveries.splice(0)) {
+          if (queued.update.delivery !== 'interrupt') {
+            this.scheduledDeliveries.push(queued);
+            continue;
+          }
+          if (queued.isCurrent())
+            void this.sendDelivery(queued.update, queued.isCurrent).catch(
+              (error: unknown) => this.fail(error),
+            );
+        }
         return;
       case 'output-audio-delta':
         this.handleAudioDelta(event);
@@ -407,6 +457,18 @@ class OpenAIRealtimeSession implements RealtimeModelSession {
         this.commitAssistantTranscript(event.responseId, false);
         this.activeResponseId = undefined;
         this.activeItemId = undefined;
+        for (const { update, isCurrent } of this.scheduledDeliveries.splice(
+          0,
+        )) {
+          if (isCurrent())
+            void this.sendDelivery(update, isCurrent).catch((error: unknown) =>
+              this.fail(error),
+            );
+        }
+        if (this.responsePending) {
+          this.responsePending = false;
+          if (!this.responseRequested) this.requestResponse();
+        }
         return;
     }
   }
@@ -461,7 +523,7 @@ class OpenAIRealtimeSession implements RealtimeModelSession {
       this.createItem(this.toolResultItem(entry.callId, entry.output));
       requestResponse = true;
     }
-    if (requestResponse) this.send({ type: 'response.create' });
+    if (requestResponse) this.requestResponse();
     this.logger.debug(
       {
         items: this.replayLog.length,
@@ -520,6 +582,8 @@ class OpenAIRealtimeSession implements RealtimeModelSession {
     this.liveCallIds = new Set();
     this.generation += 1;
     this.activeResponseId = undefined;
+    this.responseRequested = false;
+    this.responsePending = false;
     this.activeItemId = undefined;
     this.activeTranscript = undefined;
     this.outputBuffer = new Uint8Array(0);

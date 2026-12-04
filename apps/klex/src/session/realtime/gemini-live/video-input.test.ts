@@ -86,6 +86,18 @@ describe('GeminiLiveVideoInput', () => {
     expect(input.stats()).toEqual({ framesSent: 0, framesResent: 1 });
   });
 
+  it('does not replay invalidated video and accepts fresh frames afterward', async () => {
+    const { input, frames } = harness();
+    input.connectionReady();
+    await input.write(still());
+    input.connectionLost();
+    input.clear();
+    input.connectionReady();
+    expect(frames).toHaveLength(1);
+    await input.write(still());
+    expect(frames).toHaveLength(2);
+  });
+
   it('does not resend a stale frame', async () => {
     const { input, frames, state } = harness();
     input.connectionReady();

@@ -1,6 +1,5 @@
 import type { ClientRequest, IncomingMessage } from 'node:http';
 
-import type { JSONValue } from '@ai-sdk/provider';
 import { type Span, SpanStatusCode, trace } from '@opentelemetry/api';
 import WebSocket, { type ClientOptions, type RawData } from 'ws';
 
@@ -19,11 +18,11 @@ import {
   type RealtimeEndpointClosure,
 } from '@/media-transport';
 import { BoundedAsyncQueue } from '@/media-transport/async-queue';
-import { recallAnswerText } from '@/session/chat/extensions/memory/recall';
 import {
   type InteractionToolResult,
   type InteractionUpdateEnvelope,
   type PreparedInferenceContext,
+  type RealtimeDelivery,
   renderInteractionUpdateText,
 } from '@/session/interaction';
 import { headText } from '@/shared-utilities/text';
@@ -111,11 +110,6 @@ export const GPT_LIVE_OUTPUT_PLAYOUT = {
 } as const;
 const MAX_REPLAYED_UPDATES = 256;
 const MAX_PENDING_OUTPUT_BYTES = 480_000;
-const MAX_TOOL_RESULT_CHARACTERS = 65_536;
-const MAX_TOOL_RESULT_NODES = 512;
-const MAX_TOOL_RESULT_DEPTH = 32;
-const MAX_TOOL_RESULT_STRING_CHARACTERS = 4_096;
-const MAX_TOOL_RESULT_COLLECTION_ENTRIES = 256;
 // GPT-Live rejects thinking appends above 500 provider tokens; leave headroom
 // for provider-side framing.
 const MAX_THINKING_TOKENS = 450;
@@ -137,7 +131,7 @@ function isTerminalHandshakeStatus(status: number | undefined): boolean {
   );
 }
 const DEFAULT_FRONTEND_INSTRUCTIONS =
-  'You are Klex in a live voice conversation. Speak clearly and briefly. Delegate requests that require reasoning, business rules, or tools to the Responses backend.';
+  'Use native client delegation for internal thinking and actions.';
 
 class GPTLiveSession implements RealtimeModelSession {
   private readonly outputPlayout = createPcmAudioPlayoutBuffer(
@@ -152,6 +146,23 @@ class GPTLiveSession implements RealtimeModelSession {
   private protocolState = createGPTLiveProtocolState();
   private readonly transcriptGrouper = createGPTLiveTranscriptGrouper();
   private readonly delegationResponses = new Map<string, string>();
+  private readonly clientDelegations = new Set<string>();
+  private readonly requestDelegations = new Map<string, string>();
+  private readonly liveTranscript: Array<{
+    eventId: string;
+    text: string;
+    startMs: number;
+    endMs: number;
+  }> = [];
+  private delegatedThrough = -1;
+  private readonly pendingAppends = new Map<
+    string,
+    {
+      resolve(): void;
+      reject(error: Error): void;
+      timer: ReturnType<typeof setTimeout>;
+    }
+  >();
   private readonly calls = new Map<
     string,
     { responseId: string; resultSent: boolean }
@@ -226,93 +237,95 @@ class GPTLiveSession implements RealtimeModelSession {
     await this.ready.promise;
     if (!this.acceptingUpdates)
       throw new Error('GPT-Live session is no longer accepting updates');
-    const text = update.modelText ?? renderInteractionUpdateText(update.event);
-    const item = {
-      type: 'response.item.create',
-      event_id: update.eventId,
-      item: {
-        type: 'message',
-        role: 'user',
-        content: [{ type: 'input_text', text }],
-      },
-    };
-    // Items only reach the Responses backend. Without a response request the
-    // speaking frontend would never see a silent update, so mirror it as
-    // quiet thinking context, which GPT-Live does not speak on append.
-    const thinking = update.requestResponse
-      ? undefined
-      : {
-          type: 'session.thinking.append',
-          event_id: `${update.eventId}:thinking`,
-          delegation_id: null,
-          content: truncateToTokenBudget(text, MAX_THINKING_TOKENS),
-        };
-    if (this.replayedUpdates.length >= MAX_REPLAYED_UPDATES)
-      this.recoverySafe = false;
-    else
-      this.replayedUpdates.push({
-        item,
-        thinking,
-        requestResponse: update.requestResponse,
-      });
-    const reconnectReady = this.reconnectReady;
-    if (reconnectReady !== undefined) {
-      await reconnectReady.promise;
+    // Startup is seeded as a provider-local user hello, not commentary.
+    if (update.event.context.metadata.kind === 'realtime-session-started')
       return;
-    }
-    this.send(item);
-    if (thinking !== undefined) this.send(thinking);
-    if (update.requestResponse)
-      this.send({
-        type: 'response.create',
-        event_id: `${update.eventId}:respond`,
+    await this.sendDelivery({
+      callId: '',
+      eventId: update.eventId,
+      sequence: update.sequence,
+      kind: 'context',
+      text: update.requestResponse
+        ? (update.modelText ?? renderInteractionUpdateText(update.event))
+        : truncateToTokenBudget(
+            update.modelText ?? renderInteractionUpdateText(update.event),
+            MAX_THINKING_TOKENS,
+          ),
+      delivery: update.requestResponse ? 'when-idle' : 'silent',
+    });
+  }
+
+  async sendDelivery(
+    update: RealtimeDelivery,
+    isCurrent: () => boolean = () => true,
+  ): Promise<void> {
+    await this.ready.promise;
+    if (!this.acceptingUpdates) throw new Error('GPT-Live session is closed');
+    if (!isCurrent()) return;
+    // Native appends cannot yet be replayed safely into a replacement session.
+    this.recoverySafe = false;
+    // Native client mode leaves speech scheduling/interruption to the provider.
+    let remaining = update.text;
+    let index = 0;
+    while (remaining) {
+      if (!isCurrent()) return;
+      const content = truncateToTokenBudget(remaining, 480);
+      if (!content) throw new Error('Unable to fit live append');
+      const eventId = `${update.eventId}:${index++}`;
+      await new Promise<void>((resolve, reject) => {
+        const timer = setTimeout(() => {
+          this.pendingAppends.delete(eventId);
+          reject(new Error('Live append acknowledgement timeout'));
+        }, 5_000);
+        this.pendingAppends.set(eventId, { resolve, reject, timer });
+        try {
+          this.send({
+            type:
+              update.delivery === 'silent'
+                ? 'session.thinking.append'
+                : 'session.commentary.append',
+            event_id: eventId,
+            delegation_id: update.requestId
+              ? (this.requestDelegations.get(update.requestId) ?? null)
+              : null,
+            content,
+          });
+        } catch (error) {
+          clearTimeout(timer);
+          this.pendingAppends.delete(eventId);
+          reject(error);
+        }
       });
+      remaining = remaining.slice(content.length);
+    }
   }
 
   async sendToolResult(result: InteractionToolResult): Promise<void> {
     await this.ready.promise;
-    const call = this.calls.get(result.executionId);
-    if (call === undefined)
-      throw new Error(`Unknown GPT-Live tool call ${result.executionId}`);
-    if (call.resultSent) return;
-    const event = {
-      type: 'response.item.create',
-      event_id: `${result.executionId}:result`,
-      item: {
-        type: 'function_call_output',
-        call_id: result.executionId,
-        output:
-          (result.status === 'success'
-            ? recallAnswerText(result.toolName, result.output)
-            : null) ??
-          safeStringify(
-            result.status === 'success'
-              ? result.output
-              : {
-                  error: result.error,
-                  code: result.code,
-                  retryable: result.retryable,
-                },
-          ),
-      },
-    };
-    try {
-      this.send(event);
-    } catch (error) {
-      this.fail(error);
-      throw error;
+    if (this.clientDelegations.has(result.executionId)) {
+      if (
+        result.status === 'success' &&
+        typeof result.output === 'object' &&
+        result.output !== null &&
+        'requestId' in result.output &&
+        typeof result.output.requestId === 'string'
+      )
+        this.requestDelegations.set(
+          result.output.requestId,
+          result.executionId,
+        );
+      this.send({
+        type: 'session.thinking.append',
+        event_id: `${result.executionId}:accepted`,
+        delegation_id: result.executionId,
+        content:
+          result.status === 'success'
+            ? 'The default agent accepted the request. Work is not complete.'
+            : 'The default agent could not accept the request. Ask for clarification.',
+      });
+      return;
     }
-    call.resultSent = true;
-    this.recoverySafe = false;
-    this.logger.debug(
-      {
-        providerSessionId: this.providerSessionId,
-        toolExecutionId: result.executionId,
-        status: result.status,
-      },
-      'GPT-Live tool result accepted',
-    );
-    this.continueResponseIfReady(call.responseId);
+    throw new Error('Unexpected execution tool in client delegation mode');
   }
 
   async close(): Promise<void> {
@@ -427,6 +440,26 @@ class GPTLiveSession implements RealtimeModelSession {
         break;
       case 'transcript-delta':
         this.recoverySafe = false;
+        if (
+          event.speaker === 'user' &&
+          !this.liveTranscript.some((item) => item.eventId === event.eventId)
+        ) {
+          this.liveTranscript.push({
+            eventId: event.eventId,
+            text: event.delta,
+            startMs: event.startMs,
+            endMs: event.endMs,
+          });
+          this.liveTranscript.sort((a, b) => a.startMs - b.startMs);
+          while (
+            this.liveTranscript.length > 128 ||
+            this.liveTranscript.reduce(
+              (sum, item) => sum + item.text.length,
+              0,
+            ) > 32_000
+          )
+            this.liveTranscript.shift();
+        }
         try {
           for (const group of this.transcriptGrouper.add(event))
             this.emitEvent({ type: 'approximate-transcript-group', ...group });
@@ -434,6 +467,61 @@ class GPTLiveSession implements RealtimeModelSession {
           this.fail(error);
         }
         break;
+      case 'append-accepted': {
+        const pending = this.pendingAppends.get(event.clientEventId);
+        if (pending) {
+          clearTimeout(pending.timer);
+          this.pendingAppends.delete(event.clientEventId);
+          pending.resolve();
+        }
+        break;
+      }
+      case 'client-delegation': {
+        this.recoverySafe = false;
+        if (this.clientDelegations.has(event.delegationId)) break;
+        if (this.clientDelegations.size >= 4096) {
+          this.fail(new Error('Delegation capacity exceeded'));
+          break;
+        }
+        this.clientDelegations.add(event.delegationId);
+        const previous = this.delegatedThrough;
+        this.delegatedThrough = Math.max(previous, event.offsetMs);
+        const task = new Promise<void>((resolve) => setTimeout(resolve, 300))
+          .then(() => {
+            if (this.settled) return;
+            const text = this.liveTranscript
+              .filter(
+                (item) =>
+                  item.endMs > previous && item.startMs <= event.offsetMs,
+              )
+              .map((item) => item.text)
+              .join('')
+              .trim();
+            if (!text) {
+              this.send({
+                type: 'session.commentary.append',
+                event_id: `${event.eventId}:missing`,
+                delegation_id: event.delegationId,
+                content: 'I could not capture the request. Please repeat it.',
+              });
+              return;
+            }
+            this.emitEvent({
+              type: 'tool-call',
+              eventId: event.eventId,
+              request: {
+                executionId: event.delegationId,
+                name: 'think',
+                input: { intent: 'task', text },
+              },
+            });
+          })
+          .catch((error: unknown) => this.fail(error));
+        this.eventWork = Promise.all([this.eventWork, task]).then(
+          () => undefined,
+        );
+        break;
+      }
       case 'delegation-created':
         this.recoverySafe = false;
         this.delegationResponses.set(event.delegationId, event.responseId);
@@ -444,8 +532,9 @@ class GPTLiveSession implements RealtimeModelSession {
         this.delegationResponses.set(event.delegationId, event.responseId);
         break;
       case 'response-function-call':
-        this.recoverySafe = false;
-        this.emitToolCall(event.delegationId, event.call);
+        this.fail(
+          new Error('Responses execution events are forbidden in client mode'),
+        );
         break;
       case 'response-terminal': {
         this.recoverySafe = false;
@@ -466,8 +555,6 @@ class GPTLiveSession implements RealtimeModelSession {
           },
           'GPT-Live delegated response completed',
         );
-        if (event.status === 'completed')
-          this.continueResponseIfReady(event.responseId);
         break;
       }
       case 'response-error': {
@@ -712,83 +799,10 @@ class GPTLiveSession implements RealtimeModelSession {
     }
   }
 
-  private emitToolCall(
-    delegationId: string,
-    call: {
-      readonly callId: string;
-      readonly name: string;
-      readonly argumentsJson: string;
-    },
-  ): void {
-    const responseId = this.delegationResponses.get(delegationId);
-    if (responseId === undefined) {
-      this.fail(new Error(`Unknown GPT-Live delegation ${delegationId}`));
-      return;
-    }
-    const existing = this.calls.get(call.callId);
-    if (existing !== undefined) {
-      if (existing.responseId !== responseId)
-        this.fail(
-          new Error(`GPT-Live tool call ${call.callId} changed response`),
-        );
-      return;
-    }
-    this.calls.set(call.callId, { responseId, resultSent: false });
-    this.logger.debug(
-      {
-        providerSessionId: this.providerSessionId,
-        delegationId,
-        responseId,
-        toolExecutionId: call.callId,
-      },
-      'GPT-Live tool call received',
-    );
-    let input: JSONValue;
-    try {
-      input = toJsonValue(JSON.parse(call.argumentsJson));
-    } catch {
-      this.emitEvent({
-        type: 'invalid-tool-call',
-        eventId: `${delegationId}:${call.callId}`,
-        result: {
-          executionId: call.callId,
-          status: 'error',
-          code: 'invalid-input',
-          error: 'Tool arguments were not valid JSON',
-          retryable: false,
-        },
-      });
-      return;
-    }
-    this.emitEvent({
-      type: 'tool-call',
-      eventId: `${delegationId}:${call.callId}`,
-      request: { executionId: call.callId, name: call.name, input },
-    });
-  }
-
   private emitEvent(event: RealtimeModelEvent): void {
     this.eventWork = this.eventWork
       .then(() => this.eventQueue.push(event))
       .catch((error: unknown) => this.fail(error));
-  }
-
-  private continueResponseIfReady(responseId: string): void {
-    if (
-      !this.completedResponses.has(responseId) ||
-      this.failedResponses.has(responseId) ||
-      this.continuedResponses.has(responseId)
-    )
-      return;
-    const calls = [...this.calls.values()].filter(
-      (call) => call.responseId === responseId,
-    );
-    if (calls.length === 0 || calls.some((call) => !call.resultSent)) return;
-    this.continuedResponses.add(responseId);
-    this.send({
-      type: 'response.create',
-      event_id: `${responseId}:continue`,
-    });
   }
 
   private send(event: Record<string, unknown>): void {
@@ -819,10 +833,7 @@ class GPTLiveSession implements RealtimeModelSession {
       requestResponse = requestResponse || update.requestResponse;
     }
     if (requestResponse)
-      this.send({
-        type: 'response.create',
-        event_id: 'replayed-updates:respond',
-      });
+      throw new Error('Legacy Responses replay is forbidden');
   }
 
   private readinessTimer(phase: string): ReturnType<typeof setTimeout> {
@@ -849,6 +860,13 @@ class GPTLiveSession implements RealtimeModelSession {
   private finish(closure: RealtimeEndpointClosure): void {
     if (this.settled) return;
     this.settled = true;
+    for (const pending of this.pendingAppends.values()) {
+      clearTimeout(pending.timer);
+      pending.reject(
+        new Error('GPT-Live disconnected before append acknowledgement'),
+      );
+    }
+    this.pendingAppends.clear();
     this.span.setAttribute('gpt_live.closure_type', closure.type);
     if (closure.type === 'failed') {
       const error = closure.error;
@@ -962,7 +980,6 @@ class GPTLiveSessionFactory implements RealtimeModelSessionFactory {
         'gpt_live.external_media_session_id': options.sessionId,
         'gpt_live.namespace': options.namespace,
         'gpt_live.model': this.config.modelId,
-        'gpt_live.responses_model': this.config.responsesModelId,
         'server.address': endpoint.hostname,
         'server.port': endpoint.port,
         'url.path': endpoint.pathname,
@@ -975,7 +992,6 @@ class GPTLiveSessionFactory implements RealtimeModelSessionFactory {
         throw new Error('GPT-Live requires prepared inference context');
       const prepared = buildGPTLiveSessionConfig(options.context, {
         modelId: this.config.modelId,
-        responsesModel: this.config.responsesModelId,
         frontendInstructions: this.frontendInstructions,
         voice: this.voice,
       });
@@ -1039,92 +1055,6 @@ function concat(left: Uint8Array, right: Uint8Array): Uint8Array {
   result.set(left);
   result.set(right, left.byteLength);
   return result;
-}
-
-function safeStringify(value: unknown): string {
-  try {
-    const bounded = toBoundedToolResult(
-      value,
-      { nodes: MAX_TOOL_RESULT_NODES },
-      new WeakSet(),
-      0,
-    );
-    const serialized = JSON.stringify(bounded) ?? 'null';
-    return serialized.length <= MAX_TOOL_RESULT_CHARACTERS
-      ? serialized
-      : '"[tool result exceeds serialization limit]"';
-  } catch {
-    return '"[unserializable tool result]"';
-  }
-}
-
-function toBoundedToolResult(
-  value: unknown,
-  budget: { nodes: number },
-  ancestors: WeakSet<object>,
-  depth: number,
-): unknown {
-  if (budget.nodes <= 0) return '[truncated]';
-  budget.nodes -= 1;
-  if (typeof value === 'string')
-    return value.length <= MAX_TOOL_RESULT_STRING_CHARACTERS
-      ? value
-      : `${headText(value, MAX_TOOL_RESULT_STRING_CHARACTERS)}…`;
-  if (value === null || typeof value === 'boolean') return value;
-  if (typeof value === 'number') return Number.isFinite(value) ? value : null;
-  if (typeof value !== 'object') return `[unsupported ${typeof value}]`;
-  if (ancestors.has(value)) return '[circular]';
-  if (depth >= MAX_TOOL_RESULT_DEPTH) return '[max depth]';
-
-  ancestors.add(value);
-  try {
-    if (Array.isArray(value)) {
-      const result: unknown[] = [];
-      const count = Math.min(value.length, MAX_TOOL_RESULT_COLLECTION_ENTRIES);
-      for (let index = 0; index < count && budget.nodes > 0; index += 1)
-        result.push(
-          toBoundedToolResult(value[index], budget, ancestors, depth + 1),
-        );
-      if (count < value.length || budget.nodes <= 0) result.push('[truncated]');
-      return result;
-    }
-
-    const result: Record<string, unknown> = Object.create(null);
-    const record = value as Record<string, unknown>;
-    let count = 0;
-    for (const key in record) {
-      if (!Object.hasOwn(record, key)) continue;
-      if (count >= MAX_TOOL_RESULT_COLLECTION_ENTRIES || budget.nodes <= 0) {
-        result['[truncated]'] = true;
-        break;
-      }
-      result[headText(key, MAX_TOOL_RESULT_STRING_CHARACTERS)] =
-        toBoundedToolResult(record[key], budget, ancestors, depth + 1);
-      count += 1;
-    }
-    return result;
-  } finally {
-    ancestors.delete(value);
-  }
-}
-
-function toJsonValue(value: unknown): JSONValue {
-  switch (typeof value) {
-    case 'string':
-    case 'number':
-    case 'boolean':
-      return value;
-    case 'object': {
-      if (value === null) return null;
-      if (Array.isArray(value)) return value.map(toJsonValue);
-      const record: Record<string, JSONValue> = Object.create(null);
-      for (const [key, entry] of Object.entries(value))
-        record[key] = toJsonValue(entry);
-      return record;
-    }
-    default:
-      return null;
-  }
 }
 
 function delay(milliseconds: number): Promise<void> {

@@ -145,6 +145,171 @@ async function setup(
   return { socket, promise, controller, authorization: () => authorization };
 }
 
+it('exposes only delegation and waits for idle before speaking supplied results', async () => {
+  const { update, socket, processor, controller } =
+    await activate(preparedContext);
+  expect(update.session.tools).toHaveLength(1);
+  expect(update.session.tools[0].name).toBe('think');
+  socket.message({ type: 'response.created', response: { id: 'speaking' } });
+  const delivery = {
+    callId: 'call',
+    eventId: 'facts',
+    sequence: 1,
+    kind: 'result' as const,
+    text: 'Done',
+    delivery: 'when-idle' as const,
+  };
+  await processor.sendDelivery!(delivery);
+  expect(
+    socket.sent
+      .map((raw) => JSON.parse(raw))
+      .filter((event) => event.type === 'response.create'),
+  ).toHaveLength(0);
+  socket.message({
+    type: 'response.done',
+    response: { id: 'speaking', status: 'completed', output: [] },
+  });
+  expect(
+    socket.sent
+      .map((raw) => JSON.parse(raw))
+      .filter((event) => event.type === 'response.create'),
+  ).toHaveLength(1);
+  await processor.sendDelivery!({
+    ...delivery,
+    eventId: 'quiet',
+    delivery: 'silent',
+  });
+  expect(
+    socket.sent
+      .map((raw) => JSON.parse(raw))
+      .filter((event) => event.type === 'response.create'),
+  ).toHaveLength(1);
+  controller.abort();
+});
+
+it('serializes multiple interrupts arriving before response.created', async () => {
+  const { socket, processor, controller } = await activate();
+  const delivery = {
+    callId: 'call',
+    eventId: 'first',
+    sequence: 1,
+    kind: 'result' as const,
+    text: 'First',
+    delivery: 'when-idle' as const,
+  };
+  await processor.sendDelivery!(delivery);
+  await processor.sendDelivery!({
+    ...delivery,
+    eventId: 'interrupt',
+    delivery: 'interrupt',
+  });
+  await processor.sendDelivery!({
+    ...delivery,
+    eventId: 'second-interrupt',
+    delivery: 'interrupt',
+  });
+  expect(
+    sent(socket).filter((event) => event.type === 'response.create'),
+  ).toHaveLength(1);
+  socket.message({ type: 'response.created', response: { id: 'first' } });
+  await flush();
+  expect(
+    sent(socket).filter((event) => event.type === 'response.cancel'),
+  ).toEqual([{ type: 'response.cancel', response_id: 'first' }]);
+  expect(
+    sent(socket).filter((event) => event.type === 'response.create'),
+  ).toHaveLength(2);
+  socket.message({ type: 'response.created', response: { id: 'second' } });
+  await flush();
+  expect(
+    sent(socket).filter((event) => event.type === 'response.cancel'),
+  ).toHaveLength(2);
+  expect(
+    sent(socket).filter((event) => event.type === 'response.create'),
+  ).toHaveLength(3);
+  controller.abort();
+});
+
+it('coalesces pending tool responses with queued idle delivery', async () => {
+  const { socket, processor, controller } = await activate();
+  socket.message({ type: 'response.created', response: { id: 'first' } });
+  await processor.sendToolResult({
+    executionId: 'tool',
+    status: 'success',
+    output: 'Done',
+  });
+  await processor.sendDelivery!({
+    callId: 'call',
+    eventId: 'facts',
+    sequence: 1,
+    kind: 'result',
+    text: 'Done',
+    delivery: 'when-idle',
+  });
+  socket.message({
+    type: 'response.done',
+    response: { id: 'first', status: 'completed', output: [] },
+  });
+  socket.message({ type: 'response.created', response: { id: 'second' } });
+  socket.message({
+    type: 'response.done',
+    response: { id: 'second', status: 'completed', output: [] },
+  });
+  expect(
+    sent(socket).filter((event) => event.type === 'response.create'),
+  ).toHaveLength(1);
+  controller.abort();
+});
+
+it('tracks the replayed response before accepting another idle delivery', async () => {
+  const h = await setupReconnecting({ maxAttempts: 1, delayMs: 0 });
+  await h.processor.sendToolResult({
+    executionId: 'tool',
+    status: 'success',
+    output: 'Done',
+  });
+  h.drop(h.socketAt(0));
+  await vi.waitFor(() => expect(h.sockets).toHaveLength(2));
+  const socket = h.socketAt(1);
+  h.handshake(socket);
+  await h.processor.sendDelivery!({
+    callId: 'call',
+    eventId: 'facts',
+    sequence: 1,
+    kind: 'result',
+    text: 'Done',
+    delivery: 'when-idle',
+  });
+  expect(
+    sent(socket).filter((event) => event.type === 'response.create'),
+  ).toHaveLength(1);
+  h.controller.abort();
+});
+
+it('drops a scheduled result when a correction supersedes it before idle', async () => {
+  const { socket, processor, controller } = await activate();
+  socket.message({ type: 'response.created', response: { id: 'speaking' } });
+  let current = true;
+  await processor.sendDelivery!(
+    {
+      callId: 'call',
+      eventId: 'stale',
+      sequence: 1,
+      kind: 'result',
+      text: 'Obsolete destination',
+      delivery: 'when-idle',
+    },
+    () => current,
+  );
+  current = false;
+  socket.message({
+    type: 'response.done',
+    response: { id: 'speaking', status: 'completed', output: [] },
+  });
+  expect(JSON.stringify(socket.sent)).not.toContain('Obsolete destination');
+  controller.abort();
+});
+
 async function activate(context?: PreparedInferenceContext) {
   const harness = await setup(1_000, context);
   harness.socket.open();
@@ -571,18 +736,14 @@ describe('OpenAI realtime processor', () => {
       status: 'success',
       output: { ok: true },
     });
-    const tail = sent(socket).slice(-2);
-    expect(tail).toEqual([
-      {
-        type: 'conversation.item.create',
-        item: {
-          type: 'function_call_output',
-          call_id: 'call-1',
-          output: '{"ok":true}',
-        },
+    expect(sent(socket).at(-1)).toEqual({
+      type: 'conversation.item.create',
+      item: {
+        type: 'function_call_output',
+        call_id: 'call-1',
+        output: '{"ok":true}',
       },
-      { type: 'response.create' },
-    ]);
+    });
     await processor.close();
   });
 
@@ -753,17 +914,8 @@ describe('OpenAI realtime processor', () => {
       model: 'gpt-4o-mini-transcribe',
     });
     expect(update.session.tool_choice).toBe('auto');
-    expect(update.session.tools).toEqual([
-      {
-        type: 'function',
-        name: 'send_message',
-        description: 'Send a message.',
-        parameters: {
-          type: 'object',
-          properties: { text: { type: 'string' } },
-        },
-      },
-    ]);
+    expect(update.session.tools).toHaveLength(1);
+    expect(update.session.tools[0].name).toBe('think');
   });
 
   it('includes voice visibility rules without a prepared context', async () => {

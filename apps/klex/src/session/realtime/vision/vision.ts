@@ -44,6 +44,9 @@ export interface RealtimeVision {
   /** Runs until discovery ends or `close()`; failures are logged, not thrown. */
   run(): Promise<void>;
   close(): Promise<void>;
+  snapshot?():
+    | { data: string; mimeType: string; capturedAt: number; sources: string }
+    | undefined;
 }
 
 export interface RealtimeVisionDependencies {
@@ -65,6 +68,7 @@ interface TileState {
   /** Unique per opened source, so a reopened track never reuses a composite. */
   readonly generation: number;
   latest?: RawVideoFrame;
+  arrivedAt?: number;
   reopenTimer?: ReturnType<typeof setTimeout>;
 }
 
@@ -87,6 +91,17 @@ class RealtimeVisionModule implements RealtimeVision {
   private timer: ReturnType<typeof setInterval> | undefined;
   private lastNote = NO_VIDEO_NOTE;
   private lastSent: SentComposite | undefined;
+  private latestSnapshot:
+    | { data: string; mimeType: string; capturedAt: number; sources: string }
+    | undefined;
+
+  snapshot() {
+    const snapshot = this.latestSnapshot;
+    return snapshot && this.now() - snapshot.capturedAt <= 10_000
+      ? { ...snapshot }
+      : undefined;
+  }
+
   private sampling = false;
   private closed = false;
   private framesSent = 0;
@@ -124,6 +139,7 @@ class RealtimeVisionModule implements RealtimeVision {
   async close(): Promise<void> {
     if (this.closed) return;
     this.closed = true;
+    this.latestSnapshot = undefined;
     clearInterval(this.timer);
     const tiles = [...this.tiles.values()];
     this.tiles.clear();
@@ -202,6 +218,7 @@ class RealtimeVisionModule implements RealtimeVision {
       for await (const frame of tile.source.readable) {
         if (!this.owns(tile)) break;
         tile.latest = frame;
+        tile.arrivedAt = this.now();
       }
     } catch (error) {
       this.deps.logger.debug(
@@ -246,6 +263,8 @@ class RealtimeVisionModule implements RealtimeVision {
   }
 
   private forget(descriptor: VideoSourceDescriptor): void {
+    this.latestSnapshot = undefined;
+    this.deps.input.clear();
     this.discovered.delete(descriptor.id);
     this.reopenAttempts.delete(descriptor.id);
     this.givenUp.delete(descriptor.id);
@@ -281,8 +300,19 @@ class RealtimeVisionModule implements RealtimeVision {
   }
 
   private async sendComposite(tiles: readonly TileState[]): Promise<void> {
-    const frames = tiles.map((tile) => tile.latest);
-    if (frames.every((frame) => frame === undefined)) return;
+    const now = this.now();
+    const arrivals = tiles.map((tile) => tile.arrivedAt);
+    const frames = tiles.map((tile, index) =>
+      arrivals[index] !== undefined && now - arrivals[index]! <= 10_000
+        ? tile.latest
+        : undefined,
+    );
+    if (frames.every((frame) => frame === undefined)) {
+      this.latestSnapshot = undefined;
+      this.lastSent = undefined;
+      this.deps.input.clear();
+      return;
+    }
     const first = frames[0];
     const layout = compositeLayout(
       tiles.length,
@@ -297,7 +327,6 @@ class RealtimeVisionModule implements RealtimeVision {
         frames[index]?.rotation ?? null,
       ]),
     ]);
-    const now = this.now();
     const previous = this.lastSent;
     const sequences = frames.map((frame) => frame?.sequence);
     const keyframeDue = !previous || now - previous.at >= KEYFRAME_INTERVAL_MS;
@@ -336,7 +365,22 @@ class RealtimeVisionModule implements RealtimeVision {
         { width: layout.width, height: layout.height, tiles: composite },
         { quality: JPEG_QUALITY },
       );
-      if (this.closed) return;
+      if (this.closed || tiles.some((tile) => !this.owns(tile))) return;
+      this.latestSnapshot =
+        still.data.byteLength <= 1_000_000
+          ? {
+              data: Buffer.from(still.data).toString('base64'),
+              mimeType: 'image/jpeg',
+              capturedAt: Math.min(
+                ...tiles.flatMap((_tile, index) =>
+                  frames[index] && arrivals[index] !== undefined
+                    ? [arrivals[index]!]
+                    : [],
+                ),
+              ),
+              sources: describeTiles(tiles.map((tile) => tile.descriptor)),
+            }
+          : undefined;
       await this.deps.input.write({
         mimeType: 'image/jpeg',
         width: still.width,
@@ -458,7 +502,7 @@ export function createRealtimeVisionForCall(options: {
   sources: AsyncIterable<VideoSourceDescriptor> | undefined;
   input: RealtimeVideoInput | undefined;
 }): RealtimeVision | undefined {
-  if (!options.sources || !options.input) return undefined;
+  if (!options.sources) return undefined;
   const encode = createSharpVideoCompositeEncoder();
   if (!encode) {
     options.logger.warn(
@@ -469,7 +513,12 @@ export function createRealtimeVisionForCall(options: {
   return createRealtimeVision({
     logger: options.logger,
     sources: options.sources,
-    input: options.input,
+    input: options.input ?? {
+      maxFps: 1,
+      clear: () => {},
+      write: async () => undefined,
+      describe: async () => undefined,
+    },
     encode,
   });
 }

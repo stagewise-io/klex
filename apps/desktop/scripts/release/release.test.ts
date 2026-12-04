@@ -207,6 +207,18 @@ describe('release notes', () => {
       /no "## 0.3.0"/,
     );
   });
+
+  it('accepts the dated heading the prepare workflow writes', () => {
+    const changelog =
+      '# Changelog\n\n## 0.2.0 (2026-12-04)\n\n### Features\n\n- New (abc1234)\n\n## 0.1.0 (2026-11-01)\n\n- Old\n';
+    expect(extractReleaseNotes(changelog, '0.2.0')).toBe(
+      '### Features\n\n- New (abc1234)',
+    );
+    expect(extractReleaseNotes(changelog, '0.1.0')).toBe('- Old');
+    expect(() =>
+      extractReleaseNotes('# Changelog\n\n## 0.2.0 beta\n\n- New\n', '0.2.0'),
+    ).toThrow(/no "## 0.2.0"/);
+  });
 });
 
 describe('collecting and assembling a release', () => {

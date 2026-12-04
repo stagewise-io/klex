@@ -11,12 +11,29 @@ import {
   inferVersionBump,
   prependChangelog,
   readReleaseHistory,
-} from './stable-release';
+} from './stable-release.ts';
 
 interface PackageJson {
   version: string;
   [key: string]: unknown;
 }
+
+/** Paths are relative to the repository root. */
+export interface StableReleaseProduct {
+  readonly changelogPath: string;
+  readonly customNotesPath: string;
+  readonly packagePath: string;
+  readonly scope: string;
+  readonly tagPrefix: string;
+}
+
+export const klexRelease: StableReleaseProduct = {
+  changelogPath: 'apps/klex/CHANGELOG.md',
+  customNotesPath: '.release-notes/klex.md',
+  packagePath: 'apps/klex/package.json',
+  scope: 'klex',
+  tagPrefix: 'v',
+};
 
 function formatDate(date: Date): string {
   return date.toISOString().slice(0, 10);
@@ -38,6 +55,9 @@ async function writeGithubOutput(
 export async function prepareStableRelease(options: {
   readonly date: string;
   readonly githubOutput?: string;
+  readonly product?: StableReleaseProduct;
+  /** Throws to reject the computed version before any file is written. */
+  readonly validateVersion?: (version: string, tags: readonly string[]) => void;
   readonly repoRoot: string;
 }): Promise<{
   readonly bump: string;
@@ -45,15 +65,20 @@ export async function prepareStableRelease(options: {
   readonly tag: string;
   readonly version: string;
 }> {
-  const packagePath = path.join(options.repoRoot, 'apps/klex/package.json');
-  const changelogPath = path.join(options.repoRoot, 'apps/klex/CHANGELOG.md');
-  const customNotesPath = path.join(options.repoRoot, '.release-notes/klex.md');
+  const product = options.product ?? klexRelease;
+  const packagePath = path.join(options.repoRoot, product.packagePath);
+  const changelogPath = path.join(options.repoRoot, product.changelogPath);
+  const customNotesPath = path.join(options.repoRoot, product.customNotesPath);
   const packageJson = JSON.parse(
     await readFile(packagePath, 'utf8'),
   ) as PackageJson;
-  const { commits } = readReleaseHistory(options.repoRoot);
-  const bump = inferVersionBump(commits);
+  const { commits, tags } = readReleaseHistory(options.repoRoot, {
+    scope: product.scope,
+    tagPrefix: product.tagPrefix,
+  });
+  const bump = inferVersionBump(commits, product.scope);
   const version = calculateNextStableVersion(packageJson.version, bump);
+  options.validateVersion?.(version, tags);
   const customNotes = await readFile(customNotesPath, 'utf8').catch(
     (error: NodeJS.ErrnoException) => {
       if (error.code === 'ENOENT') return null;
@@ -83,7 +108,7 @@ export async function prepareStableRelease(options: {
       await readFile(changelogPath, 'utf8'),
       version,
     ),
-    tag: `v${version}`,
+    tag: `${product.tagPrefix}${version}`,
     version,
   };
   if (options.githubOutput) {
@@ -92,11 +117,16 @@ export async function prepareStableRelease(options: {
   return result;
 }
 
-async function main(): Promise<void> {
+/** Command-line entry point shared by every product's prepare script. */
+export async function runPrepareStableRelease(
+  argv: readonly string[],
+  release: Pick<
+    Parameters<typeof prepareStableRelease>[0],
+    'product' | 'validateVersion'
+  > = {},
+): Promise<void> {
   const { values } = parseArgs({
-    args: process.argv
-      .slice(2)
-      .filter((argument, index) => index > 0 || argument !== '--'),
+    args: argv.filter((argument, index) => index > 0 || argument !== '--'),
     options: {
       date: { type: 'string' },
       'github-output': { type: 'string' },
@@ -106,6 +136,7 @@ async function main(): Promise<void> {
   });
   const repoRoot = path.resolve(values['repo-root'] ?? process.cwd());
   const result = await prepareStableRelease({
+    ...release,
     date: values.date ?? formatDate(new Date()),
     repoRoot,
     ...(values['github-output']
@@ -120,5 +151,5 @@ if (
   process.argv[1] &&
   import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href
 ) {
-  await main();
+  await runPrepareStableRelease(process.argv.slice(2));
 }

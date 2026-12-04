@@ -1,13 +1,24 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { parseArgs } from 'node:util';
 
-/** The body of the `## <version>` section, without its heading. */
+/**
+ * The body of the `## <version>` section, without its heading. The heading
+ * may carry the `(YYYY-MM-DD)` date the prepare workflow writes.
+ */
 export function extractReleaseNotes(
   changelog: string,
   version: string,
 ): string {
   const lines = changelog.split(/\r?\n/);
-  const start = lines.findIndex((line) => line.trim() === `## ${version}`);
+  const heading = `## ${version}`;
+  const start = lines.findIndex((line) => {
+    const trimmed = line.trim();
+    return (
+      trimmed === heading ||
+      (trimmed.startsWith(`${heading} `) &&
+        /^\(\d{4}-\d{2}-\d{2}\)$/.test(trimmed.slice(heading.length + 1)))
+    );
+  });
   if (start === -1) {
     throw new Error(`CHANGELOG.md has no "## ${version}" section`);
   }

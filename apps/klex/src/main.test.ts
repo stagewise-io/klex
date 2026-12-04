@@ -157,8 +157,8 @@ vi.mock('@/session/chat/extensions/episode-summary', () => ({
 vi.mock('@/session/chat/extensions/image-input-optimizer', () => ({
   createImageInputOptimizerExt: vi.fn(),
 }));
-vi.mock('@/session/chat/extensions/js-repl-sandbox', () => ({
-  createJsReplSandboxExt: vi.fn(),
+vi.mock('@/session/chat/extensions/mcp-tools', () => ({
+  createMcpToolsExt: vi.fn(),
 }));
 vi.mock('@/session/chat/extensions/skills', () => ({
   createSkillsExt: vi.fn(),

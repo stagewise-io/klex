@@ -187,6 +187,92 @@ it('exposes only delegation and waits for idle before speaking supplied results'
   controller.abort();
 });
 
+it('serializes an interrupt arriving before response.created', async () => {
+  const { socket, processor, controller } = await activate();
+  const delivery = {
+    callId: 'call',
+    eventId: 'first',
+    sequence: 1,
+    kind: 'result' as const,
+    text: 'First',
+    delivery: 'when-idle' as const,
+  };
+  await processor.sendDelivery!(delivery);
+  await processor.sendDelivery!({
+    ...delivery,
+    eventId: 'interrupt',
+    delivery: 'interrupt',
+  });
+  expect(
+    sent(socket).filter((event) => event.type === 'response.create'),
+  ).toHaveLength(1);
+  socket.message({ type: 'response.created', response: { id: 'first' } });
+  await flush();
+  expect(
+    sent(socket).filter((event) => event.type === 'response.cancel'),
+  ).toEqual([{ type: 'response.cancel', response_id: 'first' }]);
+  expect(
+    sent(socket).filter((event) => event.type === 'response.create'),
+  ).toHaveLength(2);
+  controller.abort();
+});
+
+it('coalesces pending tool responses with queued idle delivery', async () => {
+  const { socket, processor, controller } = await activate();
+  socket.message({ type: 'response.created', response: { id: 'first' } });
+  await processor.sendToolResult({
+    executionId: 'tool',
+    status: 'success',
+    output: 'Done',
+  });
+  await processor.sendDelivery!({
+    callId: 'call',
+    eventId: 'facts',
+    sequence: 1,
+    kind: 'result',
+    text: 'Done',
+    delivery: 'when-idle',
+  });
+  socket.message({
+    type: 'response.done',
+    response: { id: 'first', status: 'completed', output: [] },
+  });
+  socket.message({ type: 'response.created', response: { id: 'second' } });
+  socket.message({
+    type: 'response.done',
+    response: { id: 'second', status: 'completed', output: [] },
+  });
+  expect(
+    sent(socket).filter((event) => event.type === 'response.create'),
+  ).toHaveLength(1);
+  controller.abort();
+});
+
+it('tracks the replayed response before accepting another idle delivery', async () => {
+  const h = await setupReconnecting({ maxAttempts: 1, delayMs: 0 });
+  await h.processor.sendToolResult({
+    executionId: 'tool',
+    status: 'success',
+    output: 'Done',
+  });
+  h.drop(h.socketAt(0));
+  await vi.waitFor(() => expect(h.sockets).toHaveLength(2));
+  const socket = h.socketAt(1);
+  h.handshake(socket);
+  await h.processor.sendDelivery!({
+    callId: 'call',
+    eventId: 'facts',
+    sequence: 1,
+    kind: 'result',
+    text: 'Done',
+    delivery: 'when-idle',
+  });
+  expect(
+    sent(socket).filter((event) => event.type === 'response.create'),
+  ).toHaveLength(1);
+  h.controller.abort();
+});
+
 it('drops a scheduled result when a correction supersedes it before idle', async () => {
   const { socket, processor, controller } = await activate();
   socket.message({ type: 'response.created', response: { id: 'speaking' } });

@@ -149,6 +149,7 @@ class GPTLiveSession implements RealtimeModelSession {
   private readonly clientDelegations = new Set<string>();
   private readonly requestDelegations = new Map<string, string>();
   private readonly liveTranscript: Array<{
+    eventId: string;
     text: string;
     startMs: number;
     endMs: number;
@@ -260,6 +261,9 @@ class GPTLiveSession implements RealtimeModelSession {
   ): Promise<void> {
     await this.ready.promise;
     if (!this.acceptingUpdates) throw new Error('GPT-Live session is closed');
+    if (!isCurrent()) return;
+    // Native appends cannot yet be replayed safely into a replacement session.
+    this.recoverySafe = false;
     // Native client mode leaves speech scheduling/interruption to the provider.
     let remaining = update.text;
     let index = 0;
@@ -436,12 +440,17 @@ class GPTLiveSession implements RealtimeModelSession {
         break;
       case 'transcript-delta':
         this.recoverySafe = false;
-        if (event.speaker === 'user') {
+        if (
+          event.speaker === 'user' &&
+          !this.liveTranscript.some((item) => item.eventId === event.eventId)
+        ) {
           this.liveTranscript.push({
+            eventId: event.eventId,
             text: event.delta,
             startMs: event.startMs,
             endMs: event.endMs,
           });
+          this.liveTranscript.sort((a, b) => a.startMs - b.startMs);
           while (
             this.liveTranscript.length > 128 ||
             this.liveTranscript.reduce(
@@ -468,6 +477,7 @@ class GPTLiveSession implements RealtimeModelSession {
         break;
       }
       case 'client-delegation': {
+        this.recoverySafe = false;
         if (this.clientDelegations.has(event.delegationId)) break;
         if (this.clientDelegations.size >= 4096) {
           this.fail(new Error('Delegation capacity exceeded'));

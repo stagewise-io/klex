@@ -37,6 +37,8 @@ import type {
 } from '@/session/realtime/model-session';
 import { DEFAULT_SESSION_ID } from '@/session/types';
 
+import { deliveryEnvelope } from './delegation';
+
 interface Deferred<T> {
   promise: Promise<T>;
   resolve(value: T): void;
@@ -339,21 +341,7 @@ class DeterministicEchoProcessorModule implements DeterministicEchoProcessor {
   }
 
   async sendDelivery(update: RealtimeDelivery): Promise<void> {
-    this.updates.push({
-      sequence: update.sequence,
-      eventId: update.eventId,
-      modelText: update.text,
-      requestResponse: update.delivery !== 'silent',
-      event: {
-        sourceEnv: 'default-session',
-        urgency: 1,
-        context: {
-          sourceEnv: 'default-session',
-          metadata: {},
-          content: [{ type: 'text', text: update.text }],
-        },
-      },
-    });
+    this.updates.push(deliveryEnvelope(update));
   }
 
   get receivedToolResults(): readonly InteractionToolResult[] {

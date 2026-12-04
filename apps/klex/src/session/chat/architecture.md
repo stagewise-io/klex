@@ -26,7 +26,7 @@ The extension presents bounded pending call/request/revision state and carries i
 
 ## Snapshot memory, skills, and recall
 
-Before each model call, including leased generation, the memory writer prepares a coherent entity snapshot behind its managed write queue and matches every message in the retained context window. Generated memory annotations are excluded from matching. Entities use upstream format 7: flat title filenames, required nested tags, and curated inverse relationships. Only explicit `LoadOn` rules or `LinkedIdentities` load an entity; titles never match implicitly. Event rules use `eventDataPattern` against MCP occurrence data or Push Notification data; structured host-boundary invocation records support `toolCallPattern`.
+Before each Chat model call, the memory writer prepares a coherent entity snapshot behind its managed write queue and matches every message in the retained context window. Generated memory annotations are excluded from matching. Entities use upstream format 7: flat title filenames, required nested tags, and curated inverse relationships. Only explicit `LoadOn` rules or `LinkedIdentities` load an entity; titles never match implicitly. Event rules use `eventDataPattern` against MCP occurrence data or Push Notification data; structured host-boundary invocation records support `toolCallPattern`.
 
 The latest message carries one `loadedMemories` map, including an empty map. Immutable snapshot strings are content-addressed by session history and hydrated before use. Rendering emits deduplicated user-role history-style `# memory` records with explicit `filename` fields and `# memory-update` diffs, with bot-sourced data lines prefixed by `~ `, within the smaller of 8,000 tokens or 10% of context. Entities include General and additional-section headings; `readMemorySection` loads only the requested `memory-detail` and refreshes successful reads later. Changes to closed sections of loaded entities are staged as a `memoryUpdates` annotation on the message where they were detected and rendered there as `# memory-update` records with `updatedSections`. History annotations must be owned data parts; a provider that throws or stages anything else is logged and skipped for that step without committing its state. Aborts and repeated-history-change errors still propagate.
 
@@ -83,17 +83,9 @@ After a turn that ends with a valid stop, a request rejection, or the step cap, 
 
 When a session terminates, the inbox is closed — subsequent `send()` / `sendMessage()` throws `SessionInboxClosedError`. Deferred events remaining in the buffer are passed to the session host's `onTerminated` hook, which creates a replacement session and re-dispatches them. Immediate events already in history are lost with the terminated session.
 
-## Generation-lane leasing
+## Retired generation-lane leasing
 
-The default chat session is the sole owner of canonical history, extensions, and tool execution. Realtime does not create a parallel chat session — it requests an exclusive generation-lane lease through `ConversationHost`.
-
-Lease acquisition is a safe-boundary handoff: quiesce the generation lane, interrupt only an active model stream, let dispatched tools and the current step commit settle, prevent the next chat step from starting, then prepare one atomic inference context. A concurrent lease is rejected. Normal release resumes the chat lane without generating a duplicate response.
-
-### Context preparation
-
-Leased bootstrap checks `shouldRunStep` before assembling context, just like a chat step. A missing soul removes newly added canonical history and rejects bootstrap; the caller releases the failed setup lease. Other extension skips do not automatically remove history.
-
-Both chat steps and leased interactions use the same context assembly: provisional extension context, cloned canonical history (the bounded window), history transformers, model-message conversion, context transformers, tool collection, then instructions. The preparation handle is committed only after provider setup succeeds; setup failure rolls it back.
+Exclusive generation-lane leasing is not a Chat execution path. The bridge-composed host rejects `acquireInteractionLease`; Chat has no quiesce, lane suspension, or leased-tool executor. Retained lease interfaces support isolated compatibility consumers only. Production realtime uses the concurrent attachment and read-only briefing described above.
 
 ## Turn
 
@@ -235,7 +227,7 @@ The in-memory `messages` array is a bounded **window** over the durable transcri
 
 **Producers.** Checkpoints are a core concept. An extension, normally context compaction, calls `deps.checkpoints.commit({ coversThroughMessageId, summary })`. Core validates synchronously and returns `{ status: 'pending' }` or `{ status: 'rejected', reason }`. The anchor must be in the window, must not be the header, must lie past the current header's coverage, and at least one non-checkpoint message must follow it. A newer valid commit replaces an older pending one.
 
-**Apply.** Core applies the pending checkpoint only at safe boundaries: after each step commits its response (`TurnDependencies.atStepBoundary`, right after `flushPendingImmediate`), or immediately when the session is idle. Within a step the provisional context, the generation runner, and tool dispatch mutate the window, so mid-step trims are never safe. Leases and new turns wait for an idle apply to finish. Apply runs these steps in order:
+**Apply.** Core applies the pending checkpoint only at safe boundaries: after each step commits its response (`TurnDependencies.atStepBoundary`, right after `flushPendingImmediate`), or immediately when the session is idle. Within a step the provisional context, the generation runner, and tool dispatch mutate the window, so mid-step trims are never safe. Voice bootstrap and new turns wait for an idle apply to finish. Apply runs these steps in order:
 
 1. Re-validate the anchor (it may have been rolled back) and reject on failure.
 2. `dropped` = current header (if any) plus window messages up to and including the anchor.

@@ -2060,7 +2060,7 @@ describe('config v2', () => {
     await config.close();
   });
 
-  it('rejects invalid GPT-Live Responses model options', async () => {
+  it('ignores legacy GPT-Live Responses model options', async () => {
     const config = createConfig({
       logging,
       dataDirectory: await directory(true),
@@ -2090,9 +2090,12 @@ describe('config v2', () => {
       },
     });
 
-    expect(config.resolveRealtimeProvider()?.config).not.toHaveProperty(
-      'responsesModelId',
-    );
+    const resolved = config.resolveRealtimeProvider();
+    expect(resolved).toMatchObject({
+      kind: 'openai-live',
+      config: { modelId: 'gpt-live-1' },
+    });
+    expect(resolved?.config).not.toHaveProperty('responsesModelId');
     await config.close();
   });
 

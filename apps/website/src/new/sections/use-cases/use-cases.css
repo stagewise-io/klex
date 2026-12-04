@@ -95,7 +95,8 @@
   height: 0.875rem;
 }
 
-.use-case-frame-icon > svg {
+.use-case-frame-icon > svg,
+.use-case-frame-icon > img {
   width: 100%;
   height: 100%;
 }
@@ -196,18 +197,8 @@
   letter-spacing: -0.01em;
 }
 
-.use-case-metrics dd[data-trend="down"] {
+.use-case-metrics dd[data-trend] {
   color: oklch(0.55 0.15 150);
-}
-
-.use-case-status {
-  align-self: flex-start;
-  padding: 0.0625rem 0.5rem;
-  border-radius: 999px;
-  background: color-mix(in oklab, oklch(0.6 0.2 25) 14%, transparent);
-  color: oklch(0.5 0.18 25);
-  font-size: 0.6875rem;
-  font-weight: 500;
 }
 
 .use-case-attachment {
@@ -219,68 +210,12 @@
   font-size: 0.75rem;
 }
 
-.use-case-ticket {
-  display: flex;
-  flex-direction: column;
-  gap: 0.5rem;
-}
-
-.use-case-ticket-id {
-  color: var(--muted-foreground);
-  font-size: 0.75rem;
-  font-variant-numeric: tabular-nums;
-}
-
-.use-case-ticket-title {
-  font-size: 0.9375rem;
-  font-weight: 500;
-  letter-spacing: -0.01em;
-}
-
-.use-case-ticket-labels {
-  display: flex;
-  gap: 0.375rem;
-}
-
-.use-case-ticket-labels > span {
-  padding: 0.0625rem 0.5rem;
-  border: 1px solid var(--border);
-  border-radius: 999px;
-  font-size: 0.6875rem;
-}
-
-.use-case-ticket-labels > span:first-child {
-  border-color: color-mix(in oklab, oklch(0.65 0.18 50) 40%, transparent);
-  color: oklch(0.52 0.15 50);
-}
-
-.use-case-ticket-note {
-  padding-top: 0.5rem;
-  border-top: 1px solid var(--border);
-  color: var(--muted-foreground);
-  font-size: 0.75rem;
-}
-
 .use-case-list {
   display: flex;
   flex-direction: column;
   gap: 0.25rem;
   margin: 0;
   padding-left: 1rem;
-}
-
-.use-case-stock {
-  height: 0.375rem;
-  overflow: hidden;
-  border-radius: 999px;
-  background: color-mix(in oklab, var(--foreground) 8%, transparent);
-}
-
-.use-case-stock > span {
-  display: block;
-  height: 100%;
-  border-radius: inherit;
-  background: oklch(0.65 0.18 50);
 }
 
 .use-case-text {
@@ -295,12 +230,25 @@
 
 .use-case-head {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
   gap: 1rem;
+  min-height: 1.75rem;
 }
 
-.use-case-head h3 {
+.use-case-logo {
+  width: auto;
+  max-width: 8rem;
+  height: 1.5rem;
+  object-fit: contain;
+  object-position: left center;
+}
+
+.dark .use-case-logo {
+  filter: brightness(0) invert(1);
+}
+
+.use-case-text h3 {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
@@ -313,7 +261,7 @@
   line-height: 1.2;
 }
 
-.use-case-team {
+.use-case-industry {
   color: var(--muted-foreground);
   font-family: "Geist Variable", ui-sans-serif, system-ui, sans-serif;
   font-size: 0.8125rem;
@@ -323,9 +271,9 @@
 .use-case-badge {
   flex: none;
   padding: 0.1875rem 0.5rem;
-  border: 1px dashed color-mix(in oklab, var(--foreground) 22%, transparent);
+  border: 1px dashed color-mix(in oklab, oklch(0.7 0.16 70) 60%, transparent);
   border-radius: 999px;
-  color: var(--muted-foreground);
+  color: oklch(0.55 0.13 65);
   font-size: 0.6875rem;
   line-height: 1.3;
   cursor: help;
@@ -382,38 +330,6 @@
 
 .use-case-quote-person > span {
   color: var(--muted-foreground);
-}
-
-.use-case-quote-logo {
-  flex: none;
-  height: 1.25rem;
-  max-width: 6rem;
-  object-fit: contain;
-}
-
-/* An empty slot until the customer approves their quote, logo, and photo. */
-.use-case-quote[data-placeholder] {
-  padding: 0.875rem 1rem;
-  border: 1px dashed color-mix(in oklab, var(--foreground) 18%, transparent);
-  border-radius: 0.75rem;
-  color: var(--muted-foreground);
-}
-
-.use-case-quote[data-placeholder] blockquote {
-  font-style: italic;
-}
-
-.use-case-quote[data-placeholder] .use-case-quote-photo {
-  border: 1px dashed color-mix(in oklab, var(--foreground) 22%, transparent);
-}
-
-.use-case-quote[data-placeholder] .use-case-quote-logo {
-  display: grid;
-  place-items: center;
-  width: 4rem;
-  border: 1px dashed color-mix(in oklab, var(--foreground) 22%, transparent);
-  border-radius: 0.25rem;
-  font-size: 0.625rem;
 }
 
 .use-case-why {

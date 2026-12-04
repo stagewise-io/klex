@@ -122,7 +122,34 @@ const MAX_CONSECUTIVE_FAILURES = 5;
 
 const voiceBriefingSchema = z.object({
   briefing: z.string().trim().min(1).max(8_000),
-  startupUserGreeting: z.string().trim().min(1).max(80),
+  startupUserGreeting: z.enum([
+    'Hi',
+    'Hallo',
+    'Bonjour',
+    'Hola',
+    'Ciao',
+    'Olá',
+    'Hoi',
+    'Hej',
+    'Hei',
+    'Cześć',
+    'Ahoj',
+    'Salut',
+    'Szia',
+    'Γεια',
+    'Привет',
+    'Привіт',
+    'Merhaba',
+    'مرحبا',
+    'שלום',
+    'नमस्ते',
+    '你好',
+    'こんにちは',
+    '안녕하세요',
+    'สวัสดี',
+    'Xin chào',
+    'Halo',
+  ]),
 });
 
 /** Upper bound for an aborted loop to settle before the transcript ends. */
@@ -1265,6 +1292,7 @@ class ChatSessionModule implements AgentSession {
     request: InteractionLeaseRequest,
     captureWatermark: () => number = () => 0,
   ): Promise<PreparedInferenceContextHandle> {
+    await this.idleCheckpointApply;
     request.signal.throwIfAborted();
     if (this._status === 'terminated') throw new Error('Session is terminated');
     if (this.deps.config.get().modelSelection.chat.length === 0)

@@ -247,6 +247,141 @@ describe('GPT-Live client delegation', () => {
     await finish();
   });
 
+  it('deduplicates and chronologically orders transcript deltas for delegation', async () => {
+    const { socket, session, finish } = await setup();
+    for (const [event_id, start_ms, end_ms, delta] of [
+      ['later', 500, 1000, 'a train'],
+      ['earlier', 0, 500, 'Find '],
+      ['later', 500, 1000, 'a train'],
+    ] as const)
+      socket.message({
+        type: 'session.input_transcript.delta',
+        event_id,
+        start_ms,
+        end_ms,
+        delta,
+      });
+    socket.message({
+      type: 'session.delegation.created',
+      event_id: 'delegate',
+      offset_ms: 1000,
+      delegation: { id: 'd1', target: 'client' },
+    });
+    expect(
+      (await session.events[Symbol.asyncIterator]().next()).value,
+    ).toMatchObject({
+      type: 'tool-call',
+      request: { input: { text: 'Find a train' } },
+    });
+    await finish();
+  });
+
+  it.each(['delegation', 'append'] as const)(
+    'does not replace a session after native %s state',
+    async (kind) => {
+      const h = prepare();
+      h.socket.open();
+      h.socket.message({ type: 'session.started', session: { id: 'client' } });
+      const session = await h.creating;
+      if (kind === 'delegation') {
+        h.socket.message({
+          type: 'session.delegation.created',
+          event_id: 'delegate',
+          offset_ms: 1000,
+          delegation: { id: 'd1', target: 'client' },
+        });
+      } else {
+        const delivery = session.sendDelivery!({
+          ...output,
+          delivery: 'silent',
+        });
+        await vi.waitFor(() =>
+          expect(
+            h.socket.sent.some((raw) => JSON.parse(raw).event_id === 'facts:0'),
+          ).toBe(true),
+        );
+        h.socket.message({
+          type: 'session.thinking.appended',
+          client_event_id: 'facts:0',
+        });
+        await delivery;
+      }
+      h.socket.readyState = 3;
+      h.socket.emit('close', 4502, Buffer.from('upstream_closed'));
+      await expect(session.closed).resolves.toMatchObject({ type: 'failed' });
+      expect(h.replacementSocket()).toBeUndefined();
+    },
+  );
+
+  it('configures a safe replacement and completes its close handshake', async () => {
+    const h = prepare('Hallo');
+    h.socket.open();
+    h.socket.message({ type: 'session.started', session: { id: 'first' } });
+    const session = await h.creating;
+    h.socket.readyState = 3;
+    h.socket.emit('close', 4502, Buffer.from('upstream_closed'));
+    const replacement = h.replacementSocket()!;
+    replacement.open();
+    expect(JSON.parse(replacement.sent[0]!).session.input.at(-1)).toMatchObject(
+      { role: 'user', content: [{ type: 'input_text', text: 'Hallo' }] },
+    );
+    replacement.message({ type: 'session.started', session: { id: 'second' } });
+    const closing = session.close();
+    let closed = false;
+    void closing.then(() => {
+      closed = true;
+    });
+    await Promise.resolve();
+    expect(closed).toBe(false);
+    expect(JSON.parse(replacement.sent.at(-1)!)).toEqual({
+      type: 'session.close',
+    });
+    replacement.message({
+      type: 'session.closed',
+      session: { id: 'second' },
+      reason: 'close_requested',
+      usage: { seconds: 1 },
+    });
+    await closing;
+  });
+
+  it('plays provider PCM as paced transport frames', async () => {
+    const { socket, session, finish } = await setup();
+    socket.message({
+      type: 'session.output_audio.delta',
+      delta: Buffer.from(new Int16Array(4800).fill(1000).buffer).toString(
+        'base64',
+      ),
+    });
+    const iterator = session.audioOutput[Symbol.asyncIterator]();
+    const frames = [];
+    for (let index = 0; index < 3; index++)
+      frames.push((await iterator.next()).value);
+    expect(frames).toEqual(
+      [0, 1, 2].map((sequence) =>
+        expect.objectContaining({
+          encoding: 'pcm-s16le',
+          sampleRateHz: 48_000,
+          channels: 1,
+          sequence,
+          timestampUs: sequence * 20_000,
+          data: expect.any(Uint8Array),
+        }),
+      ),
+    );
+    expect(frames.every((frame) => frame.data.byteLength === 1920)).toBe(true);
+    await finish();
+  });
+
+  it.each(['!!!', Buffer.alloc(1_048_578).toString('base64')])(
+    'rejects malformed or oversized provider audio',
+    async (delta) => {
+      const { socket, session } = await setup();
+      socket.message({ type: 'session.output_audio.delta', delta });
+      await expect(session.closed).resolves.toMatchObject({ type: 'failed' });
+    },
+  );
+
   it('asks for repetition rather than inventing a missing task', async () => {
     const { socket, finish } = await setup();
     socket.message({

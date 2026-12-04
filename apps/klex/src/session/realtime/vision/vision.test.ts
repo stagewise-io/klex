@@ -191,6 +191,40 @@ describe('RealtimeVision', () => {
     vi.useRealTimers();
   });
 
+  it('expires stalled video by frame arrival rather than repeated keyframe encoding', async () => {
+    const h = setup();
+    const camera = new FakeDescriptor('camera', 'camera');
+    await h.add(camera);
+    camera.current?.push(rawFrame(1, 10));
+    await h.tick();
+    expect(h.vision.snapshot?.()).toBeDefined();
+    await h.tick(11_000);
+    expect(h.vision.snapshot?.()).toBeUndefined();
+    await h.vision.close();
+    h.discovery.end();
+    await h.running;
+  });
+
+  it('clears prior visual evidence when the latest encoded frame exceeds the limit', async () => {
+    const h = setup();
+    const camera = new FakeDescriptor('camera', 'camera');
+    await h.add(camera);
+    camera.current?.push(rawFrame(1, 10));
+    await h.tick();
+    expect(h.vision.snapshot?.()).toBeDefined();
+    h.encode.mockResolvedValueOnce({
+      width: 1,
+      height: 1,
+      data: new Uint8Array(1_000_001),
+    });
+    camera.current?.push(rawFrame(2, 100));
+    await h.tick();
+    expect(h.vision.snapshot?.()).toBeUndefined();
+    await h.vision.close();
+    h.discovery.end();
+    await h.running;
+  });
+
   it('sends one screen share full size with high resolution', async () => {
     const harness = setup();
     const share = new FakeDescriptor('share', 'screenshare', 'Dana');

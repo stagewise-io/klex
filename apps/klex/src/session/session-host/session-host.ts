@@ -6,6 +6,7 @@ import type { BotIssueReporter } from '@/bot-issues';
 import type { RuntimeResource } from '@/composition/runtime';
 import type { IntrospectionScope } from '@/introspection';
 import type { Mcp } from '@/mcp';
+import type { ExtendedUIMessage } from '@/session/chat/message-types';
 import type { SessionInboxEvent } from '@/session/inbox';
 import {
   type Interaction,
@@ -96,6 +97,7 @@ class SessionHostModule implements SessionHost {
 
   /** Events retained until an active replacement accepts them. */
   private pendingEvents: SessionInboxEvent[] = [];
+  private pendingObservations: ExtendedUIMessage[] = [];
 
   /**
    * Serializes every mutation of the session (creation, replacement)
@@ -172,6 +174,7 @@ class SessionHostModule implements SessionHost {
         this.deps.logger.info('Session host closed session');
       }
       this._session = null;
+      this.pendingObservations = [];
     });
 
     this.deps.introspection.removeChild('sessions');
@@ -250,9 +253,11 @@ class SessionHostModule implements SessionHost {
           const message = toCanonicalMessage(event);
           if (message) {
             const session = this._session;
-            if (!session || session.status === 'terminated')
-              throw new SessionHostUnavailableError();
-            session.recordRealtimeObservation(message);
+            if (!session || session.status === 'terminated') {
+              if (this.pendingObservations.length >= 4096)
+                throw new Error('Observation queue overflow');
+              this.pendingObservations.push(message);
+            } else session.recordRealtimeObservation(message);
           }
         },
       };
@@ -459,6 +464,10 @@ class SessionHostModule implements SessionHost {
   }
 
   private restorePendingEvents(session: AgentSession): void {
+    while (this.pendingObservations.length) {
+      session.recordRealtimeObservation(this.pendingObservations[0]!);
+      this.pendingObservations.shift();
+    }
     if (this.pendingEvents.length === 0) return;
     const events = this.pendingEvents;
     session.restorePendingEvents(events);

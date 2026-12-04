@@ -68,7 +68,11 @@ class RealtimeBridgeExtension implements Extension {
         (request) =>
           !['completed', 'failed', 'cancelled'].includes(request.state),
       )
-      .map(({ image: _image, ...request }) => request);
+      .map(({ requestId, revision, state }) => ({
+        requestId,
+        revision,
+        state,
+      }));
     if (pending.length) {
       this.deps.inbox.send({
         sourceEnv: SOURCE,
@@ -79,7 +83,7 @@ class RealtimeBridgeExtension implements Extension {
           content: [
             {
               type: 'text',
-              text: `Execution endpoint replaced. Reconcile these pending requests with existing history and tool evidence; do not blindly repeat actions. No new authorization is implied.\n${JSON.stringify(pending)}`,
+              text: `Execution endpoint replaced. Reconcile these pending request identities with existing history and tool evidence; use getRealtimeState for details. Do not blindly repeat actions. No new authorization is implied.\n${JSON.stringify(pending)}`,
             },
           ],
         },
@@ -165,7 +169,9 @@ class RealtimeBridgeExtension implements Extension {
     };
   }
 
-  getProvisionalStepContext(): ProvisionalStepContext {
+  getProvisionalStepContext(
+    history: readonly ExtendedUIMessage[],
+  ): ProvisionalStepContext {
     const requests = this.interaction
       .requests()
       .filter(
@@ -178,6 +184,23 @@ class RealtimeBridgeExtension implements Extension {
       }));
     const callId = this.interaction.activeCallId;
     if (!callId && requests.length === 0) return { parts: [] };
+    const text = JSON.stringify({ activeCallId: callId ?? null, requests });
+    for (let index = history.length - 1; index >= 0; index--) {
+      const previous = history[index]?.parts.find(
+        (part) =>
+          part.type === 'data-context' &&
+          part.data.sourceEnv === SOURCE &&
+          part.data.metadata.kind === 'voice-work-state',
+      );
+      if (previous?.type === 'data-context') {
+        if (
+          previous.data.content[0]?.type === 'text' &&
+          previous.data.content[0].text === text
+        )
+          return { parts: [] };
+        break;
+      }
+    }
     return {
       parts: [
         {
@@ -188,10 +211,7 @@ class RealtimeBridgeExtension implements Extension {
             content: [
               {
                 type: 'text',
-                text: JSON.stringify({
-                  activeCallId: callId ?? null,
-                  requests,
-                }),
+                text,
               },
             ],
           },

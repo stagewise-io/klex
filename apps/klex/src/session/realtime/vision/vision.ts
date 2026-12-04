@@ -68,6 +68,7 @@ interface TileState {
   /** Unique per opened source, so a reopened track never reuses a composite. */
   readonly generation: number;
   latest?: RawVideoFrame;
+  arrivedAt?: number;
   reopenTimer?: ReturnType<typeof setTimeout>;
 }
 
@@ -217,6 +218,7 @@ class RealtimeVisionModule implements RealtimeVision {
       for await (const frame of tile.source.readable) {
         if (!this.owns(tile)) break;
         tile.latest = frame;
+        tile.arrivedAt = this.now();
       }
     } catch (error) {
       this.deps.logger.debug(
@@ -297,7 +299,13 @@ class RealtimeVisionModule implements RealtimeVision {
   }
 
   private async sendComposite(tiles: readonly TileState[]): Promise<void> {
-    const frames = tiles.map((tile) => tile.latest);
+    const now = this.now();
+    const arrivals = tiles.map((tile) => tile.arrivedAt);
+    const frames = tiles.map((tile, index) =>
+      arrivals[index] !== undefined && now - arrivals[index]! <= 10_000
+        ? tile.latest
+        : undefined,
+    );
     if (frames.every((frame) => frame === undefined)) return;
     const first = frames[0];
     const layout = compositeLayout(
@@ -313,7 +321,6 @@ class RealtimeVisionModule implements RealtimeVision {
         frames[index]?.rotation ?? null,
       ]),
     ]);
-    const now = this.now();
     const previous = this.lastSent;
     const sequences = frames.map((frame) => frame?.sequence);
     const keyframeDue = !previous || now - previous.at >= KEYFRAME_INTERVAL_MS;
@@ -353,13 +360,21 @@ class RealtimeVisionModule implements RealtimeVision {
         { quality: JPEG_QUALITY },
       );
       if (this.closed || tiles.some((tile) => !this.owns(tile))) return;
-      if (still.data.byteLength <= 1_000_000)
-        this.latestSnapshot = {
-          data: Buffer.from(still.data).toString('base64'),
-          mimeType: 'image/jpeg',
-          capturedAt: now,
-          sources: describeTiles(tiles.map((tile) => tile.descriptor)),
-        };
+      this.latestSnapshot =
+        still.data.byteLength <= 1_000_000
+          ? {
+              data: Buffer.from(still.data).toString('base64'),
+              mimeType: 'image/jpeg',
+              capturedAt: Math.min(
+                ...tiles.flatMap((_tile, index) =>
+                  frames[index] && arrivals[index] !== undefined
+                    ? [arrivals[index]!]
+                    : [],
+                ),
+              ),
+              sources: describeTiles(tiles.map((tile) => tile.descriptor)),
+            }
+          : undefined;
       await this.deps.input.write({
         mimeType: 'image/jpeg',
         width: still.width,

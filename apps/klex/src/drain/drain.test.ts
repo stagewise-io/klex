@@ -16,19 +16,19 @@ const logging = { child: () => logger } as unknown as RootLogger;
 const UPDATE: DrainRequest = {
   reason: 'update',
   timeoutMs: 10_000,
-  pauseWhileLeased: true,
+  pauseWhileCalling: true,
 };
 const TERMINATION: DrainRequest = {
   reason: 'termination',
   timeoutMs: 10_000,
-  pauseWhileLeased: false,
+  pauseWhileCalling: false,
 };
 
 function createHarness() {
   const host = { quiescent: false, leased: false };
   const sessionHost = {
     isQuiescent: vi.fn(() => host.quiescent),
-    isInteractionLeased: vi.fn(() => host.leased),
+    hasActiveRealtimeCall: vi.fn(() => host.leased),
     beginDrain: vi.fn(),
   };
   const mcp = {
@@ -117,6 +117,21 @@ describe('Drain', () => {
     expect(outcome).toBe('timed-out');
   });
 
+  it('does not drain an idle call until delivery detaches', async () => {
+    const harness = createHarness();
+    harness.host.quiescent = true;
+    harness.host.leased = true;
+    let outcome: string | undefined;
+    void harness.drain.drain(UPDATE).then((value) => {
+      outcome = value;
+    });
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(outcome).toBeUndefined();
+    harness.host.leased = false;
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(outcome).toBe('drained');
+  });
+
   it('counts leased time as wall clock when not pausing', async () => {
     const harness = createHarness();
     harness.host.leased = true;
@@ -166,6 +181,7 @@ describe('Drain', () => {
     expect(harness.mcp.pausePushDelivery).toHaveBeenCalledTimes(1);
 
     harness.host.quiescent = true;
+    harness.host.leased = false;
     await vi.advanceTimersByTimeAsync(1_000);
     expect(update).toBe('drained');
     expect(harness.mcp.acknowledgeDeliveredEvents).toHaveBeenCalledTimes(1);

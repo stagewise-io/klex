@@ -70,6 +70,7 @@ import { createMemoryRecall } from '@/session/chat/extensions/memory/recall';
 import { createEntityStore } from '@/session/chat/extensions/memory/writer/entities';
 import { createNameLoaderExt } from '@/session/chat/extensions/name-loader';
 import { createReadAttachmentExt } from '@/session/chat/extensions/read-attachment/read-attachment';
+import { createRealtimeBridgeExt } from '@/session/chat/extensions/realtime-bridge';
 import { createSkillsExt } from '@/session/chat/extensions/skills';
 import { createSoul, createSoulExt } from '@/session/chat/extensions/soul';
 import { createTimeExt } from '@/session/chat/extensions/time';
@@ -79,6 +80,7 @@ import {
 } from '@/session/chat/extensions/todos';
 import { createVoiceCapabilityExt } from '@/session/chat/extensions/voice-capability';
 import systemPrompt from '@/session/chat/utils/system-prompt.md';
+import { createInteraction } from '@/session/interaction';
 import {
   createProductionMediaTransportConnector,
   createRealtime,
@@ -723,11 +725,14 @@ class ApplicationModule implements Application {
     const todoList = createTodoList();
     const todosExt = createTodosExt({ todoList });
 
+    const interaction = createInteraction();
+
     // Default session: full extension set + MCP access.
     const defaultSessionFactory = makeSessionFactory([
       createEffortExt,
       createNameLoaderExt,
       createSoulExt,
+      createRealtimeBridgeExt(interaction),
       createJsReplSandboxExt,
       createContextCompactionExt,
       defaultTimeExt,
@@ -780,6 +785,7 @@ class ApplicationModule implements Application {
       introspection: introspector,
       sessionFactory: defaultSessionFactory,
       basePrompt: systemPrompt,
+      interaction,
     });
 
     const soul = createSoul({
@@ -985,7 +991,7 @@ class ApplicationModule implements Application {
         drain.drain({
           reason: 'termination',
           timeoutMs: terminationDrainTimeoutMs,
-          pauseWhileLeased: false,
+          pauseWhileCalling: false,
         }),
       );
     };

@@ -8,6 +8,7 @@ import {
 
 import type {
   Mcp,
+  McpPushNotification,
   McpRealtimeMediaAvailability,
   McpRealtimeMediaNotification,
 } from '@/mcp';
@@ -16,14 +17,15 @@ import type {
   MediaTransport,
   MediaTransportConnector,
 } from '@/media-transport';
+import { BoundedAsyncQueue } from '@/media-transport/async-queue';
 import { SessionInboxUrgency } from '@/session/inbox';
 import type {
   ConversationHost,
   ExternalInteractionContext,
-  InteractionLease,
   InteractionModelMetadata,
   InteractionUpdateEnvelope,
   PreparedInferenceContextHandle,
+  RealtimeConversationAttachment,
 } from '@/session/interaction';
 import { REALTIME_SOURCE_ENV } from '@/session/interaction/commit-messages';
 import {
@@ -31,6 +33,7 @@ import {
   setRealtimeSessionCount,
 } from '@/telemetry-metrics';
 
+import { DELEGATION_TOOL, delegationSchema } from './delegation';
 import type {
   RealtimeModelEvent,
   RealtimeModelSession,
@@ -80,7 +83,7 @@ interface ActiveRealtimeSession {
   transport?: MediaTransport;
   processor?: RealtimeModelSession;
   vision?: RealtimeVision;
-  lease?: InteractionLease;
+  lease?: RealtimeConversationAttachment;
   contextHandle?: PreparedInferenceContextHandle;
   callConfiguration?: {
     model: InteractionModelMetadata;
@@ -89,6 +92,11 @@ interface ActiveRealtimeSession {
   contextSettled: boolean;
   externalContext?: ExternalInteractionContext;
   contextInvalid?: boolean;
+  recordedEvents?: Set<string>;
+  mcpEvents: BoundedAsyncQueue<InteractionUpdateEnvelope>;
+  mcpEventIds: Set<string>;
+  mcpEventCount: number;
+  pendingMcpEvents: number;
   setup?: Promise<void>;
   modelEventTask?: Promise<void>;
   tasks: Promise<void>[];
@@ -100,6 +108,7 @@ class RealtimeSessionCoordinatorModule implements RealtimeSessionCoordinator {
   private started = false;
   private notificationUnsubscribe: (() => void) | undefined;
   private availabilityUnsubscribe: (() => void) | undefined;
+  private pushUnsubscribe: (() => void) | undefined;
   private unregisterActivityProvider: (() => void) | undefined;
 
   constructor(
@@ -125,6 +134,9 @@ class RealtimeSessionCoordinatorModule implements RealtimeSessionCoordinator {
       this.unregisterActivityProvider = registerActivityStateProviders({
         getRealtimeSessionCount: () => this.sessions.size,
       });
+      this.pushUnsubscribe = this.deps.mcp.onPushNotification((event) =>
+        this.handlePushNotification(event),
+      );
       this.notificationUnsubscribe = this.deps.mcp.onRealtimeMediaNotification(
         (event) => this.handleNotification(event),
       );
@@ -176,16 +188,85 @@ class RealtimeSessionCoordinatorModule implements RealtimeSessionCoordinator {
         cleanupError ??= error;
       }
     };
+    const pushUnsubscribe = this.pushUnsubscribe;
+    this.pushUnsubscribe = undefined;
     const notificationUnsubscribe = this.notificationUnsubscribe;
     const availabilityUnsubscribe = this.availabilityUnsubscribe;
     const unregisterActivityProvider = this.unregisterActivityProvider;
     this.notificationUnsubscribe = undefined;
     this.availabilityUnsubscribe = undefined;
     this.unregisterActivityProvider = undefined;
+    cleanup(pushUnsubscribe);
     cleanup(notificationUnsubscribe);
     cleanup(availabilityUnsubscribe);
     cleanup(unregisterActivityProvider);
     if (cleanupError) throw cleanupError;
+  }
+
+  private handlePushNotification(notification: McpPushNotification): void {
+    if (!this.started) return;
+    for (const session of this.sessions.values()) {
+      if (
+        session.namespace !== notification.namespace ||
+        session.finish ||
+        session.controller.signal.aborted
+      )
+        continue;
+      const eventId = `${notification.namespace}:${notification.event.eventId}`;
+      if (session.mcpEventIds.has(eventId)) continue;
+      // Voice must never hold up durable MCP ingestion/acknowledgement.
+      // End the voice attachment explicitly rather than silently losing events.
+      if (session.pendingMcpEvents >= 256 || session.mcpEventIds.size >= 4096) {
+        this.failSession(
+          session,
+          new Error('MCP voice context capacity exceeded'),
+          'MCP voice context forwarding failed',
+        );
+        continue;
+      }
+      const serialized = JSON.stringify(
+        notification.occurrence ?? notification.event,
+      );
+      const text =
+        serialized.length > 32_000
+          ? `${serialized.slice(0, 32_000)}\n[Event truncated to 32000 characters]`
+          : serialized;
+      session.mcpEventIds.add(eventId);
+      session.pendingMcpEvents++;
+      void session.mcpEvents
+        .push({
+          sequence: ++session.mcpEventCount,
+          eventId,
+          requestResponse: false,
+          event: {
+            eventId,
+            sourceEnv: notification.namespace,
+            urgency: SessionInboxUrgency.Default,
+            context: {
+              sourceEnv: notification.namespace,
+              metadata: { kind: 'call-host-mcp-event' },
+              content: [{ type: 'text', text }],
+            },
+          },
+        })
+        .catch(() => undefined);
+    }
+  }
+
+  private async forwardMcpEvents(
+    session: ActiveRealtimeSession,
+    processor: RealtimeModelSession,
+  ): Promise<void> {
+    try {
+      for await (const update of session.mcpEvents) {
+        session.pendingMcpEvents--;
+        if (session.finish || session.controller.signal.aborted) return;
+        await processor.sendUpdate(update);
+      }
+    } catch (error) {
+      if (!session.finish && !session.controller.signal.aborted)
+        this.failSession(session, error, 'MCP voice context forwarding failed');
+    }
   }
 
   private async handleNotification(
@@ -227,6 +308,10 @@ class RealtimeSessionCoordinatorModule implements RealtimeSessionCoordinator {
       contextSettled: false,
       ...(parsedContext?.success && { externalContext: parsedContext.data }),
       ...(parsedContext && !parsedContext.success && { contextInvalid: true }),
+      mcpEvents: new BoundedAsyncQueue(256),
+      mcpEventIds: new Set(),
+      mcpEventCount: 0,
+      pendingMcpEvents: 0,
       tasks: [],
     };
     this.sessions.set(key, session);
@@ -277,24 +362,6 @@ class RealtimeSessionCoordinatorModule implements RealtimeSessionCoordinator {
     session.lease = lease;
     if (session.controller.signal.aborted) return;
 
-    const accepted = await this.deps.mcp.acceptRealtimeMediaSession(
-      session.namespace,
-      session.sessionId,
-    );
-    session.accepted = true;
-    if (session.controller.signal.aborted) return;
-
-    const descriptor = liveKitDescriptorFrom(accepted.transport);
-    const transport = await this.deps.mediaTransportConnector.connect(
-      descriptor,
-      { signal: session.controller.signal },
-    );
-    session.transport = transport;
-    if (session.controller.signal.aborted) {
-      await transport.close();
-      return;
-    }
-
     const handle = await lease.bootstrap();
     if (session.controller.signal.aborted) {
       handle.rollback();
@@ -312,14 +379,36 @@ class RealtimeSessionCoordinatorModule implements RealtimeSessionCoordinator {
     });
     session.processor = processor;
     if (session.controller.signal.aborted) {
-      await Promise.allSettled([transport.close(), processor.close()]);
+      await processor.close();
+      return;
+    }
+    // Keep the call ringing while briefing and voice-provider startup run.
+    // Preparation can outlive the offer; never accept an expired call.
+    if (Date.parse(offer.expiresAt) <= this.deps.now()) {
+      void this.finishSession(session, { notifyRemote: true });
+      return;
+    }
+    const accepted = await this.deps.mcp.acceptRealtimeMediaSession(
+      session.namespace,
+      session.sessionId,
+    );
+    session.accepted = true;
+    if (session.controller.signal.aborted) return;
+    const descriptor = liveKitDescriptorFrom(accepted.transport);
+    const transport = await this.deps.mediaTransportConnector.connect(
+      descriptor,
+      { signal: session.controller.signal },
+    );
+    session.transport = transport;
+    if (session.controller.signal.aborted) {
+      await transport.close();
       return;
     }
     this.settleContext(session, 'commit');
 
     const startedTimestamp = this.timestamp();
     const startedEventId = `realtime:${session.namespace}:${session.sessionId}:started`;
-    await lease.commit({
+    lease.record({
       type: 'session-started',
       eventId: startedEventId,
       timestamp: startedTimestamp,
@@ -353,6 +442,7 @@ class RealtimeSessionCoordinatorModule implements RealtimeSessionCoordinator {
     await processor.sendUpdate({
       sequence: 0,
       eventId: startedEventId,
+      modelText: handle.context.startupUserGreeting ?? 'Hi',
       event: {
         eventId: startedEventId,
         sourceEnv: REALTIME_SOURCE_ENV,
@@ -366,19 +456,22 @@ class RealtimeSessionCoordinatorModule implements RealtimeSessionCoordinator {
           content: [
             {
               type: 'text',
-              text: 'A realtime voice call connected. Greet the user briefly to start the conversation.',
+              text: 'Voice call connected. Participants can hear you now.',
             },
           ],
         },
       },
       requestResponse: true,
     });
-    session.tasks.push(this.forwardUpdates(session, lease, processor));
+    session.tasks.push(
+      this.forwardMcpEvents(session, processor),
+      this.forwardUpdates(session, lease, processor),
+    );
     this.deps.logger.info(
       {
         namespace: session.namespace,
         externalMediaSessionId: session.sessionId,
-        canonicalSessionId: lease.sessionId,
+        canonicalSessionId: 'default',
         leaseId: lease.id,
         historyRevision: handle.context.historyRevision,
         updateWatermark: handle.context.updateWatermark,
@@ -389,9 +482,9 @@ class RealtimeSessionCoordinatorModule implements RealtimeSessionCoordinator {
 
   private async acquireLease(
     session: ActiveRealtimeSession,
-  ): Promise<InteractionLease | undefined> {
+  ): Promise<RealtimeConversationAttachment | undefined> {
     try {
-      return await this.deps.conversationHost.acquireInteractionLease({
+      return await this.deps.conversationHost.attachRealtime!({
         mode: 'realtime',
         externalSessionId: session.sessionId,
         ...(session.externalContext !== undefined && {
@@ -428,18 +521,16 @@ class RealtimeSessionCoordinatorModule implements RealtimeSessionCoordinator {
 
   private async forwardUpdates(
     session: ActiveRealtimeSession,
-    lease: InteractionLease,
+    lease: RealtimeConversationAttachment,
     processor: RealtimeModelSession,
   ): Promise<void> {
     try {
       for await (const update of lease.updates) {
         if (session.controller.signal.aborted) return;
-        await this.forwardUpdate(
-          lease,
-          processor,
-          update,
-          session.controller.signal,
-        );
+        if (!lease.isCurrent(update)) continue;
+        if (!processor.sendDelivery)
+          throw new Error('Provider does not implement voice delivery');
+        await processor.sendDelivery(update, () => lease.isCurrent(update));
       }
     } catch (error) {
       if (!session.controller.signal.aborted)
@@ -447,39 +538,15 @@ class RealtimeSessionCoordinatorModule implements RealtimeSessionCoordinator {
     }
   }
 
-  private async forwardUpdate(
-    lease: InteractionLease,
-    processor: RealtimeModelSession,
-    update: InteractionUpdateEnvelope,
-    signal: AbortSignal,
-  ): Promise<void> {
-    // Shared awaited boundary covers all three provider adapters and replay logs.
-    signal.throwIfAborted();
-    const prepared = (await lease.prepareUpdate?.(update, signal)) ?? update;
-    signal.throwIfAborted();
-    await processor.sendUpdate(prepared);
-    lease.acknowledgeUpdate(update.sequence);
-    this.deps.logger.debug(
-      {
-        leaseId: lease.id,
-        canonicalSessionId: lease.sessionId,
-        updateSequence: update.sequence,
-        eventId: update.eventId,
-        requestResponse: update.requestResponse,
-      },
-      'Forwarded canonical update to realtime provider',
-    );
-  }
-
   private async consumeModelEvents(
     session: ActiveRealtimeSession,
-    lease: InteractionLease,
+    lease: RealtimeConversationAttachment,
     processor: RealtimeModelSession,
   ): Promise<void> {
     try {
       for await (const event of processor.events) {
         if (session.controller.signal.aborted) return;
-        await this.handleModelEvent(lease, processor, event);
+        await this.handleModelEvent(lease, processor, event, session);
       }
     } catch (error) {
       if (!session.controller.signal.aborted)
@@ -492,23 +559,31 @@ class RealtimeSessionCoordinatorModule implements RealtimeSessionCoordinator {
   }
 
   private async handleModelEvent(
-    lease: InteractionLease,
+    lease: RealtimeConversationAttachment,
     processor: RealtimeModelSession,
     event: RealtimeModelEvent,
+    session?: ActiveRealtimeSession,
   ): Promise<void> {
     if (event.type === 'invalid-tool-call') {
       await processor.sendToolResult(event.result);
       return;
     }
+    if (event.type !== 'tool-call' && session) {
+      session.recordedEvents ??= new Set();
+      if (session.recordedEvents.has(event.eventId)) return;
+      if (session.recordedEvents.size >= 4096)
+        throw new Error('Voice observation capacity exceeded');
+      session.recordedEvents.add(event.eventId);
+    }
     if (event.type === 'approximate-transcript-group') {
-      await lease.commit({
+      lease.record({
         ...event,
         timestamp: this.timestamp(),
       });
       return;
     }
     if (event.type !== 'tool-call') {
-      await lease.commit({
+      lease.record({
         type: event.type,
         eventId: event.eventId,
         timestamp: this.timestamp(),
@@ -519,69 +594,48 @@ class RealtimeSessionCoordinatorModule implements RealtimeSessionCoordinator {
       });
       return;
     }
-    await lease.commit({
-      type: 'tool-call',
-      eventId: event.eventId,
-      timestamp: this.timestamp(),
-      request: event.request,
-    });
-    this.deps.logger.debug(
-      {
-        leaseId: lease.id,
-        canonicalSessionId: lease.sessionId,
-        toolExecutionId: event.request.executionId,
-        toolName: event.request.name,
-      },
-      'Executing realtime tool call through canonical session',
-    );
-    const result = await lease.executeTool(event.request);
-    const committed = await lease.commit({
-      type: 'tool-result',
-      eventId: `${event.eventId}:result`,
-      timestamp: this.timestamp(),
-      result,
-    });
-    if (committed?.contextText)
-      await processor.sendUpdate({
-        sequence: 0,
-        eventId: `${event.eventId}:memory-context`,
-        requestResponse: false,
-        event: {
-          eventId: `${event.eventId}:memory-context`,
-          sourceEnv: REALTIME_SOURCE_ENV,
-          urgency: SessionInboxUrgency.Default,
-          context: {
-            sourceEnv: REALTIME_SOURCE_ENV,
-            metadata: { kind: 'memory-context' },
-            content: [{ type: 'text', text: committed.contextText }],
-          },
-        },
+    let result: import('@/session/interaction').InteractionToolResult;
+    try {
+      if (event.request.name !== DELEGATION_TOOL.name)
+        throw new Error('Execution tools are forbidden');
+      const input = delegationSchema.parse(event.request.input);
+      const image = session?.vision?.snapshot?.();
+      const request = lease.submit({
+        ...input,
+        text: image
+          ? input.text
+          : `${input.text}\n[No fresh visual frame is available; do not assume the default agent can see the scene.]`,
+        image,
+        eventId: event.eventId,
       });
+      result = {
+        executionId: event.request.executionId,
+        status: 'success',
+        output: {
+          status: 'accepted',
+          callId: request.callId,
+          requestId: request.requestId,
+          revision: request.revision,
+        },
+      };
+    } catch {
+      result = {
+        executionId: event.request.executionId,
+        status: 'error',
+        code: 'invalid-input',
+        error: 'Delegation invalid or unavailable; no new work accepted.',
+        retryable: true,
+      };
+    }
     await processor.sendToolResult(result);
   }
 
   private async monitorLease(
     session: ActiveRealtimeSession,
-    lease: InteractionLease,
+    lease: RealtimeConversationAttachment,
   ): Promise<void> {
-    const closure = await lease.closed;
+    await lease.closed;
     if (session.controller.signal.aborted) return;
-    if (closure.type === 'failed') {
-      this.failSession(session, closure.error, 'Realtime interaction failed');
-      return;
-    }
-    if (closure.type === 'revoked') {
-      this.deps.logger.info(
-        {
-          namespace: session.namespace,
-          externalMediaSessionId: session.sessionId,
-          canonicalSessionId: lease.sessionId,
-          leaseId: lease.id,
-          releaseReason: closure.reason,
-        },
-        'Realtime interaction lease revoked',
-      );
-    }
     void this.finishSession(session, { notifyRemote: session.accepted });
   }
 
@@ -599,21 +653,13 @@ class RealtimeSessionCoordinatorModule implements RealtimeSessionCoordinator {
             ...(reason !== undefined && { reason }),
           }
         : undefined;
-    await lease
-      .release('realtime-session-ended', finalEvent)
-      .catch((error: unknown) => {
-        this.deps.logger.warn(
-          {
-            error,
-            namespace: session.namespace,
-            externalMediaSessionId: session.sessionId,
-            canonicalSessionId: lease.sessionId,
-            leaseId: lease.id,
-            releaseReason: 'realtime-session-ended',
-          },
-          'Realtime interaction lease release failed',
-        );
-      });
+    try {
+      if (finalEvent) lease.record(finalEvent);
+    } catch (error) {
+      this.deps.logger.warn({ error }, 'Final voice observation unavailable');
+    } finally {
+      lease.detach('realtime-session-ended');
+    }
   }
 
   private settleContext(
@@ -712,7 +758,7 @@ class RealtimeSessionCoordinatorModule implements RealtimeSessionCoordinator {
         errorStack: error instanceof Error ? error.stack : undefined,
         namespace: session.namespace,
         externalMediaSessionId: session.sessionId,
-        canonicalSessionId: session.lease?.sessionId,
+        canonicalSessionId: 'default',
         leaseId: session.lease?.id,
         accepted: session.accepted,
         source: metadata?.source,
@@ -739,10 +785,12 @@ class RealtimeSessionCoordinatorModule implements RealtimeSessionCoordinator {
     options: { notifyRemote: boolean },
   ): Promise<void> {
     if (session.finish) return session.finish;
+    session.mcpEvents.clear({ discardPendingWriters: true });
+    session.mcpEvents.close();
     session.finish = (async () => {
       if (!session.lease)
         session.acquisitionController.abort('realtime-session-ended');
-      if (!session.processor)
+      if (!session.processor || !session.accepted)
         session.controller.abort('realtime-session-ended');
       const setupSettled = await waitForSettlement(
         [session.setup],
@@ -814,7 +862,7 @@ class RealtimeSessionCoordinatorModule implements RealtimeSessionCoordinator {
         {
           namespace: session.namespace,
           externalMediaSessionId: session.sessionId,
-          canonicalSessionId: lease?.sessionId,
+          canonicalSessionId: 'default',
           leaseId: lease?.id,
           releaseReason: 'realtime-session-ended',
         },
@@ -826,14 +874,14 @@ class RealtimeSessionCoordinatorModule implements RealtimeSessionCoordinator {
 
   private logTeardownTimeout(
     session: ActiveRealtimeSession,
-    lease: InteractionLease | undefined,
+    lease: RealtimeConversationAttachment | undefined,
     phase: string,
   ): void {
     this.deps.logger.warn(
       {
         namespace: session.namespace,
         externalMediaSessionId: session.sessionId,
-        canonicalSessionId: lease?.sessionId,
+        canonicalSessionId: 'default',
         leaseId: lease?.id,
         phase,
         timeoutMs: TEARDOWN_PHASE_TIMEOUT_MS,

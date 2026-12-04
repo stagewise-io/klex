@@ -81,11 +81,12 @@ async function setup(
   startupTimeoutMs = 1_000,
   contextOverride?: Partial<PreparedInferenceContext>,
   voiceId?: string,
+  modelId = config.modelId,
 ) {
   const socket = new FakeSocket();
   const factory = createGeminiLiveProcessorFactory({
     logging,
-    config: { ...config, ...(voiceId !== undefined && { voiceId }) },
+    config: { ...config, modelId, ...(voiceId !== undefined && { voiceId }) },
     startupTimeoutMs,
     connect: () => socket,
   });
@@ -120,6 +121,119 @@ async function setup(
   });
   return { socket, promise, controller };
 }
+
+it('acknowledges blocking-only delegation once and delivers later facts as context', async () => {
+  const { socket, promise, controller } = await setup(
+    1_000,
+    undefined,
+    undefined,
+    'gemini-3.1-flash-live-preview',
+  );
+  socket.open();
+  expect(
+    JSON.parse(socket.sent[0]!).setup.tools[0].functionDeclarations[0],
+  ).not.toHaveProperty('behavior');
+  socket.message({ setupComplete: {} });
+  const processor = await promise;
+  socket.message({
+    toolCall: {
+      functionCalls: [
+        {
+          id: 'compat',
+          name: 'think',
+          args: { intent: 'task', text: 'Work' },
+        },
+      ],
+    },
+  });
+  await processor.sendToolResult({
+    executionId: 'compat',
+    status: 'success',
+    output: { requestId: 'r1', status: 'accepted' },
+  });
+  socket.message({ serverContent: { turnComplete: true } });
+  await processor.sendDelivery!({
+    eventId: 'done',
+    callId: 'call',
+    requestId: 'r1',
+    revision: 1,
+    sequence: 1,
+    kind: 'result',
+    text: 'Done',
+    delivery: 'when-idle',
+  });
+  const sent = socket.sent.map((raw) => JSON.parse(raw));
+  expect(sent.filter((event) => event.toolResponse)).toHaveLength(1);
+  expect(sent.at(-1)).toHaveProperty('clientContent.turnComplete', true);
+  controller.abort();
+});
+
+it('closes non-blocking delegation immediately and delivers eventual facts separately', async () => {
+  const { setupMsg, socket, processor, controller } = await activate();
+  expect(setupMsg.setup.tools[0].functionDeclarations).toHaveLength(1);
+  expect(setupMsg.setup.tools[0].functionDeclarations[0]).toMatchObject({
+    name: 'think',
+    behavior: 'NON_BLOCKING',
+  });
+  socket.message({
+    toolCall: {
+      functionCalls: [
+        {
+          id: 'delegate',
+          name: 'think',
+          args: { intent: 'task', text: 'Look up a train' },
+        },
+      ],
+    },
+  });
+  await processor.sendToolResult({
+    executionId: 'delegate',
+    status: 'success',
+    output: { requestId: 'r1', status: 'accepted' },
+  });
+  const receipt = socket.sent
+    .map((raw) => JSON.parse(raw))
+    .filter((event) => event.toolResponse);
+  expect(receipt).toHaveLength(1);
+  expect(receipt[0].toolResponse.functionResponses[0]).toMatchObject({
+    id: 'delegate',
+    response: {
+      scheduling: 'SILENT',
+      result: { requestId: 'r1', status: 'accepted' },
+    },
+  });
+  socket.message({ serverContent: { turnComplete: true } });
+  // A new caller turn and spoken response can happen before Chat completes.
+  socket.message({
+    serverContent: {
+      inputTranscription: { text: 'While you remember, hello' },
+      outputTranscription: { text: 'Hello.' },
+      turnComplete: true,
+    },
+  });
+  await processor.sendDelivery!({
+    eventId: 'result',
+    callId: 'call',
+    requestId: 'r1',
+    revision: 1,
+    sequence: 1,
+    kind: 'result',
+    text: 'Noon train',
+    delivery: 'when-idle',
+  });
+  const responses = socket.sent
+    .map((raw) => JSON.parse(raw))
+    .filter((event) => event.toolResponse);
+  expect(responses).toHaveLength(1);
+  expect(
+    JSON.stringify(socket.sent.map((raw) => JSON.parse(raw)).at(-1)),
+  ).toContain('Noon train');
+  expect(socket.sent.map((raw) => JSON.parse(raw)).at(-1)).toHaveProperty(
+    'clientContent.turnComplete',
+    true,
+  );
+  controller.abort();
+});
 
 async function activate(contextOverride?: Partial<PreparedInferenceContext>) {
   const harness = await setup(1_000, contextOverride);
@@ -171,13 +285,11 @@ describe('Gemini live processor', () => {
       'You are Klex Gemini.',
     );
     const declaration = setupMsg.setup.tools[0].functionDeclarations[0];
-    expect(declaration.name).toBe('get_weather');
+    expect(declaration.name).toBe('think');
     expect(declaration.parameters).toBeUndefined();
-    expect(declaration.parametersJsonSchema).toEqual({
-      $schema: 'https://json-schema.org/draft/2020-12/schema',
-      type: 'object',
-      properties: { city: { type: 'string' } },
-    });
+    expect(declaration.parametersJsonSchema.properties).toHaveProperty(
+      'intent',
+    );
 
     harness.socket.message({ setupComplete: {} });
     await expect(harness.promise).resolves.toBeDefined();
@@ -208,9 +320,8 @@ describe('Gemini live processor', () => {
       tools: [{ name: 'useSlackApi', inputSchema }],
     });
     const declaration = setupMsg.setup.tools[0].functionDeclarations[0];
-    expect(
-      declaration.parametersJsonSchema.$defs.__schema0.anyOf,
-    ).toContainEqual({ type: 'array', items: {} });
+    expect(declaration.name).toBe('think');
+    expect(declaration.parametersJsonSchema).not.toHaveProperty('$defs');
     expect(JSON.stringify(declaration.parametersJsonSchema)).not.toContain(
       '"additionalProperties":{"$ref"',
     );
@@ -551,6 +662,7 @@ describe('Gemini live processor', () => {
       name: 'get_weather',
       response: {
         result: { temperature: 18, unit: 'C' },
+        scheduling: 'SILENT',
       },
     });
     await processor.close();

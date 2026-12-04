@@ -145,7 +145,6 @@ describe('createRealtime', () => {
           modelId: 'gpt-live-1',
           apiKey: 'test-key',
           baseUrl: 'https://example.test/v1',
-          responsesModelId: 'gpt-5.6-luna',
         },
       },
       ownedConnector: connector,

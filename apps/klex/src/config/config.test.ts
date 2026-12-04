@@ -2006,7 +2006,6 @@ describe('config v2', () => {
         modelId: 'gpt-live-1',
         apiKey: 'sk-live',
         baseUrl: 'https://openai.example/v1',
-        responsesModelId: 'gpt-5.6-terra',
       },
     });
     expect(config.resolveRealtimeProvider()?.model).not.toHaveProperty(
@@ -2022,7 +2021,7 @@ describe('config v2', () => {
     });
     expect(config.resolveRealtimeProvider()).toMatchObject({
       kind: 'openai-live',
-      config: { responsesModelId: 'gpt-5.6-luna' },
+      config: { modelId: 'gpt-live-1' },
     });
     await config.writeProviderInstance('gemini-voice', {
       type: 'google-gemini',
@@ -2091,8 +2090,8 @@ describe('config v2', () => {
       },
     });
 
-    expect(() => config.resolveRealtimeProvider()).toThrow(
-      'responsesModelId must be a non-empty string',
+    expect(config.resolveRealtimeProvider()?.config).not.toHaveProperty(
+      'responsesModelId',
     );
     await config.close();
   });
@@ -2146,30 +2145,29 @@ describe('config v2', () => {
           modelId: 'gpt-live-1',
           apiKey: 'sk_sw_synthetic',
           baseUrl: 'https://gateway.example/v1',
-          responsesModelId: 'gpt-6-luna',
         },
       });
 
       await selectVoice('gpt-live-1', {
         openai: { live: { responsesModelId: 'gpt-6-terra' } },
       });
-      expect(config.resolveRealtimeProvider()?.config).toMatchObject({
-        responsesModelId: 'gpt-6-terra',
-      });
+      expect(config.resolveRealtimeProvider()?.config).not.toHaveProperty(
+        'responsesModelId',
+      );
       await selectVoice('gpt-live-1', {
         openai: { live: { responsesModelId: 'gpt-6-terra' } },
         'klex-cloud': { live: {} },
       });
-      expect(config.resolveRealtimeProvider()?.config).toMatchObject({
-        responsesModelId: 'gpt-6-terra',
-      });
+      expect(config.resolveRealtimeProvider()?.config).not.toHaveProperty(
+        'responsesModelId',
+      );
       await selectVoice('gpt-live-1', {
         openai: { live: { responsesModelId: 'gpt-6-terra' } },
         'klex-cloud': { live: { responsesModelId: 'gpt-6-luna' } },
       });
-      expect(config.resolveRealtimeProvider()?.config).toMatchObject({
-        responsesModelId: 'gpt-6-luna',
-      });
+      expect(config.resolveRealtimeProvider()?.config).not.toHaveProperty(
+        'responsesModelId',
+      );
 
       await writeProvider({ realtimeBaseUrl: 'wss://live.example/v1' });
       expect(config.resolveRealtimeProvider()?.config).toMatchObject({

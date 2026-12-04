@@ -5,6 +5,7 @@ import type { RootLogger } from '@stagewise/logger';
 import type { IntrospectionScope } from '@/introspection';
 import type { Mcp } from '@/mcp';
 import { SessionInboxUrgency } from '@/session/inbox';
+import { createInteraction, type Interaction } from '@/session/interaction';
 import type {
   ChatSessionHandle,
   SessionFactory,
@@ -70,6 +71,8 @@ function createFakeSession(options: {
     }),
     restorePendingEvents: vi.fn(),
     getMessages: vi.fn(() => []),
+    recordRealtimeObservation: vi.fn(),
+    prepareRealtimeContext: vi.fn(),
     getSessionInfo: vi.fn(
       (): SessionInfo => ({
         id: 'default',
@@ -129,6 +132,7 @@ function createFakeMcp() {
 function createHost(
   sessionFactory: SessionFactory,
   mcp: ReturnType<typeof createFakeMcp> = createFakeMcp(),
+  interaction?: Interaction,
 ) {
   return createSessionHost({
     logging,
@@ -136,10 +140,52 @@ function createHost(
     introspection: createScope(),
     sessionFactory,
     basePrompt: 'test base prompt',
+    interaction,
   });
 }
 
 describe('SessionHost', () => {
+  it('keeps attachment admission separate from execution quiescence and drain', async () => {
+    const interaction = createInteraction();
+    interaction.registerEndpoint(() => undefined);
+    const session = createFakeSession({});
+    const host = createHost(() => session, createFakeMcp(), interaction);
+    await host.start();
+    const request = {
+      mode: 'realtime' as const,
+      namespace: 'test',
+      externalSessionId: 'call',
+      signal: new AbortController().signal,
+      model: { modelId: 'voice', contextSize: 32_000, inputCapabilities: {} },
+    };
+    const attachment = await host.attachRealtime(request);
+    expect(host.hasActiveRealtimeCall()).toBe(true);
+    expect(host.isQuiescent()).toBe(true);
+    expect(session.acquireInteractionLease).not.toHaveBeenCalled();
+    attachment.record({
+      type: 'user-transcript',
+      eventId: 'speech',
+      timestamp: 'now',
+      text: 'Hello',
+    });
+    expect(session.recordRealtimeObservation).toHaveBeenCalledOnce();
+    host.beginDrain();
+    expect(() =>
+      attachment.submit({
+        eventId: 'work',
+        intent: 'task',
+        text: 'Continue working',
+      }),
+    ).not.toThrow();
+    await expect(host.attachRealtime(request)).rejects.toBeInstanceOf(
+      SessionHostDrainingError,
+    );
+    attachment.detach();
+    expect(host.hasActiveRealtimeCall()).toBe(false);
+    expect(interaction.requests()[0]?.state).toBe('accepted');
+    await host.close();
+  });
+
   it('starts only one default session when start is called repeatedly', async () => {
     const sessions: FakeSession[] = [];
     const host = createHost((params) => {

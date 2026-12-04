@@ -369,7 +369,7 @@ describe('Gemini live session durability', () => {
     second.open();
     expect(second.setup.sessionResumption).toEqual({ handle: 'handle-2' });
     expect(second.setup.tools?.[0]?.functionDeclarations[0]?.name).toBe(
-      'get_weather',
+      'think',
     );
     expect(second.setup.contextWindowCompression).toBeDefined();
     // Let the mixer emit the frame while the setup is still pending.

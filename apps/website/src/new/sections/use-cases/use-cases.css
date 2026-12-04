@@ -287,9 +287,10 @@
 }
 
 .use-case-job {
-  margin: -0.25rem 0 0;
-  font-size: 0.9375rem;
-  line-height: 1.55;
+  margin: -0.5rem 0 0;
+  color: var(--muted-foreground);
+  font-size: 0.875rem;
+  line-height: 1.5;
   text-wrap: pretty;
 }
 

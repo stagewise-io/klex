@@ -111,7 +111,7 @@ const useCases: {
     look: 'onboarding',
     role: 'Implementation Specialist',
     industry: 'Rail & bulk logistics',
-    job: 'Loads each new terminal’s railcar lists, rate sheets, and customer records into Rebulk, and chases down anything that doesn’t add up.',
+    job: 'Imports each new terminal’s data and chases every mismatch.',
     customer: {
       company: 'Rebulk',
       logo: { src: '/customers/rebulk-logo.webp', width: 360, height: 88 },
@@ -153,7 +153,7 @@ const useCases: {
     look: 'sales',
     role: 'Sales Development Rep',
     industry: 'AI for enterprise accounting',
-    job: 'Researches finance teams at companies running SAP, Dynamics, or NetSuite, writes the first email, and books demos in the founders’ calendars.',
+    job: 'Finds finance leads, writes first emails, and books demos.',
     customer: {
       company: 'kontori',
       logo: { src: '/customers/kontori-logo.svg', width: 447, height: 115 },
@@ -195,7 +195,7 @@ const useCases: {
     look: 'service',
     role: 'Customer Service',
     industry: 'Fermented soups',
-    job: 'Answers shop emails about orders, products, and where to find the soups in stores, in the brand’s own voice.',
+    job: 'Answers every shop email in the brand’s own voice.',
     customer: {
       company: 'Miss Mineva’s',
       logo: {
@@ -230,7 +230,7 @@ const useCases: {
     look: 'students',
     role: 'Student Support',
     industry: 'App for university students',
-    job: 'Answers students in Greek and English, notices when a university’s grades stop syncing, and files the bug with everything engineering needs.',
+    job: 'Answers students around the clock and flags broken grade syncs.',
     customer: {
       company: 'UniStudents',
       logo: { src: '/customers/unistudents-logo.svg', width: 403, height: 75 },

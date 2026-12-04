@@ -101,8 +101,6 @@ function Post({
 
 const useCases: {
   look: Look;
-  /** Draft first names, like the quotes; must match the bot's name in `visual`. */
-  bot: string;
   role: string;
   job: string;
   customer: Customer;
@@ -110,7 +108,6 @@ const useCases: {
 }[] = [
   {
     look: 'onboarding',
-    bot: 'Rhea',
     role: 'Implementation Specialist',
     job: 'Imports new terminal data and chases every mismatch.',
     customer: {
@@ -152,7 +149,6 @@ const useCases: {
   },
   {
     look: 'sales',
-    bot: 'Theo',
     role: 'Sales Development Rep',
     job: 'Finds finance leads, emails them, and books demos.',
     customer: {
@@ -194,7 +190,6 @@ const useCases: {
   },
   {
     look: 'service',
-    bot: 'Mina',
     role: 'Customer Service',
     job: 'Answers every shop email in the brand’s own voice.',
     customer: {
@@ -229,7 +224,6 @@ const useCases: {
   },
   {
     look: 'students',
-    bot: 'Ari',
     role: 'Student Support',
     job: 'Answers students 24/7 and flags broken grade syncs.',
     customer: {
@@ -309,18 +303,15 @@ function UseCaseCard({
       <div className="use-case-visual">{useCase.visual}</div>
       <div className="use-case-text">
         <header className="use-case-head">
-          <div className="use-case-bot">
-            <span className="use-case-bot-avatar" aria-hidden="true">
-              <ProgressiveMascot
-                snapshot={`use-case-${useCase.look}`}
-                {...useCaseLooks[useCase.look]}
-                size={40}
-                layout="avatar"
-                idle={false}
-              />
-            </span>
-            <span className="use-case-bot-name">{useCase.bot}</span>
-          </div>
+          <span className="use-case-bot-avatar" aria-hidden="true">
+            <ProgressiveMascot
+              snapshot={`use-case-${useCase.look}`}
+              {...useCaseLooks[useCase.look]}
+              size={40}
+              layout="avatar"
+              idle={false}
+            />
+          </span>
           <div className="use-case-role">
             <div className="use-case-title">
               <h3 id={id}>{t(useCase.role)}</h3>

@@ -241,34 +241,15 @@
   gap: 0.875rem;
 }
 
-.use-case-bot {
-  display: flex;
-  flex: none;
-  flex-direction: column;
-  align-items: center;
-  gap: 0.25rem;
-  width: 3.25rem;
-}
-
 .use-case-bot-avatar {
   display: grid;
+  flex: none;
   place-items: center;
   width: 2.75rem;
   height: 2.75rem;
   overflow: hidden;
   border-radius: 0.75rem;
   background: color-mix(in oklab, var(--foreground) 6%, var(--background));
-}
-
-.use-case-bot-name {
-  max-width: 100%;
-  overflow: hidden;
-  color: var(--muted-foreground);
-  font-size: 0.6875rem;
-  font-weight: 500;
-  line-height: 1.2;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .use-case-role {

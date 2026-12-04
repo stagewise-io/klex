@@ -36,6 +36,7 @@ function setup(
     bootstrap?: RealtimeConversationAttachment['bootstrap'];
     accept?: () => Promise<unknown>;
     now?: () => number;
+    video?: boolean;
   } = {},
 ) {
   const interaction = createInteraction();
@@ -81,7 +82,7 @@ function setup(
     acceptRealtimeMediaSession: accept,
     rejectRealtimeMediaSession: reject,
     endRealtimeMediaSession: end,
-    realtimeMediaVideoNegotiated: () => false,
+    realtimeMediaVideoNegotiated: () => options.video ?? false,
   } as unknown as Mcp;
   const bootstrap = vi.fn(
     options.bootstrap ??
@@ -113,7 +114,13 @@ function setup(
   };
   const connector = createDeterministicMediaTransportConnector();
   const processors = createDeterministicEchoProcessorFactory();
+  const vision = {
+    run: vi.fn(async () => undefined),
+    close: vi.fn(async () => undefined),
+  };
+  const createVision = vi.fn(() => vision);
   const coordinator = createRealtimeSessionCoordinator({
+    createVision,
     logging,
     mcp,
     mediaTransportConnector: connector,
@@ -146,6 +153,8 @@ function setup(
   };
   return {
     coordinator,
+    vision,
+    createVision,
     push: (event: McpPushNotification) => push!(event),
     unsubscribePush,
     connector,
@@ -167,6 +176,28 @@ function setup(
 afterEach(() => vi.useRealTimers());
 
 describe('realtime attachment coordinator', () => {
+  it('creates and closes negotiated video and accepts maximum-length delegation without a frame', async () => {
+    const h = setup({ video: true });
+    await h.coordinator.start();
+    await h.notify('session-offered');
+    const processor = await h.processors.nextProcessor();
+    await vi.waitFor(() => expect(h.vision.run).toHaveBeenCalledOnce());
+    expect(h.createVision).toHaveBeenCalledOnce();
+    await processor.emit({
+      type: 'tool-call',
+      eventId: 'long',
+      request: {
+        executionId: 'long',
+        name: 'think',
+        input: { intent: 'task', text: 'x'.repeat(16_000) },
+      },
+    });
+    await vi.waitFor(() => expect(h.accepted).toHaveBeenCalledOnce());
+    expect(h.interaction.requests()[0]?.text.length).toBe(16_000);
+    await h.stop();
+    expect(h.vision.close).toHaveBeenCalledOnce();
+  });
+
   it('triggers opening speech without submitting synthetic speech as work', async () => {
     const h = setup();
     await h.coordinator.start();
@@ -426,7 +457,11 @@ describe('realtime attachment coordinator', () => {
     ).toBe('accepted');
     await vi.waitFor(() =>
       expect(
-        processor.receivedUpdates.some((item) => item.modelText === 'Noon'),
+        processor.receivedUpdates.some(
+          (item) =>
+            item.event.context.metadata.kind === 'voice-facts' &&
+            JSON.parse(item.modelText ?? '{}').facts === 'Noon',
+        ),
       ).toBe(true),
     );
     await h.stop();
@@ -613,17 +648,31 @@ describe('realtime attachment coordinator', () => {
 
   it('rolls back bootstrap on setup failure without retaining call admission', async () => {
     const h = setup({
-      bootstrap: async () => {
-        throw new Error('Missing soul');
+      accept: async () => {
+        throw new Error('Accept failed');
       },
     });
+    const rollback = vi.fn();
+    h.bootstrap.mockImplementationOnce(async () => ({
+      context: {
+        instructions: 'Ready',
+        messages: [],
+        tools: [],
+        model: DETERMINISTIC_REALTIME_MODEL,
+        historyRevision: 0,
+        updateWatermark: 0,
+      },
+      commit: vi.fn(),
+      rollback,
+    }));
     await h.coordinator.start();
     await h.notify('session-offered');
     await vi.waitFor(() =>
       expect(h.coordinator.getActiveSessionCount()).toBe(0),
     );
     expect(h.interaction.activeCallId).toBeUndefined();
-    expect(h.accept).not.toHaveBeenCalled();
+    expect(h.accept).toHaveBeenCalledOnce();
+    expect(rollback).toHaveBeenCalledOnce();
     expect(h.reject).toHaveBeenCalledOnce();
     expect(h.end).not.toHaveBeenCalled();
     await h.coordinator.close();

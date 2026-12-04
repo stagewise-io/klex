@@ -600,11 +600,13 @@ class RealtimeSessionCoordinatorModule implements RealtimeSessionCoordinator {
         throw new Error('Execution tools are forbidden');
       const input = delegationSchema.parse(event.request.input);
       const image = session?.vision?.snapshot?.();
+      const noFrame =
+        '\n[No fresh visual frame is available; do not assume the default agent can see the scene.]';
       const request = lease.submit({
         ...input,
         text: image
           ? input.text
-          : `${input.text}\n[No fresh visual frame is available; do not assume the default agent can see the scene.]`,
+          : `${input.text.slice(0, 16_000 - noFrame.length)}${noFrame}`,
         image,
         eventId: event.eventId,
       });

@@ -177,8 +177,9 @@ class OpenAIRealtimeSession implements RealtimeModelSession {
   ): Promise<void> {
     if (!isCurrent()) return;
     if (
-      update.delivery === 'when-idle' &&
-      (this.activeResponseId || this.responseRequested)
+      (update.delivery === 'when-idle' &&
+        (this.activeResponseId || this.responseRequested)) ||
+      (update.delivery === 'interrupt' && this.responseRequested)
     ) {
       if (this.scheduledDeliveries.length >= 256)
         throw new Error('Voice delivery capacity exceeded');
@@ -187,7 +188,6 @@ class OpenAIRealtimeSession implements RealtimeModelSession {
     }
     if (update.delivery === 'interrupt') {
       this.interrupt();
-      this.responseRequested = false;
     }
     await this.sendUpdate(deliveryEnvelope(update));
   }
@@ -421,6 +421,19 @@ class OpenAIRealtimeSession implements RealtimeModelSession {
         this.generatedMs = 0;
         this.playedMs = 0;
         this.generation += 1;
+        // An interrupt admitted before response.created must wait for its ID.
+        for (let index = 0; index < this.scheduledDeliveries.length; ) {
+          const queued = this.scheduledDeliveries[index]!;
+          if (queued.update.delivery !== 'interrupt') {
+            index++;
+            continue;
+          }
+          this.scheduledDeliveries.splice(index, 1);
+          if (queued.isCurrent())
+            void this.sendDelivery(queued.update, queued.isCurrent).catch(
+              (error: unknown) => this.fail(error),
+            );
+        }
         return;
       case 'output-audio-delta':
         this.handleAudioDelta(event);
@@ -456,7 +469,7 @@ class OpenAIRealtimeSession implements RealtimeModelSession {
         }
         if (this.responsePending) {
           this.responsePending = false;
-          this.requestResponse();
+          if (!this.responseRequested) this.requestResponse();
         }
         return;
     }
@@ -512,7 +525,7 @@ class OpenAIRealtimeSession implements RealtimeModelSession {
       this.createItem(this.toolResultItem(entry.callId, entry.output));
       requestResponse = true;
     }
-    if (requestResponse) this.send({ type: 'response.create' });
+    if (requestResponse) this.requestResponse();
     this.logger.debug(
       {
         items: this.replayLog.length,
@@ -571,6 +584,8 @@ class OpenAIRealtimeSession implements RealtimeModelSession {
     this.liveCallIds = new Set();
     this.generation += 1;
     this.activeResponseId = undefined;
+    this.responseRequested = false;
+    this.responsePending = false;
     this.activeItemId = undefined;
     this.activeTranscript = undefined;
     this.outputBuffer = new Uint8Array(0);

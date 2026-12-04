@@ -145,6 +145,55 @@ function createHost(
 }
 
 describe('SessionHost', () => {
+  it('retains passive observations across default-session replacement without detaching voice', async () => {
+    const interaction = createInteraction();
+    interaction.registerEndpoint(() => undefined);
+    const sessions: FakeSession[] = [];
+    let ready!: () => void;
+    const starting = new Promise<void>((resolve) => {
+      ready = resolve;
+    });
+    const host = createHost(
+      (params) => {
+        const session = createFakeSession({
+          hooks: params.hooks,
+          start: sessions.length ? () => starting : undefined,
+        });
+        sessions.push(session);
+        return session;
+      },
+      createFakeMcp(),
+      interaction,
+    );
+    await host.start();
+    const call = await host.attachRealtime({
+      mode: 'realtime',
+      namespace: 'voice',
+      externalSessionId: 'call',
+      signal: new AbortController().signal,
+      model: { modelId: 'voice', contextSize: 32_000, inputCapabilities: {} },
+    });
+    sessions[0]!.status = 'terminated';
+    call.record({
+      type: 'user-transcript',
+      eventId: 'during',
+      timestamp: 'now',
+      text: 'Keep going',
+    });
+    const replacing = sessions[0]!.hooks!.onTerminated!({
+      sessionId: 'default',
+      reason: 'fatal',
+      pendingEvents: [],
+    });
+    await Promise.resolve();
+    ready();
+    await replacing;
+    expect(sessions[1]!.recordRealtimeObservation).toHaveBeenCalledOnce();
+    expect(sessions[1]!.inbox.send).not.toHaveBeenCalled();
+    expect(host.hasActiveRealtimeCall()).toBe(true);
+    await host.close();
+  });
+
   it('keeps attachment admission separate from execution quiescence and drain', async () => {
     const interaction = createInteraction();
     interaction.registerEndpoint(() => undefined);

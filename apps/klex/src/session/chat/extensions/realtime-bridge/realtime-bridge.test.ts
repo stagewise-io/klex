@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import type { ExtendedUIMessage } from '@/session/chat/message-types';
 import { SessionInboxUrgency } from '@/session/inbox';
@@ -162,6 +162,26 @@ describe('default-session realtime bridge extension', () => {
     expect(await execute(output)).toEqual({ status: 'unavailable' });
   });
 
+  it('bounds replacement reconciliation while retaining every pending identity', async () => {
+    const { interaction, call, extension } = await setup();
+    for (let index = 0; index < 200; index++) {
+      call.submit({
+        eventId: `large-${index}`,
+        intent: 'task',
+        text: 'x'.repeat(16_000),
+      });
+    }
+    const deps = makeDeps();
+    const replacement = createRealtimeBridgeExt(interaction).create(deps);
+    await replacement.onStart?.();
+    const serialized = JSON.stringify(vi.mocked(deps.inbox.send).mock.calls);
+    expect(serialized.length).toBeLessThan(64_000);
+    for (const request of interaction.requests())
+      expect(serialized).toContain(request.requestId);
+    await replacement.onClose?.();
+    await extension.onClose?.();
+  });
+
   it('fences replaced extensions and reconciles rather than replaying actions', async () => {
     const { interaction, extension, execute, output } = await setup();
     const deps = makeDeps();
@@ -186,6 +206,9 @@ describe('default-session realtime bridge extension', () => {
       parts: context!.parts,
     };
     expect(extension.getCheckpointCarry?.([message])).toEqual(message.parts);
+    expect(
+      await extension.getProvisionalStepContext?.([message], {} as never),
+    ).toEqual({ parts: [] });
     const fresh = createRealtimeBridgeExt(createInteraction()).create(
       makeDeps(),
     );

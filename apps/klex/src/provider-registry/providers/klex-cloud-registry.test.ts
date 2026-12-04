@@ -195,7 +195,6 @@ it('adds a Klex Cloud provider to a migrated managed config with deterministic r
           modelId: 'openai/gpt-live-1',
           apiKey: 'sk_sw_token',
           baseUrl: 'https://gateway.example/v1',
-          responsesModelId: 'gpt-6-luna',
         },
       });
 

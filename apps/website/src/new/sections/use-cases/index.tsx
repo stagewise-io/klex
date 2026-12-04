@@ -104,7 +104,6 @@ const useCases: {
   role: string;
   industry: string;
   job: string;
-  whyNot: string;
   customer: Customer;
   visual: ReactNode;
 }[] = [
@@ -113,8 +112,6 @@ const useCases: {
     role: 'Implementation Specialist',
     industry: 'Rail & bulk logistics',
     job: 'Loads each new terminal’s railcar lists, rate sheets, and customer records into Rebulk, and chases down anything that doesn’t add up.',
-    whyNot:
-      'The spreadsheets trickle in by email for weeks. Someone has to own the follow-up, not just the cleanup.',
     customer: {
       company: 'Rebulk',
       logo: { src: '/customers/rebulk-logo.webp', width: 360, height: 88 },
@@ -157,8 +154,6 @@ const useCases: {
     role: 'Sales Development Rep',
     industry: 'AI for enterprise accounting',
     job: 'Researches finance teams at companies running SAP, Dynamics, or NetSuite, writes the first email, and books demos in the founders’ calendars.',
-    whyNot:
-      'Outreach needs its own inbox, its own follow-ups, and someone reading the replies every day.',
     customer: {
       company: 'kontori',
       logo: { src: '/customers/kontori-logo.svg', width: 447, height: 115 },
@@ -201,8 +196,6 @@ const useCases: {
     role: 'Customer Service',
     industry: 'Fermented soups',
     job: 'Answers shop emails about orders, products, and where to find the soups in stores, in the brand’s own voice.',
-    whyNot:
-      'Customers write at all hours, and one TV appearance can bring a month of email in a single evening.',
     customer: {
       company: 'Miss Mineva’s',
       logo: {
@@ -238,8 +231,6 @@ const useCases: {
     role: 'Student Support',
     industry: 'App for university students',
     job: 'Answers students in Greek and English, notices when a university’s grades stop syncing, and files the bug with everything engineering needs.',
-    whyNot:
-      'With 280,000 students, support never sleeps, and the patterns hide across hundreds of messages.',
     customer: {
       company: 'UniStudents',
       logo: { src: '/customers/unistudents-logo.svg', width: 403, height: 75 },
@@ -334,9 +325,6 @@ function UseCaseCard({
         </h3>
         <p className="use-case-job">{t(useCase.job)}</p>
         <Testimonial customer={customer} />
-        <p className="use-case-why">
-          <strong>{t('Why not just ChatGPT?')}</strong> {t(useCase.whyNot)}
-        </p>
       </div>
     </article>
   );

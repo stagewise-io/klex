@@ -59,9 +59,16 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  min-height: 15.5rem;
+  min-height: 17rem;
   padding: clamp(1.25rem, 3vw, 2rem) clamp(1rem, 3vw, 2.5rem) 0;
   overflow: hidden;
+}
+
+/* Fits the tallest frame so every card's logo row starts at the same height. */
+@media (max-width: 40rem) {
+  .use-case-visual {
+    min-height: 18.75rem;
+  }
 }
 
 .use-case-frame {
@@ -290,7 +297,7 @@
   display: flex;
   flex-direction: column;
   gap: 0.875rem;
-  margin: 0;
+  margin: auto 0 0;
 }
 
 .use-case-quote blockquote {
@@ -330,19 +337,6 @@
 
 .use-case-quote-person > span {
   color: var(--muted-foreground);
-}
-
-.use-case-why {
-  margin: auto 0 0;
-  color: var(--muted-foreground);
-  font-size: 0.875rem;
-  line-height: 1.55;
-  text-wrap: pretty;
-}
-
-.use-case-why strong {
-  color: var(--foreground);
-  font-weight: 500;
 }
 
 .use-cases-prompt {

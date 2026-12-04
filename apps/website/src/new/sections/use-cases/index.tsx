@@ -101,17 +101,18 @@ function Post({
 
 const useCases: {
   look: Look;
+  /** Draft first names, like the quotes; must match the bot's name in `visual`. */
+  bot: string;
   role: string;
-  industry: string;
   job: string;
   customer: Customer;
   visual: ReactNode;
 }[] = [
   {
     look: 'onboarding',
+    bot: 'Rhea',
     role: 'Implementation Specialist',
-    industry: 'Rail & bulk logistics',
-    job: 'Imports each new terminal’s data and chases every mismatch.',
+    job: 'Imports new terminal data and chases every mismatch.',
     customer: {
       company: 'Rebulk',
       logo: { src: '/customers/rebulk-logo.webp', width: 360, height: 88 },
@@ -151,9 +152,9 @@ const useCases: {
   },
   {
     look: 'sales',
+    bot: 'Theo',
     role: 'Sales Development Rep',
-    industry: 'AI for enterprise accounting',
-    job: 'Finds finance leads, writes first emails, and books demos.',
+    job: 'Finds finance leads, emails them, and books demos.',
     customer: {
       company: 'kontori',
       logo: { src: '/customers/kontori-logo.svg', width: 447, height: 115 },
@@ -193,8 +194,8 @@ const useCases: {
   },
   {
     look: 'service',
+    bot: 'Mina',
     role: 'Customer Service',
-    industry: 'Fermented soups',
     job: 'Answers every shop email in the brand’s own voice.',
     customer: {
       company: 'Miss Mineva’s',
@@ -228,9 +229,9 @@ const useCases: {
   },
   {
     look: 'students',
+    bot: 'Ari',
     role: 'Student Support',
-    industry: 'App for university students',
-    job: 'Answers students around the clock and flags broken grade syncs.',
+    job: 'Answers students 24/7 and flags broken grade syncs.',
     customer: {
       company: 'UniStudents',
       logo: { src: '/customers/unistudents-logo.svg', width: 403, height: 75 },
@@ -280,6 +281,15 @@ function Testimonial({ customer }: { customer: Customer }) {
             {t(customer.title)}, {customer.company}
           </span>
         </span>
+        <img
+          className="use-case-logo"
+          src={customer.logo.src}
+          alt={customer.company}
+          width={customer.logo.width}
+          height={customer.logo.height}
+          loading="lazy"
+          decoding="async"
+        />
       </figcaption>
     </figure>
   );
@@ -299,31 +309,35 @@ function UseCaseCard({
       <div className="use-case-visual">{useCase.visual}</div>
       <div className="use-case-text">
         <header className="use-case-head">
-          <img
-            className="use-case-logo"
-            src={customer.logo.src}
-            alt={customer.company}
-            width={customer.logo.width}
-            height={customer.logo.height}
-            loading="lazy"
-            decoding="async"
-          />
-          {customer.draft && (
-            <span
-              className="use-case-badge"
-              title={t(
-                'Quote and use case are drafts awaiting the customer’s approval.',
-              )}
-            >
-              {t('Draft')}
+          <div className="use-case-bot">
+            <span className="use-case-bot-avatar" aria-hidden="true">
+              <ProgressiveMascot
+                snapshot={`use-case-${useCase.look}`}
+                {...useCaseLooks[useCase.look]}
+                size={40}
+                layout="avatar"
+                idle={false}
+              />
             </span>
-          )}
+            <span className="use-case-bot-name">{useCase.bot}</span>
+          </div>
+          <div className="use-case-role">
+            <div className="use-case-title">
+              <h3 id={id}>{t(useCase.role)}</h3>
+              {customer.draft && (
+                <span
+                  className="use-case-badge"
+                  title={t(
+                    'Quote and use case are drafts awaiting the customer’s approval.',
+                  )}
+                >
+                  {t('Draft')}
+                </span>
+              )}
+            </div>
+            <p className="use-case-job">{t(useCase.job)}</p>
+          </div>
         </header>
-        <h3 id={id}>
-          {t(useCase.role)}
-          <span className="use-case-industry">{t(useCase.industry)}</span>
-        </h3>
-        <p className="use-case-job">{t(useCase.job)}</p>
         <Testimonial customer={customer} />
       </div>
     </article>

@@ -117,6 +117,23 @@
         "$TURBO_ROOT$/biome.jsonc"
       ]
     },
+    "@klex/desktop#test": {
+      "dependsOn": ["^build"],
+      "outputs": ["coverage**"],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/apps/klex/scripts/release/prepare-stable-release.ts",
+        "$TURBO_ROOT$/apps/klex/scripts/release/stable-release.ts"
+      ]
+    },
+    "@klex/desktop#typecheck": {
+      "dependsOn": ["^build"],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/apps/klex/scripts/release/prepare-stable-release.ts",
+        "$TURBO_ROOT$/apps/klex/scripts/release/stable-release.ts"
+      ]
+    },
     "verify": {
       "dependsOn": ["build"],
       "cache": false

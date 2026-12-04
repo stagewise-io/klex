@@ -2,8 +2,6 @@ import './use-cases.css';
 
 import { useEffect, useRef } from 'react';
 
-import { Button } from '@stagewise/ui';
-
 import { html, type Message, t } from '@/i18n';
 
 import { useCaseLooks } from '../../bot-looks';
@@ -520,25 +518,6 @@ export function UseCases() {
           )),
         )}
       </ul>
-      <aside className="use-cases-prompt" aria-labelledby="use-cases-prompt">
-        <p id="use-cases-prompt" className="use-cases-prompt-title">
-          {t('Which job would you hand off if hiring were free?')}
-        </p>
-        <p className="use-cases-prompt-text">
-          {t(
-            'Brief a Klex Bot the way you’d brief a new hire, connect the tools it needs, and let it take it from there.',
-          )}
-        </p>
-        <Button
-          size="lg"
-          className="rounded-full px-4"
-          nativeButton={false}
-          role="link"
-          render={<a href="https://cloud.klex.bot" />}
-        >
-          {t('Create a Klex Bot')}
-        </Button>
-      </aside>
     </>
   );
 }

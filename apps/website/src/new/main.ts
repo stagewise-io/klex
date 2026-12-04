@@ -49,8 +49,12 @@ const disposers = [
         import('./sections/coworkers').then((module) => module.mountCoworkers),
     ],
     [
+      '.new-features',
+      () =>
+        import('./sections/features').then((module) => module.mountFeatures),
+    ],
+    [
       '.new-trust',
-      // The office drawing is prerendered, so only load the interactive parts.
       () =>
         import('./sections/trust/principles').then(
           (module) => module.mountTrust,
@@ -60,11 +64,6 @@ const disposers = [
       '.new-guides-faq',
       () =>
         import('./sections/guides-faq').then((module) => module.mountGuidesFaq),
-    ],
-    [
-      '.new-features',
-      () =>
-        import('./sections/features').then((module) => module.mountFeatures),
     ],
   ]),
 ];

@@ -18,13 +18,45 @@ export const guidesFaqMarkup = `
   </section>
 `;
 
-const guides = [
-  { title: 'Create a company-handbook', slug: 'company-handbook' },
+const guideGroups = [
   {
-    title: 'Create distinct identities and permissions for every bot',
-    slug: 'bot-identities',
+    title: 'Use cases',
+    links: [
+      { title: 'Explore Bot Templates', path: '/guides/bot-templates' },
+      {
+        title: 'Software Engineer template',
+        path: '/guides/software-engineer',
+      },
+    ],
   },
-  { title: 'Use shared messaging boards', slug: 'shared-messaging-boards' },
+  {
+    title: 'Guides',
+    links: [
+      { title: 'Create a company-handbook', path: '/guides/company-handbook' },
+      {
+        title: 'Create distinct identities and permissions for every bot',
+        path: '/guides/bot-identities',
+      },
+      {
+        title: 'Use shared messaging boards',
+        path: '/guides/shared-messaging-boards',
+      },
+      {
+        title: 'Make Klex Bots work together',
+        path: '/guides/bot-collaboration',
+      },
+      { title: 'Use Klex Bots securely', path: '/guides/secure-bot-usage' },
+    ],
+  },
+  {
+    title: 'Docs',
+    links: [
+      { title: 'Quickstart', path: '/bot/quickstart' },
+      { title: 'Self-hosting', path: '/cloud/self-hosting' },
+      { title: 'Data privacy', path: '/cloud/data-privacy' },
+      { title: 'All docs', path: '' },
+    ],
+  },
 ] as const;
 
 const questions = [
@@ -68,6 +100,21 @@ const questions = [
     answer:
       'You should use more than one Klex Bot. Every Bot should get a distinct identity and a narrow job. The Bots will collaborate as a team.',
   },
+  {
+    question: 'Can I self-host Klex?',
+    answer:
+      'Yes. Klex is open source. Run it on your own infrastructure and keep all of your Klex Bots’ data with you, or let us host them in the Klex Cloud.',
+  },
+  {
+    question: 'How is my data protected in the Klex Cloud?',
+    answer:
+      'All Cloud-hosted Bot data, including memory, is encrypted in transit and at rest. Our SOC 2 Type 2 audit and ISO 27001 certification are underway.',
+  },
+  {
+    question: 'How do I get started?',
+    answer:
+      'Create your first Klex Bot in the Klex Cloud, or follow the quickstart to run it on your own machine.',
+  },
 ] as const;
 
 export function GuidesFaq() {
@@ -82,16 +129,23 @@ export function GuidesFaq() {
         <h2 id="guides-title">
           {t('Best practices for building a Bot-native team.')}
         </h2>
-        <ul className="guides-links">
-          {guides.map(({ title, slug }) => (
-            <li key={slug}>
-              <a href={docsUrl(`/guides/${slug}`)}>
-                <span>{t(title)}</span>
-                <span aria-hidden="true">→</span>
-              </a>
-            </li>
+        <div className="guides-groups">
+          {guideGroups.map(({ title, links }) => (
+            <section key={title} aria-label={t(title)}>
+              <h3>{t(title)}</h3>
+              <ul className="guides-links">
+                {links.map(({ title: label, path }) => (
+                  <li key={path}>
+                    <a href={docsUrl(path)}>
+                      <span>{t(label)}</span>
+                      <span aria-hidden="true">→</span>
+                    </a>
+                  </li>
+                ))}
+              </ul>
+            </section>
           ))}
-        </ul>
+        </div>
       </nav>
       <section className="guides-faq" id="faq" aria-labelledby="faq-title">
         <h2 id="faq-title">{t('Frequently Asked Questions')}</h2>

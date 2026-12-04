@@ -1,6 +1,6 @@
 # Homepage structure
 
-The website's root `index.html` serves this page at `/`. `main.ts` sets the section order and mounts each section. Page-wide styles, theme handling, and navigation stay in this directory.
+The website's root `index.html` serves this page at `/`. `page-markup.ts` sets the section order: hero, use cases, why bots, features and security, call to action, guides, FAQ. `main.ts` mounts the interactive sections. Page-wide styles, theme handling, and navigation stay in this directory.
 
 Each directory under `sections/` owns its section markup, behavior, and CSS:
 
@@ -11,13 +11,14 @@ Each directory under `sections/` owns its section markup, behavior, and CSS:
 - `build/`: code animation, careers preview, and opening the pull request on GitHub
 - `pull-request/`: Jeff tests the preview, reports a bug on the pull request, and Jonathan fixes it
 - `report/`: Monica reports back in Slack
-- `coworkers/`: a comparison table covering accounts, teamwork, and learning for personal assistants and Klex Bots, between the workflow and feature summary
-- `features/`: animated feature bento summarizing the preceding sections, with a shared Klex Bot rig for its illustrations
-- `guides-faq/`: centered company guides and a responsive FAQ accordion, between trust and the feature bento
-- `trust/`: Stagewise's bot roles, a simplified drawing of the first office from reference photos, and the ownership, isolation, and update guarantees, with a Trust Center link. `office.ts` projects the room and furniture into a static SVG that is only prerendered; the client loads `principles.tsx` and the office bots. Its coordinates keep desks and future occupants in the same space.
-- `footer/`: closing call to action and links
+- `coworkers/`: why autonomous bots rather than chat AI, as one compact comparison of ChatGPT, Claude, and Claude Code with Klex Bots, next to an illustrative memory excerpt
+- `features/`: animated feature bento of what makes Klex unique, with a shared Klex Bot rig for its illustrations
+- `guides-faq/`: grouped links to use cases, guides, and docs, then a responsive FAQ accordion that always closes the page
+- `trust/`: the ownership, isolation, and update guarantees and the Cloud compliance status, with a Trust Center link. It follows the feature bento as one security and features chapter.
+- `cta/`: the call to try a Klex Bot, between the security chapter and the guides
+- `footer/`: links, plus a closing call to action on the press and brand pages (the homepage uses `cta/` instead)
 
-Changes to an existing section should stay in its directory. `main.ts` only needs an edit when the page gains, removes, or reorders a section. The earlier `/old/` homepage has been removed. `src/mascot/` renders static avatars for Slack messages and cards; it and the shapes in `src/shared/` also serve the development demos.
+Changes to an existing section should stay in its directory. `page-markup.ts` and `main.ts` only need an edit when the page gains, removes, or reorders a section. The earlier `/old/` homepage has been removed. `src/mascot/` renders static avatars for Slack messages and cards; it and the shapes in `src/shared/` also serve the development demos.
 
 The feature bento at `/#features` places the feature cards around Klex Bots in the center and collapses to a single column on mobile. Each feature has an illustration, a title, and a description. Animations pause offscreen, in background tabs, and when reduced motion is enabled.
 

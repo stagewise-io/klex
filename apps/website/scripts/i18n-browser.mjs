@@ -70,9 +70,8 @@ try {
           'English hero must wrap to multiple lines',
         );
       assert(
-        !(await page.locator('.office-caption').textContent()).includes(
-          'Our Klex Bots are not physically',
-        ) || locale === 'en',
+        (await page.locator('#trust-title').textContent()) !==
+          'Bots you can trust.' || locale === 'en',
       );
     }
     await context.clearCookies();

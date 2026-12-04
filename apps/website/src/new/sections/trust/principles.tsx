@@ -8,7 +8,6 @@ import { t } from '@/i18n';
 
 import { heroLooks, klexLook } from '../../bot-looks';
 import { usePlayback } from '../../playback';
-import { mountOffice } from './office-team';
 
 const hostingBots = [
   { id: 'jonathan', look: heroLooks.jonathan, size: 36 },
@@ -351,7 +350,6 @@ function MemoryScene() {
 }
 
 export function mountTrust() {
-  const disposeOffice = mountOffice();
   const scenes = {
     open: HostingScene,
     isolated: IsolationScene,
@@ -367,7 +365,6 @@ export function mountTrust() {
     return [root];
   });
   return () => {
-    disposeOffice();
     for (const root of roots) root.unmount();
   };
 }

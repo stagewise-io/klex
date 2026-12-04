@@ -8,31 +8,14 @@
   margin: auto;
 }
 
-.trust-intro {
-  margin-bottom: 1.5rem;
-  text-align: center;
-}
-
-.trust-intro h2,
-.trust-safety-intro h3 {
+.trust-safety-intro h2 {
   margin: 0;
+  font-size: clamp(2rem, 3vw, 2.5rem);
+  text-align: center;
   font-family: "Fraunces", Georgia, serif;
   font-weight: 500;
   letter-spacing: -0.045em;
   line-height: 1.13;
-  text-wrap: balance;
-}
-
-.trust-intro h2 {
-  font-size: 40px;
-}
-
-.trust-intro > p:last-child {
-  max-width: 68ch;
-  margin: 3.5rem auto 0;
-  color: var(--foreground);
-  font-size: 18px;
-  line-height: 1.6;
   text-wrap: balance;
 }
 
@@ -42,16 +25,6 @@
   font-size: 0.9375rem;
   line-height: 1.7;
   text-wrap: pretty;
-}
-
-.trust-safety {
-  margin-top: clamp(5rem, 10vw, 10rem);
-  padding-top: clamp(3rem, 5vw, 5rem);
-}
-
-.trust-safety-intro h3 {
-  font-size: 40px;
-  text-align: center;
 }
 
 .trust-principles {
@@ -77,7 +50,7 @@
   border-inline-start: 1px solid var(--border);
 }
 
-.trust-principles h4 {
+.trust-principles h3 {
   margin: 0;
   font-size: 1rem;
   font-weight: inherit;
@@ -106,7 +79,7 @@
   font-size: 0.875rem;
 }
 
-.trust-center h4 {
+.trust-center h3 {
   margin: 0;
   font-size: 1rem;
   font-weight: inherit;

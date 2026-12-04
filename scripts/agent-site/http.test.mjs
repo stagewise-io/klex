@@ -181,7 +181,7 @@ describe('built routing over HTTP', () => {
   it('serves content-hashed static geometry with immutable caching', async () => {
     const html = await (await get('marketing', '/')).text();
     const path = html.match(
-      /href="(\/assets\/office-static-[a-f0-9]+\.svg)#/,
+      /href="(\/assets\/artwork-static-[a-f0-9]+\.svg)#/,
     )[1];
     const response = await get('marketing', path);
     expect(response.status).toBe(200);
@@ -189,7 +189,7 @@ describe('built routing over HTTP', () => {
       'public, max-age=31536000, immutable',
     );
     expect(response.headers.get('content-type')).toContain('image/svg+xml');
-    expect(await response.text()).toContain('geometry-0');
+    expect(await response.text()).toContain('<g id="artwork">');
   });
   it('serves all static mascot assets with complete shapes and immutable caching', async () => {
     const html = await (await get('marketing', '/')).text();

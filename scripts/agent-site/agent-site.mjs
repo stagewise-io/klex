@@ -131,11 +131,7 @@ class AgentBuild {
       );
       html = html.replaceAll('https://klex.bot', this.origin);
       if (entry.route === '/') {
-        const officeStyles = await readFile(
-          resolve(root, 'apps/website/src/new/sections/trust/office.css'),
-          'utf8',
-        );
-        const extracted = createStaticArtwork().extract(html, officeStyles);
+        const extracted = createStaticArtwork().extract(html);
         html = extracted.html;
         for (const asset of extracted.assets)
           await this.save(asset.path, asset.body);
@@ -508,7 +504,7 @@ class AgentBuild {
         continue: true,
       },
       {
-        src: '^/assets/(?:office|mascot|artwork)-static-[a-f0-9]+\\.svg$',
+        src: '^/assets/(?:mascot|artwork)-static-[a-f0-9]+\\.svg$',
         headers: {
           'Content-Type': 'image/svg+xml',
           'Cache-Control': 'public, max-age=31536000, immutable',

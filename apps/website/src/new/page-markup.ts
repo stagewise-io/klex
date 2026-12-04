@@ -1,7 +1,8 @@
 import { headerMarkup } from './navigation';
 import { coworkersMarkup } from './sections/coworkers';
+import { ctaMarkup } from './sections/cta';
 import { featuresMarkup } from './sections/features';
-import { footerMarkup } from './sections/footer';
+import { createFooterMarkup } from './sections/footer';
 import { guidesFaqMarkup } from './sections/guides-faq';
 import { heroMarkup } from './sections/hero';
 import { trustMarkup } from './sections/trust';
@@ -11,9 +12,10 @@ export const pageMarkup = `${headerMarkup}  <main id="main">
     ${heroMarkup}
     ${useCasesMarkup}
     ${coworkersMarkup}
-    ${trustMarkup}
-    ${guidesFaqMarkup}
     ${featuresMarkup}
+    ${trustMarkup}
+    ${ctaMarkup}
+    ${guidesFaqMarkup}
   </main>
-  ${footerMarkup}
+  ${createFooterMarkup({ showCta: false })}
 `;

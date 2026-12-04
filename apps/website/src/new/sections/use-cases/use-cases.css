@@ -69,6 +69,8 @@
 .use-case-stack {
   --window-height: 14rem;
   --lift: 1.75rem;
+  /* How far apart the windows' top edges sit; scale() shrinks deeper ones. */
+  --step: calc(var(--lift) - var(--window-height) * 0.015);
   position: relative;
   width: 100%;
   max-width: 26rem;
@@ -106,21 +108,62 @@
     scale(calc(1 - var(--depth) * 0.015))
     rotate(calc(var(--tilt) + var(--swipe-turn, 0deg)));
   transform-origin: 50% 100%;
-  transition:
-    transform 0.12s ease-out,
-    opacity 0.12s ease-out;
+  transition: transform 0.12s ease-out;
 }
 
 /*
- * Windows in front of the hovered one swipe away to the left like a fan
- * opening. They take no pointer events, so they can't steal
- * hover while they move back and forth.
+ * Windows in front of the selected one swipe left and straighten up, leaving a
+ * thumb at the edge. Their thumbs line up in the same bands as the title bars,
+ * and they take no pointer events: the scrub rail handles them, so they never
+ * steal hover from the selected window.
  */
 .use-case-window[data-swiped] {
-  --swipe-x: calc(-100% - 1.5rem - var(--away) * 0.5rem);
-  --swipe-turn: calc(-6deg - var(--away) * 2deg);
-  opacity: 0;
+  --swipe-x: calc(-100% + 0.5rem);
+  --swipe-turn: calc(var(--tilt) * -1);
   pointer-events: none;
+}
+
+.use-case-frame-thumb {
+  position: absolute;
+  top: 0.5625rem;
+  right: 0.25rem;
+  display: inline-flex;
+  width: 0.875rem;
+  height: 0.875rem;
+  opacity: 0;
+}
+
+.use-case-frame-thumb > svg,
+.use-case-frame-thumb > img {
+  width: 100%;
+  height: 100%;
+}
+
+.use-case-window[data-swiped] .use-case-frame-thumb {
+  opacity: 1;
+}
+
+/*
+ * Invisible bands over the thumbs and the start of the title bars, one per
+ * window. They never move, so a height always means the same window.
+ */
+.use-case-scrub {
+  position: absolute;
+  top: calc(6rem - var(--band) * var(--step));
+  left: -3rem;
+  z-index: 20;
+  width: 4.5rem;
+  height: var(--step);
+}
+
+.use-case-scrub[data-first] {
+  height: auto;
+  bottom: 0;
+}
+
+.use-case-scrub[data-last] {
+  top: 0;
+  height: calc(6rem - (var(--band) - 1) * var(--step));
 }
 
 /* Tints windows the deeper they sit, without animating their background. */
@@ -210,6 +253,18 @@
 
 .use-case-frame-body p {
   margin: 0;
+}
+
+/* A thumb shows only its window's edge and app icon, not cut-off content. */
+.use-case-window[data-swiped] .use-case-frame-body {
+  opacity: 0;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .use-case-frame-body,
+  .use-case-frame-thumb {
+    transition: opacity 0.12s ease-out;
+  }
 }
 
 .use-case-post {

@@ -187,7 +187,7 @@ it('exposes only delegation and waits for idle before speaking supplied results'
   controller.abort();
 });
 
-it('serializes an interrupt arriving before response.created', async () => {
+it('serializes multiple interrupts arriving before response.created', async () => {
   const { socket, processor, controller } = await activate();
   const delivery = {
     callId: 'call',
@@ -203,6 +203,11 @@ it('serializes an interrupt arriving before response.created', async () => {
     eventId: 'interrupt',
     delivery: 'interrupt',
   });
+  await processor.sendDelivery!({
+    ...delivery,
+    eventId: 'second-interrupt',
+    delivery: 'interrupt',
+  });
   expect(
     sent(socket).filter((event) => event.type === 'response.create'),
   ).toHaveLength(1);
@@ -214,6 +219,14 @@ it('serializes an interrupt arriving before response.created', async () => {
   expect(
     sent(socket).filter((event) => event.type === 'response.create'),
   ).toHaveLength(2);
+  socket.message({ type: 'response.created', response: { id: 'second' } });
+  await flush();
+  expect(
+    sent(socket).filter((event) => event.type === 'response.cancel'),
+  ).toHaveLength(2);
+  expect(
+    sent(socket).filter((event) => event.type === 'response.create'),
+  ).toHaveLength(3);
   controller.abort();
 });
 

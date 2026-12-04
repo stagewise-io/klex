@@ -56,6 +56,8 @@ export interface EncodedImageFrame {
  */
 export interface RealtimeVideoInput extends RealtimeSink<EncodedImageFrame> {
   readonly maxFps: number;
+  /** Discards retained frames so expired evidence cannot be replayed. */
+  clear(): void;
   /** Adds context about what is visible without requesting a response. */
   describe(text: string): Promise<void>;
 }

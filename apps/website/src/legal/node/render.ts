@@ -26,12 +26,17 @@ export function escapeHtml(value: string): string {
   );
 }
 
-function article(revision: SourceRevision): string {
+function changes(revision: SourceRevision, previous?: SourceRevision): string {
+  if (!revision.changes) return '';
+  return `<section id="changes" class="legal-changes" data-legal-changes aria-labelledby="changes-title" hidden><h2 id="changes-title">What changed</h2><ul>${revision.changes.map((entry) => `<li>${escapeHtml(entry)}</li>`).join('')}</ul>${previous ? `<p><a href="${revisionPath(revision.policy, previous.revision)}">Read the previous version, effective ${previous.effectiveDate}</a></p>` : ''}</section>`;
+}
+
+function article(revision: SourceRevision, previous?: SourceRevision): string {
   return `<article data-legal-article data-policy="${escapeHtml(revision.policy)}" data-revision="${revision.revision}" data-effective-date="${revision.effectiveDate}" data-sha256="${revision.sha256}">
 <header class="legal-document-header"><h1>${escapeHtml(revision.title)}</h1>
 <p class="legal-metadata">Effective <time datetime="${revision.effectiveDate}">${revision.effectiveDate}</time></p>
 ${revision.changeSummary ? `<p class="legal-summary">${escapeHtml(revision.changeSummary)}</p>` : ''}</header>
-<div class="legal-prose">${renderMarkdown(revision.body)}</div>
+${changes(revision, previous)}<div class="legal-prose">${renderMarkdown(revision.body)}</div>
 </article>`;
 }
 
@@ -56,6 +61,9 @@ function frame(
     (entry) => entry.effectiveDate <= now.toISOString().slice(0, 10),
   );
   const displayed = revision ?? current;
+  const previous = displayed
+    ? documents.find((entry) => entry.revision < displayed.revision)
+    : undefined;
   const versions = policy
     ? createCatalog({ ...sources, revisions: documents }).policies[policy]
     : [];
@@ -77,7 +85,7 @@ function frame(
 <main id="legal-main" tabindex="-1" class="legal-main" data-policy="${policy}" data-label="${escapeHtml(label)}" data-fixed-revision="${revision?.revision ?? ''}">
 <p class="legal-back"><a href="/legal"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 19-7-7 7-7M5 12h14"/></svg>Legal Center</a></p>
 ${notice ? `<div class="legal-notice"><p>${notice}</p></div>` : ''}
-<div id="legal-document">${displayed ? article(displayed) : `<h1>${escapeHtml(label)}</h1><p class="legal-unavailable">${documents.length ? 'No policy is effective yet. Upcoming versions are listed below.' : 'This policy is not yet available.'}</p>`}</div>
+<div id="legal-document">${displayed ? article(displayed, previous) : `<h1>${escapeHtml(label)}</h1><p class="legal-unavailable">${documents.length ? 'No policy is effective yet. Upcoming versions are listed below.' : 'This policy is not yet available.'}</p>`}</div>
 ${history ? `<nav id="legal-history" class="legal-history" aria-label="Revision history" data-markdown="include">${history}</nav>` : ''}
 ${displayed ? '' : revisionList(sources, policy)}</main>
 ${createFooterMarkup({ showCta: false })}`;

@@ -126,6 +126,7 @@ function setup() {
   const composites: VideoComposite[] = [];
   const input: RealtimeVideoInput = {
     maxFps: 1,
+    clear: vi.fn(),
     write: vi.fn(async (frame: EncodedImageFrame) => {
       frames.push(frame);
     }),
@@ -153,6 +154,7 @@ function setup() {
   return {
     discovery,
     vision,
+    input,
     running,
     frames,
     descriptions,
@@ -198,8 +200,10 @@ describe('RealtimeVision', () => {
     camera.current?.push(rawFrame(1, 10));
     await h.tick();
     expect(h.vision.snapshot?.()).toBeDefined();
+    vi.mocked(h.input.clear).mockClear();
     await h.tick(11_000);
     expect(h.vision.snapshot?.()).toBeUndefined();
+    expect(h.input.clear).toHaveBeenCalled();
     await h.vision.close();
     h.discovery.end();
     await h.running;

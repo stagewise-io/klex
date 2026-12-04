@@ -422,13 +422,11 @@ class OpenAIRealtimeSession implements RealtimeModelSession {
         this.playedMs = 0;
         this.generation += 1;
         // An interrupt admitted before response.created must wait for its ID.
-        for (let index = 0; index < this.scheduledDeliveries.length; ) {
-          const queued = this.scheduledDeliveries[index]!;
+        for (const queued of this.scheduledDeliveries.splice(0)) {
           if (queued.update.delivery !== 'interrupt') {
-            index++;
+            this.scheduledDeliveries.push(queued);
             continue;
           }
-          this.scheduledDeliveries.splice(index, 1);
           if (queued.isCurrent())
             void this.sendDelivery(queued.update, queued.isCurrent).catch(
               (error: unknown) => this.fail(error),

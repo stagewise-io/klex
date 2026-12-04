@@ -264,6 +264,7 @@ class RealtimeVisionModule implements RealtimeVision {
 
   private forget(descriptor: VideoSourceDescriptor): void {
     this.latestSnapshot = undefined;
+    this.deps.input.clear();
     this.discovered.delete(descriptor.id);
     this.reopenAttempts.delete(descriptor.id);
     this.givenUp.delete(descriptor.id);
@@ -306,7 +307,12 @@ class RealtimeVisionModule implements RealtimeVision {
         ? tile.latest
         : undefined,
     );
-    if (frames.every((frame) => frame === undefined)) return;
+    if (frames.every((frame) => frame === undefined)) {
+      this.latestSnapshot = undefined;
+      this.lastSent = undefined;
+      this.deps.input.clear();
+      return;
+    }
     const first = frames[0];
     const layout = compositeLayout(
       tiles.length,
@@ -509,6 +515,7 @@ export function createRealtimeVisionForCall(options: {
     sources: options.sources,
     input: options.input ?? {
       maxFps: 1,
+      clear: () => {},
       write: async () => undefined,
       describe: async () => undefined,
     },

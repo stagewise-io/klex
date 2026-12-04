@@ -411,7 +411,9 @@ function UseCaseCard({
 
 export function UseCases() {
   const track = useRef<HTMLUListElement>(null);
-  useEffect(() => track.current && loopCarousel(track.current), []);
+  useEffect(() => {
+    if (track.current) return loopCarousel(track.current);
+  }, []);
   return (
     <>
       {/* Three copies let the loop wrap invisibly; the middle one is the real list. */}

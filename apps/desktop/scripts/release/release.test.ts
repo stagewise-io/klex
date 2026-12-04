@@ -215,6 +215,11 @@ describe('release notes', () => {
       '### Features\n\n- New (abc1234)',
     );
     expect(extractReleaseNotes(changelog, '0.1.0')).toBe('- Old');
+    const withCustomNotes =
+      '# Changelog\n\n## 0.2.0 (2026-12-04)\n\nIntro.\n\n## Upgrading\n\nRestart once.\n\n### Features\n\n- New (abc1234)\n\n## 0.1.0 (2026-11-01)\n\n- Old\n';
+    expect(extractReleaseNotes(withCustomNotes, '0.2.0')).toBe(
+      'Intro.\n\n## Upgrading\n\nRestart once.\n\n### Features\n\n- New (abc1234)',
+    );
     expect(() =>
       extractReleaseNotes('# Changelog\n\n## 0.2.0 beta\n\n- New\n', '0.2.0'),
     ).toThrow(/no "## 0.2.0"/);

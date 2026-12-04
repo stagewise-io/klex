@@ -21,6 +21,13 @@ export interface GPTLiveFunctionCall {
 }
 
 export type GPTLiveServerEvent =
+  | {
+      readonly type: 'client-delegation';
+      readonly delegationId: string;
+      readonly eventId: string;
+      readonly offsetMs: number;
+    }
+  | { readonly type: 'append-accepted'; readonly clientEventId: string }
   | { readonly type: 'session-started'; readonly sessionId: string }
   | {
       readonly type: 'session-closed';
@@ -197,6 +204,16 @@ export function parseLiveServerEvent(raw: unknown): GPTLiveServerEvent {
       };
     }
 
+    case 'session.thinking.appended':
+    case 'session.commentary.appended':
+      return {
+        type: 'append-accepted',
+        clientEventId: requiredString(
+          event.client_event_id,
+          name,
+          'client_event_id',
+        ),
+      };
     case 'session.delegation.created': {
       const delegation = requiredRecord(event.delegation, name);
       const target = requiredString(
@@ -204,6 +221,13 @@ export function parseLiveServerEvent(raw: unknown): GPTLiveServerEvent {
         name,
         'delegation.target',
       );
+      if (target === 'client')
+        return {
+          type: 'client-delegation',
+          delegationId: requiredString(delegation.id, name, 'delegation.id'),
+          eventId: requiredString(event.event_id, name, 'event_id'),
+          offsetMs: nonNegativeNumber(event.offset_ms, name, 'offset_ms'),
+        };
       if (target !== 'responses') return { type: 'ignored', name };
       return {
         type: 'delegation-created',

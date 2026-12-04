@@ -1,0 +1,129 @@
+import { describe, expect, it, vi } from 'vitest';
+
+import { createInteraction, type RealtimeOutput } from './interaction';
+
+function setup(capacity = 8) {
+  const bridge = createInteraction({ capacity });
+  const accept = vi.fn();
+  const endpoint = bridge.registerEndpoint(accept);
+  const call = bridge.attach('call');
+  const request = call.submit({
+    eventId: 'task',
+    intent: 'task',
+    text: 'Do work',
+  });
+  const output: RealtimeOutput = {
+    callId: 'call',
+    requestId: request.requestId,
+    revision: 1,
+    eventId: 'output',
+    kind: 'result',
+    text: 'Done',
+    delivery: 'when-idle',
+  };
+  return { bridge, accept, endpoint, call, request, output };
+}
+
+describe('interaction bridge', () => {
+  it('reclaims execution capacity after completed requests in the same call', async () => {
+    const { bridge, call, endpoint, output } = setup(1);
+    const updates = call.updates[Symbol.asyncIterator]();
+    expect(endpoint.publish(output)).toBe('accepted');
+    const delivered = (await updates.next()).value!;
+    const next = call.submit({
+      eventId: 'next',
+      intent: 'task',
+      text: 'Next task',
+    });
+    expect(next.requestId).not.toBe(output.requestId);
+    expect(
+      bridge.requests().filter((request) => request.state === 'accepted'),
+    ).toHaveLength(1);
+    expect(call.isCurrent(delivered)).toBe(true);
+  });
+
+  it('admits only one call and deduplicates requests', () => {
+    const { bridge, call, request, accept } = setup();
+    expect(() => bridge.attach('other')).toThrow();
+    expect(
+      call.submit({ eventId: 'task', intent: 'task', text: 'Do work' }),
+    ).toEqual(request);
+    expect(accept).toHaveBeenCalledTimes(1);
+    const second = call.submit({
+      eventId: 'second',
+      intent: 'task',
+      text: 'Other work',
+    });
+    expect(second).toMatchObject({
+      requestId: request.requestId,
+      revision: 2,
+      intent: 'correction',
+    });
+    expect(bridge.requests().map((item) => item.requestId)).toEqual([
+      request.requestId,
+    ]);
+  });
+
+  it('rejects stale results and drops queued output after corrections', async () => {
+    const { call, endpoint, request, output } = setup();
+    endpoint.publish({ ...output, kind: 'progress' });
+    const revised = call.submit({
+      eventId: 'correction',
+      intent: 'correction',
+      requestId: request.requestId,
+      revision: 1,
+      text: 'Use another destination',
+    });
+    expect(revised.revision).toBe(2);
+    expect(endpoint.publish(output)).toBe('stale');
+    endpoint.publish({ ...output, eventId: 'new', revision: 2 });
+    expect(
+      (await call.updates[Symbol.asyncIterator]().next()).value?.revision,
+    ).toBe(2);
+  });
+
+  it('detaches delivery without cancelling accepted work or leaking into a new call', () => {
+    const { bridge, call, endpoint, output } = setup();
+    call.detach();
+    bridge.attach('next-call');
+    expect(endpoint.publish(output)).toBe('detached');
+    expect(bridge.requests()[0]?.state).toBe('completed');
+  });
+
+  it('fences replaced endpoints', () => {
+    const { bridge, endpoint, output } = setup();
+    bridge.registerEndpoint(vi.fn());
+    expect(endpoint.publish(output)).toBe('stale');
+    endpoint.close();
+    expect(bridge.activeCallId).toBe('call');
+  });
+
+  it('reports overflow rather than discarding terminal updates silently', async () => {
+    const { call, endpoint, output } = setup(1);
+    endpoint.publish({
+      ...output,
+      requestId: undefined,
+      revision: undefined,
+      kind: 'context',
+    });
+    expect(endpoint.publish({ ...output, eventId: 'terminal' })).toBe(
+      'overflow',
+    );
+    await expect(call.closed).resolves.toBe('delivery-overflow');
+  });
+
+  it('prioritizes cancellation without accepting obsolete success', () => {
+    const { call, request, endpoint, output } = setup();
+    call.submit({
+      eventId: 'cancel',
+      intent: 'cancel',
+      text: 'Stop',
+      requestId: request.requestId,
+      revision: 1,
+    });
+    expect(endpoint.publish({ ...output, revision: 2 })).toBe('stale');
+    expect(
+      endpoint.publish({ ...output, revision: 2, kind: 'cancelled' }),
+    ).toBe('accepted');
+  });
+});

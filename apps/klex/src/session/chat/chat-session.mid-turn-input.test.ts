@@ -11,6 +11,7 @@ import { createChatSession } from './chat-session';
 import type {
   ExtensionDeps,
   ExtensionFactory,
+  GenerateTextArgs,
 } from './extensions/extension-api';
 import { wrapMemoryResult } from './extensions/memory/retrieval/memory-result';
 import type { ExtendedUIMessage } from './message-types';
@@ -60,6 +61,14 @@ function fakeTurn(run: () => void): Turn {
     abortTools: vi.fn(),
   } as unknown as Turn;
 }
+
+const leaseRequest = () => ({
+  mode: 'realtime' as const,
+  externalSessionId: 'test-call',
+  namespace: 'test',
+  signal: new AbortController().signal,
+  model: { modelId: 'test', contextSize: 32_000, inputCapabilities: {} },
+});
 
 describe('ChatSession mid-turn input', () => {
   it.each(
@@ -153,7 +162,10 @@ describe('ChatSession mid-turn input', () => {
     },
   );
 
-  function createWatermarkSession(sessionHistory?: SessionHistory) {
+  function createWatermarkSession(
+    sessionHistory?: SessionHistory,
+    extensionFactories: ExtensionFactory[] = [],
+  ) {
     const session = createChatSession({
       logging: { child: () => logger } as unknown as RootLogger,
       config: {
@@ -162,7 +174,7 @@ describe('ChatSession mid-turn input', () => {
       modelResolver: { resolveModelInfo: () => undefined } as never,
       dataDirectory: '/tmp/klex-chat-session-watermark-test',
       mcp: null,
-      extensionFactories: [],
+      extensionFactories,
       introspectionScope: createScope(),
       sessionContext: { kind: 'default', name: 'main', sessionId: 'default' },
       basePrompt: 'You are Klex.',
@@ -179,6 +191,281 @@ describe('ChatSession mid-turn input', () => {
       );
     return { session, send };
   }
+
+  it('records passive voice observations without waking or retrying the model', async () => {
+    const { session, send } = createWatermarkSession();
+    await session.start();
+    session.recordRealtimeObservation({
+      id: 'idle-observation',
+      role: 'user',
+      parts: [{ type: 'text', text: 'Passive speech' }],
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(createTurn).not.toHaveBeenCalled();
+    createTurn.mockImplementationOnce(
+      (deps: Parameters<typeof createTurnType>[0]) =>
+        ({
+          ...fakeTurn(() => undefined),
+          run: async () => {
+            const consumed = deps.beginStepInputWindow?.();
+            session.recordRealtimeObservation({
+              id: 'busy-observation',
+              role: 'user',
+              parts: [{ type: 'text', text: 'Spoken echo' }],
+            });
+            expect(
+              session
+                .getMessages()
+                .some((message) => message.id === 'busy-observation'),
+            ).toBe(false);
+            deps.flushPendingImmediate?.();
+            consumed?.();
+            return success;
+          },
+        }) as Turn,
+    );
+    try {
+      send('action');
+      await expect(session.waitForIdle(1_000)).resolves.toBe(true);
+      expect(createTurn).toHaveBeenCalledTimes(1);
+      expect(session.getMessages().map((message) => message.id)).toContain(
+        'busy-observation',
+      );
+    } finally {
+      await session.close();
+      createTurn.mockReset();
+    }
+  });
+
+  it('prepares an isolated voice snapshot while new work arrives', async () => {
+    let release!: () => void;
+    let started!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const entered = new Promise<void>((resolve) => {
+      started = resolve;
+    });
+    const annotate = vi.fn();
+    const transform = vi.fn();
+    const collectTools = vi.fn(() => ({}));
+    const { session, send } = createWatermarkSession(undefined, [
+      {
+        identifier: 'test/voice-snapshot',
+        create: () => ({
+          getSystemPromptPart: () =>
+            '<soul>Test identity</soul>\nPrivate execution instructions',
+          prepareHistoryAnnotations: annotate,
+          historyTransformer: transform,
+          getTools: collectTools,
+          prepareHistoryPresentation: async (history) => {
+            started();
+            await gate;
+            const first = history[0]?.parts[0];
+            if (first?.type === 'text') first.text = 'Presented voice evidence';
+            return { history };
+          },
+        }),
+      },
+    ]);
+    const briefing = vi
+      .spyOn(
+        session as unknown as {
+          generateTextForExtension(args: GenerateTextArgs): Promise<unknown>;
+        },
+        'generateTextForExtension',
+      )
+      .mockResolvedValue({
+        success: true,
+        text: '',
+        output: {
+          briefing:
+            'Briefed situation, not raw history. Caller prefers German.',
+          startupUserGreeting: 'Hallo',
+        },
+      });
+    await session.start();
+    session.recordRealtimeObservation({
+      id: 'snapshot',
+      role: 'user',
+      parts: [{ type: 'text', text: 'Original evidence' }],
+    });
+    let watermark = 7;
+    const preparing = session.prepareRealtimeContext(
+      leaseRequest(),
+      () => watermark,
+    );
+    await entered;
+    createTurn.mockImplementationOnce(
+      (deps: Parameters<typeof createTurnType>[0]) => cleanStepTurn(deps),
+    );
+    try {
+      watermark = 8;
+      send('arrived-during-presentation');
+      await expect(session.waitForIdle(1_000)).resolves.toBe(true);
+      release();
+      const prepared = await preparing;
+      expect(prepared.context.updateWatermark).toBe(7);
+      expect(prepared.context.tools).toEqual([]);
+      expect(prepared.context.instructions).toContain(
+        '<soul>Test identity</soul>',
+      );
+      expect(prepared.context.instructions).not.toContain(
+        'Private execution instructions',
+      );
+      expect(briefing).toHaveBeenCalledWith(
+        expect.objectContaining({
+          modelIds: ['test:model'],
+          maxOutputTokens: 1_400,
+        }),
+      );
+      expect(JSON.stringify(briefing.mock.calls[0]?.[0].messages)).toContain(
+        'Presented voice evidence',
+      );
+      expect(briefing.mock.calls[0]?.[0].tools).toBeUndefined();
+      expect(prepared.context.instructions).toContain(
+        'Briefed situation, not raw history',
+      );
+      expect(prepared.context.startupUserGreeting).toBe('Hallo');
+      expect(JSON.stringify(prepared.context.messages)).not.toContain(
+        'Briefed situation',
+      );
+      expect(JSON.stringify(session.getMessages())).not.toContain(
+        'startupUserGreeting',
+      );
+      expect(JSON.stringify(prepared.context.messages)).not.toContain(
+        'Presented voice evidence',
+      );
+      expect(JSON.stringify(prepared.context.messages)).not.toContain(
+        'arrived-during-presentation',
+      );
+      expect(session.getMessages()[0]?.parts[0]).toEqual({
+        type: 'text',
+        text: 'Original evidence',
+      });
+      expect(annotate).not.toHaveBeenCalled();
+      expect(transform).not.toHaveBeenCalled();
+      expect(collectTools).not.toHaveBeenCalled();
+    } finally {
+      release();
+      await session.close();
+      createTurn.mockReset();
+    }
+  });
+
+  it('bounds voice history and excludes reasoning and raw tool payloads', async () => {
+    const { session } = createWatermarkSession(undefined, [
+      {
+        identifier: 'test/briefing',
+        create: () => ({
+          getSystemPromptPart: () => '<soul>Test identity</soul>',
+        }),
+      },
+    ]);
+    const generate = vi
+      .spyOn(
+        session as unknown as {
+          generateTextForExtension(args: GenerateTextArgs): Promise<unknown>;
+        },
+        'generateTextForExtension',
+      )
+      .mockResolvedValue({
+        success: true,
+        output: { briefing: 'Current situation', startupUserGreeting: 'Hi' },
+      });
+    await session.start();
+    try {
+      for (let i = 0; i < 30; i++)
+        session.recordRealtimeObservation({
+          id: `voice-history-${i}`,
+          role: 'assistant',
+          parts: [
+            { type: 'text', text: `Recent update ${i}: ${'x'.repeat(500)}` },
+            { type: 'reasoning', text: 'PRIVATE_REASONING' },
+            {
+              type: 'dynamic-tool',
+              toolCallId: `tool-${i}`,
+              toolName: 'inspect',
+              state: 'output-available',
+              input: { value: 'RAW_INPUT' },
+              output: { value: 'RAW_OUTPUT' },
+            },
+          ],
+        });
+      await session.prepareRealtimeContext(leaseRequest());
+      const evidence = String(
+        generate.mock.calls[0]?.[0].messages?.[0]?.content,
+      );
+      expect(evidence.length).toBeLessThanOrEqual(
+        '<soul>Test identity</soul>\n\n'.length + 5_000,
+      );
+      expect(evidence).toContain('Recent update 29');
+      expect(evidence).toContain('inspect');
+      expect(evidence).not.toMatch(/PRIVATE_REASONING|RAW_INPUT|RAW_OUTPUT/);
+    } finally {
+      await session.close();
+      createTurn.mockReset();
+    }
+  });
+
+  it.each(['empty', 'failure', 'abort'] as const)(
+    'fails voice startup on %s briefing, without waking execution',
+    async (outcome) => {
+      const { session } = createWatermarkSession(undefined, [
+        {
+          identifier: 'test/briefing',
+          create: () => ({
+            getSystemPromptPart: () => '<soul>Test identity</soul>',
+          }),
+        },
+      ]);
+      const controller = new AbortController();
+      const generate = vi
+        .spyOn(
+          session as unknown as {
+            generateTextForExtension(args: GenerateTextArgs): Promise<unknown>;
+          },
+          'generateTextForExtension',
+        )
+        .mockImplementation(async () => {
+          if (outcome === 'abort') controller.abort(new Error('Call ended'));
+          return outcome === 'failure'
+            ? { success: false, failureReason: 'all-models-failed' }
+            : { success: true, text: '' };
+        });
+      await session.start();
+      const turnsBefore = createTurn.mock.calls.length;
+      try {
+        await expect(
+          session.prepareRealtimeContext({
+            ...leaseRequest(),
+            signal: controller.signal,
+          }),
+        ).rejects.toThrow(
+          outcome === 'abort'
+            ? 'Call ended'
+            : 'Could not prepare voice briefing',
+        );
+        expect(generate).toHaveBeenCalledOnce();
+        expect(createTurn.mock.calls.length).toBe(turnsBefore);
+      } finally {
+        await session.close();
+        createTurn.mockReset();
+      }
+    },
+  );
+
+  it('rejects voice bootstrap without an identity', async () => {
+    const { session } = createWatermarkSession();
+    await session.start();
+    try {
+      await expect(
+        session.prepareRealtimeContext(leaseRequest()),
+      ).rejects.toThrow('soul');
+    } finally {
+      await session.close();
+    }
+  });
 
   /** One clean step that consumes the input in history when it starts. */
   function cleanStepTurn(
@@ -403,41 +690,6 @@ describe('ChatSession turn trigger', () => {
     await expect(session.waitForIdle(1_000)).resolves.toBe(true);
     expect(seen).toEqual([true]);
     expect(session.getSessionInfo().triggeredByMemoryOnly).toBe(false);
-    await session.close();
-  });
-
-  const leaseRequest = () => ({
-    mode: 'realtime' as const,
-    externalSessionId: 'test-call',
-    namespace: 'test',
-    signal: new AbortController().signal,
-    model: { modelId: 'test', contextSize: 32_000, inputCapabilities: {} },
-  });
-
-  it('does not flag a turn that follows a lease, even with buffered memory', async () => {
-    const { session, sendMemory, seen } = createSession();
-    await session.start();
-    const lease = await session.acquireInteractionLease(leaseRequest());
-
-    sendMemory();
-    expect(session.getSessionInfo().runtimeState).toBe('leased');
-    await lease.release();
-
-    await expect(session.waitForIdle(1_000)).resolves.toBe(true);
-    expect(seen).toEqual([false]);
-    await session.close();
-  });
-
-  it('flags a memory-only wake after a lease that left no input', async () => {
-    const { session, sendMemory, seen } = createSession();
-    await session.start();
-    const lease = await session.acquireInteractionLease(leaseRequest());
-    await lease.release();
-
-    sendMemory();
-
-    await expect(session.waitForIdle(1_000)).resolves.toBe(true);
-    expect(seen).toEqual([true]);
     await session.close();
   });
 

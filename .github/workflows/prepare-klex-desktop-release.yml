@@ -1,0 +1,72 @@
+name: Prepare Klex Desktop Release
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: prepare-klex-desktop-release
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out main
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          ref: main
+
+      - name: Set up workspace
+        uses: ./.github/actions/setup-workspace
+
+      - name: Prepare version and changelog
+        id: release
+        run: pnpm --filter @klex/desktop release:prepare -- --repo-root "$GITHUB_WORKSPACE" --github-output "$GITHUB_OUTPUT"
+
+      # The tag is desktop-v<version>, so the branch is release/klex-desktop-v<version>.
+      - name: Create release branch and commit
+        env:
+          BRANCH: release/klex-${{ steps.release.outputs.tag }}
+          GH_TOKEN: ${{ secrets.RELEASE_PAT }}
+          VERSION: ${{ steps.release.outputs.version }}
+        run: |
+          set -euo pipefail
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git switch -C "$BRANCH"
+          git add -- apps/desktop/package.json apps/desktop/CHANGELOG.md
+          git add -A -- .release-notes/
+          git diff --cached --check
+          git commit -m "chore(desktop): release $VERSION"
+          gh auth setup-git
+          git push --force-with-lease origin "$BRANCH"
+
+      - name: Open release pull request
+        env:
+          GH_TOKEN: ${{ secrets.RELEASE_PAT }}
+          BRANCH: release/klex-${{ steps.release.outputs.tag }}
+          VERSION: ${{ steps.release.outputs.version }}
+          TAG: ${{ steps.release.outputs.tag }}
+          BUMP: ${{ steps.release.outputs.bump }}
+          NOTES: ${{ steps.release.outputs.notes }}
+        run: |
+          set -euo pipefail
+          body_file=$(mktemp)
+          {
+            printf '## Klex Desktop %s\n\n' "$VERSION"
+            printf -- '- Inferred bump: `%s`\n' "$BUMP"
+            printf -- '- Release tag: `%s`\n\n' "$TAG"
+            printf '## Release notes\n\n%s\n' "$NOTES"
+          } > "$body_file"
+          existing=$(gh pr list --head "$BRANCH" --base main --state open --json number --jq '.[0].number // empty')
+          if [ -n "$existing" ]; then
+            gh pr edit "$existing" --title "chore(desktop): release $VERSION" --body-file "$body_file" --add-label release
+          else
+            gh pr create --base main --head "$BRANCH" --title "chore(desktop): release $VERSION" --body-file "$body_file" --label release
+          fi

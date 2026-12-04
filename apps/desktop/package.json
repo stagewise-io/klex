@@ -12,7 +12,8 @@
     "test": "vitest run",
     "tauri": "tauri",
     "desktop:dev": "tauri dev",
-    "desktop:build": "tauri build --debug"
+    "desktop:build": "tauri build --debug",
+    "release:prepare": "node scripts/release/prepare-stable-release.ts"
   },
   "packageManager": "pnpm@11.22.0",
   "dependencies": {

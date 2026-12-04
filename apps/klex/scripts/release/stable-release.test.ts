@@ -51,6 +51,20 @@ describe('stable release versioning', () => {
         'v01.20.0',
       ]),
     ).toBe('v0.10.0');
+    expect(
+      findLatestStableTag(
+        [
+          'desktop-v0.1.1-nightly.20261204.1',
+          'desktop-channel-stable',
+          'desktop-v0.2.0',
+          'v0.44.0',
+        ],
+        'desktop-v',
+      ),
+    ).toBe('desktop-v0.2.0');
+    expect(
+      findLatestStableTag(['desktop-v0.1.1-nightly.20261204.1'], 'desktop-v'),
+    ).toBeNull();
   });
 
   it.each([
@@ -216,5 +230,37 @@ describe('git release history', () => {
     expect(history.lastStableTag).toBe('v0.1.0');
     expect(history.commits.map((entry) => entry.subject)).toEqual(['second']);
     expect(await readFile(path.join(repo, 'src/file'), 'utf8')).toBe('two');
+  });
+
+  it('reads another product by tag prefix and scope', async () => {
+    const repo = await mkdtemp(path.join(tmpdir(), 'klex-release-git-'));
+    temporaryRepositories.push(repo);
+    execFileSync('git', ['init', '-q'], { cwd: repo });
+    execFileSync('git', ['config', 'user.email', 'test@example.com'], {
+      cwd: repo,
+    });
+    execFileSync('git', ['config', 'user.name', 'Test'], { cwd: repo });
+    const commitEmpty = (message: string) =>
+      execFileSync('git', ['commit', '--allow-empty', '-qm', message], {
+        cwd: repo,
+      });
+    commitEmpty('feat(desktop): first');
+    execFileSync('git', ['tag', 'desktop-v0.1.0'], { cwd: repo });
+    execFileSync('git', ['tag', 'desktop-v0.1.1-nightly.20261204.1'], {
+      cwd: repo,
+    });
+    commitEmpty('feat(klex): unrelated');
+    execFileSync('git', ['tag', 'v0.9.0'], { cwd: repo });
+    commitEmpty('fix(desktop): second');
+    const history = readReleaseHistory(repo, {
+      scope: 'desktop',
+      tagPrefix: 'desktop-v',
+    });
+    expect(history.lastStableTag).toBe('desktop-v0.1.0');
+    expect(history.tags.sort()).toEqual([
+      'desktop-v0.1.0',
+      'desktop-v0.1.1-nightly.20261204.1',
+    ]);
+    expect(history.commits.map((entry) => entry.subject)).toEqual(['second']);
   });
 });

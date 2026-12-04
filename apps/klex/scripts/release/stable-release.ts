@@ -23,9 +23,15 @@ export function parseStableVersion(version: string): [number, number, number] {
   return [Number(match[1]), Number(match[2]), Number(match[3])];
 }
 
-export function findLatestStableTag(tags: readonly string[]): string | null {
+export function findLatestStableTag(
+  tags: readonly string[],
+  tagPrefix = 'v',
+): string | null {
   const stable = tags
-    .map((tag) => ({ tag, version: tag.startsWith('v') ? tag.slice(1) : '' }))
+    .map((tag) => ({
+      tag,
+      version: tag.startsWith(tagPrefix) ? tag.slice(tagPrefix.length) : '',
+    }))
     .filter((entry) => stableVersionPattern.test(entry.version))
     .sort((left, right) => {
       const leftParts = parseStableVersion(left.version);
@@ -64,7 +70,10 @@ export function parseConventionalCommit(
   };
 }
 
-export function parseGitLog(log: string): ConventionalCommit[] {
+export function parseGitLog(
+  log: string,
+  requiredScope = 'klex',
+): ConventionalCommit[] {
   return log
     .split('\u001e')
     .map((record) => record.trim())
@@ -75,6 +84,7 @@ export function parseGitLog(log: string): ConventionalCommit[] {
         hash.trim(),
         subject.trim(),
         bodyParts.join('\u001f').trim(),
+        requiredScope,
       );
     })
     .filter((commit): commit is ConventionalCommit => commit !== null);
@@ -82,10 +92,11 @@ export function parseGitLog(log: string): ConventionalCommit[] {
 
 export function inferVersionBump(
   commits: readonly ConventionalCommit[],
+  scope = 'klex',
 ): VersionBump {
   if (commits.length === 0) {
     throw new Error(
-      'No conventional klex commits found since the last stable release',
+      `No conventional ${scope} commits found since the last stable release`,
     );
   }
   return commits.some((commit) => commit.breaking || commit.type === 'feat')
@@ -195,23 +206,28 @@ export function extractChangelogSection(
   return `${matches[0][0].trim()}\n`;
 }
 
-export function readReleaseHistory(cwd: string): {
+export function readReleaseHistory(
+  cwd: string,
+  options: { readonly scope?: string; readonly tagPrefix?: string } = {},
+): {
   readonly commits: ConventionalCommit[];
   readonly lastStableTag: string | null;
+  readonly tags: string[];
 } {
-  const tags = execFileSync('git', ['tag', '--list', 'v*'], {
+  const { scope = 'klex', tagPrefix = 'v' } = options;
+  const tags = execFileSync('git', ['tag', '--list', `${tagPrefix}*`], {
     cwd,
     encoding: 'utf8',
   })
     .split('\n')
     .map((tag) => tag.trim())
     .filter(Boolean);
-  const lastStableTag = findLatestStableTag(tags);
+  const lastStableTag = findLatestStableTag(tags, tagPrefix);
   const range = lastStableTag ? `${lastStableTag}..HEAD` : 'HEAD';
   const log = execFileSync(
     'git',
     ['log', range, '--no-merges', '--format=%H%x1f%s%x1f%b%x1e'],
     { cwd, encoding: 'utf8' },
   );
-  return { commits: parseGitLog(log), lastStableTag };
+  return { commits: parseGitLog(log, scope), lastStableTag, tags };
 }

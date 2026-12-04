@@ -10,6 +10,7 @@ import type {
   InteractionToolResult,
   InteractionUpdateEnvelope,
   PreparedInferenceContext,
+  RealtimeDelivery,
 } from '@/session/interaction';
 
 export type RealtimeModelEvent =
@@ -66,6 +67,10 @@ export interface RealtimeModelSession extends RealtimeEndpoint {
   readonly videoInput?: RealtimeVideoInput;
   readonly events: AsyncIterable<RealtimeModelEvent>;
   sendUpdate(update: InteractionUpdateEnvelope): Promise<void>;
+  sendDelivery?(
+    update: RealtimeDelivery,
+    isCurrent?: () => boolean,
+  ): Promise<void>;
   sendToolResult(result: InteractionToolResult): Promise<void>;
 }
 

@@ -555,27 +555,13 @@ describe('GPT-Live startup configuration', () => {
         format: { type: 'audio/pcm', rate: 24_000 },
         output: { voice: 'alloy' },
       },
-      delegation: {
-        type: 'responses',
-        responses: {
-          model: 'gpt-5.2',
-          instructions: context.instructions,
-          tools: [
-            {
-              type: 'function',
-              name: 'lookup',
-              description: 'Looks up data',
-              strict: false,
-            },
-          ],
-        },
-      },
+      delegation: { type: 'client' },
     });
     expect(context.instructions).toBe('backend business policy');
   });
 
   it.each(['gpt-live-1', 'gpt-live-1-2026-10-01', 'gpt-live-1.1'])(
-    'preserves an explicit %s model without changing the Responses model',
+    'preserves an explicit %s model with client delegation',
     (modelId) => {
       const prepared = buildGPTLiveSessionConfig(context, {
         modelId,
@@ -583,7 +569,7 @@ describe('GPT-Live startup configuration', () => {
         frontendInstructions: 'frontend voice policy',
       });
       expect(prepared.session.model).toBe(modelId);
-      expect(prepared.session.delegation.responses.model).toBe('gpt-5.2');
+      expect(prepared.session.delegation).toEqual({ type: 'client' });
     },
   );
 
@@ -609,20 +595,7 @@ describe('GPT-Live startup configuration', () => {
       },
     );
 
-    expect(prepared.session.delegation).toMatchObject({
-      type: 'responses',
-      responses: {
-        tools: [
-          {
-            name: 'getTime',
-            strict: false,
-            parameters: {
-              properties: { timezone: { default: null } },
-            },
-          },
-        ],
-      },
-    });
+    expect(prepared.session.delegation).toEqual({ type: 'client' });
   });
 
   it('projects only representable text history in canonical order', () => {
@@ -999,9 +972,7 @@ describe('GPT-Live startup configuration', () => {
         role: 'user',
         content: [{ type: 'input_text', text: messages.at(-1)?.content }],
       });
-      expect(prepared.session.delegation.responses.instructions).toBe(
-        context.instructions,
-      );
+      expect(prepared.session.delegation).toEqual({ type: 'client' });
     },
     15_000,
   );

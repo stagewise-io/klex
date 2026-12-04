@@ -21,9 +21,12 @@ import type {
   PreparedInferenceContext,
   PreparedInferenceContextHandle,
   RealtimeCommitEvent,
+  RealtimeConversationAttachment,
+  RealtimeDelivery,
 } from '@/session/interaction';
 import {
   appendExternalInteractionContext,
+  createInteraction,
   SessionInteractionLease,
 } from '@/session/interaction';
 import type {
@@ -335,6 +338,24 @@ class DeterministicEchoProcessorModule implements DeterministicEchoProcessor {
     return this.updates;
   }
 
+  async sendDelivery(update: RealtimeDelivery): Promise<void> {
+    this.updates.push({
+      sequence: update.sequence,
+      eventId: update.eventId,
+      modelText: update.text,
+      requestResponse: update.delivery !== 'silent',
+      event: {
+        sourceEnv: 'default-session',
+        urgency: 1,
+        context: {
+          sourceEnv: 'default-session',
+          metadata: {},
+          content: [{ type: 'text', text: update.text }],
+        },
+      },
+    });
+  }
+
   get receivedToolResults(): readonly InteractionToolResult[] {
     return this.toolResults;
   }
@@ -516,6 +537,34 @@ class DeterministicConversationHostModule
     output: { ok: true },
   });
   private nextId = 0;
+  private readonly interaction = createInteraction();
+
+  async attachRealtime(
+    request: InteractionLeaseRequest,
+  ): Promise<RealtimeConversationAttachment> {
+    if (this.acquisitionError) throw this.acquisitionError.error;
+    this.acquired.push(request);
+    await waitForAcquisitionTurn(request.signal);
+    this.interaction.registerEndpoint(() => undefined);
+    const attachment = this.interaction.attach(
+      `${request.namespace}:${request.externalSessionId}`,
+    );
+    return {
+      ...attachment,
+      bootstrap: async () => ({
+        context: {
+          ...DETERMINISTIC_CONTEXT,
+          messages: appendExternalInteractionContext(
+            DETERMINISTIC_CONTEXT.messages,
+            request,
+          ),
+        },
+        commit() {},
+        rollback() {},
+      }),
+      record() {},
+    };
+  }
 
   get requests(): readonly InteractionLeaseRequest[] {
     return this.acquired;

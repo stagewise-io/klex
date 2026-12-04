@@ -19,14 +19,14 @@ export interface DrainRequest {
    * When true, time spent in a live realtime call does not count toward the
    * budget. Use only when nothing outside the process enforces a deadline.
    */
-  pauseWhileLeased: boolean;
+  pauseWhileCalling: boolean;
 }
 
 export interface DrainDependencies {
   logging: RootLogger;
   sessionHost: Pick<
     SessionHost,
-    'isQuiescent' | 'isInteractionLeased' | 'beginDrain'
+    'isQuiescent' | 'hasActiveRealtimeCall' | 'beginDrain'
   >;
   mcp: Pick<Mcp, 'pausePushDelivery' | 'acknowledgeDeliveredEvents'>;
   pollIntervalMs?: number;
@@ -64,7 +64,7 @@ class DrainModule implements Drain {
         event: 'drain.started',
         reason: request.reason,
         timeoutMs: request.timeoutMs,
-        pauseWhileLeased: request.pauseWhileLeased,
+        pauseWhileCalling: request.pauseWhileCalling,
       },
       'Draining agent',
     );
@@ -89,8 +89,8 @@ class DrainModule implements Drain {
       await sleep(Math.min(pollIntervalMs, request.timeoutMs - budgetMs));
       const elapsed = Date.now() - sliceStart;
       if (
-        request.pauseWhileLeased &&
-        this.deps.sessionHost.isInteractionLeased()
+        request.pauseWhileCalling &&
+        this.deps.sessionHost.hasActiveRealtimeCall()
       ) {
         leasedMs += elapsed;
       } else {
@@ -120,7 +120,10 @@ class DrainModule implements Drain {
   }
 
   private isQuiescent(): boolean {
-    return this.deps.sessionHost.isQuiescent();
+    return (
+      !this.deps.sessionHost.hasActiveRealtimeCall() &&
+      this.deps.sessionHost.isQuiescent()
+    );
   }
 
   private async flushAcknowledgements(): Promise<void> {

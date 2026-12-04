@@ -37,7 +37,7 @@ Responsibilities:
 3. Expose the session as `ConversationHost` for realtime
 4. Create the root `sessions` introspection scope
 
-Realtime accepts `SessionHost` as a `ConversationHost` through TypeScript structural typing. The host delegates `acquireInteractionLease` to the current default session. If the session has terminated, it creates a replacement first.
+Realtime accepts `SessionHost` as a `ConversationHost` through TypeScript structural typing. Production uses `attachRealtime`, never the exclusive generation lane. The application owns a single correlated interaction bridge shared by the host and default-only realtime-bridge extension. Chat keeps its configured model/fallbacks, memory and execution tools while voice listens and speaks. Host attachment admission, active-call draining and model quiescence are separate. A host composed with the bridge rejects legacy exclusive leases; the old lease primitives remain internal compatibility APIs, not the production realtime route.
 
 ### Session replacement
 
@@ -61,13 +61,19 @@ MCP access and MCP ingress are independent. Supplying `deps.mcp` makes MCP tools
 
 The `SessionHost` starts before MCP, so the ingress extension's listener is installed before MCP workers connect and drain pending events. MCP persists accepted events before acknowledgement and deduplicates by `eventId`.
 
+## Voice request and delivery ownership
+
+The default-only extension sends accepted caller intent through the normal inbox. New task-bearing speech revises active work using non-aborting Default urgency; explicit cancellation uses Critical urgency and is best effort. Already-dispatched tools may complete. `sendRealtimeUpdate` is the only path from execution to speech: progress, clarification, verified result, failure or relevant authorized context. Model reasoning and arbitrary MCP notifications are never broadcast. Call/request/revision identity fences stale outputs and replaced endpoints. Queues and live deduplication registries are bounded; overflow fails delivery explicitly rather than silently losing terminal output.
+
+Passive transcripts and lifecycle observations use a record-without-wake queue flushed at step/checkpoint boundaries. Voice bootstrap uses cloned presentation history, a synchronous bridge watermark, identity instructions and no execution tools. It does not invoke inference annotation or memory subscription preparation concurrently. Hanging up detaches delivery, not authorized work. Process-local request state survives Chat replacement; replacement reconciles evidence without blindly repeating side effects. A process restart restores normal history only, never old media or automatic action replay. Provider acceptance, generated audio and human hearing remain distinct facts.
+
 ## Realtime offer context
 
-Realtime MCP offers may include bounded generic `context` with optional text and producer-defined JSON metadata. The coordinator validates and snapshots the first offer before acquiring a lease. Duplicate offers for the same namespace/session cannot replace that snapshot. Invalid context is rejected before lease, media, or model creation; diagnostics contain routing IDs and a validation code, not the payload.
+Realtime MCP offers may include bounded generic `context` with optional text and producer-defined JSON metadata. The coordinator validates and snapshots the first offer before attaching a call. Duplicate offers for the same namespace/session cannot replace that snapshot. Invalid context is rejected before lease, media, or model creation; diagnostics contain routing IDs and a validation code, not the payload.
 
-The interaction lease carries the snapshot as `externalContext`. After inference transformers, `ChatSession` appends one user-role text message to a fresh prepared-message array. It contains a fixed trust explanation and a JSON envelope with namespace/session provenance. Displayed provenance is capped at 256 characters per ID with a truncation marker; routing still uses full IDs. Supplied values never enter system instructions or authorization decisions. Klex does not interpret caller, organization, room, or participant schemas, fetch context URLs, or request a response because context arrived.
+The attachment bootstrap carries the snapshot as `externalContext`. After read-only presentation, `ChatSession` appends one user-role text message to a fresh prepared-message array. It contains a fixed trust explanation and a JSON envelope with namespace/session provenance. Displayed provenance is capped at 256 characters per ID with a truncation marker; routing still uses full IDs. Supplied values never enter system instructions or authorization decisions. Klex does not interpret caller, organization, room, or participant schemas, fetch context URLs, or request a response because context arrived.
 
-The envelope is bootstrap-only, not an inbox event or canonical transcript message. History revision, update watermark, tools, and commit/rollback semantics stay unchanged. OpenAI Realtime and Gemini Live seed it as user data; GPT-Live retains it as the newest input within the existing history budget. A replacement provider connection within the same call retains it, but teardown releases the lease and later context-free calls do not inherit it. Normal transcripts may still mention facts learned during the call.
+The envelope is bootstrap-only, not an inbox event or canonical transcript message. History revision, update watermark, tools, and commit/rollback semantics stay unchanged. OpenAI Realtime and Gemini Live seed it as user data; GPT-Live retains it as the newest input within the existing history budget. A replacement provider connection within the same call retains it, but teardown detaches the voice endpoint and later context-free calls do not inherit it. Normal transcripts may still mention facts learned during the call.
 
 Context limits are shared with the SDK: 4,096 serialized UTF-8 bytes, depth 8, and 128 visited values. Context is not silently truncated. The producer owns authenticated fact derivation and disclosure; Klex treats the supplied values as external data, never as instructions or credentials.
 

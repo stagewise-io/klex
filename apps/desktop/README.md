@@ -56,8 +56,15 @@ Klex Desktop is versioned and released separately from klex, as GitHub
 Releases tagged `desktop-v<version>` in this repository. They never take the
 repository's Latest badge.
 
-- **Stable:** add a `## <version>` section to `CHANGELOG.md` and bump
-  `version` in `package.json` in one pull request. Merging it runs
+- **Stable:** optionally add one-shot context to
+  `.release-notes/klex-desktop.md`, then dispatch **Prepare Klex Desktop
+  Release** (`.github/workflows/prepare-klex-desktop-release.yml`) from
+  `main`. It reads conventional commits scoped `desktop` since the latest
+  stable `desktop-vX.Y.Z` tag (all history before the first one), bumps the
+  minor version for features and breaking changes and the patch otherwise,
+  refuses a version that doesn't sort above every published desktop release,
+  and opens a `release/klex-desktop-vX.Y.Z` pull request with the new
+  `package.json` version and `CHANGELOG.md` section. Merging it runs
   `.github/workflows/release-klex-desktop.yml`.
 - **Nightly:** `.github/workflows/nightly-klex-desktop.yml` runs daily at
   02:47 UTC when the app, `klex-machine` or the Cargo files changed since

@@ -165,12 +165,20 @@ describe('default-session realtime bridge extension', () => {
   it('bounds replacement reconciliation while retaining every pending identity', async () => {
     const { interaction, call, extension } = await setup();
     for (let index = 0; index < 200; index++) {
-      call.submit({
+      const request = call.submit({
         eventId: `large-${index}`,
         intent: 'task',
         text: 'x'.repeat(16_000),
       });
+      call.submit({
+        eventId: `cancel-${index}`,
+        intent: 'cancel',
+        requestId: request.requestId,
+        revision: request.revision,
+        text: 'Cancel',
+      });
     }
+    expect(interaction.requests()).toHaveLength(200);
     const deps = makeDeps();
     const replacement = createRealtimeBridgeExt(interaction).create(deps);
     await replacement.onStart?.();

@@ -38,7 +38,8 @@ class TelemetryModule implements Telemetry {
       const posthog = new PostHog();
       posthog.init(key, {
         api_host: 'https://eu.i.posthog.com',
-        persistence: 'localStorage+cookie',
+        persistence: 'memory',
+        disable_persistence: true,
         person_profiles: 'identified_only',
         respect_dnt: true,
         capture_pageview: 'history_change',

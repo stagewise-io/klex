@@ -71,7 +71,8 @@ describe('website telemetry', () => {
     expect(sdk.construct).toHaveBeenCalledTimes(1);
     expect(sdk.init).toHaveBeenCalledExactlyOnceWith(config.key, {
       api_host: config.host,
-      persistence: 'localStorage+cookie',
+      persistence: 'memory',
+      disable_persistence: true,
       person_profiles: 'identified_only',
       respect_dnt: true,
       capture_pageview: 'history_change',
@@ -86,7 +87,6 @@ describe('website telemetry', () => {
     for (const removed of [
       'before_send',
       'bootstrap',
-      'disable_persistence',
       'mask_all_text',
       'mask_all_element_attributes',
       'advanced_disable_flags',

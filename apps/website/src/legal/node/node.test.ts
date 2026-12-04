@@ -558,20 +558,21 @@ describe('generated HTML, Markdown and catalog', () => {
     ])
       expect(resolveLegalRequest(path, artifacts)).toBeUndefined();
   });
-  it('preserves dollar replacement sequences in titles, summaries, content and center labels', () => {
+  it('preserves dollar replacement sequences in titles, content and center labels without rendering legacy summaries', () => {
     const literal = "$$ $& $` $'";
     const sources = fixtureSources();
     sources.registry.policies[0].label = literal;
     const revision = sources.revisions[0];
     revision.title = literal;
-    revision.changeSummary = literal;
+    revision.changeSummary = 'Legacy summary must not be rendered';
     revision.body = `## Literal\n\n${literal}`;
     const artifacts = generateArtifacts(sources, template);
     const html = String(
       artifacts.get(`legal/${revision.policy}/${revision.revision}/index.html`),
     );
     expect(html).toContain('<h1>$$ $&amp; $` $&#39;</h1>');
-    expect(html).toContain('<p class="legal-summary">$$ $&amp; $` $&#39;</p>');
+    expect(html).not.toContain('legal-summary');
+    expect(html).not.toContain(revision.changeSummary);
     expect(html).toContain(renderMarkdown(revision.body));
     expect(String(artifacts.get('legal/index.html'))).toContain(
       '$$ $&amp; $` $&#39;',

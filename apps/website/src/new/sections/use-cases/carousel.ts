@@ -1,0 +1,140 @@
+const speed = 28; // px per second
+const dragThreshold = 6;
+
+/**
+ * Endless horizontal scroller over three identical copies of its items.
+ * Drifts slowly unless reduced motion is on, pauses on hover, drags with the
+ * mouse, and leaves touch to native scrolling. The scroll position wraps by
+ * one copy's width, so the seam is never visible.
+ */
+export function loopCarousel(track: HTMLElement) {
+  const events = new AbortController();
+  const { signal } = events;
+  const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
+  const copyWidth = () => track.scrollWidth / 3;
+
+  let position = 0;
+  const scrollTo = (value: number) => {
+    const width = copyWidth();
+    if (value < width * 0.5) value += width;
+    else if (value >= width * 1.5) value -= width;
+    position = value;
+    track.scrollLeft = value;
+  };
+  scrollTo(copyWidth());
+
+  let hovered = false;
+  let dragging = false;
+  let touching = false;
+  let visible = false;
+
+  // Browsers round scrollLeft, so the drift accumulates in `position` and
+  // only adopts scrollLeft when someone else (touch, wheel, keys) moved it.
+  track.addEventListener(
+    'scroll',
+    () => {
+      if (Math.abs(track.scrollLeft - position) > 1) scrollTo(track.scrollLeft);
+    },
+    { signal, passive: true },
+  );
+
+  let frame = 0;
+  let last = 0;
+  const tick = (now: number) => {
+    const paused =
+      hovered || dragging || touching || !visible || reducedMotion.matches;
+    if (!paused && last) scrollTo(position + ((now - last) / 1000) * speed);
+    last = now;
+    frame = requestAnimationFrame(tick);
+  };
+  frame = requestAnimationFrame(tick);
+
+  const observer = new IntersectionObserver(([entry]) => {
+    visible = entry.isIntersecting;
+  });
+  observer.observe(track);
+
+  track.addEventListener(
+    'pointerenter',
+    (event) => {
+      if (event.pointerType === 'mouse') hovered = true;
+    },
+    { signal },
+  );
+  track.addEventListener(
+    'pointerleave',
+    (event) => {
+      if (event.pointerType === 'mouse') hovered = false;
+    },
+    { signal },
+  );
+  track.addEventListener('touchstart', () => (touching = true), {
+    signal,
+    passive: true,
+  });
+  track.addEventListener('touchend', () => (touching = false), {
+    signal,
+    passive: true,
+  });
+  track.addEventListener('touchcancel', () => (touching = false), {
+    signal,
+    passive: true,
+  });
+
+  let startX = 0;
+  let startScroll = 0;
+  let moved = false;
+  track.addEventListener(
+    'pointerdown',
+    (event) => {
+      if (event.pointerType !== 'mouse' || event.button !== 0) return;
+      dragging = true;
+      moved = false;
+      startX = event.clientX;
+      startScroll = position;
+    },
+    { signal },
+  );
+  window.addEventListener(
+    'pointermove',
+    (event) => {
+      if (!dragging) return;
+      const distance = event.clientX - startX;
+      if (!moved && Math.abs(distance) < dragThreshold) return;
+      if (!moved) {
+        moved = true;
+        track.setPointerCapture(event.pointerId);
+        track.dataset.dragging = '';
+      }
+      scrollTo(startScroll - distance);
+      startScroll = position + distance;
+    },
+    { signal },
+  );
+  const endDrag = () => {
+    dragging = false;
+    delete track.dataset.dragging;
+  };
+  window.addEventListener('pointerup', endDrag, { signal });
+  window.addEventListener('pointercancel', endDrag, { signal });
+  // A drag ends in a click on whatever is under the pointer; swallow that one.
+  track.addEventListener(
+    'click',
+    (event) => {
+      if (!moved) return;
+      moved = false;
+      event.preventDefault();
+      event.stopPropagation();
+    },
+    { signal, capture: true },
+  );
+  track.addEventListener('dragstart', (event) => event.preventDefault(), {
+    signal,
+  });
+
+  return () => {
+    events.abort();
+    observer.disconnect();
+    cancelAnimationFrame(frame);
+  };
+}

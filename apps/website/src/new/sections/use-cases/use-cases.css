@@ -1,40 +1,48 @@
+/* Full-bleed: the carousel runs from edge to edge under the hero. */
 .new-use-cases {
-  padding: clamp(3rem, 7vw, 6rem) var(--page-inline) clamp(5rem, 10vw, 8rem);
+  padding: clamp(1rem, 3vw, 2rem) 0 clamp(5rem, 10vw, 8rem);
   border-bottom: 1px solid var(--border);
 }
 
-.use-cases-header {
-  max-width: 44rem;
-  margin: 0 auto clamp(2.5rem, 5vw, 4rem);
-  text-align: center;
-}
-
-.use-cases-title {
-  margin: 0;
-  font-family: "Fraunces", Georgia, serif;
-  font-size: clamp(2rem, 4vw, 3.25rem);
-  font-weight: 500;
-  letter-spacing: -0.04em;
-  line-height: 1.08;
-  text-wrap: balance;
-}
-
-.use-cases-lede {
-  max-width: 34rem;
-  margin: 1.25rem auto 0;
-  color: var(--muted-foreground);
-  font-size: clamp(1rem, 1.5vw, 1.125rem);
-  line-height: 1.6;
-  text-wrap: pretty;
-}
-
-.use-cases-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 30rem), 1fr));
+.use-cases-track {
+  display: flex;
   gap: 1.25rem;
   margin: 0;
-  padding: 0;
+  padding: 0.25rem 0 1rem;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
   list-style: none;
+  scrollbar-width: none;
+  mask: linear-gradient(
+    to right,
+    transparent,
+    #000 var(--page-gutter, 1.5rem),
+    #000 calc(100% - var(--page-gutter, 1.5rem)),
+    transparent
+  );
+}
+
+.use-cases-track::-webkit-scrollbar {
+  display: none;
+}
+
+.use-cases-track:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+
+.use-cases-track[data-dragging] {
+  user-select: none;
+}
+
+.use-cases-track img,
+.use-cases-track svg {
+  -webkit-user-drag: none;
+}
+
+.use-case {
+  flex: none;
+  width: min(30rem, 86vw);
 }
 
 .use-case > article {

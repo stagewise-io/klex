@@ -1,6 +1,6 @@
 import './use-cases.css';
 
-import type { ReactNode } from 'react';
+import { type ReactNode, useEffect, useRef } from 'react';
 
 import { Button } from '@stagewise/ui';
 import { IconGithub } from '@stagewise/ui/icons/nucleo/social-media/IconGithub.tsx';
@@ -8,14 +8,15 @@ import { IconDiscord } from '@stagewise/ui/icons/provider/IconDiscord.tsx';
 import { IconLinear } from '@stagewise/ui/icons/provider/IconLinear.tsx';
 import { IconSlack } from '@stagewise/ui/icons/provider/IconSlack.tsx';
 
-import { t } from '@/i18n';
+import { html, t } from '@/i18n';
 
 import { useCaseLooks } from '../../bot-looks';
 import { mountIsland } from '../../island';
 import { ProgressiveMascot } from '../../static-mascot';
+import { loopCarousel } from './carousel';
 
 export const useCasesMarkup = `
-  <section class="new-use-cases" id="use-cases" aria-labelledby="use-cases-title">
+  <section class="new-use-cases" id="use-cases" aria-label="${html('Use cases')}">
     <div class="new-use-cases-mount"></div>
   </section>
 `;
@@ -291,51 +292,67 @@ function Testimonial({ customer }: { customer?: Customer }) {
   );
 }
 
+function UseCaseCard({
+  useCase,
+  primary,
+}: {
+  useCase: (typeof useCases)[number];
+  primary: boolean;
+}) {
+  const id = primary ? `use-case-${useCase.look}` : undefined;
+  return (
+    <article aria-labelledby={id}>
+      <div className="use-case-visual">{useCase.visual}</div>
+      <div className="use-case-text">
+        <header className="use-case-head">
+          <h3 id={id}>
+            {t(useCase.role)}
+            <span className="use-case-team">{t(useCase.team)}</span>
+          </h3>
+          {!useCase.customer && (
+            <span
+              className="use-case-badge"
+              title={t('An illustrative example, not a customer story.')}
+            >
+              {t('Example')}
+            </span>
+          )}
+        </header>
+        <p className="use-case-job">{t(useCase.job)}</p>
+        <Testimonial customer={useCase.customer} />
+        <p className="use-case-why">
+          <strong>{t('Why not just ChatGPT?')}</strong> {t(useCase.whyNot)}
+        </p>
+      </div>
+    </article>
+  );
+}
+
 export function UseCases() {
+  const track = useRef<HTMLUListElement>(null);
+  useEffect(() => track.current && loopCarousel(track.current), []);
   return (
     <>
-      <header className="use-cases-header">
-        <h2 id="use-cases-title" className="use-cases-title">
-          {t('Hire for the job, not the prompt.')}
-        </h2>
-        <p className="use-cases-lede">
-          {t(
-            'Teams hand Klex Bots recurring jobs with a trigger, a result, and someone waiting for it. Here’s what that looks like.',
-          )}
-        </p>
-      </header>
-      <ul className="use-cases-grid">
-        {useCases.map((useCase) => (
-          <li className="use-case" key={useCase.look}>
-            <article aria-labelledby={`use-case-${useCase.look}`}>
-              <div className="use-case-visual">{useCase.visual}</div>
-              <div className="use-case-text">
-                <header className="use-case-head">
-                  <h3 id={`use-case-${useCase.look}`}>
-                    {t(useCase.role)}
-                    <span className="use-case-team">{t(useCase.team)}</span>
-                  </h3>
-                  {!useCase.customer && (
-                    <span
-                      className="use-case-badge"
-                      title={t(
-                        'An illustrative example, not a customer story.',
-                      )}
-                    >
-                      {t('Example')}
-                    </span>
-                  )}
-                </header>
-                <p className="use-case-job">{t(useCase.job)}</p>
-                <Testimonial customer={useCase.customer} />
-                <p className="use-case-why">
-                  <strong>{t('Why not just ChatGPT?')}</strong>{' '}
-                  {t(useCase.whyNot)}
-                </p>
-              </div>
-            </article>
-          </li>
-        ))}
+      {/* Three copies let the loop wrap invisibly; the middle one is the real list. */}
+      <ul
+        ref={track}
+        className="use-cases-track"
+        aria-label={t('Use cases')}
+        // biome-ignore lint/a11y/noNoninteractiveTabindex: the scroller needs focus for arrow-key scrolling.
+        tabIndex={0}
+      >
+        {[0, 1, 2].flatMap((copy) =>
+          useCases.map((useCase) => (
+            <li
+              className="use-case"
+              key={`${copy}-${useCase.look}`}
+              aria-hidden={copy === 1 ? undefined : true}
+              inert={copy !== 1}
+            >
+              <UseCaseCard useCase={useCase} primary={copy === 1} />
+            </li>
+          )),
+        )}
       </ul>
       <aside className="use-cases-prompt" aria-labelledby="use-cases-prompt">
         <p id="use-cases-prompt" className="use-cases-prompt-title">

@@ -1,8 +1,9 @@
 import './use-cases.css';
 
-import { type ReactNode, useEffect, useRef } from 'react';
+import { type CSSProperties, type ReactNode, useEffect, useRef } from 'react';
 
 import { Button } from '@stagewise/ui';
+import { IconGithub } from '@stagewise/ui/icons/nucleo/social-media/IconGithub.tsx';
 import { IconSlack } from '@stagewise/ui/icons/provider/IconSlack.tsx';
 
 import { html, t } from '@/i18n';
@@ -28,35 +29,72 @@ type Customer = {
   photo: string;
   quote: string;
   /**
-   * The quote and use case were written by us, not said or confirmed by the
-   * customer. Draft cards show a visible "Draft" badge.
+   * The quote was written by us, not said or confirmed by the customer. Draft
+   * cards show a visible "Draft" badge.
    * TODO(KLEX-116): get customer sign-off, then remove `draft`.
    */
   draft?: true;
 };
 
+const logo = (src: string) => <img src={`/connectors/${src}.svg`} alt="" />;
+
 const apps = {
   slack: { name: 'Slack', icon: <IconSlack /> },
-  gmail: { name: 'Gmail', icon: <img src="/connectors/gmail.svg" alt="" /> },
+  teams: { name: 'Microsoft Teams', icon: logo('teams') },
+  gmail: { name: 'Gmail', icon: logo('gmail') },
+  outlook: { name: 'Outlook', icon: logo('outlook') },
+  github: { name: 'GitHub', icon: <IconGithub /> },
+  shopify: { name: 'Shopify', icon: logo('shopify') },
+  hubspot: { name: 'HubSpot', icon: logo('hubspot') },
+  sheets: { name: 'Google Sheets', icon: logo('googlesheets') },
+  calendar: { name: 'Google Calendar', icon: logo('googlecalendar') },
+  notion: { name: 'Notion', icon: logo('notion') },
 };
+
+type App = keyof typeof apps;
+
+/** Back to front; each card peeks out above the next one. */
+// Clockwise only: it lifts each card's left edge, where its app name sits.
+const fanTilts = ['4.5deg', '2.5deg', '1deg'];
 
 function Frame({
   app,
   place,
+  behind = [],
   children,
 }: {
-  app: keyof typeof apps;
+  app: App;
   place: string;
+  /** Other apps the bot works in, fanned out behind the front window. */
+  behind?: App[];
   children: ReactNode;
 }) {
+  const tilts = fanTilts.slice(-behind.length);
   return (
-    <div className="use-case-frame">
-      <p className="use-case-frame-bar">
-        <span className="use-case-frame-icon">{apps[app].icon}</span>
-        {apps[app].name}
-        <span className="use-case-frame-place">{place}</span>
-      </p>
-      <div className="use-case-frame-body">{children}</div>
+    <div className="use-case-stack">
+      {behind.map((key, index) => (
+        <p
+          className="use-case-fan"
+          key={key}
+          style={
+            {
+              '--depth': behind.length - index,
+              '--tilt': tilts[index],
+            } as CSSProperties
+          }
+        >
+          <span className="use-case-frame-icon">{apps[key].icon}</span>
+          {apps[key].name}
+        </p>
+      ))}
+      <div className="use-case-frame">
+        <p className="use-case-frame-bar">
+          <span className="use-case-frame-icon">{apps[app].icon}</span>
+          {apps[app].name}
+          <span className="use-case-frame-place">{place}</span>
+        </p>
+        <div className="use-case-frame-body">{children}</div>
+      </div>
     </div>
   );
 }
@@ -101,6 +139,8 @@ function Post({
 
 const useCases: {
   look: Look;
+  /** The use case is confirmed by Julian (KLEX-116); the quote may still be a draft. */
+  confirmed?: true;
   role: string;
   job: string;
   customer: Customer;
@@ -121,7 +161,11 @@ const useCases: {
       draft: true,
     },
     visual: (
-      <Frame app="slack" place="#onboarding">
+      <Frame
+        app="slack"
+        place="#onboarding"
+        behind={['notion', 'sheets', 'gmail']}
+      >
         <Post look="onboarding" name="Rhea" time="16:45">
           <p>{t('New terminal import is done:')}</p>
           <dl className="use-case-metrics">
@@ -140,7 +184,7 @@ const useCases: {
           </dl>
           <p>
             {t(
-              '4 railcars are listed with two different owners. I emailed their yard manager and will fix them when they reply.',
+              '4 railcars have two different owners. I’ve asked their yard manager.',
             )}
           </p>
         </Post>
@@ -162,7 +206,11 @@ const useCases: {
       draft: true,
     },
     visual: (
-      <Frame app="slack" place="#sales">
+      <Frame
+        app="slack"
+        place="#sales"
+        behind={['calendar', 'gmail', 'hubspot']}
+      >
         <Post look="sales" name="Theo" time={t('Fri')}>
           <p>{t('Pipeline this week:')}</p>
           <dl className="use-case-metrics">
@@ -181,7 +229,7 @@ const useCases: {
           </dl>
           <p>
             {t(
-              'Next: Thursday 10:00 with the Head of Accounting at a manufacturer on SAP S/4HANA. Her briefing is in the invite.',
+              'Next demo: Thursday 10:00 with the Head of Accounting at an SAP manufacturer.',
             )}
           </p>
         </Post>
@@ -190,8 +238,9 @@ const useCases: {
   },
   {
     look: 'service',
-    role: 'Customer Service',
-    job: 'Answers every shop email in the brand’s own voice.',
+    confirmed: true,
+    role: 'E-commerce Analyst',
+    job: 'Watches Shopify sales and stock and flags reorders.',
     customer: {
       company: 'Miss Mineva’s',
       logo: {
@@ -203,29 +252,45 @@ const useCases: {
       title: 'Founder & CEO',
       photo: '/customers/minever-zevker.webp',
       quote:
-        'After the show, our inbox exploded overnight. Our Klex Bot answered everyone in our tone, and I could stay with production.',
+        'Our bot keeps an eye on Shopify for us and tells the team in Teams what to reorder before anything sells out.',
       draft: true,
     },
     visual: (
-      <Frame app="gmail" place={t('Inbox')}>
-        <Post name="Lena" time="22:13">
-          <p>{t('Where can I buy Cup Wunder near Bielefeld?')}</p>
-        </Post>
-        <Post look="service" name="Mina" time="22:14">
+      <Frame
+        app="teams"
+        place={t('Operations')}
+        behind={['outlook', 'shopify']}
+      >
+        <Post look="service" name="Mina" time="8:00">
+          <p>{t('Shopify, last 7 days:')}</p>
+          <dl className="use-case-metrics">
+            <div>
+              <dt>{t('Orders')}</dt>
+              <dd>412</dd>
+            </div>
+            <div>
+              <dt>{t('Revenue')}</dt>
+              <dd data-trend="up">+18% ↑</dd>
+            </div>
+            <div>
+              <dt>{t('Stock left')}</dt>
+              <dd>{t('6 days')}</dd>
+            </div>
+          </dl>
           <p>
             {t(
-              'Hi Lena, great choice! Here are the three stores closest to you that carry it. If you’d rather order online, here’s the shop link.',
+              'Cup Wunder Curry sells out in 6 days. Reorder 1,200 cups by Thursday.',
             )}
           </p>
-          <p className="use-case-attachment">{t('3 stores near Bielefeld')}</p>
         </Post>
       </Frame>
     ),
   },
   {
     look: 'students',
-    role: 'Student Support',
-    job: 'Answers students 24/7 and flags broken grade syncs.',
+    confirmed: true,
+    role: 'Support Engineer',
+    job: 'Turns support emails into root-caused GitHub issues.',
     customer: {
       company: 'UniStudents',
       logo: { src: '/customers/unistudents-logo.svg', width: 403, height: 75 },
@@ -233,22 +298,25 @@ const useCases: {
       title: 'Co-founder & CEO',
       photo: '/customers/nikos-sklavounos.webp',
       quote:
-        'Students expect answers at 2 a.m. in exam season. Now they get them, and we hear about broken university portals before the reviews do.',
+        'When something breaks, students email us. By the time we look, our bot has filed the GitHub issue with the root cause.',
       draft: true,
     },
     visual: (
-      <Frame app="slack" place="#support">
-        <Post look="students" name="Ari" time="7:30">
-          <p>{t('Overnight: 214 student messages answered.')}</p>
-          <ul className="use-case-list">
-            <li>
-              {t(
-                '31 report missing grades from one university. Filed ENG-219 with sample accounts.',
-              )}
-            </li>
-            <li>{t('12 asked about internships. Sent the new listings.')}</li>
-            <li>{t('4 need a human. Assigned to Nick.')}</li>
-          </ul>
+      <Frame app="github" place={t('Issues')} behind={['slack', 'gmail']}>
+        <Post look="students" name="ari-klex" time={t('5 min ago')}>
+          <p className="use-case-issue-title">
+            {t('Grades stopped syncing for one university')}
+          </p>
+          <p className="use-case-labels">
+            <span>bug</span>
+            <span>{t('31 support emails')}</span>
+          </p>
+          <p>
+            {t(
+              'Root cause: the portal moved its login to a new SSO page, so the sync times out.',
+            )}
+          </p>
+          <p className="use-case-attachment">grades/sync/login.ts</p>
         </Post>
       </Frame>
     ),
@@ -318,9 +386,15 @@ function UseCaseCard({
               {customer.draft && (
                 <span
                   className="use-case-badge"
-                  title={t(
-                    'Quote and use case are drafts awaiting the customer’s approval.',
-                  )}
+                  title={
+                    useCase.confirmed
+                      ? t(
+                          'The quote is a draft awaiting the customer’s approval.',
+                        )
+                      : t(
+                          'Quote and use case are drafts awaiting the customer’s approval.',
+                        )
+                  }
                 >
                   {t('Draft')}
                 </span>

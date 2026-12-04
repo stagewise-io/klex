@@ -107,13 +107,13 @@
     rotate(calc(var(--tilt) + var(--swipe-turn, 0deg)));
   transform-origin: 50% 100%;
   transition:
-    transform 0.5s cubic-bezier(0.32, 0.72, 0, 1),
-    opacity 0.35s ease;
+    transform 0.12s ease-out,
+    opacity 0.12s ease-out;
 }
 
 /*
  * Windows in front of the hovered one swipe away to the left like a fan
- * opening, nearest first. They take no pointer events, so they can't steal
+ * opening. They take no pointer events, so they can't steal
  * hover while they move back and forth.
  */
 .use-case-window[data-swiped] {
@@ -121,7 +121,6 @@
   --swipe-turn: calc(-6deg - var(--away) * 2deg);
   opacity: 0;
   pointer-events: none;
-  transition-delay: calc((var(--away) - 1) * 40ms);
 }
 
 /* Tints windows the deeper they sit, without animating their background. */

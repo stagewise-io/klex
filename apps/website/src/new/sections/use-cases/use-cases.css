@@ -58,7 +58,7 @@
 .use-case-visual {
   display: flex;
   justify-content: center;
-  padding: clamp(1.25rem, 3vw, 2rem) clamp(1rem, 3vw, 2.5rem) 0;
+  padding: clamp(1.25rem, 3vw, 2rem) clamp(1.5rem, 4vw, 3rem) 0;
   overflow: hidden;
 }
 
@@ -71,6 +71,8 @@
   --lift: 1.75rem;
   /* How far apart the windows' top edges sit; scale() shrinks deeper ones. */
   --step: calc(var(--lift) - var(--window-height) * 0.015);
+  /* How much of a swiped window stays over the stack's left edge. */
+  --thumb: 2.25rem;
   position: relative;
   width: 100%;
   max-width: 26rem;
@@ -113,12 +115,13 @@
 
 /*
  * Windows in front of the selected one swipe left and straighten up, leaving a
- * thumb at the edge. Their thumbs line up in the same bands as the title bars,
+ * thumb over the stack's left edge, where the title bars start. Their thumbs
+ * line up in the same bands as the title bars,
  * and they take no pointer events: the scrub rail handles them, so they never
  * steal hover from the selected window.
  */
 .use-case-window[data-swiped] {
-  --swipe-x: calc(-100% + 0.5rem);
+  --swipe-x: calc(-100% + var(--thumb));
   --swipe-turn: calc(var(--tilt) * -1);
   pointer-events: none;
 }
@@ -126,7 +129,8 @@
 .use-case-frame-thumb {
   position: absolute;
   top: 0.5625rem;
-  right: 0.25rem;
+  /* Lines the icon up with the title bar icons of unswiped windows. */
+  right: calc(var(--thumb) - 1.625rem);
   display: inline-flex;
   width: 0.875rem;
   height: 0.875rem;
@@ -150,9 +154,9 @@
 .use-case-scrub {
   position: absolute;
   top: calc(6rem - var(--band) * var(--step));
-  left: -3rem;
+  left: -1rem;
   z-index: 20;
-  width: 4.5rem;
+  width: calc(var(--thumb) + 1.25rem);
   height: var(--step);
 }
 

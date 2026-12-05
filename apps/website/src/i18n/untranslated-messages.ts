@@ -49,7 +49,7 @@ const untranslated = [
   'They can only see through connectors, so they will only see what you connect and give permissions to.',
   'Yes. They’re great for doing your own work faster. Klex Bots take on the recurring jobs you’d otherwise hire someone for.',
   'You should use more than one Klex Bot. Every Bot should get a distinct identity and a narrow job. The Bots will collaborate as a team.',
-  'ChatGPT and Claude make you faster. Klex Bots take whole jobs off your team’s plate, with their own accounts, on their own schedule.',
+  'Klex Bots are always on and work with their own identities and computers in the tools your team already uses.',
   'Use cases',
   'Co-founder & CTO',
   'Every new terminal used to cost us a week of spreadsheet cleanup. Now our bot does it, and our engineers stay on the product.',

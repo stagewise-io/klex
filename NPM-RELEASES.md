@@ -38,7 +38,9 @@ Every platform package must exist on npm, with trusted publishing configured, be
 
 ## One-time setup before merging
 
-For each new Stagewise package and each new `@klex/machine-<platform>` package, configure npm trusted publishing for the GitHub repository `stagewise-io/klex` and workflow `release.yml`. Confirm the npm organization owns the package. The workflow uses npm OIDC and GitHub's workflow token. Do not add an npm token secret. Existing provenance settings remain unchanged.
+For each new Stagewise package and each new `@klex/machine-<platform>` package, configure npm trusted publishing for the GitHub repository `stagewise-io/klex` and workflow `release.yml`. Confirm the npm organization owns the package. The workflow uses npm OIDC and GitHub's workflow token. Do not add an npm token secret.
+
+Every release publishes with npm provenance: an SLSA attestation, signed through public Sigstore, that links each version to this repository, `release.yml`, and its commit. The release job sets `NPM_CONFIG_PROVENANCE=true` after its tests, so a publish that cannot attach provenance fails. After the last release step, `scripts/verify-npm-provenance.sh` checks every package tagged on the commit, including the `@klex/machine` platform packages, and runs `npm audit signatures` on them. Each package's `repository.url` must stay `https://github.com/stagewise-io/klex`, because npm rejects provenance whose source repository does not match it. Hand-published placeholder versions have no provenance; only workflow releases do.
 
 The extension packages already existed on npm without scoped release tags. Artifact verification established these source baselines:
 

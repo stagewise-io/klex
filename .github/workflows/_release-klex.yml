@@ -720,9 +720,11 @@ jobs:
   image-manifest:
     needs: [prepare, image-build]
     runs-on: ubuntu-22.04
-    timeout-minutes: 10
+    timeout-minutes: 15
     permissions:
+      attestations: write
       contents: read
+      id-token: write
       packages: write
     steps:
       - uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # v4.6.0
@@ -778,6 +780,93 @@ jobs:
             echo "Expected linux/amd64 linux/arm64 in $KLEX_IMAGE:$VERSION, got: $platforms" >&2
             exit 1
           }
+      # Signed SLSA provenance and SPDX SBOM attestations for the multi-platform
+      # index, stored in GitHub and pushed to GHCR as OCI referrers. A rerun or
+      # a reused image keeps existing attestations instead of adding copies.
+      - id: digest
+        name: Resolve the image digest
+        shell: bash
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          digest="$(docker buildx imagetools inspect "$KLEX_IMAGE:$VERSION" --format '{{json .Manifest}}' | jq -r .digest)"
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || {
+            echo "Unexpected image digest: $digest" >&2
+            exit 1
+          }
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+      - id: attested
+        name: Check for existing attestations
+        shell: bash
+        env:
+          DIGEST: ${{ steps.digest.outputs.digest }}
+          GH_TOKEN: ${{ github.token }}
+        run: &verify-attestations |
+          set -euo pipefail
+          verify() {
+            for predicate in https://slsa.dev/provenance/v1 https://spdx.dev/Document/v2.3; do
+              gh attestation verify "oci://$KLEX_IMAGE@$DIGEST" --bundle-from-oci \
+                --repo "$GITHUB_REPOSITORY" \
+                --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/_release-klex.yml" \
+                --predicate-type "$predicate" > /dev/null || return 1
+            done
+          }
+          if [[ "${REQUIRE_ATTESTATIONS:-false}" != true ]]; then
+            if verify 2> /dev/null; then
+              echo "$KLEX_IMAGE@$DIGEST already has provenance and SBOM attestations"
+              echo 'found=true' >> "$GITHUB_OUTPUT"
+            else
+              echo 'found=false' >> "$GITHUB_OUTPUT"
+            fi
+            exit 0
+          fi
+          for attempt in 1 2 3 4 5; do
+            if verify; then
+              echo "Verified provenance and SBOM attestations for $KLEX_IMAGE@$DIGEST"
+              exit 0
+            fi
+            sleep $((attempt * 5))
+          done
+          echo "Could not verify the attestations of $KLEX_IMAGE@$DIGEST" >&2
+          exit 1
+      - id: syft
+        if: steps.attested.outputs.found != 'true'
+        uses: anchore/sbom-action/download-syft@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+      - name: Generate the image SBOM
+        if: steps.attested.outputs.found != 'true'
+        shell: bash
+        env:
+          DIGEST: ${{ steps.digest.outputs.digest }}
+          SYFT: ${{ steps.syft.outputs.cmd }}
+          SYFT_CHECK_FOR_APP_UPDATE: 'false'
+        run: |
+          set -euo pipefail
+          "$SYFT" scan "registry:$KLEX_IMAGE@$DIGEST" --quiet --output spdx-json=klex-image.spdx.json
+      - name: Attest build provenance
+        if: steps.attested.outputs.found != 'true'
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ env.KLEX_IMAGE }}
+          subject-digest: ${{ steps.digest.outputs.digest }}
+          push-to-registry: true
+          create-storage-record: false
+      - name: Attest SBOM
+        if: steps.attested.outputs.found != 'true'
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ env.KLEX_IMAGE }}
+          subject-digest: ${{ steps.digest.outputs.digest }}
+          sbom-path: klex-image.spdx.json
+          push-to-registry: true
+          create-storage-record: false
+      - name: Verify attestations
+        shell: bash
+        env:
+          DIGEST: ${{ steps.digest.outputs.digest }}
+          GH_TOKEN: ${{ github.token }}
+          REQUIRE_ATTESTATIONS: 'true'
+        run: *verify-attestations
 
   # Rolling channel tags. Each has its own concurrency group and the same
   # monotonic guard as the GitHub Release pointers: a slower run must not move

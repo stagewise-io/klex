@@ -1,10 +1,13 @@
 //! Bearer token checks for MCP requests that arrive through the Cloud proxy:
 //! protected resource metadata, a remote JWKS cached like jose's
 //! `createRemoteJWKSet`, and `jwtVerify` with issuer and audience checks.
-//! EdDSA (Ed25519) and ES256 signatures are supported.
+//! EdDSA (Ed25519), ES256, ES384 and ML-DSA-65 signatures are supported.
 
 use std::time::{Duration, Instant};
 
+use aws_lc_rs::signature::{
+    ECDSA_P384_SHA384_FIXED, ML_DSA_65, ML_DSA_65_SIGNING, UnparsedPublicKey,
+};
 use axum::http::HeaderMap;
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -141,6 +144,29 @@ fn verify_signature(alg: &str, jwk: &Map<String, Value>, input: &[u8], signature
             };
             key.verify(input, &signature).is_ok()
         }
+        "ES384" => {
+            let (Some(x), Some(y)) = (field("x"), field("y")) else {
+                return false;
+            };
+            if x.len() != 48 || y.len() != 48 {
+                return false;
+            }
+            let mut point = vec![4u8];
+            point.extend_from_slice(&x);
+            point.extend_from_slice(&y);
+            UnparsedPublicKey::new(&ECDSA_P384_SHA384_FIXED, point)
+                .verify(input, signature)
+                .is_ok()
+        }
+        // AKP keys carry the raw FIPS 204 public key; aws-lc-rs would also
+        // accept an SPKI encoding, which the JOSE AKP format does not allow.
+        "ML-DSA-65" => field("pub")
+            .filter(|key| key.len() == ML_DSA_65_SIGNING.public_key_len())
+            .is_some_and(|key| {
+                UnparsedPublicKey::new(&ML_DSA_65, key)
+                    .verify(input, signature)
+                    .is_ok()
+            }),
         _ => false,
     }
 }
@@ -152,6 +178,9 @@ fn candidate(jwk: &Map<String, Value>, alg: &str, kid: Option<&str>) -> bool {
         "EdDSA" => text("kty") == Some("OKP") && text("crv") == Some("Ed25519"),
         "Ed25519" => text("kty") == Some("OKP") && text("crv") == Some("Ed25519"),
         "ES256" => text("kty") == Some("EC") && text("crv") == Some("P-256"),
+        "ES384" => text("kty") == Some("EC") && text("crv") == Some("P-384"),
+        // AKP keys must name their algorithm.
+        "ML-DSA-65" => text("kty") == Some("AKP") && text("alg") == Some(alg),
         _ => false,
     };
     family
@@ -406,5 +435,251 @@ mod tests {
         authenticator.cache.lock().await.fetched_at =
             Instant::now().checked_sub(JWKS_MAX_AGE + Duration::from_secs(1));
         assert_eq!(authenticator.authenticate(&headers(&token)).await, None);
+    }
+
+    fn sign_with(header: &Value, payload: &Value, sign: impl Fn(&[u8]) -> Vec<u8>) -> String {
+        let input = format!(
+            "{}.{}",
+            URL_SAFE_NO_PAD.encode(header.to_string()),
+            URL_SAFE_NO_PAD.encode(payload.to_string())
+        );
+        let signature = sign(input.as_bytes());
+        format!("{input}.{}", URL_SAFE_NO_PAD.encode(signature))
+    }
+
+    fn ml_dsa_signer(key: &aws_lc_rs::signature::PqdsaKeyPair) -> impl Fn(&[u8]) -> Vec<u8> + '_ {
+        move |message| {
+            let mut signature = vec![0; ML_DSA_65_SIGNING.signature_len()];
+            let len = key.sign(message, &mut signature).unwrap();
+            signature.truncate(len);
+            signature
+        }
+    }
+
+    fn es384_signer(key: &aws_lc_rs::signature::EcdsaKeyPair) -> impl Fn(&[u8]) -> Vec<u8> + '_ {
+        move |message| {
+            key.sign(&aws_lc_rs::rand::SystemRandom::new(), message)
+                .unwrap()
+                .as_ref()
+                .to_vec()
+        }
+    }
+
+    fn ml_dsa_jwk(key: &aws_lc_rs::signature::PqdsaKeyPair, kid: &str) -> Value {
+        use aws_lc_rs::signature::KeyPair;
+        json!({
+            "kty": "AKP", "alg": "ML-DSA-65", "kid": kid,
+            "pub": URL_SAFE_NO_PAD.encode(key.public_key().as_ref()),
+        })
+    }
+
+    fn es384_jwk(key: &aws_lc_rs::signature::EcdsaKeyPair, kid: &str) -> Value {
+        use aws_lc_rs::signature::KeyPair;
+        let point = key.public_key().as_ref();
+        assert_eq!(point.len(), 97);
+        json!({
+            "kty": "EC", "crv": "P-384", "alg": "ES384", "kid": kid,
+            "x": URL_SAFE_NO_PAD.encode(&point[1..49]),
+            "y": URL_SAFE_NO_PAD.encode(&point[49..]),
+        })
+    }
+
+    #[tokio::test]
+    async fn verifies_ml_dsa_65_and_es384_tokens() {
+        use aws_lc_rs::encoding::AsDer;
+        use aws_lc_rs::signature::{
+            ECDSA_P384_SHA384_FIXED_SIGNING, EcdsaKeyPair, KeyPair, PqdsaKeyPair,
+        };
+
+        let ml_dsa = PqdsaKeyPair::generate(&ML_DSA_65_SIGNING).unwrap();
+        let es384 = EcdsaKeyPair::generate(&ECDSA_P384_SHA384_FIXED_SIGNING).unwrap();
+        let ed25519 = ed25519_dalek::SigningKey::from_bytes(&[3; 32]);
+        let mut spki_ml_dsa = ml_dsa_jwk(&ml_dsa, "spki");
+        spki_ml_dsa["pub"] =
+            json!(URL_SAFE_NO_PAD.encode(ml_dsa.public_key().as_der().unwrap().as_ref()));
+        let mut unnamed_ml_dsa = ml_dsa_jwk(&ml_dsa, "unnamed");
+        unnamed_ml_dsa.as_object_mut().unwrap().remove("alg");
+        let mut ml_dsa_44 = ml_dsa_jwk(&ml_dsa, "ml-dsa-44");
+        ml_dsa_44["alg"] = json!("ML-DSA-44");
+        let jwks = [
+            ml_dsa_jwk(&ml_dsa, "pq"),
+            es384_jwk(&es384, "p384"),
+            json!({
+                "kty": "OKP", "crv": "Ed25519", "kid": "ed", "alg": "EdDSA",
+                "x": URL_SAFE_NO_PAD.encode(ed25519.verifying_key().as_bytes()),
+            }),
+            spki_ml_dsa,
+            unnamed_ml_dsa,
+            ml_dsa_44,
+        ];
+
+        let authenticator = Authenticator::new(
+            "https://cloud.example/api/auth".into(),
+            "https://cloud.example/machines/m/mcp".into(),
+            "http://127.0.0.1:9/jwks".into(),
+            "https://cloud.example/prm",
+        );
+        {
+            let mut cache = authenticator.cache.lock().await;
+            cache.keys = jwks
+                .iter()
+                .map(|jwk| jwk.as_object().unwrap().clone())
+                .collect();
+            cache.fetched_at = Some(Instant::now());
+        }
+        let now = crate::time::now_ms() / 1000;
+        let claims = json!({
+            "iss": "https://cloud.example/api/auth",
+            "aud": "https://cloud.example/machines/m/mcp",
+            "exp": now + 60, "iat": now, "scope": "mcp:use", "client_id": "agent-1",
+        });
+        let authenticate = async |token: String| {
+            let mut headers = HeaderMap::new();
+            headers.insert("authorization", format!("Bearer {token}").parse().unwrap());
+            authenticator.authenticate(&headers).await
+        };
+
+        for (header, signer) in [
+            (
+                json!({ "alg": "ML-DSA-65", "kid": "pq" }),
+                Box::new(ml_dsa_signer(&ml_dsa)) as Box<dyn Fn(&[u8]) -> Vec<u8> + '_>,
+            ),
+            (
+                json!({ "alg": "ML-DSA-65" }),
+                Box::new(ml_dsa_signer(&ml_dsa)),
+            ),
+            (
+                json!({ "alg": "ES384", "kid": "p384" }),
+                Box::new(es384_signer(&es384)),
+            ),
+            (json!({ "alg": "ES384" }), Box::new(es384_signer(&es384))),
+        ] {
+            assert_eq!(
+                authenticate(sign_with(&header, &claims, signer))
+                    .await
+                    .as_deref(),
+                Some("agent-1"),
+                "{header}"
+            );
+        }
+
+        let other_ml_dsa = PqdsaKeyPair::generate(&ML_DSA_65_SIGNING).unwrap();
+        let other_es384 = EcdsaKeyPair::generate(&ECDSA_P384_SHA384_FIXED_SIGNING).unwrap();
+        for (header, signer, reason) in [
+            (
+                json!({ "alg": "ML-DSA-65", "kid": "pq" }),
+                Box::new(ml_dsa_signer(&other_ml_dsa)) as Box<dyn Fn(&[u8]) -> Vec<u8> + '_>,
+                "forged ML-DSA-65 signature",
+            ),
+            (
+                json!({ "alg": "ES384", "kid": "p384" }),
+                Box::new(es384_signer(&other_es384)),
+                "forged ES384 signature",
+            ),
+            (
+                json!({ "alg": "ES384", "kid": "pq" }),
+                Box::new(ml_dsa_signer(&ml_dsa)),
+                "ML-DSA signature under an ES384 header",
+            ),
+            (
+                json!({ "alg": "ML-DSA-65", "kid": "p384" }),
+                Box::new(es384_signer(&es384)),
+                "ES384 signature under an ML-DSA-65 header",
+            ),
+            (
+                json!({ "alg": "ML-DSA-65", "kid": "spki" }),
+                Box::new(ml_dsa_signer(&ml_dsa)),
+                "AKP key with an SPKI-encoded pub",
+            ),
+            (
+                json!({ "alg": "ML-DSA-65", "kid": "unnamed" }),
+                Box::new(ml_dsa_signer(&ml_dsa)),
+                "AKP key without alg",
+            ),
+            (
+                json!({ "alg": "ML-DSA-44", "kid": "ml-dsa-44" }),
+                Box::new(ml_dsa_signer(&ml_dsa)),
+                "unsupported ML-DSA-44",
+            ),
+        ] {
+            assert_eq!(
+                authenticate(sign_with(&header, &claims, signer)).await,
+                None,
+                "{reason}"
+            );
+        }
+
+        let mut expired = claims.clone();
+        expired["exp"] = json!(now);
+        assert_eq!(
+            authenticate(sign_with(
+                &json!({ "alg": "ML-DSA-65" }),
+                &expired,
+                ml_dsa_signer(&ml_dsa)
+            ))
+            .await,
+            None
+        );
+    }
+
+    /// Keys and tokens from jose 6 on Node 24, as Cloud issues them. The
+    /// tokens omit `exp` so the fixture does not expire.
+    #[tokio::test]
+    async fn verifies_jose_ml_dsa_65_and_es384_tokens() {
+        let fixture: Value =
+            serde_json::from_str(include_str!("../../tests/fixtures/jose-jwks.json")).unwrap();
+        let authenticator = Authenticator::new(
+            "https://cloud.example/api/auth".into(),
+            "https://cloud.example/machines/m/mcp".into(),
+            "http://127.0.0.1:9/jwks".into(),
+            "https://cloud.example/prm",
+        );
+        {
+            let mut cache = authenticator.cache.lock().await;
+            cache.keys = fixture["keys"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|jwk| jwk.as_object().unwrap().clone())
+                .collect();
+            cache.fetched_at = Some(Instant::now());
+        }
+        for alg in ["ML-DSA-65", "ES384"] {
+            let token = fixture["tokens"][alg].as_str().unwrap();
+            let mut headers = HeaderMap::new();
+            headers.insert("authorization", format!("Bearer {token}").parse().unwrap());
+            assert_eq!(
+                authenticator.authenticate(&headers).await.as_deref(),
+                Some("agent-jose"),
+                "{alg}"
+            );
+
+            let (input, signature) = token.rsplit_once('.').unwrap();
+            let mut signature = URL_SAFE_NO_PAD.decode(signature).unwrap();
+            signature[0] ^= 1;
+            let tampered = format!("{input}.{}", URL_SAFE_NO_PAD.encode(signature));
+            headers.insert(
+                "authorization",
+                format!("Bearer {tampered}").parse().unwrap(),
+            );
+            assert_eq!(authenticator.authenticate(&headers).await, None, "{alg}");
+        }
+    }
+
+    #[test]
+    fn selects_es384_and_akp_keys_by_family() {
+        let p256 = json!({ "kty": "EC", "crv": "P-256", "x": "", "y": "" });
+        let p384 = json!({ "kty": "EC", "crv": "P-384", "x": "", "y": "" });
+        let akp = json!({ "kty": "AKP", "alg": "ML-DSA-65", "pub": "" });
+        let akp_44 = json!({ "kty": "AKP", "alg": "ML-DSA-44", "pub": "" });
+        let akp_no_alg = json!({ "kty": "AKP", "pub": "" });
+        let pick = |jwk: &Value, alg| candidate(jwk.as_object().unwrap(), alg, None);
+        assert!(pick(&p384, "ES384"));
+        assert!(!pick(&p256, "ES384"));
+        assert!(!pick(&p384, "ES256"));
+        assert!(pick(&akp, "ML-DSA-65"));
+        assert!(!pick(&akp_44, "ML-DSA-65"));
+        assert!(!pick(&akp_no_alg, "ML-DSA-65"));
+        assert!(!pick(&akp, "EdDSA"));
     }
 }

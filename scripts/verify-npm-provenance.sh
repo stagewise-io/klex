@@ -27,11 +27,16 @@ for attempt in 1 2 3 4 5 6; do
   sleep $((attempt * 10))
 done
 
+optional=''
+platforms=''
 for spec in "${released[@]}"; do
   if [[ "$spec" == @klex/machine@* ]]; then
-    mapfile -t -O "${#specs[@]}" specs < <(
-      npm view "$spec" optionalDependencies --json | jq -r 'to_entries[] | "\(.key)@\(.value)"'
-    )
+    optional="$(npm view "$spec" optionalDependencies --json)"
+    platforms="$(jq -er 'to_entries | select(length > 0) | .[] | "\(.key)@\(.value)"' <<< "$optional")" || {
+      echo "$spec lists no platform packages" >&2
+      exit 1
+    }
+    mapfile -t -O "${#specs[@]}" specs <<< "$platforms"
   fi
 done
 
@@ -58,5 +63,7 @@ scratch="$(mktemp -d)"
 trap 'rm -rf "$scratch"' EXIT
 cd "$scratch"
 npm init --yes > /dev/null
-npm install --ignore-scripts --no-audit --no-fund "${released[@]}"
+# --force installs platform packages built for other operating systems and CPUs,
+# so their signatures and attestations are audited too. Nothing is executed.
+npm install --force --ignore-scripts --no-audit --no-fund "${specs[@]}"
 npm audit signatures

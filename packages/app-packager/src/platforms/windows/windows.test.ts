@@ -1,8 +1,9 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type {
-  CommandRunner,
-  CommandRunOptions,
+import {
+  CommandExecutionError,
+  type CommandRunner,
+  type CommandRunOptions,
 } from '../../command-runner/index.js';
 import type { PlatformSigningOptions } from '../../signing/signing.js';
 import { prepareWindowsRuntime, signWindowsExecutable } from './windows.js';
@@ -49,6 +50,18 @@ function signingOptions(runner: CommandRunner): PlatformSigningOptions {
 }
 
 describe('Windows signing adapter', () => {
+  let stdout: ReturnType<typeof vi.spyOn>;
+  let stderr: ReturnType<typeof vi.spyOn>;
+
+  beforeEach(() => {
+    stdout = vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
+    stderr = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
   it('removes the inherited signature before signing and verification', () => {
     const runner = new RecordingRunner();
     const environment = {
@@ -56,16 +69,12 @@ describe('Windows signing adapter', () => {
       AZURE_TRUSTED_SIGNING_DLIB_PATH: 'trusted-signing.dll',
       AZURE_TRUSTED_SIGNING_METADATA_PATH: 'metadata.json',
     };
-    const write = vi
-      .spyOn(process.stdout, 'write')
-      .mockImplementation(() => true);
     prepareWindowsRuntime('app.exe', runner, environment);
     const result = signWindowsExecutable({
       ...signingOptions(runner),
       environment,
     });
-    expect(write).toHaveBeenCalledWith(SHA384_VERIFY_OUTPUT);
-    write.mockRestore();
+    expect(stdout).toHaveBeenCalledWith(SHA384_VERIFY_OUTPUT);
 
     expect(runner.calls).toEqual([
       ['signtool.exe', 'remove', '/s', 'app.exe'],
@@ -108,14 +117,32 @@ describe('Windows signing adapter', () => {
     ],
     ['no digest', 'Successfully verified: app.exe\n'],
   ])('rejects a signature verified with %s', (_name, verifyOutput) => {
-    const write = vi
-      .spyOn(process.stdout, 'write')
-      .mockImplementation(() => true);
     expect(() =>
       signWindowsExecutable(signingOptions(new RecordingRunner(verifyOutput))),
     ).toThrow(
       'signtool verify did not report a sha384 file digest for app.exe',
     );
-    write.mockRestore();
+  });
+
+  it('prints signtool output when verification fails', () => {
+    const failure = new CommandExecutionError('Command failed', {
+      command: 'signtool.exe verify',
+      stdout: 'Verifying: app.exe\n',
+      stderr: 'SignTool Error: No signature found.\n',
+    });
+    const runner: CommandRunner = {
+      run(command, arguments_) {
+        if (arguments_[0] === 'verify') throw failure;
+        return { command, arguments: arguments_, stdout: '', stderr: '' };
+      },
+    };
+
+    expect(() => signWindowsExecutable(signingOptions(runner))).toThrow(
+      failure,
+    );
+    expect(stdout).toHaveBeenCalledWith('Verifying: app.exe\n');
+    expect(stderr).toHaveBeenCalledWith(
+      'SignTool Error: No signature found.\n',
+    );
   });
 });

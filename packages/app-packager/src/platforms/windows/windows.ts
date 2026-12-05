@@ -1,6 +1,8 @@
-import type {
-  CommandRunner,
-  CommandRunOptions,
+import {
+  CommandExecutionError,
+  type CommandResult,
+  type CommandRunner,
+  type CommandRunOptions,
 } from '../../command-runner/index.js';
 import { resolveWindowsSigningConfiguration } from '../../config/index.js';
 import type {
@@ -58,13 +60,19 @@ export function signWindowsExecutable(
     ],
     SIGNTOOL_RUN_OPTIONS,
   );
-  const verification = runVerify(
-    options.runner,
-    configuration.signToolPath,
-    options.file,
-    { ...SIGNTOOL_RUN_OPTIONS, captureOutput: true },
-  );
-  process.stdout.write(verification.stdout);
+  let verification: CommandResult;
+  try {
+    verification = runVerify(
+      options.runner,
+      configuration.signToolPath,
+      options.file,
+      { ...SIGNTOOL_RUN_OPTIONS, captureOutput: true },
+    );
+  } catch (error) {
+    if (error instanceof CommandExecutionError) writeSignToolOutput(error);
+    throw error;
+  }
+  writeSignToolOutput(verification);
   assertSigningDigest(verification.stdout, options.file);
   return {
     signed: true,
@@ -101,6 +109,14 @@ function runVerify(
     ['verify', '/pa', '/all', '/v', file],
     runOptions,
   );
+}
+
+function writeSignToolOutput(output: {
+  readonly stdout: string;
+  readonly stderr: string;
+}): void {
+  process.stdout.write(output.stdout);
+  process.stderr.write(output.stderr);
 }
 
 function assertSigningDigest(verifyOutput: string, file: string): void {

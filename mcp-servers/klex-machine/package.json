@@ -18,8 +18,7 @@
     "README.md"
   ],
   "publishConfig": {
-    "access": "public",
-    "provenance": false
+    "access": "public"
   },
   "engines": {
     "node": ">=24"

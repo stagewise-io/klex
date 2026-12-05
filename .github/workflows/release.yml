@@ -162,6 +162,11 @@ jobs:
           node scripts/verify-mcp-extension-packages.mjs
       - name: Check MCP extension release baselines
         run: node scripts/mcp-extension-release-plugin.mjs --preflight
+      # Trusted publishing from this public repository attaches SLSA provenance.
+      # Requiring it makes a publish without an attestation fail instead.
+      # Set after the tests, whose fake-registry publishes must stay unsigned.
+      - name: Require npm provenance
+        run: echo 'NPM_CONFIG_PROVENANCE=true' >> "$GITHUB_ENV"
       # Release preparation intentionally rewrites manifests after frozen validation.
       # pnpm 11 requires PNPM_CONFIG_* (not npm_config_*) for this setting.
       # Prevent reinstalls in later release commands and nested prepack builds.
@@ -209,3 +214,5 @@ jobs:
         run: >-
           pnpm exec semantic-release
           --extends ./packages/agent-admin-api/.releaserc.js
+      - name: Verify npm provenance
+        run: bash scripts/verify-npm-provenance.sh

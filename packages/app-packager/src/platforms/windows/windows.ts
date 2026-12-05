@@ -1,4 +1,7 @@
-import type { CommandRunner } from '../../command-runner/index.js';
+import type {
+  CommandRunner,
+  CommandRunOptions,
+} from '../../command-runner/index.js';
 import { resolveWindowsSigningConfiguration } from '../../config/index.js';
 import type {
   PlatformSigningOptions,
@@ -6,6 +9,10 @@ import type {
 } from '../../signing/signing.js';
 
 const SIGNTOOL_TIMEOUT_MS = 5 * 60_000;
+
+// Validating SHA-384 Authenticode digests needs Windows 11 or Windows 10 with
+// the November 2022 update.
+const SIGNING_DIGEST = 'sha384';
 
 const SIGNTOOL_RUN_OPTIONS = {
   captureOutput: false,
@@ -38,11 +45,11 @@ export function signWindowsExecutable(
       '/v',
       '/debug',
       '/fd',
-      'sha256',
+      SIGNING_DIGEST,
       '/tr',
       'http://timestamp.acs.microsoft.com',
       '/td',
-      'sha256',
+      SIGNING_DIGEST,
       '/dlib',
       configuration.dlibPath,
       '/dmdf',
@@ -51,7 +58,14 @@ export function signWindowsExecutable(
     ],
     SIGNTOOL_RUN_OPTIONS,
   );
-  verifyWindowsExecutable(options, configuration.signToolPath);
+  const verification = runVerify(
+    options.runner,
+    configuration.signToolPath,
+    options.file,
+    { ...SIGNTOOL_RUN_OPTIONS, captureOutput: true },
+  );
+  process.stdout.write(verification.stdout);
+  assertSigningDigest(verification.stdout, options.file);
   return {
     signed: true,
     verified: true,
@@ -68,14 +82,37 @@ export function verifyWindowsExecutable(
   if (!signTool) {
     throw new Error('SIGNTOOL_PATH is required to verify a Windows signature');
   }
-  options.runner.run(
-    signTool,
-    ['verify', '/pa', '/all', '/v', options.file],
-    SIGNTOOL_RUN_OPTIONS,
-  );
+  runVerify(options.runner, signTool, options.file, SIGNTOOL_RUN_OPTIONS);
   return {
     signed: true,
     verified: true,
     provider: 'azure-trusted-signing',
   };
+}
+
+function runVerify(
+  runner: CommandRunner,
+  signTool: string,
+  file: string,
+  runOptions: CommandRunOptions,
+) {
+  return runner.run(
+    signTool,
+    ['verify', '/pa', '/all', '/v', file],
+    runOptions,
+  );
+}
+
+function assertSigningDigest(verifyOutput: string, file: string): void {
+  const digests = [...verifyOutput.matchAll(/Hash of file \(([^)]+)\)/gi)].map(
+    (match) => match[1]?.toLowerCase(),
+  );
+  if (
+    digests.length === 0 ||
+    digests.some((digest) => digest !== SIGNING_DIGEST)
+  ) {
+    throw new Error(
+      `signtool verify did not report a ${SIGNING_DIGEST} file digest for ${file}`,
+    );
+  }
 }

@@ -32,7 +32,9 @@ tauri-plugin-autostart = "2.7.0"
 tauri-plugin-deep-link = "2.6.3"
 tauri-plugin-opener = "2.7.3"
 tauri-plugin-single-instance = { version = "2.5.5", features = ["deep-link"] }
-tauri-plugin-updater = "2.14.1"
+# Without the default `rustls-tls` feature the updater links no ring provider
+# and its reqwest client uses klex-machine's aws-lc-rs rustls stack.
+tauri-plugin-updater = { version = "2.14.1", default-features = false, features = ["system-proxy", "zip"] }
 tokio = { version = "1.54.1", features = ["process", "io-util", "sync", "time", "macros", "rt-multi-thread"] }
 url = "2.5.9"
 

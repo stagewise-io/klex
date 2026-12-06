@@ -198,6 +198,13 @@ Model-message conversion projects media for the selected model: if the model dec
 
 Owns the retry loop, model fallback, error classification, message salvage, stream progress tracking, and the ToolDispatcher. On failure, `decideOutcome` (pure) maps classification + content state to a coarse outcome, then `applyOutcome` performs side effects and refines it. A request rejection without content ends the step with `requestRejected: true` and no model fallback; the turn decides how to continue.
 
+### Replayed Responses state
+
+Responses providers return reasoning items (`rs_…` ids, `encrypted_content`) and `msg_…`/`fc_…` item ids, stored as part metadata under the provider's namespace (`openai`, `azure`, `klex-cloud`, `codex`, or a custom provider type). They are only resolvable by the model and deployment that produced them.
+
+- Every assistant message the runner pushes records `metadata.producer` (`providerId`, `modelId`). Before conversion, `scopeReplayToProducer` drops reasoning parts and item ids from assistant messages produced by another provider or model, or with no recorded producer. Realtime leases always drop them. This works on the step's copy, so canonical history keeps them.
+- When an attempt fails before any output, the runner heals canonical history in place and retries the same model, at most once per repair per step. A missing-item error (`Item with id … not found`) strips item ids and keeps inline encrypted reasoning. A `server_error`, `invalid_encrypted_content` or `invalid_request_error` failure (excluding context overflow) drops every reasoning part that carries Responses state and strips all item ids. Gateway routing can change the upstream deployment for the same model (for example OpenRouter between Azure and OpenAI), which producer scoping cannot see, and OpenRouter reports that failure as a `server_error` stream event. The retry happens only if the repair removed something; otherwise the normal fallback applies.
+
 ### Stream deadlines
 
 Each attempt runs under a `StreamWatchdog` that aborts it with a typed `GenerationStallError` when it makes no usable progress. Usable progress is a non-empty text, reasoning, or tool-input delta, a complete tool call, or a file; response headers, step boundaries, empty blocks, and empty deltas are not. Two budgets apply:

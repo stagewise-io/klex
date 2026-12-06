@@ -59,6 +59,8 @@ const MODEL_CATALOG = [
       ['gemini-4-carbon', 'Gemini 4 Carbon'],
       ['gemini-4-neon', 'Gemini 4 Neon'],
       ['gemini-4-hydrogen', 'Gemini 4 Hydrogen'],
+      // Google routes this ID to gemini-4-carbon from 2026-12-15.
+      ['gemini-4-argon', 'Gemini 4 Argon (deprecated)'],
     ] as const
   ).map(([modelId, displayName]) =>
     exactModel(

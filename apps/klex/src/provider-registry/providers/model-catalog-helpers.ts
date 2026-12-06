@@ -20,6 +20,7 @@ export function exactModel(
   modelId: string,
   metadata: ProviderModelMetadata,
   documentationUrl: string,
+  reviewedAt = REVIEWED_AT,
 ): ModelMetadataRule {
   return {
     match: { exact: modelId.toLowerCase() },
@@ -27,7 +28,7 @@ export function exactModel(
     provenance: {
       source: 'provider-exact',
       documentationUrl,
-      reviewedAt: REVIEWED_AT,
+      reviewedAt,
     },
   };
 }

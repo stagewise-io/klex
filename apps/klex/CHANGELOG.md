@@ -2,6 +2,27 @@
 
 All notable Klex changes are documented here.
 
+## 0.45.0 (2026-12-06)
+
+### Features
+
+- add autobiographical self memory MVP and soul guardrails (KLEX-105) (2475750)
+- update Mistral, DeepSeek, and open-model vision catalogs (KLEX-95) (5cfceda)
+- publish static voice previews and remove generated previews (08abdf9)
+
+### Bug Fixes
+
+- cap the GPT-Live underrun margin at one 120 ms step (29123fb)
+- keep GPT-Live playback smooth through stalls and late deltas (b5426b8)
+- preserve over-limit tag check on mergeEntities while capping self create/update tags (KLEX-105) (0e4e47e)
+- cap reserved self entity tags at 20 (KLEX-105) (0c20cd2)
+- keep self memory cache-safe through diffs (f5e2ce1)
+- cover versioned mistral-large-4 model IDs (KLEX-95) (3e82d80)
+
+### Other Changes
+
+- qualify GPT-Live playout bounds by the underrun margin (9a085d6)
+
 ## 0.44.0 (2026-12-02)
 
 ### Features

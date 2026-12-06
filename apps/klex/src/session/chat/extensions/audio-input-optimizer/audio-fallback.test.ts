@@ -3,7 +3,11 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { ExtensionDeps, GenerateTextResult } from '../extension-api';
 import { describeAudio, resolveAudioModels } from './audio-helper';
-import { formatAudioTimestamp } from './audio-processing';
+import {
+  formatAudioTimestamp,
+  optimizeAudioChunks,
+  resolveEffectiveAudio,
+} from './audio-processing';
 import {
   clearAudioInputOptimizerCache,
   createAudioInputOptimizerExt,
@@ -155,6 +159,57 @@ beforeEach(() => {
 });
 
 describe('chunked audio listening', () => {
+  it.each([
+    [0.5, 0.5],
+    [1, 1],
+    [2, 2],
+    [2.5, 1],
+    [3, 1],
+    [60, 58],
+    [120, 118],
+    [121, 119],
+    [122, 120],
+    [1800, 120],
+  ])(
+    'caps overlapping slices at the %s-second limit',
+    async (maxLengthSeconds, step) => {
+      const buffer = makeWavBuffer(1000, 100);
+      const settings = resolveEffectiveAudio({
+        audio: { mediaTypes: ['audio/wav'], maxLengthSeconds },
+      });
+      const duration = step * 3 + 0.25;
+      segments.starts.length = 0;
+      segments.durations.length = 0;
+      const chunks = await optimizeAudioChunks(
+        buffer,
+        makeFilePart(buffer),
+        settings,
+        duration,
+      );
+      expect(
+        chunks.map(({ startSeconds, endSeconds }) => [
+          startSeconds,
+          endSeconds,
+        ]),
+      ).toEqual([
+        [0, step],
+        [step, step * 2],
+        [step * 2, step * 3],
+        [step * 3, duration],
+      ]);
+      expect(segments.starts).toEqual([step, step * 2, step * 3]);
+      expect(segments.durations).toEqual([
+        Math.min(122, maxLengthSeconds, duration),
+        Math.min(122, maxLengthSeconds, duration - step),
+        Math.min(122, maxLengthSeconds, duration - step * 2),
+        0.25,
+      ]);
+      expect(
+        segments.durations.every((seconds) => seconds <= maxLengthSeconds),
+      ).toBe(true);
+    },
+  );
+
   const capabilities = {
     audio: { ...DEFAULT_AUDIO_CAPS, maxLengthSeconds: 1800 },
   };
@@ -291,6 +346,43 @@ describe('chunked audio listening', () => {
       '[00:00–02:00]\nFirst\n\n[02:00–04:00]\nSecond\n\n[04:00–06:00]\nThird\n\n[06:00–08:00]\nFourth\n\n[08:00–10:00]\nFifth',
     );
   });
+
+  it.each([300, 301])(
+    'rejects a window starting at %s without retrying helpers',
+    async (startSeconds) => {
+      const deps = chunkDeps([helper, primary]);
+      const model = makeModel({ inputCapabilities: {} });
+      const ext = createAudioInputOptimizerExt.create(deps);
+      const buffer = makeWavBuffer(300000, 100);
+      await ext.contextTransformer?.(
+        [makeUserMessage([makeFilePart(buffer)])],
+        model,
+      );
+      vi.clearAllMocks();
+      await expect(
+        describeAudio(
+          deps,
+          makeFilePart(buffer),
+          [helper, primary],
+          buffer,
+          null,
+          '',
+          'Describe',
+          { startSeconds },
+        ),
+      ).rejects.toThrow('Invalid audio time range');
+      const execute = ext.getTools?.(model).listenAudio?.execute as (input: {
+        id: string;
+        lookFor: string;
+        startSeconds: number;
+      }) => Promise<string>;
+      expect(await execute({ id: '0-0', lookFor: '', startSeconds })).toBe(
+        'Invalid time range: startSeconds must be less than the audio duration and endSeconds.',
+      );
+      expect(deps.generateText).not.toHaveBeenCalled();
+      expect(deps.logger.warn).not.toHaveBeenCalled();
+    },
+  );
 
   it('listens only to the requested window and rejects reversed ranges', async () => {
     const deps = chunkDeps();

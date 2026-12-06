@@ -19,6 +19,32 @@ vi.mock('ffmpeg-static', () => ({
 }));
 
 describe('audio chunk windows', () => {
+  it.each([1, 2, 3, 60, 120, 122, 1800])(
+    'preserves the single-chunk fast path with a %s-second limit',
+    async (maxLengthSeconds) => {
+      const duration = Math.min(120, maxLengthSeconds);
+      const buffer = makeWavBuffer(duration * 1000, 100);
+      const chunks = await optimizeAudioChunks(
+        buffer,
+        makeFilePart(buffer),
+        resolveEffectiveAudio({
+          audio: { mediaTypes: ['audio/wav'], maxLengthSeconds },
+        }),
+        duration,
+      );
+      expect(chunks).toEqual([
+        {
+          part: expect.objectContaining({
+            data: { type: 'data', data: buffer.toString('base64') },
+          }),
+          startSeconds: 0,
+          endSeconds: duration,
+          totalDurationSeconds: duration,
+        },
+      ]);
+    },
+  );
+
   it('supports numeric pre-probed duration and clamps a requested window to the recording', async () => {
     const buffer = makeWavBuffer(1000, 100);
     const part = makeFilePart(buffer);

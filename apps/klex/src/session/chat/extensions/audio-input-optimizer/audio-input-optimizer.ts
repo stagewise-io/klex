@@ -99,16 +99,27 @@ class AudioInputOptimizerExt implements Extension {
             : null;
           const toolAudioModelIds = resolveAudioModels(this.deps, model);
 
-          const description = await describeAudio(
-            this.deps,
-            audioPart,
-            toolAudioModelIds,
-            toolBuffer,
-            toolAudioHash,
-            lookFor,
-            audioToolPrompt,
-            { startSeconds, endSeconds },
-          );
+          let description: string | null;
+          try {
+            description = await describeAudio(
+              this.deps,
+              audioPart,
+              toolAudioModelIds,
+              toolBuffer,
+              toolAudioHash,
+              lookFor,
+              audioToolPrompt,
+              { startSeconds, endSeconds },
+            );
+          } catch (error) {
+            if (
+              error instanceof Error &&
+              error.message === 'Invalid audio time range'
+            ) {
+              return 'Invalid time range: startSeconds must be less than the audio duration and endSeconds.';
+            }
+            throw error;
+          }
           if (description !== null) return description;
 
           return 'Unable to analyze this audio. The audio model could not process it.';

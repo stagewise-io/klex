@@ -359,6 +359,24 @@ describe('extractReplayFailureCode', () => {
     expect(extractReplayFailureCode(error)).toBeNull();
   });
 
+  it.each([
+    [
+      'overflow code',
+      { error: { code: 'context_length_exceeded', message: 'Too big.' } },
+    ],
+    ['invalid API key', { error: { code: 'invalid_api_key' } }],
+    ['quota', { error: { code: 'insufficient_quota' } }],
+    ['auth status', { statusCode: 401 }],
+  ])('ignores a nested %s under a generic code', (_name, nested) => {
+    expect(
+      extractReplayFailureCode({
+        code: 'server_error',
+        type: 'invalid_request_error',
+        data: { response: nested },
+      }),
+    ).toBeNull();
+  });
+
   it('ignores a context overflow nested under a generic code', () => {
     expect(
       extractReplayFailureCode({

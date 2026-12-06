@@ -44,6 +44,18 @@ const REPLAY_FAILURE_CODES = new Set([
   'invalid_request_error',
 ]);
 
+/** Failures that replayed history cannot cause, even under a generic code. */
+const UNRELATED_STATUS_CODES = new Set([401, 403, 429]);
+const UNRELATED_CODES = new Set([
+  'invalid_api_key',
+  'insufficient_quota',
+  'rate_limit_exceeded',
+  'model_not_found',
+  'unsupported_model',
+  'authentication_error',
+  'permission_error',
+]);
+
 /**
  * Returns the error code when `error` is a provider failure that replayed
  * Responses items can cause, or `null`. Walks stream error payloads
@@ -52,14 +64,15 @@ const REPLAY_FAILURE_CODES = new Set([
 export function extractReplayFailureCode(error: unknown): string | null {
   const seen = new Set<unknown>();
   let found: string | null = null;
-  // Wrappers can carry a generic code over a nested context overflow, which
-  // stripping cannot fix, so any overflow anywhere in the error wins.
-  let overflow = false;
+  // Wrappers can carry a generic code over a nested cause that stripping
+  // cannot fix (context overflow, auth, quota, rate limit), so any such cause
+  // anywhere in the error wins and keeps history intact.
+  let unrelated = false;
   function visit(value: unknown, depth: number): void {
     if (depth > 10 || seen.has(value)) return;
     seen.add(value);
     if (typeof value === 'string') {
-      if (isContextOverflowError(value)) overflow = true;
+      if (isContextOverflowError(value)) unrelated = true;
       else if (REPLAY_FAILURE_CODES.has(value)) found ??= value;
       else if (/\binvalid_encrypted_content\b/.test(value))
         found ??= 'invalid_encrypted_content';
@@ -71,10 +84,17 @@ export function extractReplayFailureCode(error: unknown): string | null {
       return;
     }
     if (!isRecord(value)) return;
+    if (
+      typeof value.statusCode === 'number' &&
+      UNRELATED_STATUS_CODES.has(value.statusCode)
+    )
+      unrelated = true;
     for (const key of ['code', 'type']) {
       const code = value[key];
-      if (typeof code === 'string' && REPLAY_FAILURE_CODES.has(code))
-        found ??= code;
+      if (typeof code !== 'string') continue;
+      if (UNRELATED_CODES.has(code) || isContextOverflowError(code))
+        unrelated = true;
+      else if (REPLAY_FAILURE_CODES.has(code)) found ??= code;
     }
     for (const key of [
       'message',
@@ -88,7 +108,7 @@ export function extractReplayFailureCode(error: unknown): string | null {
       visit(value[key], depth + 1);
   }
   visit(error, 0);
-  return overflow ? null : found;
+  return unrelated ? null : found;
 }
 
 /**

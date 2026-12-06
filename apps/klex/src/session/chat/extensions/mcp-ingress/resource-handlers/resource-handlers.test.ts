@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  audioHandler,
   createResourceSnapshot,
   deletedResource,
   diffResource,
@@ -8,7 +9,74 @@ import {
   MAX_RESOURCE_BINARY_BYTES,
   ResourceSizeLimitError,
   type ResourceSnapshot,
+  renderResourceState,
 } from './resource-handlers';
+
+describe('audio resources', () => {
+  it('normalizes audio MIME and renders initial and changed blobs as file parts', () => {
+    const snapshot = createResourceSnapshot('audio://recording', {
+      contents: [
+        {
+          uri: 'audio://recording',
+          mimeType: ' Audio/WAV; rate=16000 ',
+          blob: 'YQ==',
+        },
+      ],
+    });
+    const content = formatInitialContent(snapshot);
+    expect(content).toEqual([
+      { type: 'audio', mimeType: 'audio/wav', data: 'YQ==' },
+    ]);
+    const updated = createResourceSnapshot(snapshot.uri, {
+      contents: [{ uri: snapshot.uri, mimeType: 'audio/wav', blob: 'Yg==' }],
+    });
+    const diff = diffResource(snapshot, updated);
+    expect(diff).toEqual({
+      kind: 'full',
+      reason: 'significant-change',
+      content: [{ type: 'audio', mimeType: 'audio/wav', data: 'Yg==' }],
+    });
+    const data = {
+      handle: 'a1',
+      generation: 1,
+      namespace: 'test',
+      uri: snapshot.uri,
+      mimeType: snapshot.mimeType,
+      isInitial: false,
+      diff,
+    };
+    expect(renderResourceState(data)).toContainEqual({
+      type: 'file',
+      mediaType: 'audio/wav',
+      data: 'Yg==',
+    });
+    expect(audioHandler.render(data)).toContainEqual({
+      type: 'file',
+      mediaType: 'audio/wav',
+      data: 'Yg==',
+    });
+    expect(JSON.stringify(audioHandler.render(data))).toContain('audio: |');
+  });
+
+  it('supports MIME matching and text fallback', () => {
+    expect(audioHandler.matches(' Audio/MPEG; codecs=mp3 ')).toBe(true);
+    expect(audioHandler.matches(undefined)).toBe(false);
+    expect(
+      audioHandler.formatInitialContent({
+        uri: 'audio://text',
+        contents: {
+          contents: [
+            { uri: 'audio://text', text: 'Transcript' },
+            { uri: 'audio://text', blob: 'YQ==' },
+          ],
+        },
+      }),
+    ).toEqual([
+      { type: 'text', text: 'Transcript' },
+      { type: 'audio', mimeType: 'audio/wav', data: 'YQ==' },
+    ]);
+  });
+});
 
 // ---------------------------------------------------------------------------
 // Helpers

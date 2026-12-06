@@ -38,6 +38,8 @@ ffmpeg.setFfprobePath(ffprobeStaticPath);
 
 const DEFAULT_MAX_DATA_SIZE = 25_165_824; // 24 MB
 const DEFAULT_MAX_LENGTH_SECONDS = 1800; // 30 minutes
+export const CHUNK_DURATION_SECONDS = 120;
+export const CHUNK_OVERLAP_SECONDS = 2;
 const FORMAT_PREFERENCE = ['mp3', 'wav', 'ogg', 'flac', 'aac'] as const;
 const FFMPEG_TIMEOUT_MS = 30_000;
 const MAX_CACHE_BYTES = 20 * 1024 * 1024; // 20 MB
@@ -251,7 +253,7 @@ function qualitySteps(targetFormat: AudioFormat): readonly QualitySetting[] {
 }
 
 /** Probes an audio buffer to verify it is valid audio. Returns duration in seconds. */
-function probeAudio(inputBuffer: Buffer): Promise<number> {
+export function probeAudio(inputBuffer: Buffer): Promise<number> {
   return new Promise((resolve, reject) => {
     let settled = false;
     const settle = (fn: () => void): void => {
@@ -280,6 +282,7 @@ function convertAudio(
   options: QualitySetting,
   maxOutputBytes: number,
   maxDurationSeconds?: number,
+  startSeconds?: number,
 ): Promise<Buffer> {
   return new Promise((resolve, reject) => {
     let settled = false;
@@ -318,6 +321,9 @@ function convertAudio(
       .toFormat(formatToFfmpegName(targetFormat))
       .on('error', (err: Error) => settle(() => reject(err)));
 
+    if (startSeconds !== undefined && startSeconds > 0) {
+      command.setStartTime(startSeconds);
+    }
     if (maxDurationSeconds !== undefined) {
       command.duration(maxDurationSeconds);
     }
@@ -341,22 +347,14 @@ async function transformAudio(
   settings: EffectiveAudio,
   originalFormat: AudioFormat | null,
   originalMediaType: string,
-  durationSeconds: number,
+  maxDuration?: number,
+  startSeconds?: number,
 ): Promise<{ buffer: Buffer; mediaType: string }> {
   const targetFormat = selectTargetFormat(
     originalFormat,
     settings.supportedMediaTypes,
   );
   const maxOutputBytes = Math.max(settings.maxDataSize * 4, 50 * 1024 * 1024);
-  // Truncate audio that exceeds the max length. The conversion will
-  // stop at this duration, discarding the remainder.
-  // TODO: Instead of truncating, chunk long audio into segments and
-  // make multiple calls to the model (or the listen fallback model)
-  // to process each chunk, then combine the results.
-  const maxDuration =
-    durationSeconds > settings.maxLengthSeconds
-      ? settings.maxLengthSeconds
-      : undefined;
 
   // No format with a declared canonical MIME — try re-encoding in the
   // current format to preserve the original (declared) MIME type.
@@ -373,6 +371,7 @@ async function transformAudio(
           step,
           maxOutputBytes,
           maxDuration,
+          startSeconds,
         );
         if (output.length <= settings.maxDataSize) {
           return { buffer: output, mediaType: originalMediaType };
@@ -392,6 +391,7 @@ async function transformAudio(
       step,
       maxOutputBytes,
       maxDuration,
+      startSeconds,
     );
     if (output.length <= settings.maxDataSize) {
       return { buffer: output, mediaType: formatToMediaType(targetFormat) };
@@ -417,18 +417,23 @@ export async function runOptimization(
   buffer: Buffer,
   part: FilePart,
   settings: EffectiveAudio,
+  preProbedDuration?: number,
 ): Promise<FilePart> {
   // Validate the audio is parseable and get its duration.
-  const durationSeconds = await probeAudio(buffer);
+  const durationSeconds = preProbedDuration ?? (await probeAudio(buffer));
+  if (durationSeconds > settings.maxLengthSeconds) {
+    throw new Error(
+      'Audio exceeds the duration limit; use optimizeAudioChunks',
+    );
+  }
 
   const originalFormat = mediaTypeToFormat(part.mediaType);
   const needsFormatChange = !settings.supportedMediaTypes.includes(
     part.mediaType,
   );
   const needsSizeReduction = buffer.length > settings.maxDataSize;
-  const needsLengthTruncation = durationSeconds > settings.maxLengthSeconds;
 
-  if (!needsFormatChange && !needsSizeReduction && !needsLengthTruncation) {
+  if (!needsFormatChange && !needsSizeReduction) {
     return buildFilePart(buffer, part.mediaType, part);
   }
 
@@ -437,7 +442,96 @@ export async function runOptimization(
     settings,
     originalFormat,
     part.mediaType,
-    durationSeconds,
   );
   return buildFilePart(output, mediaType, part);
+}
+
+export function formatAudioTimestamp(seconds: number): string {
+  const whole = Math.floor(seconds);
+  const minutes = Math.floor(whole / 60) % 60;
+  const suffix = `${String(minutes).padStart(2, '0')}:${String(whole % 60).padStart(2, '0')}`;
+  return whole >= 3600
+    ? `${String(Math.floor(whole / 3600)).padStart(2, '0')}:${suffix}`
+    : suffix;
+}
+
+export async function optimizeAudioChunks(
+  buffer: Buffer,
+  part: FilePart,
+  settings: EffectiveAudio,
+  options?:
+    | {
+        preProbedDuration?: number;
+        startSeconds?: number;
+        endSeconds?: number;
+      }
+    | number,
+): Promise<
+  {
+    part: FilePart;
+    startSeconds: number;
+    endSeconds: number;
+    totalDurationSeconds: number;
+  }[]
+> {
+  const resolved =
+    typeof options === 'number' ? { preProbedDuration: options } : options;
+  const duration = resolved?.preProbedDuration ?? (await probeAudio(buffer));
+  if (
+    !Number.isFinite(duration) ||
+    duration < 0 ||
+    !(settings.maxLengthSeconds > 0)
+  ) {
+    throw new Error('Invalid audio duration or chunk length');
+  }
+  const windowStart = Math.max(0, resolved?.startSeconds ?? 0);
+  const windowEnd = Math.min(duration, resolved?.endSeconds ?? duration);
+  const hasRange =
+    resolved?.startSeconds !== undefined || resolved?.endSeconds !== undefined;
+  const chunkStep = Math.min(CHUNK_DURATION_SECONDS, settings.maxLengthSeconds);
+  if (
+    !Number.isFinite(windowStart) ||
+    !Number.isFinite(windowEnd) ||
+    ((windowStart >= duration || windowEnd <= windowStart) &&
+      !(duration === 0 && !hasRange))
+  ) {
+    throw new Error('Invalid audio time range');
+  }
+  if (windowStart === 0 && windowEnd === duration && duration <= chunkStep) {
+    return [
+      {
+        part: await runOptimization(buffer, part, settings, duration),
+        startSeconds: 0,
+        endSeconds: duration,
+        totalDurationSeconds: duration,
+      },
+    ];
+  }
+  const chunks = [];
+  for (
+    let startSeconds = windowStart;
+    startSeconds < windowEnd;
+    startSeconds += chunkStep
+  ) {
+    const endSeconds = Math.min(startSeconds + chunkStep, windowEnd);
+    const sliceEnd =
+      endSeconds < windowEnd && chunkStep > CHUNK_OVERLAP_SECONDS
+        ? Math.min(windowEnd, endSeconds + CHUNK_OVERLAP_SECONDS)
+        : endSeconds;
+    const output = await transformAudio(
+      buffer,
+      settings,
+      mediaTypeToFormat(part.mediaType),
+      part.mediaType,
+      sliceEnd - startSeconds,
+      startSeconds,
+    );
+    chunks.push({
+      part: buildFilePart(output.buffer, output.mediaType, part),
+      startSeconds,
+      endSeconds,
+      totalDurationSeconds: duration,
+    });
+  }
+  return chunks;
 }

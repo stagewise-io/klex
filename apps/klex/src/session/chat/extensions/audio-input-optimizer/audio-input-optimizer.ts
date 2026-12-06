@@ -23,7 +23,6 @@ import {
   descriptionCache,
   extractAudioBuffer,
   isFfmpegAvailable,
-  resolveEffectiveAudio,
 } from './audio-processing';
 import audioToolPrompt from './audio-tool-system-prompt.md';
 
@@ -51,12 +50,8 @@ class AudioInputOptimizerExt implements Extension {
   }
 
   getTools(model: ResolvedModel): ToolSet {
-    // Only expose the listenAudio tool when the active model cannot hear
-    // audio. Audio-capable models don't need this tool.
-    const settings = resolveEffectiveAudio(model.inputCapabilities);
-    if (settings.supports) return {};
-
-    const audioModelIds = resolveAudioModels(this.deps);
+    // Native audio models also need follow-up access to long recordings.
+    const audioModelIds = resolveAudioModels(this.deps, model);
     if (audioModelIds.length === 0) return {};
 
     return {
@@ -70,8 +65,29 @@ class AudioInputOptimizerExt implements Extension {
             .describe(
               'What to hear for, e.g. speech, music genre, or background sounds.',
             ),
+          startSeconds: z
+            .number()
+            .nonnegative()
+            .optional()
+            .describe(
+              'Optional start offset in seconds to inspect a specific time range.',
+            ),
+          endSeconds: z
+            .number()
+            .positive()
+            .optional()
+            .describe(
+              'Optional end offset in seconds to inspect a specific time range.',
+            ),
         }),
-        execute: async ({ id, lookFor }) => {
+        execute: async ({ id, lookFor, startSeconds, endSeconds }) => {
+          if (
+            startSeconds !== undefined &&
+            endSeconds !== undefined &&
+            endSeconds <= startSeconds
+          ) {
+            return 'Invalid time range: endSeconds must be greater than startSeconds.';
+          }
           const audioPart = this.audioRegistry.get(id);
           if (audioPart === undefined) {
             return `Audio with ID "${id}" not found. It may have been from a previous conversation turn.`;
@@ -81,7 +97,7 @@ class AudioInputOptimizerExt implements Extension {
           const toolAudioHash = toolBuffer
             ? createHash('sha1').update(toolBuffer).digest('hex').slice(0, 16)
             : null;
-          const toolAudioModelIds = resolveAudioModels(this.deps);
+          const toolAudioModelIds = resolveAudioModels(this.deps, model);
 
           const description = await describeAudio(
             this.deps,
@@ -91,6 +107,7 @@ class AudioInputOptimizerExt implements Extension {
             toolAudioHash,
             lookFor,
             audioToolPrompt,
+            { startSeconds, endSeconds },
           );
           if (description !== null) return description;
 
@@ -104,15 +121,13 @@ class AudioInputOptimizerExt implements Extension {
     history: ModelMessage[],
     model: ResolvedModel,
   ): Promise<ContextProcessingResult> {
-    const settings = resolveEffectiveAudio(model.inputCapabilities);
-
     // Clear the audio registry at the start of each context transformation
     // so IDs from the previous step don't linger.
     this.audioRegistry.clear();
 
     // Pre-compute audio model availability for the non-audio path.
-    const audioModelIds = resolveAudioModels(this.deps);
-    const hasAudioModels = !settings.supports && audioModelIds.length > 0;
+    const audioModelIds = resolveAudioModels(this.deps, model);
+    const hasAudioModels = audioModelIds.length > 0;
 
     // Determine whether the listenAudio tool will be offered to this model.
     // If not, any listenAudio tool calls/results in history must be stripped
@@ -126,8 +141,8 @@ class AudioInputOptimizerExt implements Extension {
       model,
       (part, adapted, id) => {
         if (!hasAudioModels) return adapted;
-        this.audioRegistry.set(id, part);
         if (adapted.type !== 'text') return adapted;
+        this.audioRegistry.set(id, part);
         const hint = `Can't directly hear audio. Use tool '${LISTEN_AUDIO_TOOL_NAME}' with ID ${id} to get information on audio content.`;
         return {
           ...adapted,

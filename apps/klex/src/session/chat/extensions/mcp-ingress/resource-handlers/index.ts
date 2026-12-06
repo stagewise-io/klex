@@ -1,9 +1,11 @@
 export {
+  audioHandler,
   type ContextDataContent,
   createResourceSnapshot,
   deletedResource,
   diffResource,
   formatInitialContent,
+  imageHandler,
   MAX_RESOURCE_BINARY_BYTES,
   MAX_RESOURCE_TEXT_CHARS,
   normalizeMimeType,

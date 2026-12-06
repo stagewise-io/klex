@@ -11,9 +11,11 @@ import {
   UNSUPPORTED_AUDIO_TEXT,
 } from '../audio-input-optimizer/audio-helper';
 import {
+  CHUNK_DURATION_SECONDS,
   cache,
   extractAudioBuffer,
   type ProcessedPart,
+  probeAudio,
   resolveEffectiveAudio,
   runOptimization,
 } from '../audio-input-optimizer/audio-processing';
@@ -164,10 +166,24 @@ export async function adaptAudioPart(
   const hash = buffer
     ? createHash('sha1').update(buffer).digest('hex').slice(0, 16)
     : null;
-  if (!settings.supports) {
+  let durationSeconds: number | undefined;
+  if (settings.supports && buffer !== null) {
+    try {
+      durationSeconds = await probeAudio(buffer);
+    } catch (error) {
+      deps.logger.warn({ error }, 'Could not probe audio');
+      return { type: 'text', text: UNSUPPORTED_AUDIO_TEXT };
+    }
+  }
+  if (
+    !settings.supports ||
+    (durationSeconds !== undefined &&
+      durationSeconds >
+        Math.min(CHUNK_DURATION_SECONDS, settings.maxLengthSeconds))
+  ) {
     if (!buffer && !describeReferences)
       return { type: 'text', text: UNSUPPORTED_AUDIO_TEXT };
-    const helpers = resolveAudioModels(deps);
+    const helpers = resolveAudioModels(deps, model);
     const description =
       helpers.length > 0
         ? await describeAudio(
@@ -208,7 +224,12 @@ export async function adaptAudioPart(
   const cached = cache.get(key);
   if (cached !== undefined) return cached;
   try {
-    const optimized = await runOptimization(buffer, part, settings);
+    const optimized = await runOptimization(
+      buffer,
+      part,
+      settings,
+      durationSeconds,
+    );
     cache.set(key, optimized);
     return optimized;
   } catch (error) {

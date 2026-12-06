@@ -359,6 +359,22 @@ describe('extractReplayFailureCode', () => {
     expect(extractReplayFailureCode(error)).toBeNull();
   });
 
+  it('ignores a context overflow nested under a generic code', () => {
+    expect(
+      extractReplayFailureCode({
+        code: 'server_error',
+        data: {
+          response: {
+            error: {
+              code: 'context_length_exceeded',
+              message: 'Your input exceeds the context window of this model.',
+            },
+          },
+        },
+      }),
+    ).toBeNull();
+  });
+
   it('bounds traversal and avoids cycles', () => {
     const cycle: Record<string, unknown> = {};
     cycle.cause = cycle;
@@ -446,6 +462,20 @@ describe('stripResponsesReplay', () => {
       ]),
     ]);
     expect(stripResponsesReplay(messages, [])).toBe(false);
+  });
+
+  it('keeps reasoning whose ciphertext is empty and has no item id', () => {
+    const part = {
+      type: 'reasoning',
+      text: 'visible',
+      providerMetadata: {
+        openai: { reasoningEncryptedContent: '' },
+        anthropic: { signature: 'sig' },
+      },
+    };
+    const messages = [ui([structuredClone(part)])];
+    expect(stripResponsesReplay(messages, [])).toBe(false);
+    expect(messages[0]!.parts).toEqual([part]);
   });
 
   it('repairs model messages', () => {

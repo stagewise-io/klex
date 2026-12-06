@@ -322,8 +322,8 @@ export class GenerationRunner {
             response.message.parts.length > 0;
           if (
             !isAborted &&
-            !hasContent &&
             !stall &&
+            !hasUsableOutput(response.message) &&
             this.repairReplayedItems(responseError, attempt, currentModelId)
           ) {
             latestMessage = null;
@@ -373,8 +373,8 @@ export class GenerationRunner {
           latestMessage.parts.length > 0;
         if (
           !isAborted &&
-          !hasContent &&
           !stall &&
+          !hasUsableOutput(latestMessage) &&
           this.repairReplayedItems(e, attempt, currentModelId)
         ) {
           latestMessage = null;
@@ -854,6 +854,24 @@ function extractToolCalls(message: ExtendedUIMessage | null): ToolCallInfo[] {
     toolCalls.push(info);
   }
   return toolCalls;
+}
+
+/**
+ * Whether a failed attempt produced anything worth keeping. Step boundaries
+ * and empty text or reasoning blocks opened before a `response.failed` event
+ * are not output, so they must not block a history repair.
+ */
+function hasUsableOutput(message: ExtendedUIMessage | null): boolean {
+  return (
+    message?.parts.some(
+      (part) =>
+        part.type !== 'step-start' &&
+        !(
+          (part.type === 'text' || part.type === 'reasoning') &&
+          part.text.length === 0
+        ),
+    ) ?? false
+  );
 }
 
 /**

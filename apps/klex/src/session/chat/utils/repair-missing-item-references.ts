@@ -1,5 +1,7 @@
 import type { ModelMessage } from 'ai';
 
+import { isContextOverflowError } from '@/utils/llm';
+
 import type { ExtendedUIMessage } from '../message-types';
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -49,27 +51,30 @@ const REPLAY_FAILURE_CODES = new Set([
  */
 export function extractReplayFailureCode(error: unknown): string | null {
   const seen = new Set<unknown>();
-  function visit(value: unknown, depth: number): string | null {
-    if (depth > 10 || seen.has(value)) return null;
+  let found: string | null = null;
+  // Wrappers can carry a generic code over a nested context overflow, which
+  // stripping cannot fix, so any overflow anywhere in the error wins.
+  let overflow = false;
+  function visit(value: unknown, depth: number): void {
+    if (depth > 10 || seen.has(value)) return;
     seen.add(value);
     if (typeof value === 'string') {
-      if (REPLAY_FAILURE_CODES.has(value)) return value;
-      if (/\binvalid_encrypted_content\b/.test(value))
-        return 'invalid_encrypted_content';
-      if (depth > 0 && /^\s*\{/.test(value)) {
+      if (isContextOverflowError(value)) overflow = true;
+      else if (REPLAY_FAILURE_CODES.has(value)) found ??= value;
+      else if (/\binvalid_encrypted_content\b/.test(value))
+        found ??= 'invalid_encrypted_content';
+      else if (depth > 0 && /^\s*\{/.test(value)) {
         try {
-          return visit(JSON.parse(value), depth + 1);
-        } catch {
-          return null;
-        }
+          visit(JSON.parse(value), depth + 1);
+        } catch {}
       }
-      return null;
+      return;
     }
-    if (!isRecord(value)) return null;
+    if (!isRecord(value)) return;
     for (const key of ['code', 'type']) {
       const code = value[key];
       if (typeof code === 'string' && REPLAY_FAILURE_CODES.has(code))
-        return code;
+        found ??= code;
     }
     for (const key of [
       'message',
@@ -79,13 +84,11 @@ export function extractReplayFailureCode(error: unknown): string | null {
       'responseBody',
       'lastError',
       'cause',
-    ]) {
-      const found = visit(value[key], depth + 1);
-      if (found !== null) return found;
-    }
-    return null;
+    ])
+      visit(value[key], depth + 1);
   }
-  return visit(error, 0);
+  visit(error, 0);
+  return overflow ? null : found;
 }
 
 /**
@@ -101,8 +104,7 @@ const hasEncryptedReasoning = (options: Record<string, unknown>) =>
   options.reasoningEncryptedContent.length > 0;
 
 const carriesResponsesState = (options: Record<string, unknown>) =>
-  options.itemId !== undefined ||
-  typeof options.reasoningEncryptedContent === 'string';
+  options.itemId !== undefined || hasEncryptedReasoning(options);
 
 /**
  * Responses state is keyed by `itemId` and `reasoningEncryptedContent` under

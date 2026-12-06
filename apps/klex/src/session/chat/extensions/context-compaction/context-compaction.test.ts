@@ -30,11 +30,25 @@ import {
 // --- mocks ---
 
 vi.mock('../audio-input-optimizer/audio-processing', () => ({
+  CHUNK_DURATION_SECONDS: 120,
   cache: new Map(),
   descriptionCache: new Map(),
   inflightDescriptions: new Map(),
+  isFfmpegAvailable: () => true,
+  probeAudio: vi.fn(async () => 1),
+  formatAudioTimestamp: () => '00:01',
+  optimizeAudioChunks: vi.fn(async (_buffer, part) => [
+    {
+      part: { ...part, mediaType: 'audio/wav' },
+      startSeconds: 0,
+      endSeconds: 1,
+      totalDurationSeconds: 1,
+    },
+  ]),
   resolveEffectiveAudio: (caps: { audio?: object } | undefined) => ({
     supports: caps?.audio !== undefined,
+    maxLengthSeconds: 1800,
+    ...caps?.audio,
   }),
   extractAudioBuffer: () => Buffer.from('audio'),
   runOptimization: vi.fn(async (_buffer, part) => ({

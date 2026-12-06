@@ -488,7 +488,6 @@ export async function optimizeAudioChunks(
   const windowEnd = Math.min(duration, resolved?.endSeconds ?? duration);
   const hasRange =
     resolved?.startSeconds !== undefined || resolved?.endSeconds !== undefined;
-  const chunkStep = Math.min(CHUNK_DURATION_SECONDS, settings.maxLengthSeconds);
   if (
     !Number.isFinite(windowStart) ||
     !Number.isFinite(windowEnd) ||
@@ -497,7 +496,11 @@ export async function optimizeAudioChunks(
   ) {
     throw new Error('Invalid audio time range');
   }
-  if (windowStart === 0 && windowEnd === duration && duration <= chunkStep) {
+  if (
+    windowStart === 0 &&
+    windowEnd === duration &&
+    duration <= Math.min(CHUNK_DURATION_SECONDS, settings.maxLengthSeconds)
+  ) {
     return [
       {
         part: await runOptimization(buffer, part, settings, duration),
@@ -507,6 +510,14 @@ export async function optimizeAudioChunks(
       },
     ];
   }
+  const maxSliceSeconds = Math.min(
+    CHUNK_DURATION_SECONDS + CHUNK_OVERLAP_SECONDS,
+    settings.maxLengthSeconds,
+  );
+  const chunkStep =
+    maxSliceSeconds > CHUNK_OVERLAP_SECONDS
+      ? Math.max(1, maxSliceSeconds - CHUNK_OVERLAP_SECONDS)
+      : maxSliceSeconds;
   const chunks = [];
   for (
     let startSeconds = windowStart;
@@ -514,10 +525,7 @@ export async function optimizeAudioChunks(
     startSeconds += chunkStep
   ) {
     const endSeconds = Math.min(startSeconds + chunkStep, windowEnd);
-    const sliceEnd =
-      endSeconds < windowEnd && chunkStep > CHUNK_OVERLAP_SECONDS
-        ? Math.min(windowEnd, endSeconds + CHUNK_OVERLAP_SECONDS)
-        : endSeconds;
+    const sliceEnd = Math.min(windowEnd, startSeconds + maxSliceSeconds);
     const output = await transformAudio(
       buffer,
       settings,

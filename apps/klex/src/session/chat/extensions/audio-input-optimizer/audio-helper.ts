@@ -290,6 +290,12 @@ async function runDescribeAudio(
         descriptionCache.set(audioHash, description);
       return description;
     } catch (error) {
+      if (
+        error instanceof Error &&
+        error.message === 'Invalid audio time range'
+      ) {
+        throw error;
+      }
       deps.logger.warn(
         { error, modelId: entry.modelId },
         'Failed to describe audio; trying next helper',

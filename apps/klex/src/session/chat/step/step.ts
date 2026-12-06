@@ -28,6 +28,7 @@ import type { InstinctResult, InstinctRunner } from '../instinct';
 import type { ExtendedUIMessage } from '../message-types';
 import { checkAndFixHistory } from '../utils/check-and-fix-history';
 import type { ModelFallbackManager } from '../utils/model-fallback-manager';
+import { scopeReplayToProducer } from '../utils/replay-scope';
 import { startChildSpan, tracer } from '../utils/tracing';
 import {
   createGenerationRunner,
@@ -650,7 +651,7 @@ class StepModule implements Step {
           transformSpan.addEvent('history_convert.start');
           let modelMessages: ModelMessage[] = await convertInferenceHistory(
             this.deps.extensionHandler,
-            preResult.history,
+            scopeReplayToProducer(preResult.history, telemetryModelContext),
             (metrics) =>
               this.deps.logger.debug(metrics, 'Memory context rendered'),
           );

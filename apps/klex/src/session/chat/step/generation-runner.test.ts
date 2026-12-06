@@ -396,6 +396,26 @@ describe('GenerationRunner — unreplayable Responses history', () => {
     expect(result.generationFailed).toBe(false);
   });
 
+  it('repairs when the failed attempt only opened empty parts', async () => {
+    const deps = makeDeps({ messages: history() });
+    vi.mocked(runStreamedGeneration).mockResolvedValueOnce(
+      makeGenResult(
+        makeAssistantMessage([
+          { type: 'step-start' },
+          { type: 'reasoning', text: '' },
+        ]),
+        'error',
+        'server_error',
+      ),
+    );
+    const result = await new GenerationRunner(deps).run();
+    expect(runStreamedGeneration).toHaveBeenCalledTimes(2);
+    expect(result.generationFailed).toBe(false);
+    expect(deps.messages[0]!.parts).toEqual([
+      { type: 'text', text: 'old answer' },
+    ]);
+  });
+
   it('retries only once, then falls back', async () => {
     const deps = makeDeps({ messages: history() });
     const fallback = vi.spyOn(deps.fallbackManager, 'fallbackToNextModel');

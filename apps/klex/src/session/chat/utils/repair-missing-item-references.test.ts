@@ -1,12 +1,14 @@
-import { APICallError, NoOutputGeneratedError, type ModelMessage } from 'ai';
+import { APICallError, type ModelMessage, NoOutputGeneratedError } from 'ai';
 import { describe, expect, it } from 'vitest';
 
 import type { ExtendedUIMessage } from '../message-types';
 import {
   extractMissingOpenAIItemId,
+  extractReplayFailureCode,
   stripOpenAIItemReferences,
   stripOpenAIItemReferencesFromMessages,
   stripOpenAIItemReferencesFromModelMessages,
+  stripResponsesReplay,
 } from './repair-missing-item-references';
 
 const missing = "Item with id 'rs_missing' not found.";
@@ -54,7 +56,7 @@ describe('extractMissingOpenAIItemId', () => {
 });
 
 describe('stripOpenAIItemReferences', () => {
-  it.each(['openai', 'azure'])(
+  it.each(['openai', 'azure', 'klex-cloud', 'codex'])(
     'repairs UI history for %s and preserves inline content',
     (provider) => {
       const messages = [
@@ -291,5 +293,205 @@ describe('stripOpenAIItemReferences', () => {
       },
       { type: 'reasoning', text: 'plain' },
     ]);
+  });
+});
+
+describe('extractReplayFailureCode', () => {
+  it.each([
+    [
+      'response.failed stream error',
+      {
+        message: 'Provider returned an empty response',
+        type: 'response.failed',
+        code: 'server_error',
+        data: {},
+      },
+      'server_error',
+    ],
+    [
+      'error event payload',
+      { type: 'error', data: { error: { code: 'invalid_encrypted_content' } } },
+      'invalid_encrypted_content',
+    ],
+    [
+      'API response body',
+      new APICallError({
+        message: 'Bad request',
+        statusCode: 400,
+        url: 'https://example.com',
+        requestBodyValues: {},
+        responseBody: JSON.stringify({
+          error: { type: 'invalid_request_error', code: null },
+        }),
+      }),
+      'invalid_request_error',
+    ],
+    [
+      'wrapped cause',
+      new NoOutputGeneratedError({
+        cause: Object.assign(new Error('x'), { code: 'server_error' }),
+      }),
+      'server_error',
+    ],
+    ['raw finish reason', 'server_error', 'server_error'],
+    [
+      'message naming the code',
+      { message: 'invalid_encrypted_content: could not decrypt' },
+      'invalid_encrypted_content',
+    ],
+  ])('detects a %s', (_name, error, code) => {
+    expect(extractReplayFailureCode(error)).toBe(code);
+  });
+
+  it.each([
+    null,
+    'error',
+    { code: 'rate_limit_exceeded', statusCode: 429 },
+    { type: 'error', data: { error: { code: 'context_length_exceeded' } } },
+    new APICallError({
+      message: 'Unavailable',
+      statusCode: 503,
+      url: 'https://example.com',
+      requestBodyValues: {},
+      responseBody: 'not json',
+    }),
+  ])('ignores unrelated errors (%#)', (error) => {
+    expect(extractReplayFailureCode(error)).toBeNull();
+  });
+
+  it('bounds traversal and avoids cycles', () => {
+    const cycle: Record<string, unknown> = {};
+    cycle.cause = cycle;
+    expect(extractReplayFailureCode(cycle)).toBeNull();
+    let deep: unknown = { code: 'server_error' };
+    for (let i = 0; i < 11; i++) deep = { cause: deep };
+    expect(extractReplayFailureCode(deep)).toBeNull();
+  });
+});
+
+describe('stripResponsesReplay', () => {
+  it('drops replayable reasoning in every namespace and keeps visible content', () => {
+    const messages = [
+      ui([
+        { type: 'step-start' },
+        {
+          type: 'reasoning',
+          text: 'encrypted',
+          providerMetadata: {
+            'klex-cloud': {
+              itemId: 'rs_a',
+              reasoningEncryptedContent: 'cipher',
+            },
+          },
+        },
+        {
+          type: 'reasoning',
+          text: 'inline only',
+          providerMetadata: { azure: { reasoningEncryptedContent: 'cipher' } },
+        },
+        {
+          type: 'reasoning',
+          text: 'anthropic',
+          providerMetadata: { anthropic: { signature: 'sig' } },
+        },
+        { type: 'reasoning', text: 'plain' },
+        {
+          type: 'text',
+          text: 'hello',
+          providerMetadata: {
+            'klex-cloud': { itemId: 'msg_a', annotations: [] },
+          },
+        },
+        {
+          type: 'dynamic-tool',
+          toolName: 'test',
+          toolCallId: 'call',
+          state: 'output-available',
+          input: {},
+          output: 'ok',
+          callProviderMetadata: { 'klex-cloud': { itemId: 'fc_a' } },
+        },
+      ]),
+      ui([
+        {
+          type: 'reasoning',
+          text: 'only reasoning',
+          providerMetadata: { openai: { itemId: 'rs_b' } },
+        },
+      ]),
+    ];
+    expect(stripResponsesReplay(messages, [])).toBe(true);
+    expect(messages).toEqual([
+      ui([
+        { type: 'step-start' },
+        {
+          type: 'reasoning',
+          text: 'anthropic',
+          providerMetadata: { anthropic: { signature: 'sig' } },
+        },
+        { type: 'reasoning', text: 'plain' },
+        {
+          type: 'text',
+          text: 'hello',
+          providerMetadata: { 'klex-cloud': { annotations: [] } },
+        },
+        {
+          type: 'dynamic-tool',
+          toolName: 'test',
+          toolCallId: 'call',
+          state: 'output-available',
+          input: {},
+          output: 'ok',
+        },
+      ]),
+    ]);
+    expect(stripResponsesReplay(messages, [])).toBe(false);
+  });
+
+  it('repairs model messages', () => {
+    const modelMessages = [
+      {
+        role: 'assistant',
+        content: [
+          {
+            type: 'reasoning',
+            text: 'r',
+            providerOptions: {
+              'klex-cloud': {
+                itemId: 'rs',
+                reasoningEncryptedContent: 'cipher',
+              },
+            },
+          },
+        ],
+      },
+      {
+        role: 'assistant',
+        content: [
+          {
+            type: 'tool-call',
+            toolCallId: 'call',
+            toolName: 'test',
+            input: {},
+            providerOptions: { 'klex-cloud': { itemId: 'fc' } },
+          },
+        ],
+      },
+    ] as ModelMessage[];
+    expect(stripResponsesReplay([], modelMessages)).toBe(true);
+    expect(modelMessages).toEqual([
+      {
+        role: 'assistant',
+        content: [
+          {
+            type: 'tool-call',
+            toolCallId: 'call',
+            toolName: 'test',
+            input: {},
+          },
+        ],
+      },
+    ]);
+    expect(stripResponsesReplay([], modelMessages)).toBe(false);
   });
 });

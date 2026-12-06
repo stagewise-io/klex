@@ -13,6 +13,7 @@ import {
   LINES_FORMAT_PROMPT,
   renderDataBlock,
 } from '@/session/chat/utils/history-view';
+import { scopeReplayToProducer } from '@/session/chat/utils/replay-scope';
 
 import type { InteractionLeaseRequest } from './types';
 
@@ -131,9 +132,11 @@ export async function assembleInferenceContext(options: {
     options.model,
     options.signal,
   );
+  // Realtime leases run a different model than the one that produced the
+  // history, so none of its reasoning or item ids are replayable.
   const converted = await convertInferenceHistory(
     options.extensionHandler,
-    historyResult.history,
+    scopeReplayToProducer(historyResult.history, null),
     options.onMemoryMetrics,
   );
   const contextResult = await runInferenceContextTransformers(

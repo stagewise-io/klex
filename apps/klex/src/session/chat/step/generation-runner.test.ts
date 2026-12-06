@@ -246,6 +246,192 @@ describe('GenerationRunner — missing OpenAI items', () => {
   });
 });
 
+describe('GenerationRunner — unreplayable Responses history', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    setupDefaultMocks();
+  });
+
+  // What @ai-sdk/open-responses enqueues for an OpenRouter `response.failed`.
+  const emptyResponseError = () => ({
+    message: 'Provider returned an empty response',
+    type: 'response.failed',
+    code: 'server_error',
+    data: {
+      type: 'response.failed',
+      response: {
+        status: 'failed',
+        error: {
+          code: 'server_error',
+          message: 'Provider returned an empty response',
+        },
+      },
+    },
+  });
+  const history = () => [
+    makeAssistantMessage([
+      {
+        type: 'reasoning',
+        text: 'thinking',
+        providerMetadata: {
+          'klex-cloud': {
+            itemId: 'rs_terra',
+            reasoningEncryptedContent: 'cipher',
+          },
+        },
+      },
+      {
+        type: 'text',
+        text: 'old answer',
+        providerMetadata: { 'klex-cloud': { itemId: 'msg_terra' } },
+      },
+    ]),
+  ];
+  const modelHistory = (): ModelMessage[] => [
+    {
+      role: 'assistant',
+      content: [
+        {
+          type: 'reasoning',
+          text: 'thinking',
+          providerOptions: {
+            'klex-cloud': {
+              itemId: 'rs_terra',
+              reasoningEncryptedContent: 'cipher',
+            },
+          },
+        },
+        {
+          type: 'text',
+          text: 'old answer',
+          providerOptions: { 'klex-cloud': { itemId: 'msg_terra' } },
+        },
+      ],
+    },
+  ];
+
+  it.each([
+    ['stream error', () => emptyResponseError()],
+    [
+      'wrapped stream error',
+      () =>
+        new NoOutputGeneratedError({
+          cause: Object.assign(new Error('failed'), {
+            cause: emptyResponseError(),
+          }),
+        }),
+    ],
+    [
+      'encrypted content rejection',
+      () =>
+        makeApiError({
+          message: 'The encrypted content could not be verified.',
+          statusCode: 400,
+        }),
+    ],
+  ])(
+    'strips replayed state and retries the same model after a %s',
+    async (_name, error) => {
+      const deps = makeDeps({
+        messages: history(),
+        modelMessages: modelHistory(),
+      });
+      const fallback = vi.spyOn(deps.fallbackManager, 'fallbackToNextModel');
+      const event = vi.spyOn(deps.stepSpan, 'addEvent');
+      const thrown = error();
+      if (APICallError.isInstance(thrown))
+        Object.assign(thrown, {
+          responseBody: JSON.stringify({
+            error: {
+              type: 'invalid_request_error',
+              code: 'invalid_encrypted_content',
+            },
+          }),
+        });
+      vi.mocked(runStreamedGeneration).mockRejectedValueOnce(thrown);
+      vi.mocked(runStreamedGeneration).mockImplementationOnce(
+        async (params) => {
+          expect(params.model).toBe(deps.model);
+          expect(params.modelMessages).toEqual([
+            {
+              role: 'assistant',
+              content: [{ type: 'text', text: 'old answer' }],
+            },
+          ]);
+          return makeGenResult(
+            makeAssistantMessage([{ type: 'text', text: 'recovered' }]),
+            'stop',
+          );
+        },
+      );
+      const result = await new GenerationRunner(deps).run();
+      expect(runStreamedGeneration).toHaveBeenCalledTimes(2);
+      expect(fallback).not.toHaveBeenCalled();
+      expect(result).toMatchObject({
+        generationFailed: false,
+        modelFallbackOccurred: false,
+        generationFailure: null,
+      });
+      expect(deps.messages[0]!.parts).toEqual([
+        { type: 'text', text: 'old answer' },
+      ]);
+      expect(deps.messages[1]).toMatchObject({
+        parts: [{ type: 'text', text: 'recovered' }],
+        metadata: { producer: { providerId: 'work', modelId: 'model-a' } },
+      });
+      expect(event).toHaveBeenCalledWith(
+        'step.replayed_items_repaired',
+        expect.objectContaining({ 'generation.attempt': 1 }),
+      );
+    },
+  );
+
+  it('repairs a failed finish without content', async () => {
+    const deps = makeDeps({ messages: history() });
+    vi.mocked(runStreamedGeneration).mockResolvedValueOnce(
+      makeGenResult(makeAssistantMessage(), 'error', 'server_error'),
+    );
+    const result = await new GenerationRunner(deps).run();
+    expect(runStreamedGeneration).toHaveBeenCalledTimes(2);
+    expect(result.generationFailed).toBe(false);
+  });
+
+  it('retries only once, then falls back', async () => {
+    const deps = makeDeps({ messages: history() });
+    const fallback = vi.spyOn(deps.fallbackManager, 'fallbackToNextModel');
+    vi.mocked(runStreamedGeneration).mockRejectedValue(emptyResponseError());
+    const result = await new GenerationRunner(deps).run();
+    expect(runStreamedGeneration).toHaveBeenCalledTimes(2);
+    expect(fallback).toHaveBeenCalledTimes(1);
+    expect(result.modelFallbackOccurred).toBe(true);
+  });
+
+  it('falls back without retrying when nothing is replayable', async () => {
+    const deps = makeDeps({
+      messages: [makeAssistantMessage([{ type: 'text', text: 'plain' }])],
+    });
+    const fallback = vi.spyOn(deps.fallbackManager, 'fallbackToNextModel');
+    vi.mocked(runStreamedGeneration).mockRejectedValue(emptyResponseError());
+    await new GenerationRunner(deps).run();
+    expect(runStreamedGeneration).toHaveBeenCalledTimes(1);
+    expect(fallback).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps history when the failure happened after output', async () => {
+    const deps = makeDeps({ messages: history() });
+    vi.mocked(runStreamedGeneration).mockResolvedValueOnce(
+      makeGenResult(
+        makeAssistantMessage([{ type: 'text', text: 'partial' }]),
+        'error',
+        'server_error',
+      ),
+    );
+    await new GenerationRunner(deps).run();
+    expect(runStreamedGeneration).toHaveBeenCalledTimes(1);
+    expect(deps.messages[0]!.parts).toHaveLength(2);
+  });
+});
+
 describe('GenerationRunner — success', () => {
   beforeEach(() => {
     vi.clearAllMocks();

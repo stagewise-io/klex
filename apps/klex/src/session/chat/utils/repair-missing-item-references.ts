@@ -30,21 +30,112 @@ export function extractMissingOpenAIItemId(error: unknown): string | null {
   return visit(error, 0);
 }
 
-/** Strip references without discarding inline encrypted reasoning or other providers. */
-function stripPart(part: Record<string, unknown>, fields: string[]) {
+/**
+ * Error codes with which a Responses upstream fails a request whose replayed
+ * reasoning or item ids it cannot resolve. Through OpenRouter such a request
+ * typically surfaces as a `server_error` stream event ("Provider returned an
+ * empty response") rather than a 4xx.
+ */
+const REPLAY_FAILURE_CODES = new Set([
+  'server_error',
+  'invalid_encrypted_content',
+  'invalid_request_error',
+]);
+
+/**
+ * Returns the error code when `error` is a provider failure that replayed
+ * Responses items can cause, or `null`. Walks stream error payloads
+ * (`response.failed`, `error` events), API response bodies and wrappers.
+ */
+export function extractReplayFailureCode(error: unknown): string | null {
+  const seen = new Set<unknown>();
+  function visit(value: unknown, depth: number): string | null {
+    if (depth > 10 || seen.has(value)) return null;
+    seen.add(value);
+    if (typeof value === 'string') {
+      if (REPLAY_FAILURE_CODES.has(value)) return value;
+      if (/\binvalid_encrypted_content\b/.test(value))
+        return 'invalid_encrypted_content';
+      if (depth > 0 && /^\s*\{/.test(value)) {
+        try {
+          return visit(JSON.parse(value), depth + 1);
+        } catch {
+          return null;
+        }
+      }
+      return null;
+    }
+    if (!isRecord(value)) return null;
+    for (const key of ['code', 'type']) {
+      const code = value[key];
+      if (typeof code === 'string' && REPLAY_FAILURE_CODES.has(code))
+        return code;
+    }
+    for (const key of [
+      'message',
+      'error',
+      'response',
+      'data',
+      'responseBody',
+      'lastError',
+      'cause',
+    ]) {
+      const found = visit(value[key], depth + 1);
+      if (found !== null) return found;
+    }
+    return null;
+  }
+  return visit(error, 0);
+}
+
+/**
+ * `references` strips item ids but keeps inline encrypted reasoning, for a
+ * missing-item error. `replay` also drops every reasoning part that carries
+ * Responses state (ids or encrypted content), for a request the upstream
+ * cannot resolve at all, such as reasoning encrypted by another deployment.
+ */
+type StripMode = 'references' | 'replay';
+
+const hasEncryptedReasoning = (options: Record<string, unknown>) =>
+  typeof options.reasoningEncryptedContent === 'string' &&
+  options.reasoningEncryptedContent.length > 0;
+
+const carriesResponsesState = (options: Record<string, unknown>) =>
+  options.itemId !== undefined ||
+  typeof options.reasoningEncryptedContent === 'string';
+
+/**
+ * Responses state is keyed by `itemId` and `reasoningEncryptedContent` under
+ * the provider's own metadata namespace (`openai`, `azure`, `klex-cloud`,
+ * `codex`, or a custom provider type), so every namespace is inspected.
+ */
+function stripPart(
+  part: Record<string, unknown>,
+  fields: string[],
+  mode: StripMode,
+) {
+  if (mode === 'replay' && part.type === 'reasoning') {
+    const remove = fields.some((field) => {
+      const metadata = part[field];
+      return (
+        isRecord(metadata) &&
+        Object.values(metadata).some(
+          (options) => isRecord(options) && carriesResponsesState(options),
+        )
+      );
+    });
+    return { modified: remove, remove };
+  }
   let modified = false;
   for (const field of fields) {
     const metadata = part[field];
     if (!isRecord(metadata)) continue;
-    for (const provider of ['openai', 'azure']) {
+    for (const provider of Object.keys(metadata)) {
       const options = metadata[provider];
       if (!isRecord(options)) continue;
       if (part.type === 'reasoning') {
         if (typeof options.itemId !== 'string') continue;
-        if (
-          typeof options.reasoningEncryptedContent === 'string' &&
-          options.reasoningEncryptedContent.length > 0
-        ) {
+        if (hasEncryptedReasoning(options)) {
           delete options.itemId;
         } else {
           delete metadata[provider];
@@ -55,8 +146,8 @@ function stripPart(part: Record<string, unknown>, fields: string[]) {
         if (Object.keys(options).length === 0) delete metadata[provider];
       }
       modified = true;
-      if (Object.keys(metadata).length === 0) delete part[field];
     }
+    if (modified && Object.keys(metadata).length === 0) delete part[field];
   }
   const remove =
     modified &&
@@ -69,9 +160,7 @@ function stripPart(part: Record<string, unknown>, fields: string[]) {
   return { modified, remove };
 }
 
-export function stripOpenAIItemReferencesFromMessage(
-  message: ExtendedUIMessage,
-): boolean {
+function stripMessage(message: ExtendedUIMessage, mode: StripMode): boolean {
   let modified = false;
   for (let i = message.parts.length - 1; i >= 0; i--) {
     const part = message.parts[i]!;
@@ -84,6 +173,7 @@ export function stripOpenAIItemReferencesFromMessage(
             'callProviderMetadata',
             'resultProviderMetadata',
           ],
+      mode,
     );
     if (result.remove) message.parts.splice(i, 1);
     modified = result.modified || modified;
@@ -91,13 +181,11 @@ export function stripOpenAIItemReferencesFromMessage(
   return modified;
 }
 
-export function stripOpenAIItemReferencesFromMessages(
-  messages: ExtendedUIMessage[],
-): boolean {
+function stripMessages(messages: ExtendedUIMessage[], mode: StripMode) {
   let modified = false;
   for (let i = messages.length - 1; i >= 0; i--) {
     const message = messages[i]!;
-    if (!stripOpenAIItemReferencesFromMessage(message)) continue;
+    if (!stripMessage(message, mode)) continue;
     modified = true;
     if (
       message.role === 'assistant' &&
@@ -109,9 +197,7 @@ export function stripOpenAIItemReferencesFromMessages(
   return modified;
 }
 
-export function stripOpenAIItemReferencesFromModelMessages(
-  modelMessages: ModelMessage[],
-): boolean {
+function stripModelMessages(modelMessages: ModelMessage[], mode: StripMode) {
   let modified = false;
   for (let i = modelMessages.length - 1; i >= 0; i--) {
     const message = modelMessages[i]!;
@@ -125,6 +211,7 @@ export function stripOpenAIItemReferencesFromModelMessages(
       const result = stripPart(
         message.content[j]! as unknown as Record<string, unknown>,
         ['providerOptions', 'providerMetadata'],
+        mode,
       );
       if (result.remove) message.content.splice(j, 1);
       messageModified = result.modified || messageModified;
@@ -137,12 +224,44 @@ export function stripOpenAIItemReferencesFromModelMessages(
   return modified;
 }
 
+export function stripOpenAIItemReferencesFromMessage(
+  message: ExtendedUIMessage,
+): boolean {
+  return stripMessage(message, 'references');
+}
+
+export function stripOpenAIItemReferencesFromMessages(
+  messages: ExtendedUIMessage[],
+): boolean {
+  return stripMessages(messages, 'references');
+}
+
+export function stripOpenAIItemReferencesFromModelMessages(
+  modelMessages: ModelMessage[],
+): boolean {
+  return stripModelMessages(modelMessages, 'references');
+}
+
+/** Strip references without discarding inline encrypted reasoning. */
 export function stripOpenAIItemReferences(
   messages: ExtendedUIMessage[],
   modelMessages: ModelMessage[],
 ): boolean {
-  const strippedMessages = stripOpenAIItemReferencesFromMessages(messages);
-  const strippedModelMessages =
-    stripOpenAIItemReferencesFromModelMessages(modelMessages);
+  const strippedMessages = stripMessages(messages, 'references');
+  const strippedModelMessages = stripModelMessages(modelMessages, 'references');
+  return strippedMessages || strippedModelMessages;
+}
+
+/**
+ * Removes all replayable Responses state: reasoning parts carrying ids or
+ * encrypted content, and item ids on text, tool and compaction parts.
+ * Visible text and tool calls stay. Returns whether anything was removed.
+ */
+export function stripResponsesReplay(
+  messages: ExtendedUIMessage[],
+  modelMessages: ModelMessage[],
+): boolean {
+  const strippedMessages = stripMessages(messages, 'replay');
+  const strippedModelMessages = stripModelMessages(modelMessages, 'replay');
   return strippedMessages || strippedModelMessages;
 }

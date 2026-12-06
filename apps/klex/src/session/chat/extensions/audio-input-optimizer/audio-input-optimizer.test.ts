@@ -1,6 +1,7 @@
 import type { ModelMessage } from 'ai';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { optimizeAudioChunks, resolveEffectiveAudio } from './audio-processing';
 import {
   clearAudioInputOptimizerCache,
   createAudioInputOptimizerExt,
@@ -16,6 +17,42 @@ import {
 vi.mock('ffmpeg-static', () => ({
   default: '/mock/ffmpeg',
 }));
+
+describe('audio chunk windows', () => {
+  it('supports numeric pre-probed duration and clamps a requested window to the recording', async () => {
+    const buffer = makeWavBuffer(1000, 100);
+    const part = makeFilePart(buffer);
+    const settings = resolveEffectiveAudio({
+      audio: { mediaTypes: ['audio/wav'] },
+    });
+    const chunks = await optimizeAudioChunks(buffer, part, settings, 300);
+    expect(
+      chunks.map(({ startSeconds, endSeconds }) => [startSeconds, endSeconds]),
+    ).toEqual([
+      [0, 120],
+      [120, 240],
+      [240, 300],
+    ]);
+    const window = await optimizeAudioChunks(buffer, part, settings, {
+      preProbedDuration: 300,
+      startSeconds: 250,
+      endSeconds: 400,
+    });
+    expect(window).toEqual([
+      expect.objectContaining({
+        startSeconds: 250,
+        endSeconds: 300,
+        totalDurationSeconds: 300,
+      }),
+    ]);
+    await expect(
+      optimizeAudioChunks(buffer, part, settings, {
+        preProbedDuration: 300,
+        startSeconds: 300,
+      }),
+    ).rejects.toThrow('Invalid audio time range');
+  });
+});
 
 vi.mock('ffprobe-static', () => ({
   path: '/mock/ffprobe',
@@ -61,6 +98,9 @@ vi.mock('fluent-ffmpeg', () => {
         return this;
       },
       duration() {
+        return this;
+      },
+      setStartTime() {
         return this;
       },
       on(_event: string, _handler: (err: Error) => void) {
@@ -371,7 +411,7 @@ describe('AudioInputOptimizer — maxDataSize enforcement', () => {
 });
 
 describe('AudioInputOptimizer — maxLengthSeconds enforcement', () => {
-  it('truncates audio that exceeds maxLengthSeconds', async () => {
+  it('never returns truncated native audio when helpers are unavailable', async () => {
     // 2 seconds of audio at 8000 Hz — exceeds a 1-second limit
     const audio = makeWavBuffer(2000, 8000, 1);
     const msg = makeUserMessage([makeFilePart(audio, 'audio/wav')]);
@@ -390,11 +430,7 @@ describe('AudioInputOptimizer — maxLengthSeconds enforcement', () => {
       ),
       0,
     );
-    expect(content[0]?.type).toBe('file');
-    // The mock pipe always writes 100 bytes regardless of truncation,
-    // but the key assertion is that the audio is processed (not passed
-    // through unchanged) because it exceeds maxLengthSeconds.
-    expect(content[0]?.mediaType).toBe('audio/wav');
+    expect(content[0]?.type).toBe('text');
   });
 
   it('passes through audio within maxLengthSeconds', async () => {

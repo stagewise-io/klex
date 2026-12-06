@@ -3,18 +3,24 @@ import type { FilePart, ModelMessage, TextPart } from 'ai';
 import type { ModelSelectionEntry } from '@/config';
 import { extractToolResultText } from '@/shared-utilities';
 
+import type { AdaptationModel } from '../content-adaptation/file-adaptation';
 import type { ExtensionDeps } from '../extension-api';
 import {
+  CHUNK_DURATION_SECONDS,
   cache,
   descriptionCache,
   type EffectiveAudio,
   extractAudioBuffer,
+  formatAudioTimestamp,
   inflightDescriptions,
+  optimizeAudioChunks,
+  probeAudio,
   resolveEffectiveAudio,
   runOptimization,
 } from './audio-processing';
 
 export const LISTEN_AUDIO_TOOL_NAME = 'listenAudio';
+export const MAX_CONCURRENT_AUDIO_CHUNKS = 3;
 
 export const UNSUPPORTED_AUDIO_TEXT =
   "Can't hear this audio. Audio input isn't supported.";
@@ -26,9 +32,10 @@ export const UNSUPPORTED_AUDIO_TEXT =
  */
 export function resolveAudioModels(
   deps: Pick<ExtensionDeps, 'config' | 'modelResolver'>,
+  fallbackModel?: AdaptationModel,
 ): readonly ModelSelectionEntry[] {
   const entries = deps.config.getModelSelection('audioListening');
-  return entries.filter((entry) => {
+  const helpers = entries.filter((entry) => {
     try {
       const info = deps.modelResolver.resolveModelInfo(entry);
       return info.inputCapabilities?.audio !== undefined;
@@ -36,6 +43,14 @@ export function resolveAudioModels(
       return false;
     }
   });
+  if (
+    fallbackModel?.reference &&
+    resolveEffectiveAudio(fallbackModel.inputCapabilities).supports &&
+    !helpers.some((entry) => entry.modelId === fallbackModel.modelId)
+  ) {
+    helpers.push(fallbackModel.reference);
+  }
+  return helpers;
 }
 
 /**
@@ -98,11 +113,17 @@ export async function describeAudio(
   audioHash: string | null,
   lookFor: string | undefined,
   systemPrompt: string,
+  timeRange?: { startSeconds?: number; endSeconds?: number },
 ): Promise<string | null> {
   // Only deduplicate general descriptions (no lookFor). Targeted
   // descriptions from the listenAudio tool are not cached here — their
   // results live in the chat history as tool results.
-  if (audioHash && !lookFor) {
+  if (
+    audioHash &&
+    !lookFor &&
+    !timeRange?.startSeconds &&
+    !timeRange?.endSeconds
+  ) {
     const cached = descriptionCache.get(audioHash);
     if (cached !== undefined) return cached;
 
@@ -118,9 +139,15 @@ export async function describeAudio(
     audioHash,
     lookFor,
     systemPrompt,
+    timeRange,
   );
 
-  if (audioHash && !lookFor) {
+  if (
+    audioHash &&
+    !lookFor &&
+    !timeRange?.startSeconds &&
+    !timeRange?.endSeconds
+  ) {
     inflightDescriptions.set(audioHash, promise);
     void promise.then(
       () => inflightDescriptions.delete(audioHash),
@@ -139,6 +166,7 @@ async function runDescribeAudio(
   audioHash: string | null,
   lookFor: string | undefined,
   systemPrompt: string,
+  timeRange?: { startSeconds?: number; endSeconds?: number },
 ): Promise<string | null> {
   const chatEntries = deps.config.getModelSelection('chat').filter((entry) => {
     try {
@@ -151,31 +179,122 @@ async function runDescribeAudio(
     }
   });
   // Re-project from the original for every helper candidate, including chat fallback.
-  for (const entry of [...audioModelIds, ...chatEntries]) {
-    const optimizedPart = await optimizeForAudioHelper(
-      deps,
-      audioPart,
-      buffer,
-      [entry],
-      audioHash,
-    );
-    if (optimizedPart === null) continue;
-    const userContent: Array<FilePart | TextPart> = [optimizedPart];
-    if (lookFor)
-      userContent.push({
-        type: 'text',
-        text: `Specifically listen for: ${lookFor}`,
-      });
-    const result = await deps.generateText({
-      modelIds: [entry],
-      system: systemPrompt,
-      messages: [{ role: 'user', content: userContent }],
-    });
-    if (result.success) {
-      if (audioHash && !lookFor) descriptionCache.set(audioHash, result.text);
-      return result.text;
+  const helpers = [...audioModelIds, ...chatEntries].filter(
+    (entry, index, entries) =>
+      entries.findIndex(
+        (candidate) => JSON.stringify(candidate) === JSON.stringify(entry),
+      ) === index,
+  );
+  for (const entry of helpers) {
+    try {
+      const settings = resolveEffectiveAudio(
+        deps.modelResolver.resolveModelInfo(entry).inputCapabilities,
+      );
+      if (!settings.supports) continue;
+      const optimizationKey = audioHash
+        ? `${audioHash}:${entry.providerId}:${entry.modelId}:${JSON.stringify(settings)}`
+        : null;
+      const duration = buffer !== null ? await probeAudio(buffer) : undefined;
+      const cached =
+        optimizationKey &&
+        !timeRange &&
+        duration !== undefined &&
+        duration <= Math.min(CHUNK_DURATION_SECONDS, settings.maxLengthSeconds)
+          ? cache.get(optimizationKey)
+          : undefined;
+      const chunks =
+        cached?.type === 'file'
+          ? [
+              {
+                part: cached,
+                startSeconds: 0,
+                endSeconds: 0,
+                totalDurationSeconds: 0,
+              },
+            ]
+          : buffer !== null
+            ? await optimizeAudioChunks(buffer, audioPart, settings, {
+                preProbedDuration: duration,
+                startSeconds: timeRange?.startSeconds,
+                endSeconds: timeRange?.endSeconds,
+              })
+            : [
+                {
+                  part: audioPart,
+                  startSeconds: 0,
+                  endSeconds: 0,
+                  totalDurationSeconds: 0,
+                },
+              ];
+      const singleChunk = chunks.length === 1 ? chunks[0] : undefined;
+      if (optimizationKey && singleChunk && buffer !== null && !timeRange)
+        cache.set(optimizationKey, singleChunk.part);
+      const descriptions: string[] = new Array(chunks.length);
+      const showRange =
+        chunks.length > 1 ||
+        timeRange?.startSeconds !== undefined ||
+        timeRange?.endSeconds !== undefined;
+      let nextIndex = 0;
+      let failed = false;
+      let aborted = false;
+      const worker = async () => {
+        while (!failed && nextIndex < chunks.length) {
+          const index = nextIndex++;
+          const chunk = chunks[index];
+          if (!chunk) return;
+          try {
+            const range = `${formatAudioTimestamp(chunk.startSeconds)}–${formatAudioTimestamp(chunk.endSeconds)}`;
+            const userContent: Array<FilePart | TextPart> = [chunk.part];
+            const prompt = lookFor ? `Specifically listen for: ${lookFor}` : '';
+            if (showRange || prompt)
+              userContent.push({
+                type: 'text',
+                text: showRange
+                  ? `${prompt}\n\n[Audio segment ${range} of ${formatAudioTimestamp(chunk.totalDurationSeconds)} total]`
+                  : prompt,
+              });
+            const result = await deps.generateText({
+              modelIds: [entry],
+              system: systemPrompt,
+              messages: [{ role: 'user', content: userContent }],
+            });
+            if (!result.success) {
+              if (result.failureReason === 'aborted') aborted = true;
+              throw new Error(`Audio helper failed: ${result.failureReason}`);
+            }
+            descriptions[index] = showRange
+              ? `[${range}]\n${result.text}`
+              : result.text;
+          } catch (error) {
+            failed = true;
+            throw error;
+          }
+        }
+      };
+      const results = await Promise.allSettled(
+        Array.from(
+          { length: Math.min(MAX_CONCURRENT_AUDIO_CHUNKS, chunks.length) },
+          worker,
+        ),
+      );
+      if (aborted) return null;
+      const failure = results.find((result) => result.status === 'rejected');
+      if (failure?.status === 'rejected') throw failure.reason;
+      const description = descriptions.join('\n\n');
+      if (
+        audioHash &&
+        !lookFor &&
+        !timeRange?.startSeconds &&
+        !timeRange?.endSeconds
+      )
+        descriptionCache.set(audioHash, description);
+      return description;
+    } catch (error) {
+      deps.logger.warn(
+        { error, modelId: entry.modelId },
+        'Failed to describe audio; trying next helper',
+      );
     }
-    if (result.failureReason === 'aborted') return null;
   }
   return null;
 }

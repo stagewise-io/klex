@@ -1,7 +1,9 @@
 import type { FilePart, ModelMessage } from 'ai';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { ExtensionDeps } from '../extension-api';
+import type { ExtensionDeps, GenerateTextResult } from '../extension-api';
+import { describeAudio, resolveAudioModels } from './audio-helper';
+import { formatAudioTimestamp } from './audio-processing';
 import {
   clearAudioInputOptimizerCache,
   createAudioInputOptimizerExt,
@@ -17,6 +19,11 @@ import {
   makeWavBuffer,
   runTransformer,
 } from './test-helpers';
+
+const segments = vi.hoisted(() => ({
+  starts: [] as number[],
+  durations: [] as number[],
+}));
 
 vi.mock('ffmpeg-static', () => ({
   default: '/mock/ffmpeg',
@@ -65,7 +72,12 @@ vi.mock('fluent-ffmpeg', () => {
       audioChannels() {
         return this;
       },
-      duration() {
+      duration(seconds: number) {
+        segments.durations.push(seconds);
+        return this;
+      },
+      setStartTime(seconds: number) {
+        segments.starts.push(seconds);
         return this;
       },
       on(_event: string, _handler: (err: Error) => void) {
@@ -140,6 +152,190 @@ vi.mock('./audio-tool-system-prompt.md', () => ({
 beforeEach(() => {
   vi.clearAllMocks();
   clearAudioInputOptimizerCache();
+});
+
+describe('chunked audio listening', () => {
+  const capabilities = {
+    audio: { ...DEFAULT_AUDIO_CAPS, maxLengthSeconds: 1800 },
+  };
+  const primary = { providerId: 'test', modelId: 'primary' };
+  const helper = { providerId: 'test', modelId: 'helper' };
+
+  function chunkDeps(entries = [helper]) {
+    return makeDeps({
+      config: {
+        getModelSelection: () => entries,
+      } as unknown as ExtensionDeps['config'],
+      modelResolver: {
+        resolveModelInfo: () => ({ inputCapabilities: capabilities }),
+      } as unknown as ExtensionDeps['modelResolver'],
+      generateText: vi.fn().mockResolvedValue(genSuccess('Heard segment.')),
+    });
+  }
+
+  it.each([true, false])(
+    'describes all segments and registers follow-up listening (configured helper: %s)',
+    async (configured) => {
+      const deps = chunkDeps(configured ? [helper] : []);
+      const model = makeModel({
+        modelId: primary.modelId,
+        reference: primary,
+        inputCapabilities: capabilities,
+      });
+      const ext = createAudioInputOptimizerExt.create(deps);
+      const history = [
+        makeUserMessage([makeFilePart(makeWavBuffer(300000, 100))]),
+      ];
+      segments.starts.length = 0;
+      segments.durations.length = 0;
+      const result = await ext.contextTransformer?.(history, model);
+      expect(deps.generateText).toHaveBeenCalledTimes(3);
+      expect(segments.starts).toEqual([120, 240]);
+      expect(segments.durations).toEqual([122, 122, 60]);
+      const content = getContent(result as ModelMessage[], 0);
+      expect(content[0]?.text).toContain('[00:00–02:00]');
+      expect(content[0]?.text).toContain('[04:00–05:00]');
+      expect(content[0]?.text).toContain("'listenAudio' tool with ID 0-0");
+      expect(vi.mocked(deps.generateText).mock.calls[2]?.[0].messages).toEqual([
+        {
+          role: 'user',
+          content: [
+            expect.objectContaining({ type: 'file' }),
+            {
+              type: 'text',
+              text: '\n\n[Audio segment 04:00–05:00 of 05:00 total]',
+            },
+          ],
+        },
+      ]);
+      const execute = ext.getTools?.(model).listenAudio?.execute as (input: {
+        id: string;
+        lookFor: string;
+      }) => Promise<string>;
+      const targeted = await execute({
+        id: '0-0',
+        lookFor: 'What happens at the end?',
+      });
+      expect(deps.generateText).toHaveBeenCalledTimes(6);
+      expect(targeted).toBe(
+        '[00:00–02:00]\nHeard segment.\n\n[02:00–04:00]\nHeard segment.\n\n[04:00–05:00]\nHeard segment.',
+      );
+      await ext.contextTransformer?.(history, model);
+      expect(deps.generateText).toHaveBeenCalledTimes(6);
+    },
+  );
+
+  it('restarts from the first chunk with the next helper after a partial failure', async () => {
+    const deps = chunkDeps([helper, primary]);
+    const generateText = vi
+      .fn()
+      .mockResolvedValueOnce(genSuccess('Discard this partial result'))
+      .mockResolvedValueOnce(genFailure())
+      .mockResolvedValue(genSuccess('Heard segment.'));
+    deps.generateText = generateText;
+    const part = makeFilePart(makeWavBuffer(300000, 100));
+    const result = await describeAudio(
+      deps,
+      part,
+      [helper, primary],
+      makeWavBuffer(300000, 100),
+      null,
+      undefined,
+      'Describe audio',
+    );
+    expect(deps.generateText).toHaveBeenCalledTimes(6);
+    expect(result).not.toContain('Discard');
+    expect(result).toContain('[04:00–05:00]');
+    expect(deps.logger.warn).toHaveBeenCalled();
+  });
+
+  it('keeps configured helpers first and deduplicates the primary fallback', () => {
+    const deps = chunkDeps();
+    const model = makeModel({
+      modelId: primary.modelId,
+      reference: primary,
+      inputCapabilities: capabilities,
+    });
+    expect(resolveAudioModels(deps, model)).toEqual([helper, primary]);
+    expect(resolveAudioModels(chunkDeps([primary]), model)).toEqual([primary]);
+  });
+
+  it('bounds concurrent requests and preserves order when chunks finish out of order', async () => {
+    const deps = chunkDeps();
+    const pending: Array<(value: ReturnType<typeof genSuccess>) => void> = [];
+    deps.generateText = vi.fn(
+      () =>
+        new Promise<GenerateTextResult>((resolve) =>
+          pending.push((value) => resolve(value as GenerateTextResult)),
+        ),
+    );
+    const buffer = makeWavBuffer(600000, 100);
+    const result = describeAudio(
+      deps,
+      makeFilePart(buffer),
+      [helper],
+      buffer,
+      null,
+      undefined,
+      'Describe',
+    );
+    await vi.waitFor(() => expect(pending).toHaveLength(3));
+    pending[2]?.(genSuccess('Third'));
+    await vi.waitFor(() => expect(pending).toHaveLength(4));
+    pending[3]?.(genSuccess('Fourth'));
+    await vi.waitFor(() => expect(pending).toHaveLength(5));
+    pending[4]?.(genSuccess('Fifth'));
+    pending[1]?.(genSuccess('Second'));
+    pending[0]?.(genSuccess('First'));
+    expect(await result).toBe(
+      '[00:00–02:00]\nFirst\n\n[02:00–04:00]\nSecond\n\n[04:00–06:00]\nThird\n\n[06:00–08:00]\nFourth\n\n[08:00–10:00]\nFifth',
+    );
+  });
+
+  it('listens only to the requested window and rejects reversed ranges', async () => {
+    const deps = chunkDeps();
+    const model = makeModel({ inputCapabilities: {} });
+    const ext = createAudioInputOptimizerExt.create(deps);
+    await ext.contextTransformer?.(
+      [makeUserMessage([makeFilePart(makeWavBuffer(300000, 100))])],
+      model,
+    );
+    const execute = ext.getTools?.(model).listenAudio?.execute as (input: {
+      id: string;
+      lookFor: string;
+      startSeconds?: number;
+      endSeconds?: number;
+    }) => Promise<string>;
+    segments.starts.length = 0;
+    segments.durations.length = 0;
+    expect(
+      await execute({
+        id: '0-0',
+        lookFor: '',
+        startSeconds: 130,
+        endSeconds: 150,
+      }),
+    ).toBe('[02:10–02:30]\nHeard segment.');
+    expect(segments.starts).toEqual([130]);
+    expect(segments.durations).toEqual([20]);
+    expect(
+      await execute({
+        id: '0-0',
+        lookFor: '',
+        startSeconds: 150,
+        endSeconds: 130,
+      }),
+    ).toBe('Invalid time range: endSeconds must be greater than startSeconds.');
+  });
+
+  it.each([
+    [0, '00:00'],
+    [180, '03:00'],
+    [3600, '01:00:00'],
+    [3661.8, '01:01:01'],
+  ])('formats timestamp %s', (seconds, expected) => {
+    expect(formatAudioTimestamp(seconds as number)).toBe(expected);
+  });
 });
 
 describe('AudioInputOptimizer — supports: false with audio models', () => {
@@ -274,8 +470,8 @@ describe('AudioInputOptimizer — hybrid description generation', () => {
 });
 
 describe('AudioInputOptimizer — listenAudio tool-call stripping', () => {
-  it('strips listenAudio tool calls and inlines results when model is audio-capable', async () => {
-    const config = makeAudioConfig(['audio:whisper']);
+  it('strips listenAudio tool calls and inlines results when no helper is available', async () => {
+    const config = makeAudioConfig([]);
     const generateText = vi
       .fn()
       .mockResolvedValue(genSuccess('A 440 Hz sine wave tone.'));
@@ -403,7 +599,7 @@ describe('AudioInputOptimizer — listenAudio tool-call stripping', () => {
   });
 
   it('preserves non-listenAudio tool calls when stripping', async () => {
-    const config = makeAudioConfig(['audio:whisper']);
+    const config = makeAudioConfig([]);
     const generateText = vi
       .fn()
       .mockResolvedValue(genSuccess('A 440 Hz sine wave tone.'));
@@ -522,13 +718,13 @@ describe('AudioInputOptimizer — getTools()', () => {
     expect(Object.keys(tools ?? {})).toEqual(['listenAudio']);
   });
 
-  it('returns empty toolset when model supports audio input', () => {
+  it('offers follow-up listening when model supports audio input', () => {
     const config = makeAudioConfig(['audio:whisper']);
     const ext = createAudioInputOptimizerExt.create(makeDeps({ config }));
     const tools = ext.getTools?.(
       makeModel({ inputCapabilities: { audio: DEFAULT_AUDIO_CAPS } }),
     );
-    expect(tools).toEqual({});
+    expect(Object.keys(tools ?? {})).toEqual(['listenAudio']);
   });
 
   it('returns empty toolset when model lacks audio support but no audio models configured', () => {
@@ -885,8 +1081,8 @@ describe('AudioInputOptimizer — audio helper optimization', () => {
         Record<string, unknown>
       >
     ).find((p) => p.type === 'file');
-    // Same cached object reference — audio was only optimized once
-    expect(aud1).toBe(aud2);
+    // Tool calls with range options produce equivalent optimized audio.
+    expect(aud1).toEqual(aud2);
   });
 
   it('passes audio through unchanged when audio model has no constraints', async () => {

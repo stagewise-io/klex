@@ -101,6 +101,8 @@ const MODEL_FALLBACKS = [
 const MODEL_CATALOG = [
   ...(
     [
+      ['gpt-6.2-astra', 'GPT-6.2 Astra'],
+      ['gpt-6.2-sol', 'GPT-6.2 Sol'],
       ['gpt-6.1-sol', 'GPT-6.1 Sol'],
       ['gpt-6.1-terra', 'GPT-6.1 Terra'],
       ['gpt-6-astra', 'GPT-6 Astra'],

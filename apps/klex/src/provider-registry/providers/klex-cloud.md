@@ -103,9 +103,9 @@ wins, so Cloud can offer a model before Klex catalogs it. IDs that nothing
 matches stay listed and use the safe defaults: no `kind`, no capabilities, and
 the default 200,000-token context.
 
-The exact entries for the managed models are `gpt-6.1-sol`, `gpt-6.1-terra`,
-`gpt-6-astra` and `gpt-6-luna` (1,050,000 context, image input, tools,
-reasoning) and `gpt-audio-mini` (128,000 context, `audio/mpeg` and `audio/wav`
+The exact entries for the managed models are `gpt-6.2-astra`, `gpt-6.2-sol`,
+`gpt-6.1-sol`, `gpt-6.1-terra`, `gpt-6-astra` and `gpt-6-luna` (1,050,000
+context, image input, tools, reasoning) and `gpt-audio-mini` (128,000 context, `audio/mpeg` and `audio/wav`
 input, tools, no reasoning). Other provider types keep the `knownModels`-wins
 order in `config/README.md`.
 

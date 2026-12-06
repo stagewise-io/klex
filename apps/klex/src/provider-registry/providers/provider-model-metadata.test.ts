@@ -89,7 +89,6 @@ describe('built-in provider model catalogs', () => {
     ['google-gemini', 'gemini-4-carbon', 'Gemini 4 Carbon', 1_048_576],
     ['google-gemini', 'gemini-4-neon', 'Gemini 4 Neon', 1_048_576],
     ['google-gemini', 'gemini-4-hydrogen', 'Gemini 4 Hydrogen', 1_048_576],
-    ['google-gemini', 'gemini-4-argon', 'Gemini 4 Argon', 1_048_576],
     ['google-vertex', 'gemini-4-neon', 'Gemini 4 Neon', 1_048_576],
     [
       'google-generative',

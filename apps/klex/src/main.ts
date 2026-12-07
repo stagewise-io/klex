@@ -1,6 +1,10 @@
 import './ai-sdk-warnings';
 
-import { attachOtelTransport, createLogger } from '@stagewise/logger';
+import {
+  attachDiagnosticLogTransport,
+  attachOtelTransport,
+  createLogger,
+} from '@stagewise/logger';
 
 import { parseCliArgs } from '@/cli';
 import { writeTerminationLog } from '@/error-diagnostics';
@@ -12,7 +16,8 @@ const logStore = createLogStore(500);
 const logger = createLogger({
   name: 'klex',
   verbose: cli.verbose,
-  minLevel: cli.telemetryLevel === 'debug' ? 'TRACE' : undefined,
+  // DEBUG feeds the diagnostics log; console and OTel keep their own minimums.
+  minLevel: cli.telemetryLevel === 'debug' ? 'TRACE' : 'DEBUG',
   capture: cli.headless ? undefined : (entry) => logStore.add(entry),
   console: cli.headless,
   mask: { caseInsensitive: true },
@@ -55,6 +60,8 @@ async function main(): Promise<void> {
         healthServer,
         attachTelemetryLogging: (options) =>
           attachOtelTransport(logger, options, cli.verbose),
+        attachDiagnosticLog: (write) =>
+          attachDiagnosticLogTransport(logger, write),
         closeInfrastructure: () => bootstrap.close(),
         disposeLogging: () => logger[Symbol.asyncDispose](),
       });

@@ -176,6 +176,7 @@ describe('frozen persisted config upgrades', () => {
         expect(config.get()).toEqual({
           ...expected,
           allowAutonomousMcpServers: true,
+          disableDiagnosticsAccess: false,
         });
         await config.close();
         await localData.close();
@@ -187,6 +188,7 @@ describe('frozen persisted config upgrades', () => {
       expect(migrated).toEqual({
         ...expected,
         allowAutonomousMcpServers: true,
+        disableDiagnosticsAccess: false,
         _klex: {
           store: 'config',
           schemaVersion: CONFIG_STORE_DEFINITION.schemaVersion,
@@ -214,6 +216,7 @@ describe('frozen persisted config upgrades', () => {
     // Keep the order literal and independent of the live parser.
     const payload = {
       allowAutonomousMcpServers: true,
+      disableDiagnosticsAccess: false,
       configVersion: expected.configVersion,
       officialName: expected.officialName,
       providers: expected.providers,
@@ -433,6 +436,7 @@ describe('frozen persisted config upgrades', () => {
     expect(persisted).toEqual({
       ...originalPayload,
       allowAutonomousMcpServers: true,
+      disableDiagnosticsAccess: false,
       instinct: { ...originalPayload.instinct, ...liftedInstinct },
     });
     expect(_klex).toMatchObject({
@@ -601,6 +605,7 @@ describe('frozen persisted config upgrades', () => {
     expect(persistedPayload).toEqual({
       ...expectedPayload,
       allowAutonomousMcpServers: true,
+      disableDiagnosticsAccess: false,
       instinct: { ...expectedPayload.instinct, ...liftedInstinct },
     });
     expect(_klex).toMatchObject({

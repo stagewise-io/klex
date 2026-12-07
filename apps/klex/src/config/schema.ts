@@ -729,9 +729,11 @@ const effortConfigSchema = z
     'Effort floor must not exceed ceiling',
   );
 
-/** Live application config, persisted schema version 15. */
+/** Live application config, persisted schema version 16. */
 const klexConfigSchema = z.object({
   allowAutonomousMcpServers: z.boolean().default(true),
+  /** Keeps platform-admin diagnostics reads off; Klex Cloud cannot override it. */
+  disableDiagnosticsAccess: z.boolean().default(false),
   configVersion: z.literal(2).default(2),
   officialName: z
     .string()

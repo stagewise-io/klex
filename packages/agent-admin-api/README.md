@@ -218,6 +218,33 @@ Error responses include a machine-readable `code` alongside the human-readable
 configured credentials, connected servers, unavailable Cloud authorization,
 and authorization timeouts.
 
+## Diagnostics
+
+Klex Cloud uses these routes to let Stagewise platform admins read a bot's
+issues and debug log. The bot keeps both in rotating files under
+`diagnostics/`, scrubbed of credentials, and appends an audit entry to its
+issue log on every read.
+
+- `GET /v1/diagnostics/access` returns the effective access state
+  `{ enabled, mode, expiresAt, source, deploymentDefault, disabledLocally, grant }`.
+- `PUT /v1/diagnostics/access` stores a grant from `{ enabled, expiresAt? }`.
+  A null or missing `expiresAt` is permanent; a future one turns access off by
+  itself once it passes; a past one returns `400`. `disableDiagnosticsAccess` in
+  the bot's config wins over every grant (`source: "local_override"`).
+- `GET /v1/diagnostics/issues?since&limit` returns `{ issues, accessLog,
+  retainedSince }`, issues grouped by fingerprint with `count`, `firstSeenAt`,
+  `lastSeenAt`, `status`, `scopes` and the latest occurrence as `sample`.
+- `GET /v1/diagnostics/debug-log?tail&from&to&minLevel` returns the newest
+  `tail` matching entries as `{ entries, truncated, retainedSince }`.
+
+The read routes return `403` with code `diagnostics_access_disabled` while
+access is off, before looking at the token. Otherwise they need
+`Authorization: Bearer <token>` with a short-lived JWT signed by Klex Cloud
+(issuer `<cloud>/api/auth`, audience `urn:stagewise:agent:<client id>`, scope
+`diagnostics:read`, `platform_admin: true`, `sub`, `jti`, `reason`, at most 15
+minutes). Invalid tokens return `401 invalid_token`; valid tokens without the
+admin grant return `403 insufficient_scope`.
+
 ## Todos
 
 These routes manage the agent's todo list, which all of its sessions share:

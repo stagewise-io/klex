@@ -4,6 +4,7 @@ import type { ModuleLogger } from '@stagewise/logger';
 
 import type { CloudConnectivity } from '@/cloud-connectivity';
 import type { Config } from '@/config';
+import type { Diagnostics, DiagnosticsTokenVerifier } from '@/diagnostics';
 import type { Introspector } from '@/introspection';
 import type { Mcp } from '@/mcp';
 import type { ModelCallLogger } from '@/model-call-logger';
@@ -22,6 +23,16 @@ import {
   getCloudStatus,
   getCloudStatusRoute,
 } from './routes/v1/cloud';
+import {
+  getDiagnosticsAccess,
+  getDiagnosticsAccessRoute,
+  getDiagnosticsDebugLog,
+  getDiagnosticsDebugLogRoute,
+  getDiagnosticsIssues,
+  getDiagnosticsIssuesRoute,
+  putDiagnosticsAccess,
+  putDiagnosticsAccessRoute,
+} from './routes/v1/diagnostics';
 import {
   listEpisodeSummaries,
   listEpisodeSummariesRoute,
@@ -187,6 +198,8 @@ export interface AdminAppDependencies {
   modelCallLogger: ModelCallLogger;
   providerRegistry: ProviderRegistry;
   cloudConnectivity: CloudConnectivity;
+  diagnostics: Diagnostics;
+  diagnosticsTokens: DiagnosticsTokenVerifier;
   sessionHistory: SessionHistory;
   skillRegistry: SkillRegistry;
   episodeSummaryLog: EpisodeSummaryLog;
@@ -234,6 +247,10 @@ export function createAdminApp(deps: AdminAppDependencies) {
     .openapi(patchSoulRoute, patchSoul(deps))
     .openapi(getCloudStatusRoute, getCloudStatus(deps))
     .openapi(enrollCloudRoute, enrollCloud(deps))
+    .openapi(getDiagnosticsAccessRoute, getDiagnosticsAccess(deps))
+    .openapi(putDiagnosticsAccessRoute, putDiagnosticsAccess(deps))
+    .openapi(getDiagnosticsIssuesRoute, getDiagnosticsIssues(deps))
+    .openapi(getDiagnosticsDebugLogRoute, getDiagnosticsDebugLog(deps))
     .openapi(getMcpSettingsRoute, getMcpSettings(deps))
     .openapi(patchMcpSettingsRoute, patchMcpSettings(deps))
     .openapi(approveMcpServerRoute, approveMcpServer(deps))

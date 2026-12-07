@@ -57,7 +57,7 @@ Every failure path that degrades or stops a bot reports one bot issue, whether o
 | `klex.issue.root_cause_type` | `name` of the innermost error in the cause chain |
 | `klex.issue.root_cause_message` | credential-scrubbed innermost message; only for managed (`cloud`) deployments and at `advanced`/`debug` |
 | `klex.issue.cause` | JSON cause chain (outermost first, up to 5): type, code, status, frames, and the scrubbed message under the same rule as above |
-| `klex.issue.context` | JSON session context: session kind, extension, runtime state, history size, turn count, and failure-specific counters; session name and instance id under the same rule as messages |
+| `klex.issue.context` | JSON session context: session kind, extension, runtime state, history size, turn count, and failure-specific counters; session name, instance id and the free-text failure and termination reasons under the same rule as messages |
 
 Frames are `function (file:line:column)` with Klex frames preferred over dependency frames. Release builds keep function names; resolve bundle positions to source with `pnpm --filter @stagewise/klex symbolicate-stack -- --version <version>`, which downloads the release's `klex-<version>-<target>.sourcemaps.zip` asset. Source maps are never shipped in the executable, archives, or image. Values are credential-scrubbed, have URLs removed below `debug`, and are capped at 8,192 characters; the cause chain is shortened (frames, then messages, then outer causes) so it stays valid JSON within that cap; prompts, model responses, and tool payloads are never included. Recovery emits `klex.bot_issue_resolved` at INFO (exported at `advanced` and `debug`) with the fingerprint, kind, and component.
 

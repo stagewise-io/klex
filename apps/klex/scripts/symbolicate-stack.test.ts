@@ -81,6 +81,25 @@ describe('symbolicate-stack', () => {
     ).toBe('at run (src/worker.ts:1:1)');
   });
 
+  it('maps frames named after the packaged executable to main.mjs', () => {
+    const map = {
+      version: 3,
+      sources: ['../src/main.ts'],
+      names: [],
+      mappings: 'AAAA',
+    };
+    writeFileSync(join(directory, 'dist', 'main.mjs.map'), JSON.stringify(map));
+    const maps = loadSourceMaps(join(directory, 'dist'));
+    expect(
+      symbolicate(
+        'at a (klex:1:1) at b (file:///opt/klex/klex:1:1) at c (klex.exe:1:1) klex.issue.count:1:1',
+        maps,
+      ),
+    ).toBe(
+      'at a (src/main.ts:1:1) at b (src/main.ts:1:1) at c (src/main.ts:1:1) klex.issue.count:1:1',
+    );
+  });
+
   it('shortens dependency and relative source paths', () => {
     expect(
       displaySource(

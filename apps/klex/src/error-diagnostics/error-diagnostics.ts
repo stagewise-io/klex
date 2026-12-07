@@ -154,10 +154,11 @@ function truncateMessage(
   entry: ErrorCauseEntry,
   maxLength: number,
 ): ErrorCauseEntry {
-  if (!entry.message || entry.message.length <= maxLength) return entry;
-  // Cut at a code point so serialized output stays valid UTF-8.
-  const message = Array.from(entry.message).slice(0, maxLength).join('');
-  return { ...entry, message: `${message}…` };
+  if (!entry.message) return entry;
+  // Count and cut by code point so serialized output stays valid UTF-8.
+  const codePoints = Array.from(entry.message);
+  if (codePoints.length <= maxLength) return entry;
+  return { ...entry, message: `${codePoints.slice(0, maxLength).join('')}…` };
 }
 
 const CAUSE_SHRINK_STEPS: readonly ((

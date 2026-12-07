@@ -98,6 +98,12 @@ describe('symbolicate-stack', () => {
     ).toBe(
       'at a (src/main.ts:1:1) at b (src/main.ts:1:1) at c (src/main.ts:1:1) klex.issue.count:1:1',
     );
+    expect(
+      symbolicate(
+        '    at d (C:\\Program Files\\klex\\klex.exe:1:1)\n    at /opt/klex/klex:1:1',
+        maps,
+      ),
+    ).toBe('    at d (src/main.ts:1:1)\n    at src/main.ts:1:1');
   });
 
   it('shortens dependency and relative source paths', () => {

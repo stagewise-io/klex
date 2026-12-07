@@ -941,6 +941,7 @@ function ProviderSetupForm({
               !(secretKeys.has(key) && isConfiguredSecretMarker(setting)),
           ),
         );
+        setValidationError(undefined);
         void onSubmit(instanceId ?? String($id), cleanSettings);
       } else {
         setValues(next);
@@ -1416,6 +1417,7 @@ function KnownModelForm({
       };
       if (Object.keys(definition).length === 0)
         throw new Error('Provide at least one model metadata field');
+      setValidationError(undefined);
       void onSubmit(modelId, definition);
     } catch (error) {
       setValidationError(

@@ -57,9 +57,6 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: ./.github/actions/setup-workspace
-      - uses: ./.github/actions/setup-rust
-        with:
-          parallel-codegen: ${{ github.event_name == 'pull_request' }}
       - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         env:
           # Same fail-fast bound as the pnpm store restore in setup-workspace.
@@ -68,10 +65,35 @@ jobs:
           path: .turbo/cache
           key: turbo-v1-${{ github.job }}-${{ github.sha }}
           restore-keys: turbo-v1-${{ github.job }}-
-      # klex-machine's cargo test compiles on every core of this 4-vCPU runner.
-      # Running it alongside vitest starves timing-sensitive tests, so it runs
-      # after the JavaScript suites instead.
+      # klex-machine's cargo test runs in machine-test: compiling it here would
+      # take every core of this 4-vCPU runner and starve timing-sensitive tests.
       - run: pnpm exec turbo run test --filter='!@klex/machine'
+      - if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: node scripts/prune-turbo-cache.mjs
+      - if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: .turbo/cache
+          key: turbo-v1-${{ github.job }}-${{ github.sha }}
+
+  machine-test:
+    name: klex-machine Unit Tests
+    runs-on: ubuntu-latest
+    env:
+      TURBO_CACHE_DIR: .turbo/cache
+      TURBO_RUN_SUMMARY: 'true'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: ./.github/actions/setup-workspace
+      - uses: ./.github/actions/setup-rust
+      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        env:
+          # Same fail-fast bound as the pnpm store restore in setup-workspace.
+          SEGMENT_DOWNLOAD_TIMEOUT_MINS: '2'
+        with:
+          path: .turbo/cache
+          key: turbo-v1-${{ github.job }}-${{ github.sha }}
+          restore-keys: turbo-v1-${{ github.job }}-
       - run: pnpm exec turbo run test --filter=@klex/machine
       - if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         run: node scripts/prune-turbo-cache.mjs
@@ -438,6 +460,7 @@ jobs:
     needs:
       - changes
       - test
+      - machine-test
       - build
       - rust
       - klex-machine

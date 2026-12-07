@@ -85,7 +85,7 @@ const FRONTMATTER = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?([\s\S]*)$/;
 
 /** Parses a `SKILL.md` with single-line `name` and `description`. */
 export function parseSkill(content: string): SkillDocument | null {
-  const match = FRONTMATTER.exec(content);
+  const match = FRONTMATTER.exec(content.replace(/^\uFEFF/, ''));
   if (!match) return null;
   const fields = new Map<string, string>();
   for (const line of (match[1] ?? '').split(/\r?\n/)) {

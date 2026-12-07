@@ -674,12 +674,26 @@ function errorType(value: unknown): string | undefined {
  * so a failing bot is diagnosable even at `basic`.
  */
 export const BOT_ISSUE_EVENT_NAME = 'klex.bot_issue';
+const BOT_ISSUE_EVENT_NAMES = new Set([
+  BOT_ISSUE_EVENT_NAME,
+  'klex.bot_issue_resolved',
+]);
+// Stops at quotes and backslashes so URLs inside JSON-valued fields are
+// removed without breaking the JSON.
+const BOT_ISSUE_URL_PATTERN = /(?:https?|file):\/\/[^\s"'\\]+/gi;
 const BOT_ISSUE_FIELD_PREFIX = 'klex.issue.';
 const BOT_ISSUE_FIELD_MAX_LENGTH = 8_192;
 
-function sanitizeBotIssueValue(value: unknown): unknown {
+function sanitizeBotIssueValue(
+  value: unknown,
+  level: Exclude<TelemetryLogLevel, 'no'>,
+): unknown {
   if (typeof value === 'string') {
-    const scrubbed = scrubCredentials(value);
+    const credentialFree = scrubCredentials(value);
+    const scrubbed =
+      level === 'debug'
+        ? credentialFree
+        : credentialFree.replace(BOT_ISSUE_URL_PATTERN, '[URL_REDACTED]');
     return scrubbed.length <= BOT_ISSUE_FIELD_MAX_LENGTH
       ? scrubbed
       : headText(scrubbed, BOT_ISSUE_FIELD_MAX_LENGTH);
@@ -730,10 +744,10 @@ function sanitizeOtelRecord(
   fields['logger.name'] ??=
     typeof loggerName === 'string' ? loggerName : 'klex';
 
-  const botIssue = fields['event.name'] === BOT_ISSUE_EVENT_NAME;
+  const botIssue = BOT_ISSUE_EVENT_NAMES.has(String(fields['event.name']));
   for (const [key, value] of Object.entries(fields)) {
     if (botIssue && key.startsWith(BOT_ISSUE_FIELD_PREFIX)) {
-      const sanitized = sanitizeBotIssueValue(value);
+      const sanitized = sanitizeBotIssueValue(value, level);
       if (sanitized !== undefined) output[key] = sanitized;
       continue;
     }

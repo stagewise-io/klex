@@ -392,9 +392,10 @@ describe('Step — preparation cancellation and completion', () => {
       expect(createGenerationRunner).not.toHaveBeenCalled();
       expect(fallbackManager.fallbackToNextModel).not.toHaveBeenCalled();
       expect(messages).toHaveLength(1);
+      const { generationCause: _cause, ...hookEvent } = result;
       expect(
         extensionHandler.runStepCompleteHooks,
-      ).toHaveBeenCalledExactlyOnceWith(result);
+      ).toHaveBeenCalledExactlyOnceWith(hookEvent);
       expect(result.instinct).toEqual(phase === 'start' ? undefined : summary);
     },
   );
@@ -474,9 +475,10 @@ describe('Step — preparation cancellation and completion', () => {
       expect(result.modelFallbackOccurred).toBe(phase === 'model');
       expect(result.fatalError).toBe(phase !== 'model');
       expect(messages).toHaveLength(1);
+      const { generationCause: _cause, ...hookEvent } = result;
       expect(
         extensionHandler.runStepCompleteHooks,
-      ).toHaveBeenCalledExactlyOnceWith(result);
+      ).toHaveBeenCalledExactlyOnceWith(hookEvent);
       expect(createGenerationRunner).not.toHaveBeenCalled();
     },
   );
@@ -1452,7 +1454,16 @@ describe('Step — model selection', () => {
       modelFallbackOccurred: true,
       requestRejected: false,
     });
-    expect(extensionHandler.runStepCompleteHooks).toHaveBeenCalledWith(result);
+    const { generationCause: _cause, ...hookEvent } = result;
+    expect(extensionHandler.runStepCompleteHooks).toHaveBeenCalledWith(
+      hookEvent,
+    );
+    expect(
+      (
+        vi.mocked(extensionHandler.runStepCompleteHooks).mock
+          .calls as unknown[][]
+      )[0]?.[0],
+    ).not.toHaveProperty('generationCause');
     expect(createGenerationRunner).not.toHaveBeenCalled();
   });
 

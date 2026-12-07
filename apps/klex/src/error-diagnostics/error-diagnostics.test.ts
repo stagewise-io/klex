@@ -27,6 +27,12 @@ describe('describeErrorChain', () => {
     ]);
     expect(chain.at(-1)?.statusCode).toBe(429);
 
+    expect(
+      describeErrorChain(new Error('outer', { cause: null })).map(
+        (entry) => entry.type,
+      ),
+    ).toEqual(['Error']);
+
     const loop = new Error('loop') as Error & { cause?: unknown };
     loop.cause = loop;
     expect(describeErrorChain(loop)).toHaveLength(1);
@@ -39,6 +45,7 @@ describe('describeErrorChain', () => {
         '    at Object.parse (/app/node_modules/zod/index.js:1:2)',
         '    at async ChatSession.runTurn (/Users/someone/klex/src/chat-session.ts:10:5)',
         '    at processTicksAndRejections (node:internal/process/task_queues:105:5)',
+        '    at Object.load (C:\\klex\\node_modules\\dep\\index.js:5:6)',
         '    at /srv/klex/main.mjs:3:4',
       ].join('\n'),
     );

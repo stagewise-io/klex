@@ -30,7 +30,7 @@ Basic allowlisted exports contain no hostname, username, home directory, IP addr
 
 ## Discrete event logs
 
-Basic and advanced export logs at WARN and above; debug exports TRACE and above. Advanced and debug additionally emit one structured INFO log record for each discrete runtime event listed below; these are the only records exported below the WARN threshold at advanced. These records are not sampled and preserve event order through their timestamps and log-record sequence. They complement sampled gauges; dashboards that need an exact transition timeline must use these logs rather than `klex.session.runtime_state`.
+Basic and advanced export logs at WARN and above; debug exports TRACE and above. Advanced and debug additionally emit one structured INFO log record for each discrete runtime event listed below; these are the only records exported below the WARN threshold at advanced. `klex.bot_issue` itself is an ERROR or WARN record and is exported at every level. These records are not sampled and preserve event order through their timestamps and log-record sequence. They complement sampled gauges; dashboards that need an exact transition timeline must use these logs rather than `klex.session.runtime_state`.
 
 | `event.name` | Fields |
 | --- | --- |
@@ -39,6 +39,7 @@ Basic and advanced export logs at WARN and above; debug exports TRACE and above.
 | `session.inbox_changed` | `klex.session.*`, signed `delta` |
 | `operation.retried` | `klex.session.*`, `operation.name`, `klex.retry.reason` |
 | `tool.call_completed` | `klex.session.*`, `gen_ai.tool.name`, `event.outcome`, optional `duration_ms` and `error.type` |
+| `klex.bot_issue_resolved` | `klex.issue.fingerprint`, `klex.issue.kind`, `klex.issue.component` (see [Bot issues](#bot-issues)) |
 | `model.call_completed` | session identity when available, `operation.name`, provider/source/outcome, `gen_ai.usage.*`, optional duration, TTFT, finish reason, and `error.type` |
 
 `klex.session.state.value` uses `0` for idle, `1` for working, `2` for retrying, `3` for leased, `4` for success, and `5` for terminated. Registration emits an initial transition from `unregistered` to the current runtime state. Event logs include metadata only; they never include prompts, model responses, or tool payloads.
@@ -58,7 +59,7 @@ Every failure path that degrades or stops a bot reports one bot issue, whether o
 | `klex.issue.cause` | JSON cause chain (outermost first, up to 5): type, code, status, frames, and the scrubbed message under the same rule as above |
 | `klex.issue.context` | JSON session context: session kind, extension, runtime state, history size, turn count, and failure-specific counters; session name and instance id under the same rule as messages |
 
-Frames are `function (file:line:column)` with Klex frames preferred over dependency frames. Release builds keep function names; resolve bundle positions to source with `pnpm --filter @stagewise/klex symbolicate-stack -- --version <version>`, which downloads the release's `klex-<version>-<target>.sourcemaps.zip` asset. Source maps are never shipped in the executable, archives, or image. Values are scrubbed and capped at 8,192 characters; prompts, model responses, and tool payloads are never included. Recovery emits `klex.bot_issue_resolved` at INFO (exported at `advanced` and `debug`) with the fingerprint, kind, and component.
+Frames are `function (file:line:column)` with Klex frames preferred over dependency frames. Release builds keep function names; resolve bundle positions to source with `pnpm --filter @stagewise/klex symbolicate-stack -- --version <version>`, which downloads the release's `klex-<version>-<target>.sourcemaps.zip` asset. Source maps are never shipped in the executable, archives, or image. Values are credential-scrubbed, have URLs removed below `debug`, and are capped at 8,192 characters; the cause chain is shortened (frames, then messages, then outer causes) so it stays valid JSON within that cap; prompts, model responses, and tool payloads are never included. Recovery emits `klex.bot_issue_resolved` at INFO (exported at `advanced` and `debug`) with the fingerprint, kind, and component.
 
 A crash also writes a schema 1 JSON document (`schema`, `fingerprint`, `kind`, `severity`, `component`, `at`, `cause`) of at most 4 KiB to `/dev/termination-log` when that file exists or `KLEX_TERMINATION_LOG_PATH` is set.
 

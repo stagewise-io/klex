@@ -19,8 +19,9 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 
 const BUNDLES = ['main.mjs', 'javascript-sandbox-worker.js'] as const;
+// The packaged executable runs the worker as `javascript-sandbox-worker.mjs`.
 const FRAME_PATTERN =
-  /(?:[^\s"'(),]*[\\/])?(main\.mjs|javascript-sandbox-worker\.js):(\d+):(\d+)/g;
+  /(?:[^\s"'(),]*[\\/])?(main\.mjs|javascript-sandbox-worker\.m?js):(\d+):(\d+)/g;
 
 export type SourceMaps = ReadonlyMap<string, SourceMap>;
 
@@ -48,7 +49,7 @@ export function symbolicate(text: string, maps: SourceMaps): string {
     FRAME_PATTERN,
     (frame, bundle: string, line: string, column: string) => {
       const origin = maps
-        .get(bundle)
+        .get(bundle === 'main.mjs' ? bundle : 'javascript-sandbox-worker.js')
         ?.findOrigin(Number(line), Number(column)) as
         | { fileName?: string; lineNumber?: number; columnNumber?: number }
         | undefined;
@@ -97,7 +98,17 @@ function downloadSourceMaps(
       `https://github.com/${repository}/releases/download/v${version}/${asset}`,
     ]);
   }
-  execFileSync('unzip', ['-o', '-q', join(directory, asset), '-d', directory]);
+  // Windows 10+ ships bsdtar, which reads zip archives; it has no `unzip`.
+  if (process.platform === 'win32')
+    execFileSync('tar', ['-xf', join(directory, asset), '-C', directory]);
+  else
+    execFileSync('unzip', [
+      '-o',
+      '-q',
+      join(directory, asset),
+      '-d',
+      directory,
+    ]);
   return directory;
 }
 

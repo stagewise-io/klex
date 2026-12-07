@@ -149,6 +149,26 @@ describe('bot issues', () => {
     expect(sink.resolve).toHaveBeenCalledTimes(1);
   });
 
+  it('tracks the same fingerprint separately per scope', () => {
+    const { logging, records } = capturedLogs();
+    const issues = createBotIssues({ logging, exportMessages: () => false });
+    const failure = providerError('x');
+    issues.report({ ...turnFailure(failure), scope: 'session:a' });
+    issues.report({ ...turnFailure(failure), scope: 'session:b' });
+    issues.resolve('session:a');
+    issues.report({ ...turnFailure(failure), scope: 'session:b' });
+    expect(
+      records.map((record) => [
+        record['event.name'],
+        record['klex.issue.count'],
+      ]),
+    ).toEqual([
+      ['klex.bot_issue', 1],
+      ['klex.bot_issue', 1],
+      ['klex.bot_issue_resolved', undefined],
+    ]);
+  });
+
   it('describes a detail-only report', () => {
     const issue = buildBotIssue(
       {

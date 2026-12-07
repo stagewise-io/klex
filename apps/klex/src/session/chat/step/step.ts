@@ -102,6 +102,15 @@ const SESSION_SHUTDOWN_ABORT_REASON = 'session_shutdown';
 // Re-export so callers can import the step result type from the step module.
 export type { StepCompleteEvent } from '../extensions/extension-api';
 
+/** The extension event plus core-only data that hooks never receive. */
+export interface StepResult extends StepCompleteEvent {
+  /**
+   * Raw error behind `generationFailure`, for issue reporting only. It may
+   * carry provider payloads: never persist it or show it to a model.
+   */
+  generationCause?: unknown;
+}
+
 function removeMessageById(
   messages: ExtendedUIMessage[],
   messageId: string,
@@ -111,7 +120,7 @@ function removeMessageById(
 }
 
 export interface Step {
-  run(): Promise<StepCompleteEvent>;
+  run(): Promise<StepResult>;
   abortGeneration(reason?: string): void;
   /** Abort all in-flight tool executions. Use during session shutdown. */
   abortTools(): void;
@@ -142,7 +151,7 @@ class StepModule implements Step {
     );
   }
 
-  async run(): Promise<StepCompleteEvent> {
+  async run(): Promise<StepResult> {
     // Lazy span creation: spans are created at run() time to prevent
     // span leaks if run() is never called (e.g. abort before execution).
     const stepSpan = tracer.startSpan(
@@ -161,8 +170,8 @@ class StepModule implements Step {
     try {
       return await context.with(this.stepContext, async () => {
         let instinctSummary: InstinctSummary | undefined;
-        const complete = async (event: StepCompleteEvent) => {
-          const result: StepCompleteEvent = {
+        const complete = async (event: StepResult) => {
+          const result: StepResult = {
             ...event,
             ...(event.fatalError && !event.generationFailure
               ? {
@@ -177,7 +186,8 @@ class StepModule implements Step {
               instinct: instinctSummary,
             }),
           };
-          await this.deps.extensionHandler.runStepCompleteHooks(result);
+          const { generationCause: _cause, ...hookEvent } = result;
+          await this.deps.extensionHandler.runStepCompleteHooks(hookEvent);
           return result;
         };
         const abortPreparation = () =>
@@ -435,7 +445,7 @@ class StepModule implements Step {
               'Selected model is unusable; advancing to the next configured model',
             );
             this.deps.fallbackManager.fallbackToNextModel();
-            const unusableModelEvent: StepCompleteEvent = {
+            const unusableModelEvent: StepResult = {
               generationFailure: summarizeGenerationFailure(
                 error,
                 entry,

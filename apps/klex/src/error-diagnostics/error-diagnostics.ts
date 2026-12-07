@@ -43,16 +43,16 @@ function parseFrames(stack: unknown): string[] {
     const [, fn, file, row, column] = match;
     if (!file || file.startsWith('node:')) continue;
     const frame = `${fn ?? '<anonymous>'} (${basename(file)}:${row ?? '0'}:${column ?? '0'})`;
-    (file.includes('/node_modules/') ? dependency : own).push(frame);
+    (/[\\/]node_modules[\\/]/.test(file) ? dependency : own).push(frame);
   }
   return (own.length > 0 ? own : dependency).slice(0, MAX_FRAMES);
 }
 
 function nextCause(value: object): unknown {
   const record = value as Record<string, unknown>;
-  if (record.cause !== undefined) return record.cause;
+  if (record.cause != null) return record.cause;
   // AI SDK RetryError keeps the provider failure in lastError.
-  if (record.lastError !== undefined) return record.lastError;
+  if (record.lastError != null) return record.lastError;
   if (Array.isArray(record.errors) && record.errors.length > 0)
     return record.errors[0];
   return undefined;
@@ -94,12 +94,12 @@ function describeLink(value: unknown): ErrorCauseEntry {
 
 /** Outermost error first, root cause last. Cycles and depth are bounded. */
 export function describeErrorChain(error: unknown): ErrorCauseEntry[] {
-  if (error === undefined) return [];
+  if (error == null) return [];
   const chain: ErrorCauseEntry[] = [];
   const seen = new Set<unknown>();
   let current: unknown = error;
   while (
-    current !== undefined &&
+    current != null &&
     chain.length < MAX_CAUSE_DEPTH &&
     !seen.has(current)
   ) {

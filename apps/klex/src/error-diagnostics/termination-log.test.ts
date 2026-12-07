@@ -73,6 +73,14 @@ describe('termination log', () => {
       fingerprint: '0123456789abcdef',
     });
     expect(document.fingerprint).toBe('0123456789abcdef');
+    expect(
+      buildTerminationDocument({
+        kind: 'process_crashed',
+        component: 'process',
+        error: new Error('boom'),
+        fingerprint: 'NOT-A-FINGERPRINT'.repeat(400),
+      }).fingerprint,
+    ).toMatch(/^[0-9a-f]{16}$/);
   });
 
   it('stays valid JSON within 4 KiB for huge multi-byte causes', () => {

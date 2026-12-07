@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -18,7 +18,7 @@ afterAll(() => rmSync(directory, { recursive: true, force: true }));
 describe('symbolicate-stack', () => {
   it('resolves a bundled stack and bot_issue frames to source lines', async () => {
     const source = join(directory, 'src', 'turn.ts');
-    execFileSync('mkdir', ['-p', join(directory, 'src')]);
+    mkdirSync(join(directory, 'src'), { recursive: true });
     writeFileSync(
       source,
       [
@@ -62,6 +62,23 @@ describe('symbolicate-stack', () => {
       expect.stringMatching(/^runTurn \(src\/turn\.ts:3:\d+\)$/),
       'other (unknown.js:1:1)',
     ]);
+  });
+
+  it('maps the packaged worker name to the worker source map', () => {
+    const map = {
+      version: 3,
+      sources: ['../src/worker.ts'],
+      names: [],
+      mappings: 'AAAA',
+    };
+    writeFileSync(
+      join(directory, 'dist', 'javascript-sandbox-worker.js.map'),
+      JSON.stringify(map),
+    );
+    const maps = loadSourceMaps(join(directory, 'dist'));
+    expect(
+      symbolicate('at run (/tmp/x/javascript-sandbox-worker.mjs:1:1)', maps),
+    ).toBe('at run (src/worker.ts:1:1)');
   });
 
   it('shortens dependency and relative source paths', () => {

@@ -24,12 +24,10 @@ import {
   isContextOverflowError,
 } from '@/utils/llm';
 
-import type {
-  StepCompleteEvent,
-  ToolCallInfo,
-} from '../extensions/extension-api';
+import type { ToolCallInfo } from '../extensions/extension-api';
 import type { ExtendedUIMessage } from '../message-types';
 import type { AgentTools } from '../tools';
+import type { StepResult } from './step';
 import type { ModelFallbackManager } from '../utils/model-fallback-manager';
 import {
   extractMissingOpenAIItemId,
@@ -149,7 +147,7 @@ export class GenerationRunner {
 
   constructor(private readonly deps: GenerationRunnerDependencies) {}
 
-  async run(): Promise<StepCompleteEvent> {
+  async run(): Promise<StepResult> {
     const { stepSpan, fallbackManager } = this.deps;
     const allowEmptyStop =
       this.deps.allowEmptyStop ?? this.isPostToolContinuation();

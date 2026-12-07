@@ -80,13 +80,15 @@ describe('bot issues', () => {
     expect(records[0]?.['klex.issue.root_cause_message']).toBeUndefined();
   });
 
-  it('drops session identifiers from context unless details are allowed', () => {
+  it('drops session identifiers and free-text reasons unless details are allowed', () => {
     const report = {
       ...turnFailure(new Error('x')),
       context: {
         sessionKind: 'default',
         sessionName: 'main',
         sessionInstanceId: 'abc',
+        failureReason: 'model error: echoed user text',
+        terminationReason: 'model error: echoed user text',
       },
     };
     const basic = capturedLogs();
@@ -109,6 +111,7 @@ describe('bot issues', () => {
     ).toMatchObject({
       sessionName: 'main',
       sessionInstanceId: 'abc',
+      failureReason: 'model error: echoed user text',
     });
   });
 
@@ -216,5 +219,22 @@ describe('bot issues', () => {
       exportMessages: () => false,
     });
     expect(() => issues.report(turnFailure(new Error('x')))).not.toThrow();
+  });
+
+  it('never throws from resolve', () => {
+    const { logging } = capturedLogs();
+    const sink: BotIssueSink = {
+      record: () => undefined,
+      resolve: () => {
+        throw new Error('sink down');
+      },
+    };
+    const issues = createBotIssues({
+      logging,
+      exportMessages: () => false,
+      sinks: [sink],
+    });
+    issues.report(turnFailure(new Error('x')));
+    expect(() => issues.resolve('session:default:main')).not.toThrow();
   });
 });

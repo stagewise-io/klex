@@ -118,15 +118,23 @@ export function buildBotIssue(
   };
 }
 
-/** Context keys that identify a session; exported under the same rule as messages. */
-const IDENTIFYING_CONTEXT_KEYS = new Set(['sessionName', 'sessionInstanceId']);
+/**
+ * Context keys that identify a session or can carry provider free text
+ * (`model error: …`); exported under the same rule as messages.
+ */
+const MESSAGE_GATED_CONTEXT_KEYS = new Set([
+  'sessionName',
+  'sessionInstanceId',
+  'failureReason',
+  'terminationReason',
+]);
 
-function withoutIdentifiers(
+function withoutGatedContext(
   context: BotIssueRecord['context'],
 ): BotIssueRecord['context'] {
   return Object.fromEntries(
     Object.entries(context).filter(
-      ([key]) => !IDENTIFYING_CONTEXT_KEYS.has(key),
+      ([key]) => !MESSAGE_GATED_CONTEXT_KEYS.has(key),
     ),
   );
 }
@@ -149,7 +157,7 @@ class OtelLogSink {
     const cause = detailed ? issue.cause : withoutMessages(issue.cause);
     const context = detailed
       ? issue.context
-      : withoutIdentifiers(issue.context);
+      : withoutGatedContext(issue.context);
     const root = rootCause(cause);
     const fields = {
       event: BOT_ISSUE_EVENT_NAME,
@@ -220,6 +228,15 @@ class BotIssueReporterModule implements BotIssues {
   }
 
   resolve(scope: string): void {
+    try {
+      this.resolveScope(scope);
+    } catch (error) {
+      // Callers resolve on their success path, which must not fail on this.
+      this.logger.warn({ error }, 'Bot issue resolution could not be recorded');
+    }
+  }
+
+  private resolveScope(scope: string): void {
     const resolved: BotIssueRecord[] = [];
     for (const entry of this.tracked.values()) {
       if (entry.issue.scope !== scope || entry.resolved) continue;

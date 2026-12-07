@@ -7,8 +7,9 @@
  *   pnpm --filter @stagewise/klex symbolicate-stack -- --maps dist issue.json
  *
  * Input is any text: a V8 stack, `klex.issue.cause` JSON or a termination-log
- * document. Every `main.mjs:L:C` or `javascript-sandbox-worker.js:L:C` frame is
- * rewritten in place; everything else passes through unchanged.
+ * document. Every `main.mjs:L:C`, executable (`klex:L:C`) or
+ * `javascript-sandbox-worker.js:L:C` frame is rewritten in place; everything
+ * else passes through unchanged.
  */
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -19,9 +20,10 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 
 const BUNDLES = ['main.mjs', 'javascript-sandbox-worker.js'] as const;
-// The packaged executable runs the worker as `javascript-sandbox-worker.mjs`.
+// The packaged executable names its embedded `main.mjs` after itself (`klex`,
+// `klex.exe`) and runs the worker as `javascript-sandbox-worker.mjs`.
 const FRAME_PATTERN =
-  /(?:[^\s"'(),]*[\\/])?(main\.mjs|javascript-sandbox-worker\.m?js):(\d+):(\d+)/g;
+  /(?<![\w.-])(?:[^\s"'(),]*[\\/])?(main\.mjs|klex(?:\.exe)?|javascript-sandbox-worker\.m?js):(\d+):(\d+)/g;
 
 export type SourceMaps = ReadonlyMap<string, SourceMap>;
 
@@ -49,7 +51,11 @@ export function symbolicate(text: string, maps: SourceMaps): string {
     FRAME_PATTERN,
     (frame, bundle: string, line: string, column: string) => {
       const origin = maps
-        .get(bundle === 'main.mjs' ? bundle : 'javascript-sandbox-worker.js')
+        .get(
+          bundle.startsWith('javascript-sandbox-worker')
+            ? 'javascript-sandbox-worker.js'
+            : 'main.mjs',
+        )
         ?.findOrigin(Number(line), Number(column)) as
         | { fileName?: string; lineNumber?: number; columnNumber?: number }
         | undefined;

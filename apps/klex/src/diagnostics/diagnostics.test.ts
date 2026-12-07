@@ -10,7 +10,7 @@ import {
   type RootLogger,
 } from '@stagewise/logger';
 
-import { createBotIssues } from '@/bot-issues';
+import { type BotIssueRecord, createBotIssues } from '@/bot-issues';
 import { createLocalData } from '@/local-data';
 
 import { DIAGNOSTICS_ACCESS_STORE_DEFINITION } from './access';
@@ -325,6 +325,36 @@ describe('issues.jsonl', () => {
       count: 5,
       status: 'open',
     });
+  });
+
+  it('keeps oversized occurrences countable without their detail', async () => {
+    const { diagnostics, directory } = await setup({
+      limits: { issueLogBytes: 4_096 },
+    });
+    const issue: BotIssueRecord = {
+      fingerprint: 'f-large',
+      kind: 'turn_failed',
+      severity: 'blocking',
+      component: 'generation',
+      scope: 'session:a',
+      category: 'provider_error',
+      code: 500,
+      cause: [{ type: 'Error', message: 'x'.repeat(8_000), frames: [] }],
+      context: { attempt: 1 },
+      count: 1,
+      firstSeenAt: '2026-12-07T10:00:00.000Z',
+      lastSeenAt: '2026-12-07T10:00:00.000Z',
+      reopened: false,
+    };
+    diagnostics.issueSink.record(issue, null);
+    const result = await diagnostics.readIssues(reader, { limit: 10 });
+    expect(result.issues).toMatchObject([
+      { fingerprint: 'f-large', count: 1, sample: { cause: [], context: {} } },
+    ]);
+    expect(await issueLines(directory)).toMatchObject([
+      { type: 'bot_issue', omittedBytes: expect.any(Number) },
+      { type: 'diagnostics_access' },
+    ]);
   });
 
   it('caps issues.jsonl at two generations of the configured size', async () => {

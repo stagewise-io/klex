@@ -92,7 +92,7 @@ class DiagnosticsModule implements Diagnostics {
         DEBUG_LINE_MAX_BYTES,
         deps.limits?.debugLogBytes ?? DEBUG_LOG_MAX_BYTES,
       ),
-      oversized: (bytes) => ({
+      oversized: (_entry, bytes) => ({
         time: this.now().toISOString(),
         level: 'WARN',
         logger: 'diagnostics',
@@ -108,7 +108,7 @@ class DiagnosticsModule implements Diagnostics {
         ISSUE_LINE_MAX_BYTES,
         deps.limits?.issueLogBytes ?? ISSUE_LOG_MAX_BYTES,
       ),
-      oversized: () => null,
+      oversized: (entry, bytes) => withoutDetail(entry as IssueLogLine, bytes),
       onError,
     });
     this.sink = new IssueLogSink(
@@ -224,6 +224,15 @@ class DiagnosticsModule implements Diagnostics {
   private now(): Date {
     return this.deps.now?.() ?? new Date();
   }
+}
+
+/** Keeps an oversized occurrence countable by dropping its cause and context. */
+function withoutDetail(
+  line: IssueLogLine,
+  bytes: number,
+): IssueLogLine | undefined {
+  if (line.type !== 'bot_issue') return undefined;
+  return { ...line, cause: [], context: {}, omittedBytes: bytes };
 }
 
 function levelRank(level: string): number {

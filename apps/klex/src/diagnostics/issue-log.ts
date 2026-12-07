@@ -66,7 +66,8 @@ export class IssueLogSink implements BotIssueSink {
   private readonly throttled = new Map<string, Throttled>();
 
   constructor(
-    private readonly append: (line: IssueLogLine) => void,
+    /** Returns false when the line was dropped. */
+    private readonly append: (line: IssueLogLine) => boolean,
     private readonly now: () => Date,
   ) {}
 
@@ -84,14 +85,15 @@ export class IssueLogSink implements BotIssueSink {
       return;
     }
     this.throttled.delete(key);
-    this.append(
-      occurrenceLine(issue, at.toISOString(), 1 + (entry?.unwritten ?? 0)),
+    const count = 1 + (entry?.unwritten ?? 0);
+    const written = this.append(occurrenceLine(issue, at.toISOString(), count));
+    // A dropped line keeps its count for the next write.
+    this.throttled.set(
+      key,
+      written
+        ? { lastWrittenAt: at.getTime(), unwritten: 0, latest: null }
+        : { lastWrittenAt: 0, unwritten: count, latest: issue },
     );
-    this.throttled.set(key, {
-      lastWrittenAt: at.getTime(),
-      unwritten: 0,
-      latest: null,
-    });
     for (const oldest of this.throttled.keys()) {
       if (this.throttled.size <= MAX_THROTTLED_KEYS) break;
       this.flushKey(oldest);
@@ -125,9 +127,10 @@ export class IssueLogSink implements BotIssueSink {
   private flushKey(key: string): void {
     const entry = this.throttled.get(key);
     if (!entry?.latest || entry.unwritten === 0) return;
-    this.append(
+    const written = this.append(
       occurrenceLine(entry.latest, entry.latest.lastSeenAt, entry.unwritten),
     );
+    if (!written) return;
     entry.unwritten = 0;
     entry.latest = null;
   }

@@ -1,5 +1,12 @@
 import { createReadStream } from 'node:fs';
-import { appendFile, mkdir, open, rename, stat } from 'node:fs/promises';
+import {
+  appendFile,
+  mkdir,
+  open,
+  rename,
+  stat,
+  truncate,
+} from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { createInterface } from 'node:readline';
 
@@ -8,9 +15,12 @@ export interface RotatingJsonlOptions {
   path: string;
   /** Upper bound for each of the two generations. */
   maxBytes: number;
-  /** Lines above this size are replaced with `oversized(bytes)`. */
+  /**
+   * Lines above this size are replaced with `oversized(entry, bytes)`; the
+   * line is dropped when that returns undefined or is still too large.
+   */
   maxLineBytes: number;
-  oversized: (bytes: number) => unknown;
+  oversized: (entry: unknown, bytes: number) => unknown;
   /** Unwritten lines beyond this are dropped instead of buffered; at least 1 MiB by default. */
   maxPendingBytes?: number;
   onError?: (error: unknown) => void;
@@ -49,8 +59,11 @@ export class RotatingJsonlFile {
     let line = `${JSON.stringify(entry)}\n`;
     let bytes = Buffer.byteLength(line);
     if (bytes > this.options.maxLineBytes) {
-      line = `${JSON.stringify(this.options.oversized(bytes))}\n`;
+      const replacement = this.options.oversized(entry, bytes);
+      if (replacement === undefined) return false;
+      line = `${JSON.stringify(replacement)}\n`;
       bytes = Buffer.byteLength(line);
+      if (bytes > this.options.maxLineBytes) return false;
     }
     if (this.pendingBytes + bytes > this.maxPendingBytes) return false;
     this.pending.push(line);
@@ -118,7 +131,9 @@ export class RotatingJsonlFile {
       try {
         await appendFile(this.options.path, batch, { mode: 0o600 });
       } catch (error) {
-        // Part of the batch may have landed; re-read the size and tail.
+        // Cut off any part of the batch that landed so the retry cannot
+        // duplicate it; if that fails too, re-read the size and tail.
+        await truncate(this.options.path, size).catch(() => undefined);
         this.size = null;
         throw error;
       }

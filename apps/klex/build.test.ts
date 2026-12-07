@@ -1,9 +1,9 @@
-import { resolve } from 'node:path';
 import { once } from 'node:events';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { Worker } from 'node:worker_threads';
+import { resolve } from 'node:path';
 import { runInNewContext } from 'node:vm';
+import { Worker } from 'node:worker_threads';
 
 import { build } from 'esbuild';
 import { describe, expect, it } from 'vitest';
@@ -96,7 +96,11 @@ describe('createBuildOptions', () => {
     let worker: Worker | undefined;
     try {
       const path = resolve(directory, 'worker.mjs');
-      await writeFile(path, bundle.outputFiles[0]!.contents);
+      const output = bundle.outputFiles.find(
+        (file) => !file.path.endsWith('.map'),
+      );
+      if (!output) throw new Error('Missing bundled worker');
+      await writeFile(path, output.contents);
       worker = new Worker(path);
       const ready = once(worker, 'message');
       worker.postMessage({ type: 'initialize' });
@@ -156,6 +160,16 @@ describe('createBuildOptions', () => {
         worker.define?.__KLEX_VERSION__,
         `worker, isSea=${isSea}`,
       ).toBeTypeOf('string');
+    }
+  });
+
+  it('keeps function names and writes unreferenced external source maps', () => {
+    for (const isSea of [false, true]) {
+      for (const target of ['main', 'worker'] as const) {
+        const options = createBuildOptions(isSea)[target];
+        expect(options.keepNames).toBe(true);
+        expect(options.sourcemap).toBe('external');
+      }
     }
   });
 

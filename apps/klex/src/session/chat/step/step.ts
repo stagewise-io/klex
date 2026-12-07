@@ -441,6 +441,7 @@ class StepModule implements Step {
                 entry,
                 'configuration error',
               ),
+              generationCause: error,
               shouldContinue: true,
               forceNextStep: false,
               fatalError: false,

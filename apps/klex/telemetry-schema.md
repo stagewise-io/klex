@@ -43,6 +43,25 @@ Basic and advanced export logs at WARN and above; debug exports TRACE and above.
 
 `klex.session.state.value` uses `0` for idle, `1` for working, `2` for retrying, `3` for leased, `4` for success, and `5` for terminated. Registration emits an initial transition from `unregistered` to the current runtime state. Event logs include metadata only; they never include prompts, model responses, or tool payloads.
 
+## Bot issues
+
+Every failure path that degrades or stops a bot reports one bot issue, whether or not it reaches the UI badge. Each occurrence increments `klex.bot_issue.occurrences`, and the first occurrence of a fingerprint within 60 seconds (or a reopened one) emits a `klex.bot_issue` log at ERROR (WARN for transient issues). It is exported at every enabled level, including `basic`, with these attributes:
+
+| Attribute | Content |
+| --- | --- |
+| `klex.issue.fingerprint` | 16 lowercase hex characters over kind, component, category, code, root cause type, and its top function names; stable across messages and line numbers |
+| `klex.issue.kind`, `klex.issue.severity`, `klex.issue.component` | closed enums: kind (for example `turn_failed`, `session_terminated`, `mcp_unavailable`, `process_crashed`), `blocking`/`degraded`/`transient`, and the reporting module |
+| `klex.issue.count`, `klex.issue.first_seen_at`, `klex.issue.reopened` | occurrences since the issue was last resolved in this process |
+| `klex.issue.category`, `klex.issue.code` | optional failure category and provider status or error code |
+| `klex.issue.root_cause_type` | `name` of the innermost error in the cause chain |
+| `klex.issue.root_cause_message` | credential-scrubbed innermost message; only for managed (`cloud`) deployments and at `advanced`/`debug` |
+| `klex.issue.cause` | JSON cause chain (outermost first, up to 5): type, code, status, frames, and the scrubbed message under the same rule as above |
+| `klex.issue.context` | JSON session context: session kind, extension, runtime state, history size, turn count, and failure-specific counters; session name and instance id under the same rule as messages |
+
+Frames are `function (file:line:column)` with Klex frames preferred over dependency frames. Release builds keep function names; resolve bundle positions to source with `pnpm --filter @stagewise/klex symbolicate-stack -- --version <version>`, which downloads the release's `klex-<version>-<target>.sourcemaps.zip` asset. Source maps are never shipped in the executable, archives, or image. Values are scrubbed and capped at 8,192 characters; prompts, model responses, and tool payloads are never included. Recovery emits `klex.bot_issue_resolved` at INFO (exported at `advanced` and `debug`) with the fingerprint, kind, and component.
+
+A crash also writes a schema 1 JSON document (`schema`, `fingerprint`, `kind`, `severity`, `component`, `at`, `cause`) of at most 4 KiB to `/dev/termination-log` when that file exists or `KLEX_TERMINATION_LOG_PATH` is set.
+
 ## Metrics
 
 Metrics are gated synchronously by the effective telemetry level. `no` performs no sampling, recording, observing, or export; disabling telemetry clears transient activity measurements, and enabling telemetry rehydrates activity gauges from current O(1) lease, queue, and realtime-session state without recording disabled-period events. CPU and RSS are sampled every 5 seconds and exported every 30 seconds by default. Filesystem size is sampled every 60 seconds.
@@ -83,6 +102,7 @@ Only observable gauges carry the unbounded `klex.session.id` / `klex.session.par
 | `klex.session.lifecycle` | Counter | `{event}` | advanced/debug: session role and lifecycle event |
 | `gen_ai.execute_tool.duration` | Histogram | `s` | advanced/debug: session role, bounded `gen_ai.tool.name`, `gen_ai.tool.type`, and on failure `error.type` (tool error code or `_OTHER`) |
 | `klex.operation.retries` | Counter | `{retry}` | advanced/debug: operation, retry reason, and session kind |
+| `klex.bot_issue.occurrences` | Counter | `{occurrence}` | every level: `klex.issue.kind`, `klex.issue.severity`, `klex.issue.component` |
 
 CPU and RSS histograms preserve distributions of 5-second samples. Token boundaries are `1` through `67,108,864`; duration boundaries range from `0.01` to `81.92` seconds; CPU boundaries range from `0.01` through `1`; RSS boundaries range from `64 MiB` through `4 GiB`. Basic metrics use bounded, low-cardinality dimensions and contain no model prompts, completions, tool payloads, session IDs, or arbitrary user-controlled labels. Advanced/debug per-session metrics intentionally trade cardinality and identifiability for operational visibility. Session and tool attributes are length-bounded; tool names use a process-local 256-value cardinality cap with overflow reported as `_other`. Gauge session identity attributes are `klex.session.id`, `klex.session.name`, `klex.session.kind`, optional `klex.session.extension`, and optional `klex.session.parent.id`; counter and histogram session role attributes omit the two ids. Call and error counts are derived from histogram counts (`gen_ai.client.operation.duration`, `gen_ai.execute_tool.duration`) filtered by `error.type`.
 

@@ -253,6 +253,15 @@ jobs:
             apps/klex/release-output/build-metadata-*.json
           retention-days: 14
 
+      # Not `klex-*`: aggregate merges those into the public release files.
+      - name: Upload source maps
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          if-no-files-found: error
+          name: sourcemaps-${{ matrix.target }}
+          path: apps/klex/dist/*.map
+          retention-days: 14
+
   aggregate:
     needs: [prepare, build]
     runs-on: ubuntu-22.04
@@ -303,6 +312,22 @@ jobs:
         with:
           name: klex-release-${{ inputs.version }}
           path: release-output
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: sourcemaps-*
+          path: sourcemaps-input
+      # Release assets for triage-time symbolication (scripts/symbolicate-stack.ts).
+      # Never part of the executable, archive or image.
+      - name: Package source maps
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir sourcemaps-output
+          for directory in sourcemaps-input/sourcemaps-*; do
+            target="${directory##*/sourcemaps-}"
+            (cd "$directory" && zip -q -X \
+              "../../sourcemaps-output/klex-${{ inputs.version }}-${target}.sourcemaps.zip" ./*.map)
+          done
       - name: Publish immutable stable or rolling nightly release
         shell: bash
         env:
@@ -318,10 +343,17 @@ jobs:
             printf '  %s\n' "${files[@]}" >&2
             exit 1
           fi
+          mapfile -t sourcemaps < <(find sourcemaps-output -maxdepth 1 -type f \
+            -name '*.sourcemaps.zip' -print | sort)
+          if [[ "${#sourcemaps[@]}" -ne 5 ]]; then
+            printf 'Expected 5 source map archives, found %s\n' "${#sourcemaps[@]}" >&2
+            exit 1
+          fi
+          assets=("${files[@]}" "${sourcemaps[@]}")
 
           if [[ "${{ inputs.channel }}" == stable ]]; then
             if gh release view "${{ inputs.tag }}" --repo "${{ github.repository }}" >/dev/null 2>&1; then
-              expected_assets="$(printf '%s\n' "${files[@]##*/}" | sort)"
+              expected_assets="$(printf '%s\n' "${assets[@]##*/}" | sort)"
               existing_assets="$(gh release view "${{ inputs.tag }}" \
                 --json assets \
                 --jq '.assets[].name' \
@@ -338,7 +370,7 @@ jobs:
               echo 'Stable release notes are missing or empty' >&2
               exit 1
             }
-            gh release create "${{ inputs.tag }}" "${files[@]}" \
+            gh release create "${{ inputs.tag }}" "${assets[@]}" \
               --notes-file release-output/release-notes.md \
               --latest \
               --repo "${{ github.repository }}" \
@@ -349,7 +381,7 @@ jobs:
               --cleanup-tag \
               --repo "${{ github.repository }}" \
               --yes 2>/dev/null || true
-            gh release create "${{ inputs.tag }}" "${files[@]}" \
+            gh release create "${{ inputs.tag }}" "${assets[@]}" \
               --generate-notes \
               --prerelease \
               --repo "${{ github.repository }}" \

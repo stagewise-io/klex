@@ -1441,6 +1441,7 @@ describe('Step — model selection', () => {
         modelId: 'text-to-speech',
         providerType: null,
       }),
+      generationCause: expect.any(Error),
       shouldContinue: true,
       forceNextStep: false,
       fatalError: false,

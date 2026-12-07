@@ -13,6 +13,7 @@ import { generateText, isStepCount, Output, type ToolSet } from 'ai';
 
 import type { ModuleLogger, RootLogger } from '@stagewise/logger';
 
+import type { BotIssueReport, BotIssueReporter } from '@/bot-issues';
 import type { Config, ModelPurpose } from '@/config';
 import type { IntrospectionScope } from '@/introspection';
 import type { Mcp } from '@/mcp';
@@ -54,7 +55,10 @@ import type {
   UsagePair,
 } from '@/session/types';
 import type { SessionHistory, SessionHistoryRecorder } from '@/session-history';
-import { summarizeGenerationFailure } from '@/session-history/generation-health';
+import {
+  type GenerationFailure,
+  summarizeGenerationFailure,
+} from '@/session-history/generation-health';
 import { toWellFormedDeep } from '@/shared-utilities/text';
 import type { SkillRegistry } from '@/skills';
 import type { TelemetryMetrics } from '@/telemetry-metrics';
@@ -173,8 +177,14 @@ export interface ChatSessionDependencies {
    * the session; `messages` stays the runtime source of truth.
    */
   sessionHistory?: SessionHistory;
+  /** Receives failures that must reach alerting with their root cause. */
+  issues?: BotIssueReporter;
   /** Optional overrides for bounded conversation epoch rollover (primarily for tests). */
   conversationEpochOptions?: ConversationEpochOptions;
+}
+
+function extensionIssueScope(extensionIdentifier: string | undefined): string {
+  return `extension:${extensionIdentifier ?? 'unknown'}`;
 }
 
 function shouldBoundConversation(sessionContext: SessionContext): boolean {
@@ -389,6 +399,7 @@ class ChatSessionModule implements AgentSession {
       productAnalytics?: ProductAnalyticsRecorder;
       parentSpanContext?: SpanContext;
       sessionHistory?: SessionHistory;
+      issues?: BotIssueReporter;
       conversationEpochOptions?: ConversationEpochOptions;
     },
   ) {
@@ -621,6 +632,7 @@ class ChatSessionModule implements AgentSession {
       logger: this.deps.logger,
       logging: this.deps.logging,
       mcp: this.deps.mcp,
+      issues: this.deps.issues,
       sessionId: this.sessionId,
       sessionContext: this.deps.sessionContext,
       createChildSession: (options) => this.createChildSession(options),
@@ -739,6 +751,12 @@ class ChatSessionModule implements AgentSession {
       this.deps.logger.info('ChatSession started');
     } catch (error) {
       this.deps.logger.error({ error }, 'ChatSession startup failed');
+      this.reportIssue({
+        kind: 'session_start_failed',
+        severity: this.isDefaultSession() ? 'blocking' : 'degraded',
+        component: 'chat-session',
+        error,
+      });
       throw error;
     }
   }
@@ -865,6 +883,87 @@ class ChatSessionModule implements AgentSession {
    * checkpoint header plus its tail. Other session kinds start empty. A
    * failed restore is logged and the session starts empty.
    */
+  private isDefaultSession(): boolean {
+    return this.deps.sessionContext.kind === 'default';
+  }
+
+  /** Stable across replacement instances of the same session role. */
+  private issueScope(): string {
+    const { kind, name } = this.deps.sessionContext;
+    return `session:${kind}:${name}`;
+  }
+
+  private reportIssue(report: Omit<BotIssueReport, 'scope'>): void {
+    const { kind, name, extensionIdentifier } = this.deps.sessionContext;
+    this.deps.issues?.report({
+      ...report,
+      scope: this.issueScope(),
+      context: {
+        sessionKind: kind,
+        sessionName: name,
+        sessionExtension: extensionIdentifier,
+        sessionInstanceId: this.sessionId,
+        runtimeState: this.runtimeState,
+        historyMessages: this.messages.length,
+        turnCount: this.turnCount,
+        ...report.context,
+      },
+    });
+  }
+
+  private reportBackgroundGenerationFailure(
+    extensionIdentifier: string | undefined,
+    category: 'no_models' | 'all_models_failed',
+    error: unknown,
+    attemptedModels = 0,
+  ): void {
+    this.deps.issues?.report({
+      kind: 'background_generation_failed',
+      severity: 'degraded',
+      component: 'extension',
+      scope: extensionIssueScope(extensionIdentifier),
+      category,
+      error,
+      context: {
+        extension: extensionIdentifier ?? null,
+        sessionKind: this.deps.sessionContext.kind,
+        sessionName: this.deps.sessionContext.name,
+        attemptedModels,
+      },
+    });
+  }
+
+  private reportTurnFailure(
+    failure: GenerationFailure,
+    cause: unknown,
+    healthKind: 'terminated' | 'request_rejected' | 'turn_failed',
+    consecutiveFailures: number,
+    fatalErrorReason: string | null,
+  ): void {
+    const terminated = healthKind === 'terminated';
+    this.reportIssue({
+      kind: terminated ? 'session_terminated' : 'turn_failed',
+      severity: terminated
+        ? this.isDefaultSession()
+          ? 'blocking'
+          : 'degraded'
+        : 'degraded',
+      component: terminated ? 'chat-session' : 'generation',
+      category: failure.category,
+      code: failure.statusCode,
+      error: cause,
+      detail: fatalErrorReason ?? failure.reason,
+      context: {
+        healthKind,
+        consecutiveFailures,
+        providerId: failure.providerId,
+        providerType: failure.providerType,
+        modelId: failure.modelId,
+        failureReason: failure.reason,
+      },
+    });
+  }
+
   private async restoreWindow(): Promise<void> {
     const history = this.deps.sessionHistory;
     if (!history || this.deps.sessionContext.kind !== 'default') return;
@@ -878,6 +977,12 @@ class ChatSessionModule implements AgentSession {
         { error },
         'Session window restore failed — starting empty',
       );
+      this.reportIssue({
+        kind: 'session_restore_failed',
+        severity: 'degraded',
+        component: 'session-history',
+        error,
+      });
       return;
     }
     if (window.entries.length === 0) return;
@@ -962,6 +1067,11 @@ class ChatSessionModule implements AgentSession {
           if (modelIds.length === 0) {
             span.addEvent('gen.no_models');
             span.setAttribute('gen.outcome', 'no-models');
+            this.reportBackgroundGenerationFailure(
+              extensionIdentifier,
+              'no_models',
+              undefined,
+            );
             return {
               success: false as const,
               failureReason: 'no-models' as const,
@@ -969,6 +1079,7 @@ class ChatSessionModule implements AgentSession {
           }
 
           const failures: string[] = [];
+          let lastError: unknown;
           let contentFilterCount = 0;
           const aborted = () => {
             span.setAttribute('gen.outcome', 'aborted');
@@ -1105,6 +1216,9 @@ class ChatSessionModule implements AgentSession {
                 'gen.modelId': modelId,
                 'gen.finishReason': result.finishReason,
               });
+              this.deps.issues?.resolve(
+                extensionIssueScope(extensionIdentifier),
+              );
 
               return {
                 success: true as const,
@@ -1119,6 +1233,7 @@ class ChatSessionModule implements AgentSession {
               const msg =
                 error instanceof Error ? error.message : String(error);
               failures.push(`${modelId}: ${msg}`);
+              lastError = error;
               this.deps.logger.warn(
                 { error, modelId },
                 'Extension generateText model failed',
@@ -1145,6 +1260,13 @@ class ChatSessionModule implements AgentSession {
           span.addEvent('gen.all_models_failed', {
             allContentFilter,
           });
+          if (!allContentFilter)
+            this.reportBackgroundGenerationFailure(
+              extensionIdentifier,
+              'all_models_failed',
+              lastError,
+              failures.length,
+            );
 
           return {
             success: false as const,
@@ -1792,18 +1914,30 @@ class ChatSessionModule implements AgentSession {
             turnResult.fatalError || countsTowardBackoff
               ? this.backoffManager.getConsecutiveFailures() + 1
               : 1;
-          await this.transcriptRecorder?.recordGenerationFailure(
-            turnResult.generationFailure ?? summarizeGenerationFailure(null),
+          const healthKind =
             turnResult.fatalError ||
-              (countsTowardBackoff && failures >= MAX_CONSECUTIVE_FAILURES)
+            (countsTowardBackoff && failures >= MAX_CONSECUTIVE_FAILURES)
               ? 'terminated'
               : turnResult.requestRejected
                 ? 'request_rejected'
-                : 'turn_failed',
+                : 'turn_failed';
+          const failure =
+            turnResult.generationFailure ?? summarizeGenerationFailure(null);
+          await this.transcriptRecorder?.recordGenerationFailure(
+            failure,
+            healthKind,
             failures,
+          );
+          this.reportTurnFailure(
+            failure,
+            turnResult.generationCause,
+            healthKind,
+            failures,
+            turnResult.fatalErrorReason,
           );
         } else if (turnResult.stopReason === 'completed') {
           await this.transcriptRecorder?.clearGenerationFailure();
+          this.deps.issues?.resolve(this.issueScope());
         }
 
         // Fatal error — terminate the session.
@@ -1979,6 +2113,16 @@ class ChatSessionModule implements AgentSession {
       this.sessionSpan.addEvent('session.unhandled_error', {
         'klex.session.id': this.sessionId,
         error: String(error),
+      });
+      this.sessionSpan.recordException(
+        error instanceof Error ? error : String(error),
+      );
+      this.reportIssue({
+        kind: 'session_terminated',
+        severity: this.isDefaultSession() ? 'blocking' : 'degraded',
+        component: 'chat-session',
+        category: 'unhandled_loop_error',
+        error,
       });
       this.sessionSpan.setAttribute('klex.session.terminated', true);
       try {
@@ -2495,6 +2639,7 @@ export function createChatSession(
     basePrompt: deps.basePrompt,
     parentSpanContext: deps.parentSpanContext,
     sessionHistory: deps.sessionHistory,
+    issues: deps.issues,
     ...(deps.conversationEpochOptions !== undefined && {
       conversationEpochOptions: deps.conversationEpochOptions,
     }),

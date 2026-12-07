@@ -736,6 +736,11 @@ class ContextCompactionExt implements Extension {
               },
               'Compaction failed — no model produced a summary',
             );
+            this.reportFailure(
+              fallbackResult.failureReason,
+              fallbackResult.failureDetails,
+              true,
+            );
             span.addEvent('compaction.failed', {
               reason: 'all-models-failed-including-chat',
               failureReason: fallbackResult.failureReason,
@@ -756,6 +761,7 @@ class ContextCompactionExt implements Extension {
         },
         'Compaction failed — no model produced a summary',
       );
+      this.reportFailure(result.failureReason, result.failureDetails, false);
       span.addEvent('compaction.failed', {
         reason: 'all-models-failed',
         failureReason: result.failureReason,
@@ -768,6 +774,31 @@ class ContextCompactionExt implements Extension {
   }
 
   /** Hands the summary to core; returns the anchor when it was accepted. */
+  private issueScope(): string {
+    return `compaction:${this.deps.sessionContext.kind}:${this.deps.sessionContext.name}`;
+  }
+
+  /** Without a summary the window keeps growing until it overflows. */
+  private reportFailure(
+    failureReason: string,
+    failureDetails: string | undefined,
+    triedChatModels: boolean,
+  ): void {
+    this.deps.issues?.report({
+      kind: 'compaction_failed',
+      severity: 'degraded',
+      component: 'context-compaction',
+      scope: this.issueScope(),
+      category: failureReason,
+      detail: failureDetails ?? null,
+      context: {
+        sessionKind: this.deps.sessionContext.kind,
+        sessionName: this.deps.sessionContext.name,
+        triedChatModels,
+      },
+    });
+  }
+
   private commitCheckpoint(
     summary: string,
     anchorId: string,
@@ -791,6 +822,7 @@ class ContextCompactionExt implements Extension {
     }
 
     this.latestSummary = summary;
+    this.deps.issues?.resolve(this.issueScope());
     span.setAttribute('compaction.summaryLength', summary.length);
     span.addEvent('compaction.checkpoint_committed');
     this.deps.logger.info(

@@ -1,5 +1,6 @@
 import type { ModuleLogger, RootLogger } from '@stagewise/logger';
 
+import type { BotIssueReporter } from '@/bot-issues';
 import type { RuntimeResource } from '@/composition/runtime';
 import type { IntrospectionScope } from '@/introspection';
 import type { Mcp } from '@/mcp';
@@ -25,6 +26,7 @@ export interface SessionHostDependencies {
   introspection: IntrospectionScope;
   sessionFactory: SessionFactory;
   basePrompt: string;
+  issues?: BotIssueReporter;
 }
 
 /** Thrown when a lease is requested while the session host is not running. */
@@ -47,6 +49,7 @@ export class SessionHostDrainingError extends Error {
 
 /** Interval at which delivered push notifications are acknowledged once the agent is quiescent. */
 const ACK_FLUSH_INTERVAL_MS = 1_000;
+const REPLACEMENT_ISSUE_SCOPE = 'session-host:replacement';
 
 export interface SessionHost extends RuntimeResource {
   acquireInteractionLease(
@@ -101,6 +104,7 @@ class SessionHostModule implements SessionHost {
       introspection: IntrospectionScope;
       sessionFactory: SessionFactory;
       basePrompt: string;
+      issues?: BotIssueReporter;
     },
   ) {}
 
@@ -364,11 +368,23 @@ class SessionHostModule implements SessionHost {
 
     try {
       await this.resolveDefaultSession();
+      this.deps.issues?.resolve(REPLACEMENT_ISSUE_SCOPE);
     } catch (error) {
       this.deps.logger.error(
         { error, pendingEvents: this.pendingEvents.length },
         'Default session replacement failed; pending input retained',
       );
+      this.deps.issues?.report({
+        kind: 'session_replacement_failed',
+        severity: 'blocking',
+        component: 'session-host',
+        scope: REPLACEMENT_ISSUE_SCOPE,
+        error,
+        context: {
+          terminationReason: info.reason,
+          pendingEvents: this.pendingEvents.length,
+        },
+      });
     }
   }
 
@@ -390,5 +406,6 @@ export function createSessionHost(deps: SessionHostDependencies): SessionHost {
     introspection: deps.introspection,
     sessionFactory: deps.sessionFactory,
     basePrompt: deps.basePrompt,
+    issues: deps.issues,
   });
 }

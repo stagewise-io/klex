@@ -516,7 +516,11 @@ function isSensitiveAdvancedField(key: string): boolean {
   );
 }
 
-function scrubCredentials(value: string): string {
+/**
+ * Masks bearer tokens, API keys, signed query parameters, quoted credential
+ * keys and URL userinfo in free text.
+ */
+export function scrubCredentials(value: string): string {
   return (
     value
       .replace(/bearer\s+[a-z0-9._~+/=-]+/gi, 'Bearer [REDACTED]')
@@ -664,6 +668,26 @@ function errorType(value: unknown): string | undefined {
   return undefined;
 }
 
+/**
+ * Bot issue records carry `klex.issue.*` fields that the reporter has already
+ * projected for the active telemetry level. They are exported at every level,
+ * so a failing bot is diagnosable even at `basic`.
+ */
+export const BOT_ISSUE_EVENT_NAME = 'klex.bot_issue';
+const BOT_ISSUE_FIELD_PREFIX = 'klex.issue.';
+const BOT_ISSUE_FIELD_MAX_LENGTH = 8_192;
+
+function sanitizeBotIssueValue(value: unknown): unknown {
+  if (typeof value === 'string') {
+    const scrubbed = scrubCredentials(value);
+    return scrubbed.length <= BOT_ISSUE_FIELD_MAX_LENGTH
+      ? scrubbed
+      : headText(scrubbed, BOT_ISSUE_FIELD_MAX_LENGTH);
+  }
+  if (typeof value === 'number' || typeof value === 'boolean') return value;
+  return undefined;
+}
+
 function sanitizeOtelRecord(
   record: ILogObj,
   metadataProperty: string,
@@ -706,7 +730,13 @@ function sanitizeOtelRecord(
   fields['logger.name'] ??=
     typeof loggerName === 'string' ? loggerName : 'klex';
 
+  const botIssue = fields['event.name'] === BOT_ISSUE_EVENT_NAME;
   for (const [key, value] of Object.entries(fields)) {
+    if (botIssue && key.startsWith(BOT_ISSUE_FIELD_PREFIX)) {
+      const sanitized = sanitizeBotIssueValue(value);
+      if (sanitized !== undefined) output[key] = sanitized;
+      continue;
+    }
     if (key === 'error') {
       const type = errorType(value);
       if (type && !('error.type' in fields)) output['error.type'] = type;

@@ -68,7 +68,11 @@ jobs:
           path: .turbo/cache
           key: turbo-v1-${{ github.job }}-${{ github.sha }}
           restore-keys: turbo-v1-${{ github.job }}-
-      - run: pnpm test
+      # klex-machine's cargo test compiles on every core of this 4-vCPU runner.
+      # Running it alongside vitest starves timing-sensitive tests, so it runs
+      # after the JavaScript suites instead.
+      - run: pnpm exec turbo run test --filter='!@klex/machine'
+      - run: pnpm exec turbo run test --filter=@klex/machine
       - if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         run: node scripts/prune-turbo-cache.mjs
       - if: github.event_name == 'push' && github.ref == 'refs/heads/main'

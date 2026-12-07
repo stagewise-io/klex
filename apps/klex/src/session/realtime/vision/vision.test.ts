@@ -209,6 +209,33 @@ describe('RealtimeVision', () => {
     await h.running;
   });
 
+  it('keeps active video when an off-screen track ends, and refreshes after a visible track ends', async () => {
+    const h = setup();
+    const cameras = ['a', 'b', 'c', 'd', 'e'].map(
+      (id) => new FakeDescriptor(id, 'camera'),
+    );
+    await h.add(...cameras);
+    for (const camera of cameras) camera.current?.push(rawFrame(1, 10));
+    await h.tick();
+    const snapshot = h.vision.snapshot?.();
+    expect(snapshot).toBeDefined();
+    vi.mocked(h.input.clear).mockClear();
+    await cameras[0]?.unpublish();
+    expect(h.vision.snapshot?.()).toEqual(snapshot);
+    expect(h.input.clear).not.toHaveBeenCalled();
+    await h.tick();
+    expect(h.frames).toHaveLength(1);
+    await cameras[1]?.unpublish();
+    expect(h.vision.snapshot?.()).toBeUndefined();
+    expect(h.input.clear).toHaveBeenCalledOnce();
+    await h.tick();
+    expect(h.frames).toHaveLength(2);
+    expect(h.vision.snapshot?.()).toBeDefined();
+    await h.vision.close();
+    h.discovery.end();
+    await h.running;
+  });
+
   it('clears prior visual evidence when the latest encoded frame exceeds the limit', async () => {
     const h = setup();
     const camera = new FakeDescriptor('camera', 'camera');

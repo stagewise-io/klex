@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ModuleLogger } from '@stagewise/logger';
 
 import type { ActivityHistory } from '@/activity-history';
+import { createActivityFixture } from '@/activity-history/test-support';
 import { createSkillRegistry } from '@/skills';
 
 import { createEntityStore, entityRevision } from '../entities';
@@ -93,6 +94,95 @@ const create = (id = source, text = 'Project owner') => ({
 });
 
 describe('memory writer tools', () => {
+  it('paginates full canonical evidence by supplied message ID and masks before slicing', async () => {
+    const f = await fixture();
+    const canonical = await createActivityFixture();
+    try {
+      const body = `${'x'.repeat(25_000)}MIDDLE ghs_abcdefghijklmnopqrstuvwxyz123456 ${'y'.repeat(25_000)}`;
+      await canonical.sync([
+        { id: source, role: 'user', parts: [{ type: 'text', text: body }] },
+      ]);
+      const { tools } = createWriterTools({
+        ...f,
+        activities: canonical.activities,
+        skillReader: f.registry,
+        signal: f.controller.signal,
+        sourceIds: new Set([source]),
+      });
+      let offset = 0;
+      let text = '';
+      for (let count = 0; count < 20; count++) {
+        const page = (await call(tools, 'readActivity', {
+          sourceId: source,
+          offset,
+          limit: 4_000,
+        })) as { status: string; text: string; nextOffset: number | null };
+        expect(page.status).toBe('ok');
+        expect(page.text.length).toBeLessThanOrEqual(4_000);
+        text += page.text;
+        if (page.nextOffset === null) break;
+        expect(page.nextOffset).toBeGreaterThan(offset);
+        offset = page.nextOffset;
+      }
+      expect(text).toBe(
+        `12:00 # user\ncontent: |\n¦ ${body.replace('ghs_abcdefghijklmnopqrstuvwxyz123456', '[secret]')}`,
+      );
+      expect(
+        await call(tools, 'readActivity', { sourceId: 'unseen' }),
+      ).toMatchObject({ status: 'rejected' });
+      f.controller.abort();
+      expect(await call(tools, 'readActivity', { sourceId: source })).toEqual({
+        status: 'cancelled',
+      });
+    } finally {
+      await canonical.close();
+    }
+  });
+
+  it('returns unavailable for missing or omitted canonical sources', async () => {
+    const f = await fixture();
+    vi.mocked(f.activities.readPage)
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({ text: '', truncated: true } as never);
+    expect(
+      await call(f.tools, 'readActivity', { sourceId: source }),
+    ).toMatchObject({ status: 'unavailable' });
+    expect(
+      await call(f.tools, 'readActivity', { sourceId: source }),
+    ).toMatchObject({ status: 'unavailable' });
+  });
+
+  it('paginates captured detail and never falls back to later canonical content', async () => {
+    const f = await fixture();
+    const { tools } = createWriterTools({
+      ...f,
+      skillReader: f.registry,
+      signal: f.controller.signal,
+      sourceIds: new Set(['live', 'missing']),
+      sourceSnapshots: new Map([
+        [
+          'live',
+          {
+            text: 'preview',
+            startedAt: null,
+            truncated: false,
+            detail: { text: 'frozen evidence', truncated: true },
+          },
+        ],
+      ]),
+    });
+    expect(
+      await call(tools, 'readActivity', { sourceId: 'live', limit: 6 }),
+    ).toMatchObject({ text: 'frozen', nextOffset: 6, truncated: true });
+    expect(
+      await call(tools, 'readActivity', { sourceId: 'live', offset: 6 }),
+    ).toMatchObject({ text: ' evidence', nextOffset: null });
+    expect(
+      await call(tools, 'readActivity', { sourceId: 'missing' }),
+    ).toMatchObject({ status: 'unavailable' });
+    expect(f.activities.readPage).not.toHaveBeenCalled();
+  });
+
   it('uses captured live evidence without requiring persistence, and rejects missing sources', async () => {
     const f = await fixture();
     const { tools } = createWriterTools({

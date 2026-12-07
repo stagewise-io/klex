@@ -61,7 +61,7 @@ attestation() {
 missing=()
 for spec in "${specs[@]}"; do
   predicate=''
-  for attempt in 1 2 3; do
+  for attempt in 1 2 3 4 5 6; do
     predicate="$(attestation "$spec")"
     [[ -n "$predicate" ]] && break
     sleep $((attempt * 10))

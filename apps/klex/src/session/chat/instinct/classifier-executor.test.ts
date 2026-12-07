@@ -613,6 +613,32 @@ describe('instinct executor', () => {
     },
   );
 
+  it('reports timeout when a deadline-capped attempt timer fires before the clock reaches the deadline', async () => {
+    // Node can fire a timer from a stale event-loop clock, before
+    // performance.now() reaches the deadline. A clock that ticks per read makes
+    // the later, shorter attempt timer fire first while the deadline is unmet.
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    let now = 0;
+    vi.spyOn(performance, 'now').mockImplementation(() => now++);
+    const stalled = evaluation(
+      vi.fn(() => new Promise<EvaluationResult>(() => {})),
+    );
+    const bounded = {
+      ...stalled,
+      entry: { ...stalled.entry, attemptTimeoutMs: 1000 },
+    };
+    let settled: unknown;
+    const pending = executeInstinctClassification(
+      args(undefined, 100),
+      options([bounded]),
+    ).then((result) => (settled = result.get('memory')));
+    await vi.advanceTimersByTimeAsync(98);
+    expect(settled).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(10);
+    await pending;
+    expect(settled).toEqual({ status: 'timeout' });
+  });
+
   it('skips declared unsupported question types and oversized options before network work', async () => {
     const evaluate = vi.fn<EvaluationModel['doEvaluate']>();
     const unsupported = evaluation(evaluate);

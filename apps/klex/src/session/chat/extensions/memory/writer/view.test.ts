@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { ExtendedUIMessage } from '@/session/chat/message-types';
 import { renderFittedMessage } from '@/session/chat/utils/history-view';
 
-import { writerView } from './view';
+import { writerDetailView, writerView } from './view';
 
 vi.mock('@/session/chat/extensions/time/system-prompt.md', () => ({
   default: 'Time.',
@@ -25,6 +25,52 @@ const render = (parts: ExtendedUIMessage['parts']) =>
   );
 
 describe('memory writer view', () => {
+  it('expands long text, nested event metadata and tool evidence without exposing secrets or reasoning', () => {
+    const evidence = `${'a'.repeat(25_000)}IMPORTANT MIDDLE${'z'.repeat(25_000)}`;
+    const messages: ExtendedUIMessage[] = [
+      {
+        id: 'long',
+        role: 'user',
+        parts: [
+          { type: 'text', text: evidence },
+          { type: 'reasoning', text: 'PRIVATE REASONING' },
+          {
+            type: 'data-context',
+            data: {
+              sourceEnv: 'slack',
+              metadata: {
+                origin: 'events',
+                data: { nested: { deeper: { evidence } } },
+              },
+              content: [{ type: 'text', text: evidence }],
+            },
+          } as never,
+          tool(
+            'readDocument',
+            { evidence },
+            {
+              text: `${evidence}\u001b[1m ghs_abcdefghijklmnopqrstuvwxyz123456`,
+            },
+          ),
+          tool('learn', {}, 'BOOKKEEPING'),
+        ],
+      },
+    ];
+    const compact = writerView(messages)
+      .messages.map(renderFittedMessage)
+      .map((m) => m.text)
+      .join('\n');
+    const detail = writerDetailView(messages)
+      .messages.map(renderFittedMessage)
+      .map((m) => m.text)
+      .join('\n');
+    expect(compact).not.toContain('IMPORTANT MIDDLE');
+    expect(detail.match(/IMPORTANT MIDDLE/g)).toHaveLength(5);
+    expect(detail).toContain('[secret]');
+    expect(detail).not.toMatch(/ghs_|PRIVATE REASONING|BOOKKEEPING/);
+    expect(detail).not.toContain('\u001b');
+  });
+
   // The writer prompt and LINES_FORMAT_PROMPT describe this shape.
   it('renders self records in the line format', () => {
     const [text] = render([

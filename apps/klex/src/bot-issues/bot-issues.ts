@@ -9,6 +9,7 @@ import {
   describeErrorChain,
   type ErrorCauseEntry,
   fingerprintIssue,
+  fitCauseChain,
   rootCause,
   withoutMessages,
 } from '@/error-diagnostics';
@@ -29,6 +30,21 @@ const MAX_CONTEXT_ENTRIES = 24;
 const MAX_CONTEXT_STRING = 256;
 const MAX_DETAIL_LENGTH = 2_048;
 const LOG_INTERVAL_MS = 60_000;
+/**
+ * Below the logger's 8,192-character `klex.issue.*` cap, which cuts longer
+ * values, with headroom for its re-scrubbing.
+ */
+const CAUSE_JSON_MAX_LENGTH = 7_680;
+
+/** Serializes the chain small enough that the logger never cuts the JSON. */
+function causeJson(cause: ErrorCauseEntry[]): string {
+  return JSON.stringify(
+    fitCauseChain(
+      cause,
+      (candidate) => JSON.stringify(candidate).length <= CAUSE_JSON_MAX_LENGTH,
+    ),
+  );
+}
 
 export interface BotIssuesDependencies {
   logging: RootLogger;
@@ -155,7 +171,7 @@ class OtelLogSink {
               : {}),
           }
         : {}),
-      'klex.issue.cause': JSON.stringify(cause),
+      'klex.issue.cause': causeJson(cause),
       'klex.issue.context': JSON.stringify(context),
     };
     if (issue.severity === 'transient') this.logger.warn(fields, 'Bot issue');

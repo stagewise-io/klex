@@ -4,6 +4,7 @@ import {
   describeErrorChain,
   type ErrorCauseEntry,
   fingerprintIssue,
+  fitCauseChain,
 } from './error-diagnostics';
 
 /** Kubelet keeps at most 4 KiB of `/dev/termination-log`. */
@@ -39,39 +40,16 @@ function byteLength(document: TerminationIssueDocument): number {
   return Buffer.byteLength(JSON.stringify(document), 'utf8');
 }
 
-function truncateMessage(
-  entry: ErrorCauseEntry,
-  maxLength: number,
-): ErrorCauseEntry {
-  if (!entry.message || entry.message.length <= maxLength) return entry;
-  // Cut at a code point so the JSON stays valid UTF-8.
-  const message = Array.from(entry.message).slice(0, maxLength).join('');
-  return { ...entry, message: `${message}…` };
-}
-
-/** Shrinks frames, then messages, then outer causes until the cap holds. */
 function fitDocument(
   document: TerminationIssueDocument,
 ): TerminationIssueDocument {
-  if (byteLength(document) <= TERMINATION_LOG_MAX_BYTES) return document;
-  const shrinkSteps: ((cause: ErrorCauseEntry[]) => ErrorCauseEntry[])[] = [
-    (cause) =>
-      cause.map((entry) => ({ ...entry, frames: entry.frames.slice(0, 3) })),
-    (cause) => cause.map((entry) => truncateMessage(entry, 512)),
-    (cause) => cause.slice(-2),
-    (cause) =>
-      cause.map((entry) => ({ ...entry, frames: entry.frames.slice(0, 1) })),
-    (cause) => cause.map((entry) => truncateMessage(entry, 128)),
-    (cause) => cause.slice(-1),
-    (cause) => cause.map(({ message: _message, ...entry }) => entry),
-    () => [],
-  ];
-  let fitted = document;
-  for (const shrink of shrinkSteps) {
-    fitted = { ...fitted, cause: shrink(fitted.cause) };
-    if (byteLength(fitted) <= TERMINATION_LOG_MAX_BYTES) return fitted;
-  }
-  return fitted;
+  const cause = fitCauseChain(
+    document.cause,
+    (candidate) =>
+      byteLength({ ...document, cause: candidate }) <=
+      TERMINATION_LOG_MAX_BYTES,
+  );
+  return { ...document, cause };
 }
 
 export function buildTerminationDocument(

@@ -132,7 +132,17 @@ export class InvalidSessionHistoryCursorError extends Error {
   }
 }
 
-const HISTORY_ISSUE_SCOPE = 'session-history';
+type HistoryWriteOperation =
+  | 'queue'
+  | 'generation_health'
+  | 'end'
+  | 'sync'
+  | 'enforcement';
+
+/** One scope per operation, so one write's success never resolves another's failure. */
+function historyIssueScope(operation: HistoryWriteOperation): string {
+  return `session-history:${operation}`;
+}
 
 /** Default size cap of the stored message bytes (512 MiB). */
 export const DEFAULT_SESSION_HISTORY_MAX_BYTES = 512 * 1024 * 1024;
@@ -396,17 +406,21 @@ class SessionHistoryModule implements SessionHistory {
 
   /** A failed health write also hides the failure from the issues badge. */
   private reportWriteFailure(
-    operation: 'queue' | 'generation_health' | 'end' | 'sync' | 'enforcement',
+    operation: HistoryWriteOperation,
     error: unknown,
   ): void {
     this.deps.issues?.report({
       kind: 'history_write_failed',
       severity: 'degraded',
       component: 'session-history',
-      scope: HISTORY_ISSUE_SCOPE,
+      scope: historyIssueScope(operation),
       category: operation,
       error,
     });
+  }
+
+  private resolveWrite(operation: HistoryWriteOperation): void {
+    this.deps.issues?.resolve(historyIssueScope(operation));
   }
 
   async start(): Promise<void> {
@@ -491,10 +505,13 @@ class SessionHistoryModule implements SessionHistory {
       this.deps.logger.warn('Session history write dropped after close');
       return Promise.resolve();
     }
-    const run = this.queue.then(task).catch((error: unknown) => {
-      this.deps.logger.error({ error }, 'Session history write task failed');
-      this.reportWriteFailure('queue', error);
-    });
+    const run = this.queue.then(task).then(
+      () => this.resolveWrite('queue'),
+      (error: unknown) => {
+        this.deps.logger.error({ error }, 'Session history write task failed');
+        this.reportWriteFailure('queue', error);
+      },
+    );
     this.queue = run;
     return run;
   }
@@ -719,6 +736,7 @@ class SessionHistoryModule implements SessionHistory {
         });
       await client.batch(statements, 'write');
       if (health) recorder.inserted = true;
+      this.resolveWrite('generation_health');
     } catch (error) {
       this.deps.logger.error(
         { error, instanceId: recorder.instanceId },
@@ -756,6 +774,7 @@ class SessionHistoryModule implements SessionHistory {
       this.reportWriteFailure('end', error);
       return;
     }
+    this.resolveWrite('end');
     await this.runEnforcement();
   }
 
@@ -769,7 +788,7 @@ class SessionHistoryModule implements SessionHistory {
     try {
       const snapshot = [...getMessages()];
       const written = await this.writeSnapshot(client, recorder, snapshot);
-      if (written) this.deps.issues?.resolve(HISTORY_ISSUE_SCOPE);
+      if (written) this.resolveWrite('sync');
       return written;
     } catch (error) {
       // Keep the getter so the next sync retries the whole diff.
@@ -1021,6 +1040,7 @@ class SessionHistoryModule implements SessionHistory {
     this.lastEnforcementAt = this.deps.now().getTime();
     try {
       await this.evict(client);
+      this.resolveWrite('enforcement');
     } catch (error) {
       this.deps.logger.error(
         { error },

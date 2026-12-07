@@ -1416,7 +1416,7 @@ class McpModule implements Mcp {
         runtime.lastError = { ...diagnostic, at: new Date().toISOString() };
         const isRetry = runtime.retryAttempt > 0;
         // Retries count as occurrences of the same open issue.
-        this.reportUnavailable(runtime, diagnostic, 'connect_failed');
+        this.reportUnavailable(runtime, error, 'connect_failed');
         if (isRetry) {
           this.deps.logger.debug(
             {
@@ -1855,11 +1855,7 @@ class McpModule implements Mcp {
         ...safeDiagnosticError(error),
         at: new Date().toISOString(),
       };
-      this.reportUnavailable(
-        runtime,
-        runtime.lastError,
-        'realtime_subscription_failed',
-      );
+      this.reportUnavailable(runtime, error, 'realtime_subscription_failed');
       this.stopRealtimeWorker(runtime.namespace);
       this.stopEventWorker(runtime.namespace);
       this.publishRegistry();
@@ -1988,7 +1984,8 @@ class McpModule implements Mcp {
 
   private reportUnavailable(
     runtime: McpServerRuntime,
-    diagnostic: { name: string; message: string },
+    /** The raw error where one exists, so the cause chain keeps stack, code and cause. */
+    error: unknown,
     phase: 'connect_failed' | 'disconnected' | 'realtime_subscription_failed',
   ): void {
     this.deps.issues?.report({
@@ -1997,7 +1994,7 @@ class McpModule implements Mcp {
       component: 'mcp',
       scope: mcpIssueScope(runtime.namespace),
       category: phase,
-      error: diagnostic,
+      error,
       context: {
         mcpServer: runtime.namespace,
         retryAttempt: runtime.retryAttempt,

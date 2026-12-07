@@ -528,11 +528,11 @@ export function scrubCredentials(value: string): string {
       .replace(/([?&](?:key|sig|signature)=)[^&\s"']+/gi, '$1[REDACTED]')
       // Quoted credential keys, also inside escaped JSON such as `responseBody`.
       .replace(
-        /(\\?["'][a-z_.-]*(?:api[_-]?key|secret|password|token|authorization|cookie|credentials?)\\?["']\s*:\s*\\?["'])[^"'\\]*/gi,
+        /(\\?["'][a-z_.-]*(?:api[_-]?key|secret|password|token|authorization|cookie|credentials?|client[_-]?assertion)\\?["']\s*:\s*\\?["'])[^"'\\]*/gi,
         '$1[REDACTED]',
       )
       .replace(
-        /(?:api[_-]?key|token|secret|password)[=:]\s*[^\s,;&]+/gi,
+        /(?:api[_-]?key|token|secret|password|client[_-]?assertion)[=:]\s*[^\s,;&]+/gi,
         '[REDACTED]',
       )
       .replace(/(\b[a-z][a-z0-9+.-]*:\/\/)[^\s/@]+@/gi, '$1[REDACTED]@')

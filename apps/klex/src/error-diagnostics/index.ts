@@ -3,6 +3,7 @@ export {
   type ErrorCauseEntry,
   type FingerprintParts,
   fingerprintIssue,
+  fitCauseChain,
   rootCause,
   withoutMessages,
 } from './error-diagnostics';

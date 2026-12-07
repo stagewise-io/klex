@@ -100,8 +100,13 @@ class DiagnosticsTokenVerifierModule implements DiagnosticsTokenVerifier {
         'The diagnostics token is invalid or expired',
       );
     }
-    const { exp, iat } = payload as { exp: number; iat: number };
-    if (exp - iat > MAX_DIAGNOSTICS_TOKEN_LIFETIME_SECONDS)
+    const { exp, iat } = payload;
+    if (
+      typeof exp !== 'number' ||
+      typeof iat !== 'number' ||
+      !Number.isFinite(exp - iat) ||
+      exp - iat > MAX_DIAGNOSTICS_TOKEN_LIFETIME_SECONDS
+    )
       throw new DiagnosticsTokenError(
         'invalid_token',
         'The diagnostics token lives longer than 15 minutes',

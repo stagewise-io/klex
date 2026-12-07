@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -152,6 +152,23 @@ describe('diagnostics routes', () => {
       get('/v1/diagnostics/debug-log?tail=0', 'Bearer admin'),
     );
     expect(invalid.status).toBe(400);
+  });
+
+  it('fail closed without data when the audit entry cannot be written', async () => {
+    const { app: api, directory } = await app({ managed: true });
+    await mkdir(join(directory, 'diagnostics', 'issues.jsonl'), {
+      recursive: true,
+    });
+    for (const path of [
+      '/v1/diagnostics/issues',
+      '/v1/diagnostics/debug-log',
+    ]) {
+      const response = await api.request(get(path, 'Bearer admin'));
+      expect(response.status).toBe(500);
+      const body = await response.text();
+      expect(body).not.toContain('entries');
+      expect(body).not.toContain('accessLog');
+    }
   });
 
   it('set permanent and time-boxed grants, and report the local override', async () => {

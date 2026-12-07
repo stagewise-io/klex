@@ -1,5 +1,5 @@
 import { createReadStream } from 'node:fs';
-import { appendFile, mkdir, rename, stat } from 'node:fs/promises';
+import { appendFile, mkdir, open, rename, stat } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { createInterface } from 'node:readline';
 
@@ -31,6 +31,8 @@ export class RotatingJsonlFile {
   private pending: string[] = [];
   private pendingBytes = 0;
   private size: number | null = null;
+  /** The active file ends in a partial line from an interrupted write. */
+  private unterminated = false;
   private chain: Promise<void> = Promise.resolve();
   private scheduled = false;
   private closed = false;
@@ -57,7 +59,8 @@ export class RotatingJsonlFile {
     this.scheduled = true;
     setImmediate(() => {
       this.scheduled = false;
-      void this.enqueue(() => this.drain());
+      // Failures reach `onError` through the chain; callers see them on `flush`.
+      this.enqueue(() => this.drain()).catch(() => undefined);
     });
     return true;
   }
@@ -76,10 +79,11 @@ export class RotatingJsonlFile {
     }).then(() => result);
   }
 
+  /** Best effort: lines that still cannot be written are reported to `onError` and dropped. */
   async close(): Promise<void> {
     if (this.closed) return;
-    await this.flush();
     this.closed = true;
+    await this.flush().catch(() => undefined);
   }
 
   private enqueue(task: () => Promise<void>): Promise<void> {
@@ -88,45 +92,60 @@ export class RotatingJsonlFile {
     return next;
   }
 
+  /** Lines leave `pending` only once written, so a failed write is retried and `flush` keeps rejecting. */
   private async drain(): Promise<void> {
     while (this.pending.length > 0) {
       const size = await this.currentSize();
-      let batch = '';
-      let batchBytes = 0;
-      while (this.pending.length > 0) {
-        const line = this.pending[0] as string;
+      let batch = this.unterminated ? '\n' : '';
+      let batchBytes = Buffer.byteLength(batch);
+      let count = 0;
+      for (const line of this.pending) {
         const bytes = Buffer.byteLength(line);
         if (size + batchBytes + bytes > this.options.maxBytes) break;
         batch += line;
         batchBytes += bytes;
-        this.pending.shift();
-        this.pendingBytes -= bytes;
+        count += 1;
       }
-      if (batchBytes === 0 && size === 0) {
+      if (count === 0 && size === 0) {
         // Unreachable while `maxLineBytes` fits; never rotate in a loop.
-        const dropped = this.pending.shift() as string;
-        this.pendingBytes -= Buffer.byteLength(dropped);
+        this.take(1);
         continue;
       }
-      if (batchBytes === 0) {
+      if (count === 0) {
         await this.rotate();
         continue;
       }
-      await appendFile(this.options.path, batch, { mode: 0o600 });
+      try {
+        await appendFile(this.options.path, batch, { mode: 0o600 });
+      } catch (error) {
+        // Part of the batch may have landed; re-read the size and tail.
+        this.size = null;
+        throw error;
+      }
       this.size = size + batchBytes;
+      this.unterminated = false;
+      this.take(count);
     }
+  }
+
+  private take(count: number): void {
+    for (const line of this.pending.splice(0, count))
+      this.pendingBytes -= Buffer.byteLength(line);
   }
 
   private async currentSize(): Promise<number> {
     if (this.size !== null) return this.size;
     await mkdir(dirname(this.options.path), { recursive: true, mode: 0o700 });
+    let size = 0;
     try {
-      this.size = (await stat(this.options.path)).size;
+      size = (await stat(this.options.path)).size;
     } catch (error) {
       if (!isMissing(error)) throw error;
-      this.size = 0;
     }
-    return this.size;
+    this.unterminated =
+      size > 0 && !(await endsWithNewline(this.options.path, size));
+    this.size = size;
+    return size;
   }
 
   private async rotate(): Promise<void> {
@@ -136,6 +155,7 @@ export class RotatingJsonlFile {
       if (!isMissing(error)) throw error;
     }
     this.size = 0;
+    this.unterminated = false;
   }
 
   private async *lines(): AsyncIterable<string> {
@@ -159,6 +179,16 @@ export class RotatingJsonlFile {
         stream.destroy();
       }
     }
+  }
+}
+
+async function endsWithNewline(path: string, size: number): Promise<boolean> {
+  const file = await open(path, 'r');
+  try {
+    const { buffer } = await file.read(Buffer.alloc(1), 0, 1, size - 1);
+    return buffer[0] === 0x0a;
+  } finally {
+    await file.close();
   }
 }
 

@@ -97,6 +97,7 @@ export class RotatingJsonlFile {
     if (this.closed) return;
     this.closed = true;
     await this.flush().catch(() => undefined);
+    await this.enqueue(async () => this.take(this.pending.length));
   }
 
   private enqueue(task: () => Promise<void>): Promise<void> {
@@ -109,6 +110,7 @@ export class RotatingJsonlFile {
   private async drain(): Promise<void> {
     while (this.pending.length > 0) {
       const size = await this.currentSize();
+      if (this.pending.length === 0) break;
       let batch = this.unterminated ? '\n' : '';
       let batchBytes = Buffer.byteLength(batch);
       let count = 0;
@@ -161,13 +163,13 @@ export class RotatingJsonlFile {
       kept += 1;
       keptBytes += bytes;
     }
-    const end = kept > 0 ? size + prefix + keptBytes : size;
-    try {
-      await truncate(this.options.path, end);
-    } catch {
-      return;
-    }
+    // Landed lines leave the queue even if the torn tail stays; the next
+    // drain terminates it.
     this.take(kept);
+    await truncate(
+      this.options.path,
+      kept > 0 ? size + prefix + keptBytes : size,
+    ).catch(() => undefined);
   }
 
   private take(count: number): void {

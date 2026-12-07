@@ -12,7 +12,7 @@ import { join } from 'node:path';
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-const faults = vi.hoisted(() => ({ partialWrites: 0 }));
+const faults = vi.hoisted(() => ({ partialWrites: 0, failTruncate: false }));
 vi.mock('node:fs/promises', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:fs/promises')>();
   return {
@@ -26,6 +26,12 @@ vi.mock('node:fs/promises', async (importOriginal) => {
         throw new Error('ENOSPC: no space left on device');
       }
       return actual.appendFile(...args);
+    },
+    truncate: async (
+      ...args: Parameters<typeof actual.truncate>
+    ): Promise<void> => {
+      if (faults.failTruncate) throw new Error('EIO: i/o error');
+      return actual.truncate(...args);
     },
   };
 });
@@ -76,6 +82,24 @@ describe('RotatingJsonlFile', () => {
     );
   });
 
+  it('keeps landed lines out of the retry even when the torn tail cannot be cut', async () => {
+    const { path, log } = await file(10_000);
+    faults.partialWrites = 1;
+    faults.failTruncate = true;
+    log.append({ index: 0 });
+    log.append({ index: 1, pad: 'x'.repeat(40) });
+    await log.flush().catch(() => undefined);
+    faults.failTruncate = false;
+    await log.flush();
+    const text = await readFile(path, 'utf8');
+    const lines = text.trim().split('\n');
+    expect(lines.filter((line) => line === '{"index":0}')).toHaveLength(1);
+    expect(lines.at(-1)).toBe(
+      JSON.stringify({ index: 1, pad: 'x'.repeat(40) }),
+    );
+    expect(lines).toHaveLength(3);
+  });
+
   it('cuts off a partially written batch so the retry does not duplicate it', async () => {
     const { log } = await file(10_000);
     log.append({ index: 0 });
@@ -94,13 +118,18 @@ describe('RotatingJsonlFile', () => {
     ]);
   });
 
-  it('keeps complete lines from a failed write even when nothing retries', async () => {
+  it('keeps complete lines from a failed write and stops writing once closed', async () => {
     const { path, log } = await file(10_000);
     faults.partialWrites = 1;
     log.append({ index: 0 });
     log.append({ index: 1, pad: 'x'.repeat(40) });
     await log.close();
-    expect(await readFile(path, 'utf8')).toBe('{"index":0}\n');
+    const closed = await readFile(path, 'utf8');
+    expect(closed.startsWith('{"index":0}\n')).toBe(true);
+    expect(closed.split('{"index":0}')).toHaveLength(2);
+    await new Promise((resolve) => setImmediate(resolve));
+    await log.flush();
+    expect(await readFile(path, 'utf8')).toBe(closed);
   });
 
   it('keeps lines whose write failed and rejects every flush until written', async () => {

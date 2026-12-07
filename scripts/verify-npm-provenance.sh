@@ -11,39 +11,57 @@ if [[ ${#tags[@]} -eq 0 ]]; then
 fi
 
 released=()
-specs=()
 for tag in "${tags[@]}"; do
-  spec="${tag%-v*}@${tag##*-v}"
-  released+=("$spec")
-  specs+=("$spec")
+  released+=("${tag%-v*}@${tag##*-v}")
 done
+
+# npm accepts a publish before the registry serves it; a version can take
+# several minutes to appear, so every spec shares one visibility deadline.
+deadline=$((SECONDS + ${NPM_VISIBILITY_TIMEOUT_SECONDS:-900}))
+
+visible() {
+  [[ -n "$(npm view "$1" version 2> /dev/null || true)" ]]
+}
+
+invisible=()
+wait_visible() {
+  local spec
+  for spec in "$@"; do
+    until visible "$spec"; do
+      if ((SECONDS >= deadline)); then
+        invisible+=("$spec")
+        continue 2
+      fi
+      sleep 15
+    done
+    specs+=("$spec")
+  done
+}
+
+specs=()
+wait_visible "${released[@]}"
+
+platforms=()
+for spec in "${specs[@]}"; do
+  if [[ "$spec" == @klex/machine@* ]]; then
+    optional="$(npm view "$spec" optionalDependencies --json)"
+    listed="$(jq -er 'to_entries | select(length > 0) | .[] | "\(.key)@\(.value)"' <<< "$optional")" || {
+      echo "$spec lists no platform packages" >&2
+      exit 1
+    }
+    mapfile -t platforms <<< "$listed"
+  fi
+done
+wait_visible "${platforms[@]}"
 
 attestation() {
   npm view "$1" dist.attestations.provenance.predicateType 2> /dev/null || true
 }
 
-for attempt in 1 2 3 4 5 6; do
-  [[ -n "$(npm view "${released[0]}" version 2> /dev/null || true)" ]] && break
-  sleep $((attempt * 10))
-done
-
-optional=''
-platforms=''
-for spec in "${released[@]}"; do
-  if [[ "$spec" == @klex/machine@* ]]; then
-    optional="$(npm view "$spec" optionalDependencies --json)"
-    platforms="$(jq -er 'to_entries | select(length > 0) | .[] | "\(.key)@\(.value)"' <<< "$optional")" || {
-      echo "$spec lists no platform packages" >&2
-      exit 1
-    }
-    mapfile -t -O "${#specs[@]}" specs <<< "$platforms"
-  fi
-done
-
 missing=()
 for spec in "${specs[@]}"; do
   predicate=''
-  for attempt in 1 2 3 4 5 6; do
+  for attempt in 1 2 3; do
     predicate="$(attestation "$spec")"
     [[ -n "$predicate" ]] && break
     sleep $((attempt * 10))
@@ -54,8 +72,14 @@ for spec in "${specs[@]}"; do
     missing+=("$spec")
   fi
 done
+
+if [[ ${#invisible[@]} -gt 0 ]]; then
+  echo "Not yet visible on the registry: ${invisible[*]}" >&2
+fi
 if [[ ${#missing[@]} -gt 0 ]]; then
-  echo "Published without SLSA provenance: ${missing[*]}" >&2
+  echo "Visible without SLSA provenance: ${missing[*]}" >&2
+fi
+if [[ ${#invisible[@]} -gt 0 || ${#missing[@]} -gt 0 ]]; then
   exit 1
 fi
 

@@ -169,16 +169,22 @@ export async function executeInstinctClassification(
       if (interruption) return uniform(interruption);
       if (candidate.status === 'unavailable') continue;
       const { entry } = candidate;
-      const budget = Math.min(
-        entry.attemptTimeoutMs ?? options.defaultAttemptTimeoutMs ?? Infinity,
-        deadlineAt - performance.now(),
-      );
+      const attemptLimit =
+        entry.attemptTimeoutMs ?? options.defaultAttemptTimeoutMs ?? Infinity;
+      const remaining = deadlineAt - performance.now();
+      const budget = Math.min(attemptLimit, remaining);
       if (budget <= 0) return uniform({ status: 'timeout' });
       const controller = new AbortController();
-      const attemptTimer = setTimeout(
-        () => controller.abort(new Error('instinct attempt timeout')),
-        budget,
-      );
+      // A deadline-capped attempt is left to the deadline timer: Node can fire
+      // a second timer from a stale loop clock before performance.now() reaches
+      // deadlineAt, which would misreport the deadline as a failed attempt.
+      const attemptTimer =
+        attemptLimit < remaining
+          ? setTimeout(
+              () => controller.abort(new Error('instinct attempt timeout')),
+              attemptLimit,
+            )
+          : undefined;
       const signal = AbortSignal.any([abortSignal, controller.signal]);
       let usage: InstinctAttemptUsage | undefined;
       try {

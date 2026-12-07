@@ -1,4 +1,3 @@
-import { render } from 'ink-testing-library';
 import { describe, expect, it, vi } from 'vitest';
 
 import type {
@@ -10,6 +9,7 @@ import { GlobalFooter } from '../components/global-footer';
 import { ScreenMetaProvider, useScreenMeta } from '../hooks/use-screen-meta';
 import { TextInputActiveProvider } from '../hooks/use-text-input-active';
 import { ToastContext } from '../hooks/use-toast';
+import { renderInk } from '../test-support';
 import { ProvidersScreen } from './providers';
 
 const type: ProviderTypeInfo = {
@@ -85,7 +85,7 @@ function TestFooter() {
 }
 
 function renderScreen(client: AdminApiClient) {
-  return render(
+  return renderInk(
     <ScreenMetaProvider>
       <TextInputActiveProvider>
         <ToastContext.Provider
@@ -97,16 +97,6 @@ function renderScreen(client: AdminApiClient) {
       </TextInputActiveProvider>
     </ScreenMetaProvider>,
   );
-}
-
-async function typeText(
-  view: ReturnType<typeof renderScreen>,
-  text: string,
-): Promise<void> {
-  for (const character of text) {
-    view.stdin.write(character);
-    await new Promise((resolve) => setTimeout(resolve, 0));
-  }
 }
 
 describe('ProvidersScreen', () => {
@@ -137,7 +127,7 @@ describe('ProvidersScreen', () => {
       }),
     );
     await vi.waitFor(() => expect(view.lastFrame()).toContain('No providers'));
-    view.stdin.write('a');
+    await view.press('a');
     await vi.waitFor(() => {
       const frame = view.lastFrame() ?? '';
       expect(frame).toContain('Add a model provider');
@@ -155,7 +145,7 @@ describe('ProvidersScreen', () => {
     const initialFrame = view.lastFrame() ?? '';
     const listTop = initialFrame.indexOf('╭');
     const lineCount = initialFrame.split('\n').length;
-    view.stdin.write('\u001B[B');
+    await view.press('\u001B[B');
     await vi.waitFor(() => {
       const frame = view.lastFrame() ?? '';
       expect(frame).toContain('AWS models');
@@ -172,24 +162,24 @@ describe('ProvidersScreen', () => {
       makeClient([], { canAddProvider, createProvider }),
     );
     await vi.waitFor(() => expect(view.lastFrame()).toContain('No providers'));
-    view.stdin.write('a');
+    await view.press('a');
     await vi.waitFor(() => expect(view.lastFrame()).toContain('Test Provider'));
-    view.stdin.write('\r');
+    await view.press('\r');
     await vi.waitFor(() => {
       expect(view.lastFrame()).toContain('Instance ID');
       expect(view.lastFrame()).toContain('google-vertex');
     });
-    view.stdin.write('\r');
+    await view.press('\r');
     await vi.waitFor(() =>
       expect(view.lastFrame()).toContain('Authentication'),
     );
-    view.stdin.write('\u001B');
+    await view.press('\u001B');
     await vi.waitFor(() => expect(view.lastFrame()).toContain('Instance ID'));
-    view.stdin.write('\r');
+    await view.press('\r');
     await vi.waitFor(() =>
       expect(view.lastFrame()).toContain('Authentication'),
     );
-    view.stdin.write('\r');
+    await view.press('\r');
     await vi.waitFor(() => {
       expect(view.lastFrame()).toContain('Step 3 of 3 · API Key');
       expect(view.lastFrame()).toContain('Required');
@@ -201,10 +191,10 @@ describe('ProvidersScreen', () => {
       );
       expect(view.lastFrame()).toContain('╭');
     });
-    await typeText(view, 'secret');
+    await view.type('secret');
     await vi.waitFor(() => expect(view.lastFrame()).toContain('******'));
     expect(view.lastFrame()).not.toContain('secret');
-    view.stdin.write('\r');
+    await view.press('\r');
     await vi.waitFor(() =>
       expect(createProvider).toHaveBeenCalledWith({
         id: 'google-vertex',
@@ -228,11 +218,11 @@ describe('ProvidersScreen', () => {
       }),
     );
     await vi.waitFor(() => expect(view.lastFrame()).toContain('No providers'));
-    view.stdin.write('a');
+    await view.press('a');
     await vi.waitFor(() => expect(view.lastFrame()).toContain('Test Provider'));
-    view.stdin.write('\r');
+    await view.press('\r');
     await vi.waitFor(() => expect(view.lastFrame()).toContain('Instance ID'));
-    view.stdin.write('\r');
+    await view.press('\r');
     await vi.waitFor(() =>
       expect(view.lastFrame()).toContain('Authentication'),
     );
@@ -247,12 +237,12 @@ describe('ProvidersScreen', () => {
       const next = pending.shift();
       if (next) setImmediate(() => view.stdin.write(next));
     };
-    view.stdin.write('\r');
+    await view.press('\r');
     await vi.waitFor(() => {
       expect(pending).toHaveLength(0);
       expect(view.lastFrame()).toContain('******');
     });
-    view.stdin.write('\r');
+    await view.press('\r');
     await vi.waitFor(() =>
       expect(createProvider).toHaveBeenCalledWith({
         id: 'google-vertex',
@@ -291,11 +281,11 @@ describe('ProvidersScreen', () => {
     );
 
     await vi.waitFor(() => expect(view.lastFrame()).toContain('No providers'));
-    view.stdin.write('a');
+    await view.press('a');
     await vi.waitFor(() =>
       expect(view.lastFrame()).toContain('ChatGPT Codex Subscription'),
     );
-    view.stdin.write('\r');
+    await view.press('\r');
     for (const label of [
       'Instance ID',
       'Codex Executable',
@@ -304,7 +294,7 @@ describe('ProvidersScreen', () => {
       'Test Model ID',
     ]) {
       await vi.waitFor(() => expect(view.lastFrame()).toContain(label));
-      view.stdin.write('\r');
+      await view.press('\r');
     }
 
     const expectedSettings = {
@@ -329,17 +319,17 @@ describe('ProvidersScreen', () => {
     const updateProvider = vi.fn().mockResolvedValue({ ok: true });
     const view = renderScreen(makeClient([provider()], { updateProvider }));
     await vi.waitFor(() => expect(view.lastFrame()).toContain('test-primary'));
-    view.stdin.write('\r');
+    await view.press('\r');
     await vi.waitFor(() => expect(view.lastFrame()).toContain('Edit settings'));
-    view.stdin.write('\r');
+    await view.press('\r');
     await vi.waitFor(() =>
       expect(view.lastFrame()).toContain('Authentication'),
     );
-    view.stdin.write('\r');
+    await view.press('\r');
     await vi.waitFor(() =>
       expect(view.lastFrame()).toContain('Leave blank to keep'),
     );
-    view.stdin.write('\r');
+    await view.press('\r');
     await vi.waitFor(() =>
       expect(updateProvider).toHaveBeenCalledWith('test-primary', {
         settings: { authMode: 'api-key' },
@@ -355,15 +345,15 @@ describe('ProvidersScreen', () => {
     });
     const view = renderScreen(makeClient([provider()], { testProvider }));
     await vi.waitFor(() => expect(view.lastFrame()).toContain('test-primary'));
-    view.stdin.write('\r');
+    await view.press('\r');
     await vi.waitFor(() =>
       expect(view.lastFrame()).toContain('❯ Edit settings'),
     );
-    view.stdin.write('\u001B[B');
+    await view.press('\u001B[B');
     await vi.waitFor(() =>
       expect(view.lastFrame()).toContain('❯ Test connectivity'),
     );
-    view.stdin.write('\r');
+    await view.press('\r');
     await vi.waitFor(() =>
       expect(view.lastFrame()).toContain(
         'Connected in 42ms — vertex.googleapis.com',
@@ -381,7 +371,7 @@ describe('ProvidersScreen', () => {
       expect(view.lastFrame()).toContain('Team Vertex · test-primary'),
     );
     expect(view.lastFrame()).toContain('Type: Test Provider');
-    view.stdin.write('\r');
+    await view.press('\r');
     await vi.waitFor(() => {
       expect(view.lastFrame()).toContain('Edit settings');
       expect(view.lastFrame()).toMatch(/Provider\s+Test Provider/);
@@ -392,7 +382,7 @@ describe('ProvidersScreen', () => {
   it('opens provider details without presenting a removal blocker as an action result', async () => {
     const view = renderScreen(makeClient([provider(false)]));
     await vi.waitFor(() => expect(view.lastFrame()).toContain('test-primary'));
-    view.stdin.write('\r');
+    await view.press('\r');
     await vi.waitFor(() => {
       expect(view.lastFrame()).toContain('Edit settings');
       expect(view.lastFrame()).toContain('Manage known models');
@@ -420,21 +410,21 @@ describe('ProvidersScreen', () => {
     await vi.waitFor(() => expect(view.lastFrame()).toContain('test-primary'));
     expect(view.lastFrame()).toContain('[Enter]');
     expect(view.lastFrame()).toContain('open its details');
-    view.stdin.write('\r');
+    await view.press('\r');
     await vi.waitFor(() =>
       expect(view.lastFrame()).toContain('Manage known models'),
     );
     expect(view.lastFrame()).not.toContain('Model 00');
 
-    view.stdin.write('\u001B[B');
+    await view.press('\u001B[B');
     await vi.waitFor(() =>
       expect(view.lastFrame()).toContain('❯ Test connectivity'),
     );
-    view.stdin.write('\u001B[B');
+    await view.press('\u001B[B');
     await vi.waitFor(() =>
       expect(view.lastFrame()).toContain('❯ Manage known models'),
     );
-    view.stdin.write('\r');
+    await view.press('\r');
     await vi.waitFor(() => {
       const frame = view.lastFrame() ?? '';
       expect(frame).toContain('Known models');
@@ -448,14 +438,14 @@ describe('ProvidersScreen', () => {
       expect(frame).not.toContain('[d] Delete override');
     });
 
-    view.stdin.write('/');
+    await view.press('/');
     await vi.waitFor(() => {
       expect(view.lastFrame()).toContain('Finish search');
       expect(view.lastFrame()).not.toContain('Add manually');
       expect(view.lastFrame()).not.toContain('Refresh');
     });
-    await typeText(view, 'mD 11');
-    view.stdin.write('\r');
+    await view.type('mD 11');
+    await view.press('\r');
     await vi.waitFor(() => {
       const frame = view.lastFrame() ?? '';
       expect(frame).toContain('Model 11');
@@ -464,7 +454,7 @@ describe('ProvidersScreen', () => {
       expect(frame.match(/\[d\] Delete override/g)).toHaveLength(1);
     });
 
-    view.stdin.write('a');
+    await view.press('a');
     await vi.waitFor(() => expect(view.lastFrame()).toContain('Model ID'));
     view.unmount();
   });
@@ -478,38 +468,38 @@ describe('ProvidersScreen', () => {
       }),
     );
     await vi.waitFor(() => expect(view.lastFrame()).toContain('test-primary'));
-    view.stdin.write('\r');
+    await view.press('\r');
     await vi.waitFor(() =>
       expect(view.lastFrame()).toContain('❯ Edit settings'),
     );
-    view.stdin.write('\u001B[B');
+    await view.press('\u001B[B');
     await vi.waitFor(() =>
       expect(view.lastFrame()).toContain('❯ Test connectivity'),
     );
-    view.stdin.write('\u001B[B');
+    await view.press('\u001B[B');
     await vi.waitFor(() =>
       expect(view.lastFrame()).toContain('❯ Manage known models'),
     );
-    view.stdin.write('\r');
+    await view.press('\r');
     await vi.waitFor(() => expect(view.lastFrame()).toContain('Add manually'));
-    view.stdin.write('a');
+    await view.press('a');
     await vi.waitFor(() => expect(view.lastFrame()).toContain('Step 1/5'));
 
-    await typeText(view, 'custom-model');
+    await view.type('custom-model');
     await vi.waitFor(() =>
       expect(view.lastFrame()).toContain('Model ID: custom-model'),
     );
-    view.stdin.write('\r');
+    await view.press('\r');
     await vi.waitFor(() => expect(view.lastFrame()).toContain('Step 2/5'));
-    await typeText(view, 'Custom');
+    await view.type('Custom');
     await vi.waitFor(() =>
       expect(view.lastFrame()).toContain('Display name: Custom'),
     );
     for (const step of ['Step 3/5', 'Step 4/5', 'Step 5/5']) {
-      view.stdin.write('\r');
+      await view.press('\r');
       await vi.waitFor(() => expect(view.lastFrame()).toContain(step));
     }
-    view.stdin.write('\r');
+    await view.press('\r');
     await vi.waitFor(() =>
       expect(createKnownModel).toHaveBeenCalledWith('test-primary', {
         modelId: 'custom-model',

@@ -8,7 +8,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { createLogger } from '@stagewise/logger';
 
-import type { BotIssueReporter } from '@/bot-issues';
+import { type BotIssueReporter, createBotIssues } from '@/bot-issues';
 import { type KlexConfig, klexConfigSchema } from '@/config';
 import type { SqliteStoreDefinition } from '@/local-data';
 import { createLocalData } from '@/local-data';
@@ -1085,6 +1085,40 @@ describe('snapshot storage', () => {
     } finally {
       raw.close();
     }
+  });
+
+  it('commits writes cleanly when a bot issue sink throws on resolve', async () => {
+    const record = vi.fn();
+    const issues = createBotIssues({
+      logging: createLogger({ name: 'test', console: false }),
+      exportMessages: () => false,
+      sinks: [
+        {
+          record,
+          resolve: () => {
+            throw new Error('sink down');
+          },
+        },
+      ],
+    });
+    for (const operation of ['sync', 'end'])
+      issues.report({
+        kind: 'history_write_failed',
+        severity: 'degraded',
+        component: 'session-history',
+        scope: `session-history:${operation}`,
+        error: new Error('earlier failure'),
+      });
+    record.mockClear();
+    const { history } = await setup({ issues });
+    const recorder = history.openRecorder(meta());
+    recorder.scheduleSync(() => [message('kept')]);
+    await history.flush();
+    await expect(recorder.end('completed')).resolves.toBeUndefined();
+    expect(
+      (await history.getMessages(recorder.instanceId, { limit: 10 }))?.messages,
+    ).toHaveLength(1);
+    expect(record).not.toHaveBeenCalled();
   });
 
   it.each(['missing', 'corrupt'])(

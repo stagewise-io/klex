@@ -177,6 +177,7 @@ export interface ExtensionHandler {
     history: ExtendedUIMessage[],
     model: ResolvedModel,
     signal?: AbortSignal,
+    options?: { commit: boolean },
   ) => Promise<void>;
 
   /**
@@ -716,6 +717,7 @@ class ExtensionHandlerModule implements ExtensionHandler {
     history: ExtendedUIMessage[],
     model: ResolvedModel,
     signal?: AbortSignal,
+    options: { commit: boolean } = { commit: true },
   ): Promise<void> {
     const providers = this.extensions.filter(
       (ext) => ext.prepareHistoryAnnotations,
@@ -779,7 +781,7 @@ class ExtensionHandlerModule implements ExtensionHandler {
         ...latest.parts.filter((part) => !keys.has(part.type)),
         ...structuredClone(staged),
       ];
-      for (const commit of commits) commit();
+      if (options.commit) for (const commit of commits) commit();
       return;
     }
     throw new Error('History changed repeatedly during annotation preparation');

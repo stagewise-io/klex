@@ -8,10 +8,11 @@ import { SessionInboxUrgency } from '@/session/inbox';
 import type { SessionHistory, SessionHistoryRecorder } from '@/session-history';
 
 import { createChatSession } from './chat-session';
-import type {
-  ExtensionDeps,
-  ExtensionFactory,
-  GenerateTextArgs,
+import {
+  createDataPart,
+  type ExtensionDeps,
+  type ExtensionFactory,
+  type GenerateTextArgs,
 } from './extensions/extension-api';
 import { wrapMemoryResult } from './extensions/memory/retrieval/memory-result';
 import type { ExtendedUIMessage } from './message-types';
@@ -87,7 +88,10 @@ describe('ChatSession mid-turn input', () => {
       const session = createChatSession({
         logging: { child: () => logger } as unknown as RootLogger,
         config: {
-          get: () => ({ modelSelection: { chat: ['test:model'] } }),
+          get: () => ({
+            officialName: '  Knuth  ',
+            modelSelection: { chat: ['test:model'] },
+          }),
         } as unknown as Config,
         modelResolver: { resolveModelInfo: () => undefined } as never,
         dataDirectory: '/tmp/klex-chat-session-watermark-test',
@@ -169,7 +173,10 @@ describe('ChatSession mid-turn input', () => {
     const session = createChatSession({
       logging: { child: () => logger } as unknown as RootLogger,
       config: {
-        get: () => ({ modelSelection: { chat: ['test:model'] } }),
+        get: () => ({
+          officialName: '  Knuth  ',
+          modelSelection: { chat: ['test:model'] },
+        }),
       } as unknown as Config,
       modelResolver: { resolveModelInfo: () => undefined } as never,
       dataDirectory: '/tmp/klex-chat-session-watermark-test',
@@ -246,7 +253,7 @@ describe('ChatSession mid-turn input', () => {
     const entered = new Promise<void>((resolve) => {
       started = resolve;
     });
-    const annotate = vi.fn();
+    const annotate = vi.fn(async () => []);
     const transform = vi.fn();
     const collectTools = vi.fn(() => ({}));
     const { session, send } = createWatermarkSession(undefined, [
@@ -343,7 +350,7 @@ describe('ChatSession mid-turn input', () => {
         type: 'text',
         text: 'Original evidence',
       });
-      expect(annotate).not.toHaveBeenCalled();
+      expect(annotate).toHaveBeenCalledOnce();
       expect(transform).not.toHaveBeenCalled();
       expect(collectTools).not.toHaveBeenCalled();
     } finally {
@@ -396,15 +403,91 @@ describe('ChatSession mid-turn input', () => {
       const evidence = String(
         generate.mock.calls[0]?.[0].messages?.[0]?.content,
       );
-      expect(evidence.length).toBeLessThanOrEqual(
-        '<soul>Test identity</soul>\n\n'.length + 5_000,
-      );
+      const history = evidence.split(
+        '## Recent history (before this new call)\n',
+      )[1];
+      expect(history?.length).toBeLessThanOrEqual(5_000);
+      expect(evidence).toContain('Knuth');
+      const prepared = await session.prepareRealtimeContext(leaseRequest());
+      expect(prepared.context.instructions).toContain('## Your name\n\nKnuth');
       expect(evidence).toContain('Recent update 29');
       expect(evidence).toContain('inspect');
       expect(evidence).not.toMatch(/PRIVATE_REASONING|RAW_INPUT|RAW_OUTPUT/);
     } finally {
       await session.close();
       createTurn.mockReset();
+    }
+  });
+
+  it('loads caller facts before briefing without committing call-local state', async () => {
+    const committed = vi.fn();
+    const prepare = vi.fn(async (history: readonly ExtendedUIMessage[]) => {
+      expect(JSON.stringify(history.at(-1))).toContain('caller-42');
+      return [
+        createDataPart('loadedMemories', {
+          caller: JSON.stringify({
+            version: 1,
+            kind: 'entity',
+            title: 'Maya',
+            body: 'Preferred language: German',
+            linkedIdentities: [
+              { server: 'test', match: { userId: 'caller-42' } },
+            ],
+            sections: [],
+          }),
+        }) as never,
+      ];
+    });
+    const { session } = createWatermarkSession(undefined, [
+      {
+        identifier: 'test/caller-memory',
+        create: () => ({
+          getSystemPromptPart: () => '<soul>Test identity</soul>',
+          dataPartTransformers: { loadedMemories: () => [] },
+          prepareHistoryAnnotations: prepare,
+          prepareHistoryPresentation: async (history) => {
+            // MCP ingress requires recovery bindings for every event context.
+            // The temporary caller evidence must not reach that projection.
+            for (const part of history.at(-1)?.parts ?? []) {
+              if (part.type === 'data-context')
+                throw new Error('Input event recovery binding unavailable');
+            }
+            return { history };
+          },
+          onHistoryAnnotationsCommitted: committed,
+        }),
+      },
+    ]);
+    const generate = vi
+      .spyOn(
+        session as unknown as {
+          generateTextForExtension(args: GenerateTextArgs): Promise<unknown>;
+        },
+        'generateTextForExtension',
+      )
+      .mockResolvedValue({
+        success: true,
+        output: {
+          briefing: 'Maya prefers German',
+          startupUserGreeting: 'Hallo',
+        },
+      });
+    await session.start();
+    try {
+      await session.prepareRealtimeContext({
+        ...leaseRequest(),
+        externalContext: {
+          metadata: { userId: 'caller-42', displayName: 'Maya' },
+        },
+      });
+      const evidence = JSON.stringify(generate.mock.calls[0]?.[0].messages);
+      expect(evidence).toContain('Preferred language: German');
+      expect(evidence).toContain('caller-42');
+      expect(prepare).toHaveBeenCalledOnce();
+      expect(committed).not.toHaveBeenCalled();
+      expect(session.getMessages()).toEqual([]);
+    } finally {
+      await session.close();
     }
   });
 
@@ -592,7 +675,10 @@ describe('ChatSession mid-turn input', () => {
     const session = createChatSession({
       logging: { child: () => logger } as unknown as RootLogger,
       config: {
-        get: () => ({ modelSelection: { chat: ['test:model'] } }),
+        get: () => ({
+          officialName: '  Knuth  ',
+          modelSelection: { chat: ['test:model'] },
+        }),
       } as unknown as Config,
       modelResolver: { resolveModelInfo: () => undefined } as never,
       dataDirectory: '/tmp/klex-chat-session-mid-turn-test',
@@ -650,7 +736,10 @@ describe('ChatSession turn trigger', () => {
     const session = createChatSession({
       logging: { child: () => logger } as unknown as RootLogger,
       config: {
-        get: () => ({ modelSelection: { chat: ['test:model'] } }),
+        get: () => ({
+          officialName: '  Knuth  ',
+          modelSelection: { chat: ['test:model'] },
+        }),
       } as unknown as Config,
       modelResolver: { resolveModelInfo: () => undefined } as never,
       dataDirectory: '/tmp/klex-chat-session-turn-trigger-test',

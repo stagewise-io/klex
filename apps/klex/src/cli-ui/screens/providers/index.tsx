@@ -1,5 +1,5 @@
 import { Box, Text } from 'ink';
-import TextInput from 'ink-text-input';
+import TextInput, { UncontrolledTextInput } from 'ink-text-input';
 import { useEffect, useMemo, useState } from 'react';
 
 import {
@@ -813,6 +813,14 @@ function setupFieldPlaceholder(field: SetupField): string {
   return '';
 }
 
+function setupFieldInputValue(field: SetupField, current: unknown): string {
+  const isConfiguredSecret =
+    (field.kind === 'secret' || field.kind === 'secret-key-value') &&
+    isConfiguredSecretMarker(current) &&
+    current.configured;
+  return isConfiguredSecret ? '' : String(current ?? '');
+}
+
 export function nextProviderInstanceId(
   providerType: string,
   existingInstanceIds: readonly string[],
@@ -877,22 +885,14 @@ function ProviderSetupForm({
   });
   const fields = activeSetupFields(baseFields, values);
   const field = fields[Math.min(index, fields.length - 1)];
-  const [value, setValue] = useState('');
   const [validationError, setValidationError] = useState<string>();
-  useEffect(() => {
-    if (!field) return;
-    const current = values[field.key];
-    const isConfiguredSecret =
-      (field.kind === 'secret' || field.kind === 'secret-key-value') &&
-      isConfiguredSecretMarker(current) &&
-      current.configured;
-    setValue(isConfiguredSecret ? '' : String(current ?? ''));
-    setValidationError(undefined);
-  }, [field, values]);
   useMenuInput({
     [MenuKeys.Back]: () => {
       if (index === 0) onCancel();
-      else setIndex((current) => current - 1);
+      else {
+        setValidationError(undefined);
+        setIndex((current) => current - 1);
+      }
     },
   });
   if (!field) return null;
@@ -944,6 +944,7 @@ function ProviderSetupForm({
         void onSubmit(instanceId ?? String($id), cleanSettings);
       } else {
         setValues(next);
+        setValidationError(undefined);
         setIndex(index + 1);
       }
     } catch (error) {
@@ -1002,10 +1003,9 @@ function ProviderSetupForm({
             onSelect={(item) => commit(item.value)}
           />
         ) : (
-          <TextInput
+          <UncontrolledTextInput
             key={field.key}
-            value={value}
-            onChange={setValue}
+            initialValue={setupFieldInputValue(field, values[field.key])}
             placeholder={setupFieldPlaceholder(field)}
             onSubmit={commit}
             mask={
@@ -1358,19 +1358,15 @@ function KnownModelForm({
   };
   const [index, setIndex] = useState(0);
   const [values, setValues] = useState(initialValues);
-  const [value, setValue] = useState('');
   const [validationError, setValidationError] = useState<string>();
   const field = fields[index];
-
-  useEffect(() => {
-    if (!field) return;
-    setValue(values[field.key]);
-    setValidationError(undefined);
-  }, [field, values]);
   useMenuInput({
     [MenuKeys.Back]: () => {
       if (index === 0) onCancel();
-      else setIndex((current) => current - 1);
+      else {
+        setValidationError(undefined);
+        setIndex((current) => current - 1);
+      }
     },
   });
   if (!field) return null;
@@ -1404,6 +1400,7 @@ function KnownModelForm({
       const next = { ...values, [field.key]: trimmed };
       if (index < fields.length - 1) {
         setValues(next);
+        setValidationError(undefined);
         setIndex(index + 1);
         return;
       }
@@ -1437,9 +1434,9 @@ function KnownModelForm({
       </Text>
       <Box marginTop={1}>
         <Text>{field.label}: </Text>
-        <TextInput
-          value={value}
-          onChange={setValue}
+        <UncontrolledTextInput
+          key={field.key}
+          initialValue={values[field.key]}
           placeholder={field.placeholder}
           onSubmit={commit}
           showCursor

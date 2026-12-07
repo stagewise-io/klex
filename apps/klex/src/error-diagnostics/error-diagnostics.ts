@@ -149,3 +149,45 @@ export function withoutMessages(
 ): ErrorCauseEntry[] {
   return causes.map(({ message: _message, ...entry }) => entry);
 }
+
+function truncateMessage(
+  entry: ErrorCauseEntry,
+  maxLength: number,
+): ErrorCauseEntry {
+  if (!entry.message || entry.message.length <= maxLength) return entry;
+  // Cut at a code point so serialized output stays valid UTF-8.
+  const message = Array.from(entry.message).slice(0, maxLength).join('');
+  return { ...entry, message: `${message}…` };
+}
+
+const CAUSE_SHRINK_STEPS: readonly ((
+  cause: ErrorCauseEntry[],
+) => ErrorCauseEntry[])[] = [
+  (cause) =>
+    cause.map((entry) => ({ ...entry, frames: entry.frames.slice(0, 3) })),
+  (cause) => cause.map((entry) => truncateMessage(entry, 512)),
+  (cause) => cause.slice(-2),
+  (cause) =>
+    cause.map((entry) => ({ ...entry, frames: entry.frames.slice(0, 1) })),
+  (cause) => cause.map((entry) => truncateMessage(entry, 128)),
+  (cause) => cause.slice(-1),
+  (cause) => cause.map(({ message: _message, ...entry }) => entry),
+  () => [],
+];
+
+/**
+ * Shrinks frames, then messages, then outer causes (the root cause goes last)
+ * until `fits` holds, so a size-capped JSON consumer never receives cut text.
+ */
+export function fitCauseChain(
+  cause: ErrorCauseEntry[],
+  fits: (cause: ErrorCauseEntry[]) => boolean,
+): ErrorCauseEntry[] {
+  let fitted = cause;
+  if (fits(fitted)) return fitted;
+  for (const shrink of CAUSE_SHRINK_STEPS) {
+    fitted = shrink(fitted);
+    if (fits(fitted)) return fitted;
+  }
+  return fitted;
+}

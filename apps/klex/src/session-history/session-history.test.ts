@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { createLogger } from '@stagewise/logger';
 
+import type { BotIssueReporter } from '@/bot-issues';
 import { type KlexConfig, klexConfigSchema } from '@/config';
 import type { SqliteStoreDefinition } from '@/local-data';
 import { createLocalData } from '@/local-data';
@@ -64,7 +65,12 @@ function meta(
 }
 
 async function setup(
-  options: { maxBytes?: number; directory?: string; now?: () => Date } = {},
+  options: {
+    maxBytes?: number;
+    directory?: string;
+    now?: () => Date;
+    issues?: BotIssueReporter;
+  } = {},
 ) {
   const directory =
     options.directory ??
@@ -85,6 +91,7 @@ async function setup(
     dataDirectory: directory,
     config: { get: () => config },
     now: options.now,
+    issues: options.issues,
   });
   modules.push(history);
   await history.start();
@@ -1044,6 +1051,37 @@ describe('snapshot storage', () => {
         (await history.getMessages(recorder.instanceId, { limit: 10 }))
           ?.messages[0]?.message,
       ).toEqual(value);
+    } finally {
+      raw.close();
+    }
+  });
+
+  it('resolves a history write failure only when the same operation succeeds', async () => {
+    const issues = { report: vi.fn(), resolve: vi.fn() };
+    const { history, directory } = await setup({ issues });
+    const raw = createClient({
+      url: `file:${join(directory, SESSION_HISTORY_RELATIVE_PATH)}`,
+    });
+    try {
+      const ending = history.openRecorder(meta({ instanceId: 'ending' }));
+      ending.scheduleSync(() => [message('first')]);
+      await history.flush();
+      await raw.execute(
+        "CREATE TRIGGER reject_end BEFORE UPDATE OF ended_at ON sessions BEGIN SELECT RAISE(FAIL, 'injected'); END",
+      );
+      await ending.end('failed');
+      expect(issues.report).toHaveBeenCalledWith(
+        expect.objectContaining({
+          kind: 'history_write_failed',
+          scope: 'session-history:end',
+        }),
+      );
+      issues.resolve.mockClear();
+      const other = history.openRecorder(meta({ instanceId: 'other' }));
+      other.scheduleSync(() => [message('second')]);
+      await history.flush();
+      expect(issues.resolve).toHaveBeenCalledWith('session-history:sync');
+      expect(issues.resolve).not.toHaveBeenCalledWith('session-history:end');
     } finally {
       raw.close();
     }

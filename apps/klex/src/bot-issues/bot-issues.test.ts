@@ -168,6 +168,22 @@ describe('bot issues', () => {
     ]);
   });
 
+  it('keeps a long cause chain valid JSON within the attribute cap', () => {
+    const { logging, records } = capturedLogs();
+    let error: unknown = Object.assign(new Error('é'.repeat(2_000)), {
+      name: 'RootError',
+    });
+    for (let depth = 0; depth < 4; depth++)
+      error = new Error('x'.repeat(2_000), { cause: error });
+    createBotIssues({ logging, exportMessages: () => true }).report(
+      turnFailure(error),
+    );
+    const raw = String(records[0]?.['klex.issue.cause']);
+    expect(raw.length).toBeLessThanOrEqual(8_192);
+    const cause = JSON.parse(raw) as { type: string }[];
+    expect(cause.at(-1)?.type).toBe('RootError');
+  });
+
   it('never throws from report', () => {
     const { logging } = capturedLogs();
     const issues = createBotIssues({

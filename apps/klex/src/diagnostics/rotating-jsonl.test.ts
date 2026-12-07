@@ -1,4 +1,12 @@
-import { mkdtemp, readdir, readFile, rm, stat } from 'node:fs/promises';
+import {
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  rm,
+  stat,
+  writeFile,
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -39,6 +47,30 @@ async function readAll(log: RotatingJsonlFile): Promise<unknown[]> {
 }
 
 describe('RotatingJsonlFile', () => {
+  it('terminates a partial line left by an interrupted write', async () => {
+    const { directory, path, log } = await file(10_000);
+    await mkdir(directory, { recursive: true });
+    await writeFile(path, '{"index":0}\n{"ind');
+    log.append({ index: 1 });
+    await log.flush();
+    expect(await readFile(path, 'utf8')).toBe(
+      '{"index":0}\n{"ind\n{"index":1}\n',
+    );
+  });
+
+  it('keeps lines whose write failed and rejects every flush until written', async () => {
+    const { directory, path, log } = await file(10_000);
+    await mkdir(path, { recursive: true });
+    log.append({ index: 0 });
+    await expect(log.flush()).rejects.toThrow();
+    log.append({ index: 1 });
+    await expect(log.flush()).rejects.toThrow();
+    await rm(path, { recursive: true });
+    await log.flush();
+    expect(await readAll(log)).toEqual([{ index: 0 }, { index: 1 }]);
+    expect(await readdir(directory)).toEqual(['log.jsonl']);
+  });
+
   it('keeps one rotated generation, each under the cap', async () => {
     const { directory, path, log } = await file(1_000);
     for (let index = 0; index < 500; index += 1)

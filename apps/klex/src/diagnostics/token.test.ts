@@ -114,6 +114,7 @@ describe('diagnostics token verification', () => {
     ['a missing jti', { jti: undefined }],
     ['a missing subject', { sub: undefined }],
     ['a missing iat', { iat: undefined }],
+    ['a non-numeric iat', { iat: 'bad' }],
   ])('rejects %s as invalid_token', async (_name, overrides) => {
     expect(await failure(`Bearer ${await sign(claims(overrides))}`)).toBe(
       'invalid_token',

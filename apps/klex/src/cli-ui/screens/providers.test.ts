@@ -7,6 +7,7 @@ import {
   nextProviderInstanceId,
   parseSetupValue,
   providerGroup,
+  setupFieldInputValue,
   setupFieldsFromSchema,
 } from './providers';
 
@@ -190,6 +191,41 @@ describe('provider setup fields', () => {
       Authorization: 'Bearer $' + '{env:TOKEN}',
       'X-Tenant': 'main,backup',
     });
+  });
+
+  it('shows saved values in a form that parses back to the same value', () => {
+    const headers = {
+      key: 'headers',
+      label: 'Headers',
+      kind: 'key-value',
+    } as const;
+    const secretHeaders = { ...headers, kind: 'secret-key-value' } as const;
+    const value = { Authorization: 'Bearer token', 'X-Tenant': 'main' };
+    expect(setupFieldInputValue(headers, value)).toBe(
+      'Authorization=Bearer token, X-Tenant=main',
+    );
+    expect(
+      parseSetupValue(headers, setupFieldInputValue(headers, value)),
+    ).toEqual(value);
+    expect(
+      parseSetupValue(
+        secretHeaders,
+        setupFieldInputValue(secretHeaders, { 'X-Tenant': 'main,backup' }),
+      ),
+    ).toEqual({ 'X-Tenant': 'main,backup' });
+    expect(setupFieldInputValue(secretHeaders, { configured: true })).toBe('');
+    expect(
+      setupFieldInputValue(
+        { key: 'port', label: 'Port', kind: 'number' },
+        8080,
+      ),
+    ).toBe('8080');
+    expect(
+      setupFieldInputValue(
+        { key: 'name', label: 'Name', kind: 'text' },
+        undefined,
+      ),
+    ).toBe('');
   });
 
   it('recognizes only exact configured-secret marker objects', () => {

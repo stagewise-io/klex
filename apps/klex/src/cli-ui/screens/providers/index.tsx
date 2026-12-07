@@ -813,12 +813,23 @@ function setupFieldPlaceholder(field: SetupField): string {
   return '';
 }
 
-function setupFieldInputValue(field: SetupField, current: unknown): string {
+export function setupFieldInputValue(
+  field: SetupField,
+  current: unknown,
+): string {
   const isConfiguredSecret =
     (field.kind === 'secret' || field.kind === 'secret-key-value') &&
     isConfiguredSecretMarker(current) &&
     current.configured;
-  return isConfiguredSecret ? '' : String(current ?? '');
+  if (isConfiguredSecret || current === undefined || current === null)
+    return '';
+  if (field.kind === 'key-value' && isRecord(current)) {
+    return Object.entries(current)
+      .map(([key, value]) => `${key}=${String(value)}`)
+      .join(', ');
+  }
+  if (typeof current === 'object') return JSON.stringify(current);
+  return String(current);
 }
 
 export function nextProviderInstanceId(

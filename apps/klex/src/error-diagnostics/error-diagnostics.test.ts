@@ -66,6 +66,19 @@ describe('describeErrorChain', () => {
   });
 });
 
+describe('message scrubbing', () => {
+  it('redacts MCP-style credentials in cause messages', () => {
+    const [entry] = describeErrorChain(
+      new Error(
+        'authorization: Basic dXNlcjpwYXNz client_assertion=eyJ.a.b failed 😀',
+      ),
+    );
+    expect(entry?.message).toBe(
+      'authorization: [REDACTED] [REDACTED] failed 😀',
+    );
+  });
+});
+
 describe('fingerprintIssue', () => {
   it('ignores line numbers and messages but not function names', () => {
     const base = { kind: 'turn_failed', component: 'generation' };

@@ -490,7 +490,7 @@ const BASIC_OTEL_FIELDS = new Set([
 
 /** Credential-bearing field names. Redacted at every level. */
 const CREDENTIAL_LOG_FIELD_PATTERN =
-  /(?:api[_-]?key|authorization|cookie|credentials?|password|secret|(?:^|[._-])(?:access|auth|refresh)?[_-]?token(?:$|[._-])|headers?)/i;
+  /(?:api[_-]?key|authorization|client[_-]?assertion|cookie|credentials?|password|secret|(?:^|[._-])(?:access|auth|refresh)?[_-]?token(?:$|[._-])|headers?)/i;
 /** Host/person-identifying field names. Redacted below `debug`. */
 const PRIVACY_LOG_FIELD_PATTERN =
   /(?:^|[._-])(?:host(?:name)?|user(?:name)?|home|mac|ip|email|phone)(?:$|[._-])/i;
@@ -534,6 +534,11 @@ export function scrubCredentials(value: string): string {
       .replace(
         /(?:api[_-]?key|token|secret|password|client[_-]?assertion)[=:]\s*[^\s,;&]+/gi,
         '[REDACTED]',
+      )
+      // Unquoted header form; the scheme word (`Basic`) is not the secret.
+      .replace(
+        /\b(authorization\s*[=:]\s*)(?:[a-z-]+\s+)?[^\s,;&"']+/gi,
+        '$1[REDACTED]',
       )
       .replace(/(\b[a-z][a-z0-9+.-]*:\/\/)[^\s/@]+@/gi, '$1[REDACTED]@')
   );

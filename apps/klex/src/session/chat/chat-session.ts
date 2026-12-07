@@ -1338,7 +1338,7 @@ class ChatSessionModule implements AgentSession {
     // state or call-local annotations into the running Chat session.
     snapshot.push(callerContext);
     await this.extensionHandler.prepareHistoryAnnotations(
-      snapshot,
+      [callerContext],
       request.model,
       request.signal,
       { commit: false },
@@ -1366,7 +1366,9 @@ class ChatSessionModule implements AgentSession {
       },
       budget: { keep: 'newest', maxCharacters: 5_000 },
     }).render(
-      presented.filter((message) => message.id.endsWith('/memory-context')),
+      materializeMemories([structuredClone(callerContext)]).filter((message) =>
+        message.id.endsWith('/memory-context'),
+      ),
     ).text;
     const text = createHistoryView({
       filter: {
@@ -1400,25 +1402,35 @@ class ChatSessionModule implements AgentSession {
           !message.id.endsWith('/memory-context'),
       ),
     ).text;
-    const briefing = await this.generateTextForExtension({
-      modelIds: [...this.deps.config.get().modelSelection.chat],
-      system: briefingPrompt,
-      messages: appendExternalInteractionContext(
-        [
-          {
-            role: 'user',
-            content: `${name}\n\n${soul}\n\n## Current caller / audience\nCurrent call metadata follows separately. Missing identity or audience is unknown, not evidence of the previous caller.\n\n## Relevant known facts (context only)\n${memory || 'No matching facts loaded.'}\n\n## Recent history (before this new call)\n${text}`,
-          },
-        ],
-        request,
-      ),
-      outputSchema: voiceBriefingSchema,
-      maxOutputTokens: 1_400,
-      abortSignal: AbortSignal.any([
-        request.signal,
-        AbortSignal.timeout(45_000),
-      ]),
-    });
+    const briefingIdentifier = 'core:realtime-briefing';
+    const briefing = await context.with(
+      withExtensionIdentifier(context.active(), briefingIdentifier),
+      () =>
+        this.generateTextForExtension({
+          modelIds: [...this.deps.config.get().modelSelection.chat],
+          system: briefingPrompt,
+          messages: appendExternalInteractionContext(
+            [
+              {
+                role: 'user',
+                content: `${name}\n\n${soul}\n\n## Current caller / audience\nCurrent call metadata follows separately. Missing identity or audience is unknown, not evidence of the previous caller.\n\n## Relevant known facts (context only)\n${memory || 'No matching facts loaded.'}\n\n## Recent history (before this new call)\n${text}`,
+              },
+            ],
+            request,
+          ),
+          outputSchema: voiceBriefingSchema,
+          maxOutputTokens: 1_400,
+          abortSignal: AbortSignal.any([
+            request.signal,
+            AbortSignal.timeout(45_000),
+          ]),
+        }),
+    );
+    if (briefing.success)
+      this.recordExtensionUsage(
+        briefingIdentifier,
+        extractUsage(briefing.usage),
+      );
     request.signal.throwIfAborted();
     if (this.getSessionInfo().status === 'terminated')
       throw new Error('Session is terminated');

@@ -263,13 +263,14 @@ class RealtimeVisionModule implements RealtimeVision {
   }
 
   private forget(descriptor: VideoSourceDescriptor): void {
-    this.latestSnapshot = undefined;
-    this.deps.input.clear();
     this.discovered.delete(descriptor.id);
     this.reopenAttempts.delete(descriptor.id);
     this.givenUp.delete(descriptor.id);
     const tile = this.tiles.get(descriptor.id);
     if (tile?.descriptor === descriptor) {
+      this.latestSnapshot = undefined;
+      this.lastSent = undefined;
+      this.deps.input.clear();
       this.tiles.delete(descriptor.id);
       void this.closeTile(tile);
     }

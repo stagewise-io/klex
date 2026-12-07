@@ -1,0 +1,151 @@
+import { createHash } from 'node:crypto';
+import { basename } from 'node:path';
+
+import { scrubCredentials } from '@stagewise/logger';
+
+const MAX_CAUSE_DEPTH = 5;
+const MAX_FRAMES = 8;
+const MAX_MESSAGE_LENGTH = 2_048;
+const FINGERPRINT_FRAME_COUNT = 3;
+
+/** One link of an error's cause chain, safe to persist and export. */
+export interface ErrorCauseEntry {
+  type: string;
+  code?: string | number;
+  statusCode?: number;
+  /** Credential-scrubbed message. */
+  message?: string;
+  /** `function (file:line:col)` with the file reduced to its base name. */
+  frames: string[];
+}
+
+export interface FingerprintParts {
+  kind: string;
+  component: string;
+  category?: string | null;
+  code?: string | number | null;
+  causes: readonly ErrorCauseEntry[];
+}
+
+const FRAME_PATTERN = /^\s*at (?:(?:async )?(.+?) \()?(.+?):(\d+):(\d+)\)?$/;
+
+/**
+ * Klex frames first: dependency frames are kept only when an error carries no
+ * klex frame at all. In the single bundle every frame is klex's.
+ */
+function parseFrames(stack: unknown): string[] {
+  if (typeof stack !== 'string') return [];
+  const own: string[] = [];
+  const dependency: string[] = [];
+  for (const line of stack.split('\n')) {
+    const match = FRAME_PATTERN.exec(line);
+    if (!match) continue;
+    const [, fn, file, row, column] = match;
+    if (!file || file.startsWith('node:')) continue;
+    const frame = `${fn ?? '<anonymous>'} (${basename(file)}:${row ?? '0'}:${column ?? '0'})`;
+    (file.includes('/node_modules/') ? dependency : own).push(frame);
+  }
+  return (own.length > 0 ? own : dependency).slice(0, MAX_FRAMES);
+}
+
+function nextCause(value: object): unknown {
+  const record = value as Record<string, unknown>;
+  if (record.cause !== undefined) return record.cause;
+  // AI SDK RetryError keeps the provider failure in lastError.
+  if (record.lastError !== undefined) return record.lastError;
+  if (Array.isArray(record.errors) && record.errors.length > 0)
+    return record.errors[0];
+  return undefined;
+}
+
+function scrubMessage(message: string): string {
+  const scrubbed = scrubCredentials(message);
+  return scrubbed.length > MAX_MESSAGE_LENGTH
+    ? `${scrubbed.slice(0, MAX_MESSAGE_LENGTH)}…`
+    : scrubbed;
+}
+
+function describeLink(value: unknown): ErrorCauseEntry {
+  if (value instanceof Error || (value && typeof value === 'object')) {
+    const record = value as Record<string, unknown>;
+    const entry: ErrorCauseEntry = {
+      type:
+        typeof record.name === 'string' && record.name
+          ? record.name
+          : (value.constructor?.name ?? 'Object'),
+      frames: parseFrames(record.stack),
+    };
+    const code = record.code;
+    if (typeof code === 'string' || typeof code === 'number') entry.code = code;
+    const status = record.statusCode ?? record.status;
+    if (typeof status === 'number') entry.statusCode = status;
+    if (typeof record.message === 'string' && record.message)
+      entry.message = scrubMessage(record.message);
+    return entry;
+  }
+  return {
+    type: typeof value,
+    ...(value === undefined || value === null
+      ? {}
+      : { message: scrubMessage(String(value)) }),
+    frames: [],
+  };
+}
+
+/** Outermost error first, root cause last. Cycles and depth are bounded. */
+export function describeErrorChain(error: unknown): ErrorCauseEntry[] {
+  if (error === undefined) return [];
+  const chain: ErrorCauseEntry[] = [];
+  const seen = new Set<unknown>();
+  let current: unknown = error;
+  while (
+    current !== undefined &&
+    chain.length < MAX_CAUSE_DEPTH &&
+    !seen.has(current)
+  ) {
+    seen.add(current);
+    chain.push(describeLink(current));
+    current =
+      current && typeof current === 'object' ? nextCause(current) : undefined;
+  }
+  return chain;
+}
+
+export function rootCause(
+  causes: readonly ErrorCauseEntry[],
+): ErrorCauseEntry | undefined {
+  return causes.at(-1);
+}
+
+function functionName(frame: string): string {
+  const index = frame.indexOf(' (');
+  return index < 0 ? frame : frame.slice(0, index);
+}
+
+/**
+ * Stable across restarts and releases: no messages, ids or line numbers, only
+ * the issue identity, the root cause's type and code, and its top function
+ * names.
+ */
+export function fingerprintIssue(parts: FingerprintParts): string {
+  const root = rootCause(parts.causes);
+  const frameSource =
+    [...parts.causes].reverse().find((entry) => entry.frames.length > 0)
+      ?.frames ?? [];
+  const material = [
+    parts.kind,
+    parts.component,
+    parts.category ?? '',
+    String(parts.code ?? root?.code ?? root?.statusCode ?? ''),
+    root?.type ?? '',
+    ...frameSource.slice(0, FINGERPRINT_FRAME_COUNT).map(functionName),
+  ].join('\u0000');
+  return createHash('sha256').update(material).digest('hex').slice(0, 16);
+}
+
+/** Drops messages, keeping types, codes and frames. */
+export function withoutMessages(
+  causes: readonly ErrorCauseEntry[],
+): ErrorCauseEntry[] {
+  return causes.map(({ message: _message, ...entry }) => entry);
+}

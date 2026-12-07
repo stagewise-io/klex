@@ -97,6 +97,8 @@ export interface TurnDependencies {
 export interface TurnResult {
   /** Safe summary of the last step's failed attempt, if any. */
   generationFailure?: GenerationFailure | null;
+  /** Raw error behind `generationFailure`; for issue reporting only. */
+  generationCause?: unknown;
   /**
    * True if the turn ended because every step failed with a fatal
    * (non-recoverable) error. The session should be terminated.
@@ -169,6 +171,7 @@ class TurnModule implements Turn {
 
     let fatalError = false;
     let generationFailure: GenerationFailure | null = null;
+    let generationCause: unknown;
     let fatalErrorReason: string | null = null;
     let hadAnySuccess = false;
     let hadAnyFailure = false;
@@ -321,6 +324,7 @@ class TurnModule implements Turn {
           try {
             stepResult = await step.run();
             generationFailure = stepResult.generationFailure ?? null;
+            generationCause = stepResult.generationCause;
           } finally {
             this.currentStep = null;
           }
@@ -447,6 +451,7 @@ class TurnModule implements Turn {
 
     return {
       generationFailure,
+      generationCause,
       fatalError,
       fatalErrorReason,
       completeFailure: hadAnyFailure && (!hadAnySuccess || lastStepFailed),

@@ -14,6 +14,7 @@ import z from 'zod';
 
 import type { ModuleLogger, RootLogger } from '@stagewise/logger';
 
+import type { BotIssueReporter } from '@/bot-issues';
 import type { Config } from '@/config';
 import type { ProviderModelResolver } from '@/provider-registry';
 import { summarizeGenerationFailure } from '@/session-history/generation-health';
@@ -89,6 +90,8 @@ export interface Soul {
   update(instructions: string, signal?: AbortSignal): Promise<string>;
 }
 
+const SOUL_ISSUE_SCOPE = 'soul';
+
 export interface SoulDependencies {
   logging: RootLogger;
   soulDirectory: string;
@@ -97,6 +100,7 @@ export interface SoulDependencies {
     ProviderModelResolver,
     'getLanguageModel' | 'resolveModel'
   >;
+  issues?: BotIssueReporter;
 }
 
 class SoulModule implements Soul {
@@ -182,6 +186,7 @@ class SoulModule implements Soul {
       }
       // A failed generation or write never truncates the existing document.
       saveSoul(this.deps.soulDirectory, content);
+      this.deps.issues?.resolve(SOUL_ISSUE_SCOPE);
       try {
         await writeSoulFailure(this.deps.soulDirectory, null);
       } catch (error) {
@@ -332,6 +337,20 @@ class SoulModule implements Soul {
   }
 
   private async persistFailure(failure: SoulFailure): Promise<void> {
+    // Provider errors may echo the prompt, so only the safe summary is reported.
+    this.deps.issues?.report({
+      kind: 'soul_failed',
+      severity: 'degraded',
+      component: 'soul',
+      scope: SOUL_ISSUE_SCOPE,
+      category: failure.category,
+      code: failure.statusCode,
+      detail: failure.reason,
+      context: {
+        providerType: failure.providerType,
+        modelId: failure.modelId,
+      },
+    });
     try {
       await writeSoulFailure(this.deps.soulDirectory, failure);
     } catch (error) {

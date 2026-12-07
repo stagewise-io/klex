@@ -21,6 +21,7 @@
     "release:nightly-version": "tsx scripts/release/nightly-version.ts",
     "release:prepare": "tsx scripts/release/prepare-stable-release.ts",
     "container:stage": "tsx scripts/container/stage-context.ts",
+    "symbolicate-stack": "tsx scripts/symbolicate-stack.ts",
     "test:exe": "pnpm run build:exe -- --skip-notarize && tsx scripts/smoke-exe.ts",
     "typecheck": "tsc --noEmit",
     "build:admin-api-types": "rm -rf .types/admin-api && tsc -p tsconfig.admin-api-types.json",

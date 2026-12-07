@@ -1,0 +1,79 @@
+import { describe, expect, it } from 'vitest';
+
+import { describeErrorChain, fingerprintIssue } from './error-diagnostics';
+
+function withStack(error: Error, stack: string): Error {
+  error.stack = `${error.name}: ${error.message}\n${stack}`;
+  return error;
+}
+
+describe('describeErrorChain', () => {
+  it('follows cause, lastError and AggregateError, bounded and cycle-safe', () => {
+    const root = Object.assign(new Error('429 Too Many Requests'), {
+      name: 'AI_APICallError',
+      statusCode: 429,
+    });
+    const retry = Object.assign(new Error('Failed after 3 attempts'), {
+      name: 'AI_RetryError',
+      lastError: new AggregateError([root], 'all failed'),
+    });
+    const outer = new Error('turn failed', { cause: retry });
+    const chain = describeErrorChain(outer);
+    expect(chain.map((entry) => entry.type)).toEqual([
+      'Error',
+      'AI_RetryError',
+      'AggregateError',
+      'AI_APICallError',
+    ]);
+    expect(chain.at(-1)?.statusCode).toBe(429);
+
+    const loop = new Error('loop') as Error & { cause?: unknown };
+    loop.cause = loop;
+    expect(describeErrorChain(loop)).toHaveLength(1);
+  });
+
+  it('keeps klex frames, drops node internals and reduces paths to base names', () => {
+    const error = withStack(
+      new Error('boom'),
+      [
+        '    at Object.parse (/app/node_modules/zod/index.js:1:2)',
+        '    at async ChatSession.runTurn (/Users/someone/klex/src/chat-session.ts:10:5)',
+        '    at processTicksAndRejections (node:internal/process/task_queues:105:5)',
+        '    at /srv/klex/main.mjs:3:4',
+      ].join('\n'),
+    );
+    expect(describeErrorChain(error)[0]?.frames).toEqual([
+      'ChatSession.runTurn (chat-session.ts:10:5)',
+      '<anonymous> (main.mjs:3:4)',
+    ]);
+  });
+
+  it('falls back to dependency frames when there are no klex frames', () => {
+    const error = withStack(
+      new Error('boom'),
+      '    at Object.parse (/app/node_modules/zod/index.js:1:2)',
+    );
+    expect(describeErrorChain(error)[0]?.frames).toEqual([
+      'Object.parse (index.js:1:2)',
+    ]);
+  });
+});
+
+describe('fingerprintIssue', () => {
+  it('ignores line numbers and messages but not function names', () => {
+    const base = { kind: 'turn_failed', component: 'generation' };
+    const frames = (line: number, fn = 'run') => [
+      {
+        type: 'TypeError',
+        message: `m${line}`,
+        frames: [`${fn} (main.mjs:${line}:1)`],
+      },
+    ];
+    expect(fingerprintIssue({ ...base, causes: frames(1) })).toBe(
+      fingerprintIssue({ ...base, causes: frames(99) }),
+    );
+    expect(fingerprintIssue({ ...base, causes: frames(1) })).not.toBe(
+      fingerprintIssue({ ...base, causes: frames(1, 'other') }),
+    );
+  });
+});

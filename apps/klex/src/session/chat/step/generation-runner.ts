@@ -183,6 +183,7 @@ export class GenerationRunner {
     let forceNextStep = false;
     let fatalError = false;
     let generationFailure: GenerationFailure | null = null;
+    let generationCause: unknown;
     let fatalErrorReason: string | null = null;
     let generationFailed = false;
     let modelFallbackOccurred = false;
@@ -328,6 +329,7 @@ export class GenerationRunner {
           ) {
             latestMessage = null;
             generationFailure = null;
+            generationCause = undefined;
             continue;
           }
           const classification =
@@ -337,12 +339,14 @@ export class GenerationRunner {
           lastClassification = classification;
           contextOverflow =
             classification !== null && isContextOverflowError(responseError);
-          if (!isAborted && !classification?.isAbort)
+          if (!isAborted && !classification?.isAbort) {
             generationFailure = summarizeGenerationFailure(
               responseError,
               this.deps.modelContext,
               classification?.reason,
             );
+            generationCause = responseError;
+          }
           const coarse = this.decideOutcome(
             classification,
             hasContent,
@@ -379,17 +383,20 @@ export class GenerationRunner {
         ) {
           latestMessage = null;
           generationFailure = null;
+          generationCause = undefined;
           continue;
         }
         const classification = classifyGenerationError(e);
         lastClassification = classification;
         contextOverflow = !classification.isAbort && isContextOverflowError(e);
-        if (!isAborted && !classification.isAbort)
+        if (!isAborted && !classification.isAbort) {
           generationFailure = summarizeGenerationFailure(
             e,
             this.deps.modelContext,
             classification.reason,
           );
+          generationCause = e;
+        }
         const coarse = this.decideOutcome(
           classification,
           hasContent,
@@ -450,6 +457,7 @@ export class GenerationRunner {
     if (requestRejected) {
       return {
         generationFailure,
+        generationCause,
         shouldContinue: true,
         forceNextStep: false,
         fatalError: false,
@@ -475,6 +483,7 @@ export class GenerationRunner {
       );
       return {
         generationFailure,
+        generationCause,
         shouldContinue: false,
         forceNextStep: false,
         fatalError: false,
@@ -519,6 +528,7 @@ export class GenerationRunner {
 
     return {
       generationFailure,
+      generationCause,
       shouldContinue: !emptyStop,
       forceNextStep,
       fatalError,

@@ -13,6 +13,7 @@ import { createAdminApi } from '@/admin-api';
 import { createAgentDirectory, defaultAgentRoot } from '@/agent-directory';
 import { createAgentPicker } from '@/agent-picker';
 import { type AutoUpdate, createAutoUpdate } from '@/auto-update';
+import { createBotIssues } from '@/bot-issues';
 import { agentRestartArgs, type CliOptions } from '@/cli';
 import { createCliUi } from '@/cli-ui';
 import {
@@ -583,6 +584,16 @@ class ApplicationModule implements Application {
     });
     this.own(telemetryMetrics);
     await telemetryMetrics.start();
+    // Owned before every reporter, so it closes after all of them.
+    const botIssues = createBotIssues({
+      logging,
+      metrics: telemetryMetrics,
+      exportMessages: () =>
+        cli.deployment === 'cloud' ||
+        telemetryPolicy.getSnapshot().level === 'advanced' ||
+        telemetryPolicy.getSnapshot().level === 'debug',
+    });
+    this.own(botIssues);
     const timezone = config.get().timezone;
     const providerRegistry = createProviderRegistry({
       logging,
@@ -620,6 +631,7 @@ class ApplicationModule implements Application {
       realtimeMediaCapability,
       dataDirectory: cli.dataDirectory,
       cloudConnectivity,
+      issues: botIssues,
     });
     runtimeMcp = mcp;
     const introspector = createIntrospector({ logging });
@@ -633,6 +645,7 @@ class ApplicationModule implements Application {
       logging,
       dataDirectory: cli.dataDirectory,
       config,
+      issues: botIssues,
     });
 
     const skillRegistry = createSkillRegistry({
@@ -675,6 +688,7 @@ class ApplicationModule implements Application {
       telemetryMetrics,
       productAnalytics,
       sessionHistory,
+      issues: botIssues,
     };
 
     /**
@@ -780,6 +794,7 @@ class ApplicationModule implements Application {
       introspection: introspector,
       sessionFactory: defaultSessionFactory,
       basePrompt: systemPrompt,
+      issues: botIssues,
     });
 
     const soul = createSoul({
@@ -791,6 +806,7 @@ class ApplicationModule implements Application {
         'extensions',
         createSoulExt.identifier,
       ),
+      issues: botIssues,
     });
     const adminApi = createAdminApi({
       entityStore,

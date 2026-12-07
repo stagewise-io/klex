@@ -24,6 +24,7 @@ import {
   realtimeMediaVideoNegotiated,
 } from '@stagewise/mcp-extension-realtime-media';
 
+import type { BotIssueReporter } from '@/bot-issues';
 import type { CloudConnectivity } from '@/cloud-connectivity';
 import {
   type Config,
@@ -396,6 +397,7 @@ export interface McpDependencies {
    * fake connection factory park authorizations the way the real one does.
    */
   pendingAuthorizations?: McpPendingAuthorizationRegistry;
+  issues?: BotIssueReporter;
 }
 
 interface PushNotificationWorker {
@@ -513,6 +515,7 @@ class McpModule implements Mcp {
       connect: McpConnectionFactory;
       cloudConnectivity: CloudConnectivity | undefined;
       pendingAuthorizations: McpPendingAuthorizationRegistry;
+      issues?: BotIssueReporter;
       removeOAuth: (namespace: string) => Promise<number>;
       closeOAuth: () => Promise<void>;
       configureOAuthClient: (
@@ -1305,6 +1308,7 @@ class McpModule implements Mcp {
             message: 'MCP server closed the connection unexpectedly',
             at: new Date().toISOString(),
           };
+          this.reportUnavailable(runtime, runtime.lastError, 'disconnected');
           this.stopEventWorker(runtime.namespace);
           this.stopRealtimeWorker(runtime.namespace);
           this.publishRegistry();
@@ -1324,6 +1328,7 @@ class McpModule implements Mcp {
         runtime.connection = connection;
         runtime.status = 'connected';
         runtime.lastError = undefined;
+        this.deps.issues?.resolve(mcpIssueScope(runtime.namespace));
         this.clearRetry(runtime);
         this.publishRegistry();
         if (connection.supportsPushNotifications)
@@ -1410,6 +1415,8 @@ class McpModule implements Mcp {
         const diagnostic = safeDiagnosticError(error);
         runtime.lastError = { ...diagnostic, at: new Date().toISOString() };
         const isRetry = runtime.retryAttempt > 0;
+        // Retries count as occurrences of the same open issue.
+        this.reportUnavailable(runtime, diagnostic, 'connect_failed');
         if (isRetry) {
           this.deps.logger.debug(
             {
@@ -1848,6 +1855,11 @@ class McpModule implements Mcp {
         ...safeDiagnosticError(error),
         at: new Date().toISOString(),
       };
+      this.reportUnavailable(
+        runtime,
+        runtime.lastError,
+        'realtime_subscription_failed',
+      );
       this.stopRealtimeWorker(runtime.namespace);
       this.stopEventWorker(runtime.namespace);
       this.publishRegistry();
@@ -1972,6 +1984,25 @@ class McpModule implements Mcp {
     runtime.retryTimer = undefined;
     runtime.retryAttempt = 0;
     runtime.nextRetryAt = undefined;
+  }
+
+  private reportUnavailable(
+    runtime: McpServerRuntime,
+    diagnostic: { name: string; message: string },
+    phase: 'connect_failed' | 'disconnected' | 'realtime_subscription_failed',
+  ): void {
+    this.deps.issues?.report({
+      kind: 'mcp_unavailable',
+      severity: 'degraded',
+      component: 'mcp',
+      scope: mcpIssueScope(runtime.namespace),
+      category: phase,
+      error: diagnostic,
+      context: {
+        mcpServer: runtime.namespace,
+        retryAttempt: runtime.retryAttempt,
+      },
+    });
   }
 
   private publishRegistry(): void {
@@ -2566,6 +2597,7 @@ export function createMcp(deps: McpDependencies): Mcp {
     connect,
     cloudConnectivity: deps.cloudConnectivity,
     pendingAuthorizations,
+    issues: deps.issues,
     removeOAuth: async (namespace) => {
       const credentials = await store.removeServer(namespace);
       await revokeOAuthCredentials(credentials, namespace, logger);
@@ -2593,6 +2625,10 @@ export function createMcp(deps: McpDependencies): Mcp {
 function signature(config: McpServerConfig): string {
   const { events: _events, ...transport } = config;
   return canonicalConfigSignature(transport);
+}
+
+function mcpIssueScope(namespace: string): string {
+  return `mcp:${namespace}`;
 }
 
 function safeDiagnosticError(error: unknown): {

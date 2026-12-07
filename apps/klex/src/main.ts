@@ -3,6 +3,7 @@ import './ai-sdk-warnings';
 import { attachOtelTransport, createLogger } from '@stagewise/logger';
 
 import { parseCliArgs } from '@/cli';
+import { writeTerminationLog } from '@/error-diagnostics';
 import { createLogStore } from '@/log-store';
 import { createUpdateBootstrap } from '@/update-bootstrap';
 
@@ -15,6 +16,19 @@ const logger = createLogger({
   capture: cli.headless ? undefined : (entry) => logStore.add(entry),
   console: cli.headless,
   mask: { caseInsensitive: true },
+});
+
+// Runs before Node's default handler exits the process, for uncaught
+// exceptions and unhandled rejections alike.
+process.on('uncaughtExceptionMonitor', (error, origin) => {
+  writeTerminationLog({
+    kind:
+      origin === 'unhandledRejection'
+        ? 'unhandled_rejection'
+        : 'process_crashed',
+    component: 'process',
+    error,
+  });
 });
 
 async function main(): Promise<void> {
@@ -52,6 +66,11 @@ async function main(): Promise<void> {
 main().catch(async (error: unknown) => {
   logger.settings.type = 'pretty';
   logger.fatal({ error }, 'Klex Bot startup failed');
+  writeTerminationLog({
+    kind: 'process_crashed',
+    component: 'startup',
+    error,
+  });
   await logger[Symbol.asyncDispose]();
   process.exitCode = 1;
 });

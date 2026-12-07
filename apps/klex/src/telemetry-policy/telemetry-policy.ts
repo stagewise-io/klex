@@ -103,6 +103,7 @@ export const TELEMETRY_EVENT_LOG_NAMES: readonly string[] = Object.freeze([
   'operation.retried',
   'tool.call_completed',
   'model.call_completed',
+  'klex.bot_issue_resolved',
 ]);
 
 export interface TelemetryPolicySnapshot {

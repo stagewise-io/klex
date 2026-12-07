@@ -526,11 +526,17 @@ class RealtimeSessionCoordinatorModule implements RealtimeSessionCoordinator {
   ): Promise<void> {
     try {
       for await (const update of lease.updates) {
-        if (session.controller.signal.aborted) return;
+        if (session.finish || session.controller.signal.aborted) return;
         if (!lease.isCurrent(update)) continue;
         if (!processor.sendDelivery)
           throw new Error('Provider does not implement voice delivery');
-        await processor.sendDelivery(update, () => lease.isCurrent(update));
+        await processor.sendDelivery(
+          update,
+          () =>
+            !session.finish &&
+            !session.controller.signal.aborted &&
+            lease.isCurrent(update),
+        );
       }
     } catch (error) {
       if (!session.controller.signal.aborted)
@@ -564,6 +570,23 @@ class RealtimeSessionCoordinatorModule implements RealtimeSessionCoordinator {
     event: RealtimeModelEvent,
     session?: ActiveRealtimeSession,
   ): Promise<void> {
+    // Final transcripts may drain during close, but cannot authorize more work.
+    if (
+      session?.finish &&
+      (event.type === 'tool-call' || event.type === 'invalid-tool-call')
+    ) {
+      await processor.sendToolResult({
+        executionId:
+          event.type === 'tool-call'
+            ? event.request.executionId
+            : event.result.executionId,
+        status: 'error',
+        code: 'invalid-input',
+        error: 'Call ended; no new work accepted.',
+        retryable: false,
+      });
+      return;
+    }
     if (event.type === 'invalid-tool-call') {
       await processor.sendToolResult(event.result);
       return;
@@ -685,7 +708,7 @@ class RealtimeSessionCoordinatorModule implements RealtimeSessionCoordinator {
   ): Promise<void> {
     try {
       for await (const source of transport.audioSources) {
-        if (session.controller.signal.aborted) return;
+        if (session.finish || session.controller.signal.aborted) return;
         await processor.audioInputs.attach(source);
       }
     } catch (error) {
@@ -702,7 +725,7 @@ class RealtimeSessionCoordinatorModule implements RealtimeSessionCoordinator {
   ): Promise<void> {
     try {
       for await (const frame of readable) {
-        if (session.controller.signal.aborted) return;
+        if (session.finish || session.controller.signal.aborted) return;
         await write(frame);
       }
     } catch (error) {

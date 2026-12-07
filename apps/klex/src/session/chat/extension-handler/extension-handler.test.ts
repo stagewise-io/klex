@@ -334,6 +334,29 @@ describe('ExtensionHandler — history annotation preparation', () => {
       annotation('idle'),
     ]);
   });
+  it('prepares read-only annotations without advancing extension state', async () => {
+    const committed = vi.fn();
+    const handler = createExtensionHandler({
+      ...HANDLER_OPTS,
+      factories: [
+        factoryWith({
+          dataPartTransformers: { loadedMemories: () => [] },
+          prepareHistoryAnnotations: async () => [annotation('caller')],
+          onHistoryAnnotationsCommitted: committed,
+        }),
+      ],
+    });
+    const history = [makeMessage('current caller')];
+    await handler.prepareHistoryAnnotations(
+      history,
+      mockResolvedModel,
+      undefined,
+      { commit: false },
+    );
+    expect(history[0]!.parts).toContainEqual(annotation('caller'));
+    expect(committed).not.toHaveBeenCalled();
+  });
+
   function annotation(value: string) {
     return createDataPart('loadedMemories', {
       note: value,

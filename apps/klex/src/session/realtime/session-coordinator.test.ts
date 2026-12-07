@@ -508,6 +508,36 @@ describe('realtime attachment coordinator', () => {
     expect(h.end).not.toHaveBeenCalled();
   });
 
+  it('rejects late delegation during close and admits a fresh call afterwards', async () => {
+    const h = setup();
+    await h.coordinator.start();
+    await h.notify('session-offered');
+    const processor = await h.processors.nextProcessor();
+    await vi.waitFor(() => expect(h.accept).toHaveBeenCalledOnce());
+    processor.emitOnClose({
+      type: 'tool-call',
+      eventId: 'late-hangup',
+      request: {
+        executionId: 'late-hangup',
+        name: 'think',
+        input: { intent: 'task', text: 'Say goodbye and hang up' },
+      },
+    });
+    await h.notify('session-ended');
+    await vi.waitFor(() =>
+      expect(h.coordinator.getActiveSessionCount()).toBe(0),
+    );
+    expect(h.accepted).not.toHaveBeenCalled();
+    expect(processor.receivedToolResults).toContainEqual(
+      expect.objectContaining({ status: 'error', retryable: false }),
+    );
+    await h.notify('session-offered');
+    const next = await h.processors.nextProcessor();
+    expect(next).not.toBe(processor);
+    expect(next.receivedToolResults).toEqual([]);
+    await h.stop();
+  });
+
   it('preserves media backpressure and closes endpoints once', async () => {
     const h = setup();
     await h.coordinator.start();

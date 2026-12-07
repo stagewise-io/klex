@@ -239,7 +239,9 @@ class BotIssueReporterModule implements BotIssues {
   private record(report: BotIssueReport): void {
     const at = this.now();
     const built = buildBotIssue(report, at);
-    const previous = this.tracked.get(built.fingerprint);
+    // Per scope, so one session's recovery never resolves another's issue.
+    const key = `${built.scope ?? ''}\u0000${built.fingerprint}`;
+    const previous = this.tracked.get(key);
     const reopened = previous?.resolved === true;
     const issue: BotIssueRecord = previous
       ? {
@@ -253,8 +255,8 @@ class BotIssueReporterModule implements BotIssues {
     const shouldLog =
       !this.closed &&
       (reopened || last === null || at.getTime() - last >= LOG_INTERVAL_MS);
-    this.tracked.delete(issue.fingerprint);
-    this.tracked.set(issue.fingerprint, {
+    this.tracked.delete(key);
+    this.tracked.set(key, {
       issue,
       resolved: false,
       lastLoggedAt: shouldLog ? at.getTime() : last,
@@ -265,16 +267,16 @@ class BotIssueReporterModule implements BotIssues {
       severity: issue.severity,
       component: issue.component,
     });
-    // The metric counts every occurrence; logs are one per fingerprint a minute.
+    // The metric counts every occurrence; logs are one per scope and fingerprint a minute.
     if (shouldLog) this.otelSink.record(issue, report.error);
     for (const sink of this.deps.sinks ?? []) sink.record(issue, report.error);
   }
 
   private evict(): void {
     // Map order is least recently reported first.
-    for (const fingerprint of this.tracked.keys()) {
+    for (const key of this.tracked.keys()) {
       if (this.tracked.size <= MAX_TRACKED_ISSUES) return;
-      this.tracked.delete(fingerprint);
+      this.tracked.delete(key);
     }
   }
 }

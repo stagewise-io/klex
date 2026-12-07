@@ -16,6 +16,21 @@ export const BOT_ISSUE_KINDS = [
 ] as const;
 export type BotIssueKind = (typeof BOT_ISSUE_KINDS)[number];
 
+/** Reporting subsystem; a closed set so the metric stays low-cardinality. */
+export const BOT_ISSUE_COMPONENTS = [
+  'generation',
+  'chat-session',
+  'context-compaction',
+  'extension',
+  'session-history',
+  'session-host',
+  'mcp',
+  'soul',
+  'process',
+  'startup',
+] as const;
+export type BotIssueComponent = (typeof BOT_ISSUE_COMPONENTS)[number];
+
 /**
  * `blocking`: the bot cannot answer. `degraded`: it answers with reduced
  * capability or lost state. `transient`: a single failure it recovers from.
@@ -27,8 +42,7 @@ export type BotIssueContextValue = string | number | boolean | null;
 export interface BotIssueReport {
   kind: BotIssueKind;
   severity: BotIssueSeverity;
-  /** Bounded subsystem identifier, e.g. `generation` or `mcp`. */
-  component: string;
+  component: BotIssueComponent;
   /**
    * Groups issues that one success clears, e.g. `session:<id>` or
    * `mcp:<namespace>`. Never exported.
@@ -48,7 +62,7 @@ export interface BotIssueRecord {
   fingerprint: string;
   kind: BotIssueKind;
   severity: BotIssueSeverity;
-  component: string;
+  component: BotIssueComponent;
   scope: string | null;
   category: string | null;
   code: string | number | null;

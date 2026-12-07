@@ -72,7 +72,7 @@ The workflow derives `SIGNTOOL_PATH`, `AZURE_CODE_SIGNING_DLIB`, and
 3. Review the generated `release/klex-vX.Y.Z` pull request and let normal CI pass.
 4. Merge the release PR into `main`.
 5. Approve the protected `Release` environment when requested.
-6. Confirm the immutable release has eight public files and `channel-stable`
+6. Confirm the immutable release has thirteen public files and `channel-stable`
    points at its manifest.
 
 The preparation tool reads conventional commits with scope `klex` since the
@@ -110,12 +110,16 @@ pointer checksum would not add trust and could not be replaced atomically.
 
 ## Published assets
 
-A complete versioned release contains exactly eight public files:
+A complete versioned release contains exactly thirteen public files:
 
 - five canonical archives;
 - `release-manifest.json`;
 - `release-manifest.json.sha256`;
-- `checksums.txt`, covering every archive and the manifest.
+- `checksums.txt`, covering every archive and the manifest;
+- five `klex-<version>-<target>.sourcemaps.zip` archives with the bundles'
+  source maps, used only by `scripts/symbolicate-stack.ts` at triage time.
+  They are not in the manifest or checksums, and no installer, archive,
+  executable, or image contains them.
 
 Per-target build metadata and stable release notes remain workflow artifacts for
 diagnostics but are not public release assets. Publication depends on every

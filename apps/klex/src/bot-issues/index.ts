@@ -5,7 +5,9 @@ export {
   NOOP_BOT_ISSUE_REPORTER,
 } from './bot-issues';
 export {
+  BOT_ISSUE_COMPONENTS,
   BOT_ISSUE_KINDS,
+  type BotIssueComponent,
   type BotIssueContextValue,
   type BotIssueKind,
   type BotIssueRecord,

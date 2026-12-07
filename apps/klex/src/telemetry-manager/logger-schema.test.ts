@@ -203,6 +203,9 @@ describe('runtime log schema', () => {
           'klex.issue.count': 3,
           'klex.issue.cause': 'Bearer sk-abcdefghijklmnopqrstuvwx rejected',
           'klex.issue.nested': { dropped: true },
+          'klex.issue.context': JSON.stringify({
+            endpoint: 'https://api.example.com/v1/x?key=1',
+          }),
         },
         'Bot issue',
       );
@@ -218,6 +221,14 @@ describe('runtime log schema', () => {
       stringValue: 'Bearer [REDACTED] rejected',
     });
     expect(issue?.['klex.issue.nested']).toBeUndefined();
+    expect(
+      JSON.parse(
+        String(
+          (issue?.['klex.issue.context'] as { stringValue?: string })
+            ?.stringValue,
+        ),
+      ),
+    ).toEqual({ endpoint: '[URL_REDACTED]' });
     expect(other?.['klex.issue.kind']).toBeUndefined();
   });
 });

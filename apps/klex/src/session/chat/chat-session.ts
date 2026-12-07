@@ -893,11 +893,11 @@ class ChatSessionModule implements AgentSession {
     return `session:${kind}:${name}`;
   }
 
-  private reportIssue(report: Omit<BotIssueReport, 'scope'>): void {
+  private reportIssue(report: BotIssueReport): void {
     const { kind, name, extensionIdentifier } = this.deps.sessionContext;
     this.deps.issues?.report({
       ...report,
-      scope: this.issueScope(),
+      scope: report.scope ?? this.issueScope(),
       context: {
         sessionKind: kind,
         sessionName: name,
@@ -981,6 +981,8 @@ class ChatSessionModule implements AgentSession {
         kind: 'session_restore_failed',
         severity: 'degraded',
         component: 'session-history',
+        // A later successful turn does not bring the lost history back.
+        scope: `${this.issueScope()}:restore`,
         error,
       });
       return;

@@ -761,7 +761,11 @@ class ContextCompactionExt implements Extension {
         },
         'Compaction failed — no model produced a summary',
       );
-      this.reportFailure(result.failureReason, result.failureDetails, false);
+      this.reportFailure(
+        result.failureReason,
+        result.failureDetails,
+        usedChatFallback,
+      );
       span.addEvent('compaction.failed', {
         reason: 'all-models-failed',
         failureReason: result.failureReason,
@@ -773,7 +777,7 @@ class ContextCompactionExt implements Extension {
     return this.commitCheckpoint(result.text, anchorId, span);
   }
 
-  /** Hands the summary to core; returns the anchor when it was accepted. */
+  /** Shared by `reportFailure` and the resolve on a committed checkpoint. */
   private issueScope(): string {
     return `compaction:${this.deps.sessionContext.kind}:${this.deps.sessionContext.name}`;
   }
@@ -799,6 +803,7 @@ class ContextCompactionExt implements Extension {
     });
   }
 
+  /** Hands the summary to core; returns the anchor when it was accepted. */
   private commitCheckpoint(
     summary: string,
     anchorId: string,

@@ -382,11 +382,6 @@ export interface StepCompleteEvent {
   generationFailed: boolean;
   generationFailure?: GenerationFailure | null;
   /**
-   * Raw error behind `generationFailure`, for issue reporting only. It may
-   * carry provider payloads: never persist it or show it to a model.
-   */
-  generationCause?: unknown;
-  /**
    * Generation metadata — null when no generation happened (skipped step,
    * fatal error, or all attempts exhausted).
    */

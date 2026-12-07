@@ -16,7 +16,7 @@ import type { ExtensionHandler } from '../extension-handler';
 import type { SessionInboxBuffer } from '../inbox';
 import type { InstinctRunner } from '../instinct';
 import type { ExtendedUIMessage } from '../message-types';
-import { createStep, type Step, type StepCompleteEvent } from '../step';
+import { createStep, type Step, type StepResult } from '../step';
 import { inboxDrainAttributes } from '../utils/inbox-drain-attributes';
 import type { ModelFallbackManager } from '../utils/model-fallback-manager';
 import { tracer } from '../utils/tracing';
@@ -196,7 +196,7 @@ class TurnModule implements Turn {
         );
 
         // 2.2: Run steps until no more generation is needed
-        let stepResult: StepCompleteEvent = {
+        let stepResult: StepResult = {
           shouldContinue: true,
           forceNextStep: false,
           fatalError: false,

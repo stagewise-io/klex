@@ -10,6 +10,7 @@ import {
 /** Kubelet keeps at most 4 KiB of `/dev/termination-log`. */
 export const TERMINATION_LOG_MAX_BYTES = 4_096;
 export const DEFAULT_TERMINATION_LOG_PATH = '/dev/termination-log';
+const FINGERPRINT_PATTERN = /^[0-9a-f]{16}$/;
 
 /**
  * Schema 1 is the contract with the Cloud bot reconciler: it parses the whole
@@ -59,12 +60,13 @@ export function buildTerminationDocument(
   return fitDocument({
     schema: 1,
     fingerprint:
-      issue.fingerprint ??
-      fingerprintIssue({
-        kind: issue.kind,
-        component: issue.component,
-        causes: cause,
-      }),
+      issue.fingerprint && FINGERPRINT_PATTERN.test(issue.fingerprint)
+        ? issue.fingerprint
+        : fingerprintIssue({
+            kind: issue.kind,
+            component: issue.component,
+            causes: cause,
+          }),
     kind: issue.kind.slice(0, 64),
     severity: 'blocking',
     component: issue.component.slice(0, 64),

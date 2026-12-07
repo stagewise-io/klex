@@ -27,7 +27,6 @@ import {
 import type { ToolCallInfo } from '../extensions/extension-api';
 import type { ExtendedUIMessage } from '../message-types';
 import type { AgentTools } from '../tools';
-import type { StepResult } from './step';
 import type { ModelFallbackManager } from '../utils/model-fallback-manager';
 import {
   extractMissingOpenAIItemId,
@@ -39,6 +38,7 @@ import { repairPartialMessage } from '../utils/repair-partial-message';
 import { stampMessageProducer } from '../utils/replay-scope';
 import { runStreamedGeneration } from '../utils/run-streamed-generation';
 import { startChildSpan } from '../utils/tracing';
+import type { StepResult } from './step';
 import {
   resolveStreamDeadlines,
   type StreamDeadlines,

@@ -1,5 +1,6 @@
 import {
   createLocalJWKSet,
+  errors,
   exportJWK,
   generateKeyPair,
   type JWTPayload,
@@ -152,5 +153,34 @@ describe('diagnostics token verification', () => {
     expect(await failure(token, cloud({ isCloudEnabled: () => false }))).toBe(
       'invalid_token',
     );
+  });
+
+  it.each([
+    ['a network error', new TypeError('fetch failed')],
+    ['a timeout', new errors.JWKSTimeout()],
+    ['a non-200 response', new errors.JOSEError('Expected 200 OK')],
+    ['a malformed key set', new errors.JWKSInvalid()],
+  ])('reports %s fetching Cloud keys as unavailable', async (_name, error) => {
+    const verifier = createDiagnosticsTokenVerifier({
+      cloud: cloud(),
+      keys: async () => {
+        throw error;
+      },
+    });
+    await expect(
+      verifier.verify(`Bearer ${await sign(claims())}`),
+    ).rejects.toMatchObject({ failure: 'unavailable' });
+  });
+
+  it('still rejects a token whose key id Cloud does not publish', async () => {
+    const verifier = createDiagnosticsTokenVerifier({
+      cloud: cloud(),
+      keys: async () => {
+        throw new errors.JWKSNoMatchingKey();
+      },
+    });
+    await expect(
+      verifier.verify(`Bearer ${await sign(claims())}`),
+    ).rejects.toMatchObject({ failure: 'invalid_token' });
   });
 });

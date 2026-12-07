@@ -1,5 +1,6 @@
 import {
   createRemoteJWKSet,
+  errors,
   type JWTPayload,
   type JWTVerifyGetKey,
   jwtVerify,
@@ -18,7 +19,9 @@ export type DiagnosticsTokenFailure =
   /** Missing, malformed, unsigned by Cloud, expired or for another bot. */
   | 'invalid_token'
   /** A valid Cloud token without the platform-admin diagnostics grant. */
-  | 'insufficient_scope';
+  | 'insufficient_scope'
+  /** Cloud's signing keys could not be fetched; the token may be valid. */
+  | 'unavailable';
 
 export class DiagnosticsTokenError extends Error {
   constructor(
@@ -94,7 +97,12 @@ class DiagnosticsTokenVerifierModule implements DiagnosticsTokenVerifier {
           requiredClaims: ['exp', 'iat', 'sub', 'jti'],
         },
       ));
-    } catch {
+    } catch (error) {
+      if (isKeyFetchFailure(error))
+        throw new DiagnosticsTokenError(
+          'unavailable',
+          'Klex Cloud signing keys are unavailable; retry later',
+        );
       throw new DiagnosticsTokenError(
         'invalid_token',
         'The diagnostics token is invalid or expired',
@@ -145,4 +153,18 @@ export function createDiagnosticsTokenVerifier(
   deps: DiagnosticsTokenVerifierDependencies,
 ): DiagnosticsTokenVerifier {
   return new DiagnosticsTokenVerifierModule(deps);
+}
+
+/**
+ * Network errors, timeouts, non-200 and malformed JWKS responses. jose raises
+ * token problems as specific subclasses; a plain `JOSEError` is the JWKS
+ * fetch's non-200 response.
+ */
+function isKeyFetchFailure(error: unknown): boolean {
+  if (!(error instanceof errors.JOSEError)) return true;
+  return (
+    error instanceof errors.JWKSTimeout ||
+    error instanceof errors.JWKSInvalid ||
+    error.code === errors.JOSEError.code
+  );
 }

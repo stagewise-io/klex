@@ -131,16 +131,43 @@ export class RotatingJsonlFile {
       try {
         await appendFile(this.options.path, batch, { mode: 0o600 });
       } catch (error) {
-        // Cut off any part of the batch that landed so the retry cannot
-        // duplicate it; if that fails too, re-read the size and tail.
-        await truncate(this.options.path, size).catch(() => undefined);
-        this.size = null;
+        await this.keepLandedLines(size, count);
         throw error;
       }
       this.size = size + batchBytes;
       this.unterminated = false;
       this.take(count);
     }
+  }
+
+  /**
+   * After a failed append, keeps the complete lines that reached the file and
+   * cuts off a torn one, so the retry neither duplicates nor loses lines.
+   */
+  private async keepLandedLines(size: number, count: number): Promise<void> {
+    this.size = null;
+    const prefix = this.unterminated ? 1 : 0;
+    let landed: number;
+    try {
+      landed = (await stat(this.options.path)).size - size - prefix;
+    } catch {
+      return;
+    }
+    let kept = 0;
+    let keptBytes = 0;
+    for (const line of this.pending.slice(0, count)) {
+      const bytes = Buffer.byteLength(line);
+      if (keptBytes + bytes > landed) break;
+      kept += 1;
+      keptBytes += bytes;
+    }
+    const end = kept > 0 ? size + prefix + keptBytes : size;
+    try {
+      await truncate(this.options.path, end);
+    } catch {
+      return;
+    }
+    this.take(kept);
   }
 
   private take(count: number): void {

@@ -45,7 +45,8 @@ export interface BotIssueReport {
   component: BotIssueComponent;
   /**
    * Groups issues that one success clears, e.g. `session:<id>` or
-   * `mcp:<namespace>`. Never exported.
+   * `mcp:<namespace>`. Never exported to telemetry; kept in the bot's local
+   * issue log, which platform admins read only through diagnostics access.
    */
   scope?: string;
   error?: unknown;

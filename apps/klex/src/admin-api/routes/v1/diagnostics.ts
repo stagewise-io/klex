@@ -152,6 +152,10 @@ const readResponses = {
     'Diagnostics access is off (code diagnostics_access_disabled) or the token lacks the platform-admin diagnostics grant (code insufficient_scope)',
   ),
   500: json(errorResponseSchema, 'Internal server error'),
+  503: json(
+    errorResponseSchema,
+    'Klex Cloud signing keys could not be fetched (code diagnostics_keys_unavailable); retry',
+  ),
 };
 
 const ACCESS_DISABLED = {
@@ -160,7 +164,7 @@ const ACCESS_DISABLED = {
 } as const;
 
 type Denial = {
-  status: 401 | 403;
+  status: 401 | 403 | 503;
   body: { error: string; code: string };
 };
 
@@ -182,6 +186,13 @@ async function authorize(
     };
   } catch (error) {
     if (!(error instanceof DiagnosticsTokenError)) throw error;
+    if (error.failure === 'unavailable')
+      return {
+        denial: {
+          status: 503,
+          body: { error: error.message, code: 'diagnostics_keys_unavailable' },
+        },
+      };
     const body = { error: error.message, code: error.failure };
     if (error.failure === 'insufficient_scope') {
       c.header(

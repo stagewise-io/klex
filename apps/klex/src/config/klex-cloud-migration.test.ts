@@ -124,6 +124,7 @@ it('loads the frozen v14 Klex Cloud config with reserved realtime fields and env
   expect(stored).toEqual({
     ...parsed,
     allowAutonomousMcpServers: true,
+    disableDiagnosticsAccess: false,
     _klex: {
       ...parsed._klex,
       schemaVersion: CONFIG_STORE_DEFINITION.schemaVersion,

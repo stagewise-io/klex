@@ -922,3 +922,68 @@ export function attachOtelTransport(
     },
   };
 }
+
+/** One record of the local diagnostics log, scrubbed like a `debug` export. */
+export interface DiagnosticLogEntry {
+  time: string;
+  level: string;
+  logger: string;
+  message: string | null;
+  fields: Record<string, unknown>;
+}
+
+const DIAGNOSTIC_MESSAGE_KEY = '\u0000message';
+
+/**
+ * Hands every record at `minLevel` and above to `write`, with the credential
+ * scrubbing of the `debug` telemetry level: credential fields are redacted and
+ * free text loses tokens, keys and URL userinfo. Returns a detach function.
+ */
+export function attachDiagnosticLogTransport(
+  logger: RootLogger,
+  write: (entry: DiagnosticLogEntry) => void,
+  minLevel: LogLevel = 'DEBUG',
+): () => void {
+  const metadataProperty = logger.settings.meta?.property ?? '_logMeta';
+  const threshold = levelId(minLevel);
+  return logger.attachTransport((record) => {
+    const source = record as Record<string, unknown>;
+    const metadata = source[metadataProperty] as
+      | {
+          date?: Date;
+          logLevelId?: number;
+          logLevelName?: string;
+          name?: string;
+        }
+      | undefined;
+    if ((metadata?.logLevelId ?? 0) < threshold) return;
+    try {
+      const {
+        [metadataProperty]: _metadata,
+        [DIAGNOSTIC_MESSAGE_KEY]: message,
+        ...fields
+      } = sanitizeOtelRecord(
+        record,
+        metadataProperty,
+        DIAGNOSTIC_MESSAGE_KEY,
+        'debug',
+      ) as Record<string, unknown>;
+      // A name derived from the message would carry the unscrubbed text.
+      const rawMessage = extractMessage(source);
+      if (
+        typeof message === 'string' &&
+        fields['event.name'] === eventName(metadata?.name, rawMessage)
+      )
+        fields['event.name'] = eventName(metadata?.name, message);
+      write({
+        time: (metadata?.date ?? new Date()).toISOString(),
+        level: metadata?.logLevelName ?? 'INFO',
+        logger: metadata?.name ?? 'klex',
+        message: typeof message === 'string' ? message : null,
+        fields,
+      });
+    } catch {
+      // A diagnostics sink must never disrupt application logging.
+    }
+  });
+}

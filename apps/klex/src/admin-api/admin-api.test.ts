@@ -4,6 +4,7 @@ import type { RootLogger } from '@stagewise/logger';
 
 import type { CloudConnectivity } from '@/cloud-connectivity';
 import type { Config } from '@/config';
+import type { Diagnostics, DiagnosticsTokenVerifier } from '@/diagnostics';
 import type { Introspector } from '@/introspection';
 import type { Mcp } from '@/mcp';
 import type { ModelCallLogger } from '@/model-call-logger';
@@ -67,6 +68,8 @@ const episodeSummaryLog: EpisodeSummaryLog = {
   list: async () => ({ items: [], nextCursor: null, hasMore: false }),
 };
 const todoList = createTodoList();
+const diagnostics = {} as Diagnostics;
+const diagnosticsTokens = {} as DiagnosticsTokenVerifier;
 
 describe('AdminApi', () => {
   describe('dangerous local port enabled', () => {
@@ -81,6 +84,8 @@ describe('AdminApi', () => {
         modelCallLogger,
         providerRegistry,
         cloudConnectivity,
+        diagnostics,
+        diagnosticsTokens,
         sessionHistory,
         skillRegistry,
         episodeSummaryLog,
@@ -117,6 +122,8 @@ describe('AdminApi', () => {
         modelCallLogger,
         providerRegistry,
         cloudConnectivity,
+        diagnostics,
+        diagnosticsTokens,
         sessionHistory,
         skillRegistry,
         episodeSummaryLog,
@@ -216,6 +223,8 @@ describe('AdminApi', () => {
         modelCallLogger,
         providerRegistry,
         cloudConnectivity,
+        diagnostics,
+        diagnosticsTokens,
         sessionHistory,
         skillRegistry,
         episodeSummaryLog,

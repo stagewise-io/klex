@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { join, resolve } from 'node:path';
 
 import type {
+  DiagnosticLogEntry,
   ModuleLogger,
   OTelLoggerOptions,
   OTelTransportControl,
@@ -23,6 +24,10 @@ import {
 import { startRuntime } from '@/composition/runtime';
 import { createConfig } from '@/config';
 import { ensureDataDirectory } from '@/data-directory';
+import {
+  createDiagnostics,
+  createDiagnosticsTokenVerifier,
+} from '@/diagnostics';
 import { createDirectoryLock, type DirectoryLock } from '@/directory-lock';
 import {
   createDrain,
@@ -124,6 +129,10 @@ export interface ApplicationDependencies {
   closeInfrastructure: () => Promise<void>;
   healthServer?: HealthServer;
   attachTelemetryLogging: (options: OTelLoggerOptions) => OTelTransportControl;
+  /** Feeds debug-level records to the diagnostics log; returns a detach function. */
+  attachDiagnosticLog?: (
+    write: (entry: DiagnosticLogEntry) => void,
+  ) => () => void;
 }
 
 export interface Application {
@@ -584,6 +593,20 @@ class ApplicationModule implements Application {
     });
     this.own(telemetryMetrics);
     await telemetryMetrics.start();
+    const diagnostics = createDiagnostics({
+      logging,
+      dataDirectory,
+      managed: cli.deployment === 'cloud',
+      disabledLocally: () => config.get().disableDiagnosticsAccess,
+    });
+    this.own(diagnostics);
+    await diagnostics.start();
+    if (this.deps.attachDiagnosticLog) {
+      const detach = this.deps.attachDiagnosticLog((entry) =>
+        diagnostics.recordLog(entry),
+      );
+      this.own({ close: async () => detach() });
+    }
     // Owned before every reporter, so it closes after all of them.
     const botIssues = createBotIssues({
       logging,
@@ -592,6 +615,7 @@ class ApplicationModule implements Application {
         cli.deployment === 'cloud' ||
         telemetryPolicy.getSnapshot().level === 'advanced' ||
         telemetryPolicy.getSnapshot().level === 'debug',
+      sinks: [diagnostics.issueSink],
     });
     this.own(botIssues);
     const timezone = config.get().timezone;
@@ -817,6 +841,10 @@ class ApplicationModule implements Application {
       modelCallLogger,
       providerRegistry,
       cloudConnectivity,
+      diagnostics,
+      diagnosticsTokens: createDiagnosticsTokenVerifier({
+        cloud: cloudConnectivity,
+      }),
       sessionHistory,
       skillRegistry,
       episodeSummaryLog,

@@ -201,7 +201,6 @@ describe('ProvidersScreen', () => {
       );
       expect(view.lastFrame()).toContain('╭');
     });
-    await new Promise((resolve) => setTimeout(resolve, 0));
     await typeText(view, 'secret');
     await vi.waitFor(() => expect(view.lastFrame()).toContain('******'));
     expect(view.lastFrame()).not.toContain('secret');
@@ -217,6 +216,50 @@ describe('ProvidersScreen', () => {
       authMode: 'api-key',
       apiKey: 'secret',
     });
+    view.unmount();
+  });
+
+  it('keeps keystrokes typed while a new setup step is still settling', async () => {
+    const createProvider = vi.fn().mockResolvedValue({ ok: true });
+    const view = renderScreen(
+      makeClient([], {
+        canAddProvider: vi.fn().mockResolvedValue({ ok: true }),
+        createProvider,
+      }),
+    );
+    await vi.waitFor(() => expect(view.lastFrame()).toContain('No providers'));
+    view.stdin.write('a');
+    await vi.waitFor(() => expect(view.lastFrame()).toContain('Test Provider'));
+    view.stdin.write('\r');
+    await vi.waitFor(() => expect(view.lastFrame()).toContain('Instance ID'));
+    view.stdin.write('\r');
+    await vi.waitFor(() =>
+      expect(view.lastFrame()).toContain('Authentication'),
+    );
+
+    // Type one character per rendered frame of the API key step, so input
+    // lands between the step's first commit and its follow-up renders.
+    const pending = [...'secret'];
+    const writeFrame = view.stdout.write;
+    view.stdout.write = (frame: string) => {
+      writeFrame(frame);
+      if (!frame.includes('Step 3 of 3 · API Key')) return;
+      const next = pending.shift();
+      if (next) setImmediate(() => view.stdin.write(next));
+    };
+    view.stdin.write('\r');
+    await vi.waitFor(() => {
+      expect(pending).toHaveLength(0);
+      expect(view.lastFrame()).toContain('******');
+    });
+    view.stdin.write('\r');
+    await vi.waitFor(() =>
+      expect(createProvider).toHaveBeenCalledWith({
+        id: 'google-vertex',
+        type: 'google-vertex',
+        settings: { authMode: 'api-key', apiKey: 'secret' },
+      }),
+    );
     view.unmount();
   });
 
@@ -423,6 +466,56 @@ describe('ProvidersScreen', () => {
 
     view.stdin.write('a');
     await vi.waitFor(() => expect(view.lastFrame()).toContain('Model ID'));
+    view.unmount();
+  });
+
+  it('adds a known model from typed form values', async () => {
+    const createKnownModel = vi.fn().mockResolvedValue({ ok: true });
+    const view = renderScreen(
+      makeClient([provider()], {
+        getKnownModels: vi.fn().mockResolvedValue({ models: [] }),
+        createKnownModel,
+      }),
+    );
+    await vi.waitFor(() => expect(view.lastFrame()).toContain('test-primary'));
+    view.stdin.write('\r');
+    await vi.waitFor(() =>
+      expect(view.lastFrame()).toContain('❯ Edit settings'),
+    );
+    view.stdin.write('\u001B[B');
+    await vi.waitFor(() =>
+      expect(view.lastFrame()).toContain('❯ Test connectivity'),
+    );
+    view.stdin.write('\u001B[B');
+    await vi.waitFor(() =>
+      expect(view.lastFrame()).toContain('❯ Manage known models'),
+    );
+    view.stdin.write('\r');
+    await vi.waitFor(() => expect(view.lastFrame()).toContain('Add manually'));
+    view.stdin.write('a');
+    await vi.waitFor(() => expect(view.lastFrame()).toContain('Step 1/5'));
+
+    await typeText(view, 'custom-model');
+    await vi.waitFor(() =>
+      expect(view.lastFrame()).toContain('Model ID: custom-model'),
+    );
+    view.stdin.write('\r');
+    await vi.waitFor(() => expect(view.lastFrame()).toContain('Step 2/5'));
+    await typeText(view, 'Custom');
+    await vi.waitFor(() =>
+      expect(view.lastFrame()).toContain('Display name: Custom'),
+    );
+    for (const step of ['Step 3/5', 'Step 4/5', 'Step 5/5']) {
+      view.stdin.write('\r');
+      await vi.waitFor(() => expect(view.lastFrame()).toContain(step));
+    }
+    view.stdin.write('\r');
+    await vi.waitFor(() =>
+      expect(createKnownModel).toHaveBeenCalledWith('test-primary', {
+        modelId: 'custom-model',
+        displayName: 'Custom',
+      }),
+    );
     view.unmount();
   });
 });

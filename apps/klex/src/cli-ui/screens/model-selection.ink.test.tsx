@@ -1,4 +1,3 @@
-import { render } from 'ink-testing-library';
 import { describe, expect, it, vi } from 'vitest';
 
 import type {
@@ -9,6 +8,7 @@ import type {
 import { ScreenMetaProvider } from '../hooks/use-screen-meta';
 import { TextInputActiveProvider } from '../hooks/use-text-input-active';
 import { ToastContext } from '../hooks/use-toast';
+import { renderInk } from '../test-support';
 import { ModelSelectionScreen } from './model-selection';
 
 const emptySelection: ModelSelection = {
@@ -67,7 +67,7 @@ function makeClient(overrides: Partial<AdminApiClient> = {}): AdminApiClient {
 }
 
 function renderScreen(client: AdminApiClient) {
-  return render(
+  return renderInk(
     <ScreenMetaProvider>
       <TextInputActiveProvider>
         <ToastContext.Provider
@@ -84,27 +84,15 @@ async function openModelPicker(
   view: ReturnType<typeof renderScreen>,
 ): Promise<void> {
   await vi.waitFor(() => expect(view.lastFrame()).toContain('Chat'));
-  await new Promise((resolve) => setTimeout(resolve, 0));
-  view.stdin.write('\r');
+  await view.press('\r');
   await vi.waitFor(() => expect(view.lastFrame()).toContain('No models'));
-  view.stdin.write('a');
+  await view.press('a');
   await vi.waitFor(() => {
     expect(view.lastFrame()).toContain('openai-primary');
     expect(view.lastFrame()).toContain('openai-secondary');
   });
-  view.stdin.write('\r');
+  await view.press('\r');
   await vi.waitFor(() => expect(view.lastFrame()).toContain('Latest'));
-  await new Promise((resolve) => setTimeout(resolve, 0));
-}
-
-async function typeText(
-  view: ReturnType<typeof renderScreen>,
-  text: string,
-): Promise<void> {
-  for (const character of text) {
-    view.stdin.write(character);
-    await new Promise((resolve) => setTimeout(resolve, 0));
-  }
 }
 
 describe('ModelSelectionScreen', () => {
@@ -131,21 +119,18 @@ describe('ModelSelectionScreen', () => {
     expect(view.lastFrame()).toContain('Audio Listening');
     expect(view.lastFrame()).not.toContain('Text-to-Speech');
     expect(view.lastFrame()).not.toContain('Speech-to-Text');
-    await new Promise((resolve) => setTimeout(resolve, 0));
     for (let index = 0; index < 7; index += 1) {
-      view.stdin.write('\u001B[B');
-      await new Promise((resolve) => setTimeout(resolve, 0));
+      await view.press('\u001B[B');
     }
-    view.stdin.write('\r');
+    await view.press('\r');
     await vi.waitFor(() => expect(view.lastFrame()).toContain('No models'));
-    view.stdin.write('a');
+    await view.press('a');
     await vi.waitFor(() =>
       expect(view.lastFrame()).toContain('openai-primary'),
     );
-    view.stdin.write('\r');
+    await view.press('\r');
     await vi.waitFor(() => expect(view.lastFrame()).toContain('Realtime'));
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    view.stdin.write('\r');
+    await view.press('\r');
     await vi.waitFor(() =>
       expect(patchModelSelection).toHaveBeenCalledWith({
         voice: {
@@ -183,27 +168,20 @@ describe('ModelSelectionScreen', () => {
     );
     await vi.waitFor(() => expect(view.lastFrame()).toContain('Instincts'));
     for (let index = 0; index < 3; index++) {
-      await new Promise((resolve) => setTimeout(resolve, 0));
-      view.stdin.write('\u001B[B');
+      await view.press('\u001B[B');
     }
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    view.stdin.write('\r');
+    await view.press('\r');
     await vi.waitFor(() => expect(view.lastFrame()).toContain('[generation]'));
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    view.stdin.write('a');
+    await view.press('a');
     await vi.waitFor(() =>
       expect(view.lastFrame()).toContain('openai-primary'),
     );
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    view.stdin.write('\r');
+    await view.press('\r');
     await vi.waitFor(() => expect(view.lastFrame()).toContain('Latest'));
-    // Ink registers the picker's input handler in an effect after the frame.
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    view.stdin.write('\r');
+    await view.press('\r');
     await vi.waitFor(() => expect(view.lastFrame()).toContain('evaluation —'));
-    view.stdin.write('\u001B[B');
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    view.stdin.write('\r');
+    await view.press('\u001B[B');
+    await view.press('\r');
     await vi.waitFor(() => expect(selection.instincts).toHaveLength(2));
     expect(selection.instincts[1]).toMatchObject({
       api: 'evaluation',
@@ -212,8 +190,7 @@ describe('ModelSelectionScreen', () => {
     await vi.waitFor(() =>
       expect(view.lastFrame()).toContain('API: evaluation'),
     );
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    view.stdin.write('\u001B[1;2A');
+    await view.press('\u001B[1;2A');
     await vi.waitFor(() =>
       expect(selection.instincts[0]?.api).toBe('evaluation'),
     );
@@ -228,17 +205,15 @@ describe('ModelSelectionScreen', () => {
       );
       expect(view.lastFrame()).not.toContain('Saving model selection');
     });
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    view.stdin.write('e');
+    await view.press('e');
     await vi.waitFor(() =>
       expect(view.lastFrame()).toContain('Attempt timeout in ms'),
     );
     for (let index = 0; index < 4; index++) {
-      view.stdin.write('\u007F');
-      await new Promise((resolve) => setTimeout(resolve, 0));
+      await view.press('\u007F');
     }
-    await typeText(view, '2500');
-    view.stdin.write('\r');
+    await view.type('2500');
+    await view.press('\r');
     await vi.waitFor(() => expect(view.lastFrame()).toContain('2500 ms'));
     expect(selection.instincts[0]?.attemptTimeoutMs).toBe(2500);
     view.unmount();
@@ -270,11 +245,9 @@ describe('ModelSelectionScreen', () => {
         );
       }
       for (let i = 0; i < index; i++) {
-        await new Promise((resolve) => setTimeout(resolve, 0));
-        view.stdin.write('\u001B[B');
+        await view.press('\u001B[B');
       }
-      await new Promise((resolve) => setTimeout(resolve, 0));
-      view.stdin.write('\r');
+      await view.press('\r');
       await vi.waitFor(() =>
         expect(view.lastFrame()?.replace(/\s+/g, ' ')).toContain(
           purpose === 'instincts'
@@ -282,18 +255,18 @@ describe('ModelSelectionScreen', () => {
             : 'No models',
         ),
       );
-      view.stdin.write('a');
+      await view.press('a');
       await vi.waitFor(() =>
         expect(view.lastFrame()).toContain('openai-primary'),
       );
-      view.stdin.write('\r');
+      await view.press('\r');
       await vi.waitFor(() => expect(view.lastFrame()).toContain('Latest'));
-      view.stdin.write('\r');
+      await view.press('\r');
       if (purpose === 'instincts') {
         await vi.waitFor(() =>
           expect(view.lastFrame()).toContain('generation —'),
         );
-        view.stdin.write('\r');
+        await view.press('\r');
       }
 
       await vi.waitFor(() =>
@@ -340,17 +313,16 @@ describe('ModelSelectionScreen', () => {
     );
 
     await vi.waitFor(() => expect(view.lastFrame()).toContain('Chat'));
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    view.stdin.write('\r');
+    await view.press('\r');
     await vi.waitFor(() => {
       expect(view.lastFrame()).toContain('primary-model (primary)');
       expect(view.lastFrame()).toContain('second-model (fallback #1)');
     });
-    view.stdin.write('\u001B[B');
+    await view.press('\u001B[B');
     await vi.waitFor(() =>
       expect(view.lastFrame()).toContain('❯ 2. openai-secondary:second-model'),
     );
-    view.stdin.write('\u001B[1;2A');
+    await view.press('\u001B[1;2A');
 
     await vi.waitFor(() =>
       expect(patchModelSelection).toHaveBeenCalledWith({
@@ -395,12 +367,11 @@ describe('ModelSelectionScreen', () => {
       );
       try {
         await vi.waitFor(() => expect(view.lastFrame()).toContain('Chat'));
-        await new Promise((done) => setTimeout(done, 0));
-        view.stdin.write('\r');
+        await view.press('\r');
         await vi.waitFor(() =>
           expect(view.lastFrame()).toContain('❯ 1. openai-primary:first'),
         );
-        view.stdin.write('\u001B[1;2B');
+        await view.press('\u001B[1;2B');
         // Same-frame input must be locked before React renders pending state.
         view.stdin.write('\u001B[1;2B');
         await vi.waitFor(() =>
@@ -410,7 +381,7 @@ describe('ModelSelectionScreen', () => {
           chat: [second, first, third],
         });
         // A second move used to mix the new highlight with the old list.
-        view.stdin.write('\u001B[1;2B');
+        await view.press('\u001B[1;2B');
         view.stdin.write('\u001B[B');
         view.stdin.write('a');
         await vi.waitFor(() =>
@@ -433,7 +404,7 @@ describe('ModelSelectionScreen', () => {
           );
         });
         // Further movement uses the confirmed list and the same selected model.
-        view.stdin.write('\u001B[1;2B');
+        await view.press('\u001B[1;2B');
         await vi.waitFor(() =>
           expect(patchModelSelection).toHaveBeenCalledTimes(2),
         );
@@ -444,8 +415,7 @@ describe('ModelSelectionScreen', () => {
         expect(patchModelSelection).toHaveBeenLastCalledWith({
           chat: expected,
         });
-        view.stdin.write('\u001B[1;2A');
-        await new Promise((done) => setTimeout(done, 0));
+        await view.press('\u001B[1;2A');
         expect(patchModelSelection).toHaveBeenCalledTimes(2);
         resolve({ ...initial, chat: expected });
         await vi.waitFor(() =>
@@ -461,7 +431,7 @@ describe('ModelSelectionScreen', () => {
     const patchModelSelection = vi.fn().mockResolvedValue(emptySelection);
     const view = renderScreen(makeClient({ patchModelSelection }));
     await openModelPicker(view);
-    view.stdin.write('\r');
+    await view.press('\r');
 
     await vi.waitFor(() =>
       expect(patchModelSelection).toHaveBeenCalledWith({
@@ -503,19 +473,18 @@ describe('ModelSelectionScreen', () => {
     );
 
     await vi.waitFor(() => expect(view.lastFrame()).toContain('Chat'));
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    view.stdin.write('\r');
+    await view.press('\r');
     await vi.waitFor(() => expect(view.lastFrame()).toContain('No models'));
-    view.stdin.write('a');
+    await view.press('a');
     await vi.waitFor(() =>
       expect(view.lastFrame()).toContain('codex-subscription'),
     );
-    view.stdin.write('\r');
+    await view.press('\r');
     await vi.waitFor(() => {
       expect(view.lastFrame()).toContain('GPT-5.2 Codex');
       expect(view.lastFrame()).toContain('GPT-5.3 Codex');
     });
-    view.stdin.write('\r');
+    await view.press('\r');
 
     await vi.waitFor(() =>
       expect(patchModelSelection).toHaveBeenCalledWith({
@@ -539,25 +508,23 @@ describe('ModelSelectionScreen', () => {
     );
 
     await vi.waitFor(() => expect(view.lastFrame()).toContain('Chat'));
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    view.stdin.write('\r');
+    await view.press('\r');
     await vi.waitFor(() => expect(view.lastFrame()).toContain('No models'));
-    view.stdin.write('a');
+    await view.press('a');
     await vi.waitFor(() =>
       expect(view.lastFrame()).toContain('openai-primary'),
     );
-    view.stdin.write('\r');
+    await view.press('\r');
     await vi.waitFor(() => {
       expect(view.lastFrame()).toContain('Filter:');
       expect(view.lastFrame()).toContain('Model 00');
       expect(view.lastFrame()).not.toContain('Model 10');
       expect(view.lastFrame()).toContain('█');
     });
-    await new Promise((resolve) => setTimeout(resolve, 0));
 
-    view.stdin.write('/');
-    await typeText(view, 'mD 11');
-    view.stdin.write('\r');
+    await view.press('/');
+    await view.type('mD 11');
+    await view.press('\r');
     await vi.waitFor(() => {
       expect(view.lastFrame()).toContain('Model 11');
       expect(view.lastFrame()).not.toContain('Model 00');
@@ -572,15 +539,15 @@ describe('ModelSelectionScreen', () => {
       makeClient({ createKnownModel, patchModelSelection }),
     );
     await openModelPicker(view);
-    view.stdin.write('\u001B[B');
+    await view.press('\u001B[B');
     await vi.waitFor(() =>
       expect(view.lastFrame()).toContain('Enter a manual model ID…'),
     );
-    view.stdin.write('\r');
+    await view.press('\r');
     await vi.waitFor(() => expect(view.lastFrame()).toContain('Model ID'));
     expect(view.lastFrame()).toContain('Provider: OpenAI (openai-primary)');
-    await typeText(view, 'custom/vendor:model:v2');
-    view.stdin.write('\r');
+    await view.type('custom/vendor:model:v2');
+    await view.press('\r');
 
     await vi.waitFor(() => {
       expect(createKnownModel).toHaveBeenCalledWith('openai-primary', {

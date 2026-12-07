@@ -10,7 +10,25 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+const faults = vi.hoisted(() => ({ partialWrites: 0 }));
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:fs/promises')>();
+  return {
+    ...actual,
+    appendFile: async (
+      ...args: Parameters<typeof actual.appendFile>
+    ): Promise<void> => {
+      if (faults.partialWrites > 0 && typeof args[1] === 'string') {
+        faults.partialWrites -= 1;
+        await actual.appendFile(args[0], args[1].slice(0, args[1].length / 2));
+        throw new Error('ENOSPC: no space left on device');
+      }
+      return actual.appendFile(...args);
+    },
+  };
+});
 
 import { RotatingJsonlFile, rotatedPath } from './rotating-jsonl';
 
@@ -33,7 +51,7 @@ async function file(maxBytes: number, maxLineBytes = maxBytes) {
       maxBytes,
       maxLineBytes,
       maxPendingBytes: 1_000_000,
-      oversized: (bytes) => ({ oversized: bytes }),
+      oversized: (_entry, bytes) => ({ oversized: bytes }),
     }),
   };
 }
@@ -56,6 +74,24 @@ describe('RotatingJsonlFile', () => {
     expect(await readFile(path, 'utf8')).toBe(
       '{"index":0}\n{"ind\n{"index":1}\n',
     );
+  });
+
+  it('cuts off a partially written batch so the retry does not duplicate it', async () => {
+    const { log } = await file(10_000);
+    log.append({ index: 0 });
+    await log.flush();
+    faults.partialWrites = 1;
+    log.append({ index: 1 });
+    log.append({ index: 2 });
+    // The failure may land on a background drain or on this flush.
+    await log.flush().catch(() => undefined);
+    await log.flush();
+    expect(faults.partialWrites).toBe(0);
+    expect(await readAll(log)).toEqual([
+      { index: 0 },
+      { index: 1 },
+      { index: 2 },
+    ]);
   });
 
   it('keeps lines whose write failed and rejects every flush until written', async () => {
@@ -108,6 +144,27 @@ describe('RotatingJsonlFile', () => {
     expect(await readFile(rotatedPath(first.path), 'utf8')).toContain('"a"');
     expect(await readFile(first.path, 'utf8')).toContain('"b"');
     expect(await readAll(reopened)).toHaveLength(2);
+  });
+
+  it('drops oversized lines whose replacement is missing or still too large', async () => {
+    const { path } = await file(10_000);
+    const log = new RotatingJsonlFile({
+      path,
+      maxBytes: 10_000,
+      maxLineBytes: 100,
+      oversized: (entry) =>
+        (entry as { keep?: boolean }).keep ? { short: true } : 'x'.repeat(200),
+    });
+    expect(log.append({ pad: 'x'.repeat(200) })).toBe(false);
+    expect(log.append({ keep: true, pad: 'x'.repeat(200) })).toBe(true);
+    expect(await readAll(log)).toEqual([{ short: true }]);
+    const dropping = new RotatingJsonlFile({
+      path: `${path}.other`,
+      maxBytes: 10_000,
+      maxLineBytes: 100,
+      oversized: () => undefined,
+    });
+    expect(dropping.append({ pad: 'x'.repeat(200) })).toBe(false);
   });
 
   it('replaces oversized lines and ignores appends after close', async () => {

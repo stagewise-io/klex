@@ -59,6 +59,8 @@ export interface IssueOccurrenceLine {
   /** Occurrences since the previous line for this scope and fingerprint. */
   occurrences: number;
   reopened: boolean;
+  /** Set when cause and context were dropped to fit the line cap. */
+  omittedBytes?: number;
 }
 
 export interface IssueResolvedLine {

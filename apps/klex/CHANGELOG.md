@@ -2,6 +2,29 @@
 
 All notable Klex changes are documented here.
 
+## 0.46.0 (2026-12-07)
+
+### Features
+
+- let memory writer expand activity previews (19ec653)
+- catalog Claude 5.5, Claude Fable 5.2 and Gemini 4 models (d484956)
+- catalog GPT-6.2 Sol and Astra (27570a6)
+
+### Bug Fixes
+
+- exempt configured tools' temporary file links from the public-data warning (76556e5)
+- show saved structured setup values in editable form (cf76fd9)
+- clear provider form validation on final submit (2280368)
+- mount provider setup inputs with their field value (4f4cf57)
+- catalog Gemini 4 Argon as deprecated with full metadata (bdc9acc)
+- leave deprecated Gemini 4 Argon to the family rule (6e9a0bd)
+- cap audio chunk overlap at maxLengthSeconds and report out-of-range listenAudio windows (KLEX-119) (0c713a9)
+- chunk long audio recordings for full-duration listening (KLEX-119) (3054141)
+
+### Other Changes
+
+- include audio chunking exports in context-compaction audio mock (KLEX-119) (39276be)
+
 ## 0.45.0 (2026-12-06)
 
 ### Features

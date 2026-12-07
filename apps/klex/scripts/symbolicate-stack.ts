@@ -21,9 +21,11 @@ import { parseArgs } from 'node:util';
 
 const BUNDLES = ['main.mjs', 'javascript-sandbox-worker.js'] as const;
 // The packaged executable names its embedded `main.mjs` after itself (`klex`,
-// `klex.exe`) and runs the worker as `javascript-sandbox-worker.mjs`.
+// `klex.exe`) and runs the worker as `javascript-sandbox-worker.mjs`. Only
+// drive-letter paths may contain spaces (`C:\Program Files\…`); elsewhere a
+// space ends the path, so `at /opt/klex/klex:1:1` keeps its `at`.
 const FRAME_PATTERN =
-  /(?<![\w.-])(?:[^\s"'(),]*[\\/])?(main\.mjs|klex(?:\.exe)?|javascript-sandbox-worker\.m?js):(\d+):(\d+)/g;
+  /(?<![\w.-])(?:[a-z]:\\[^\n"'(),]*\\|[^\s"'(),]*[\\/])?(main\.mjs|klex(?:\.exe)?|javascript-sandbox-worker\.m?js):(\d+):(\d+)/gi;
 
 export type SourceMaps = ReadonlyMap<string, SourceMap>;
 

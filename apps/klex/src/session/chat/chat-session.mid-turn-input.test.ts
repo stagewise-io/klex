@@ -284,6 +284,7 @@ describe('ChatSession mid-turn input', () => {
       )
       .mockResolvedValue({
         success: true,
+        usage: {},
         text: '',
         output: {
           briefing:
@@ -379,6 +380,7 @@ describe('ChatSession mid-turn input', () => {
       .mockResolvedValue({
         success: true,
         output: { briefing: 'Current situation', startupUserGreeting: 'Hi' },
+        usage: {},
       });
     await session.start();
     try {
@@ -422,6 +424,7 @@ describe('ChatSession mid-turn input', () => {
   it('loads caller facts before briefing without committing call-local state', async () => {
     const committed = vi.fn();
     const prepare = vi.fn(async (history: readonly ExtendedUIMessage[]) => {
+      expect(history).toHaveLength(1);
       expect(JSON.stringify(history.at(-1))).toContain('caller-42');
       return [
         createDataPart('loadedMemories', {
@@ -471,9 +474,25 @@ describe('ChatSession mid-turn input', () => {
           briefing: 'Maya prefers German',
           startupUserGreeting: 'Hallo',
         },
+        usage: { inputTokens: 23, outputTokens: 7 },
       });
     await session.start();
     try {
+      session.recordRealtimeObservation({
+        id: 'previous-caller',
+        role: 'user',
+        parts: [
+          createDataPart('loadedMemories', {
+            previous: JSON.stringify({
+              version: 1,
+              kind: 'entity',
+              title: 'Previous caller',
+              body: 'PRIVATE_PREVIOUS_CALLER_FACT',
+              sections: [],
+            }),
+          }) as never,
+        ],
+      });
       await session.prepareRealtimeContext({
         ...leaseRequest(),
         externalContext: {
@@ -483,9 +502,16 @@ describe('ChatSession mid-turn input', () => {
       const evidence = JSON.stringify(generate.mock.calls[0]?.[0].messages);
       expect(evidence).toContain('Preferred language: German');
       expect(evidence).toContain('caller-42');
+      expect(evidence).not.toContain('PRIVATE_PREVIOUS_CALLER_FACT');
+      expect(
+        session.getSessionInfo().usage.extensions['core:realtime-briefing']
+          ?.total,
+      ).toMatchObject({ inputTokens: 23, outputTokens: 7 });
       expect(prepare).toHaveBeenCalledOnce();
       expect(committed).not.toHaveBeenCalled();
-      expect(session.getMessages()).toEqual([]);
+      expect(session.getMessages().map((message) => message.id)).toEqual([
+        'previous-caller',
+      ]);
     } finally {
       await session.close();
     }
@@ -514,7 +540,7 @@ describe('ChatSession mid-turn input', () => {
           if (outcome === 'abort') controller.abort(new Error('Call ended'));
           return outcome === 'failure'
             ? { success: false, failureReason: 'all-models-failed' }
-            : { success: true, text: '' };
+            : { success: true, text: '', usage: {} };
         });
       await session.start();
       const turnsBefore = createTurn.mock.calls.length;

@@ -23,6 +23,7 @@ const HOUSEKEEPING_EXTENSION_IDS = new Set([
   'io.stagewise/episode-summary',
   'episode-summary',
   'core:instinct-classifier',
+  'core:realtime-briefing',
 ]);
 
 /**

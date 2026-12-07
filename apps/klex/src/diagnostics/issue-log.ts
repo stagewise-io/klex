@@ -94,6 +94,8 @@ export class IssueLogSink implements BotIssueSink {
         ? { lastWrittenAt: at.getTime(), unwritten: 0, latest: null }
         : { lastWrittenAt: 0, unwritten: count, latest: issue },
     );
+    // Eviction keeps memory bounded even while writes fail, at the cost of
+    // the evicted key's unwritten count.
     for (const oldest of this.throttled.keys()) {
       if (this.throttled.size <= MAX_THROTTLED_KEYS) break;
       this.flushKey(oldest);
@@ -104,8 +106,8 @@ export class IssueLogSink implements BotIssueSink {
   resolve(issues: readonly BotIssueRecord[], at: string): void {
     for (const issue of issues) {
       const key = `${issue.scope ?? ''}\u0000${issue.fingerprint}`;
-      this.flushKey(key);
-      this.throttled.delete(key);
+      // A count that could not be written stays held for the next write.
+      if (this.flushKey(key)) this.throttled.delete(key);
       this.append({
         v: 1,
         type: 'bot_issue_resolved',
@@ -120,19 +122,21 @@ export class IssueLogSink implements BotIssueSink {
 
   /** Writes counts still held back by the throttle. */
   flushAll(): void {
-    for (const key of this.throttled.keys()) this.flushKey(key);
-    this.throttled.clear();
+    for (const key of [...this.throttled.keys()])
+      if (this.flushKey(key)) this.throttled.delete(key);
   }
 
-  private flushKey(key: string): void {
+  /** Returns false when a held count could not be written. */
+  private flushKey(key: string): boolean {
     const entry = this.throttled.get(key);
-    if (!entry?.latest || entry.unwritten === 0) return;
+    if (!entry?.latest || entry.unwritten === 0) return true;
     const written = this.append(
       occurrenceLine(entry.latest, entry.latest.lastSeenAt, entry.unwritten),
     );
-    if (!written) return;
+    if (!written) return false;
     entry.unwritten = 0;
     entry.latest = null;
+    return true;
   }
 }
 
@@ -205,14 +209,27 @@ export async function groupIssues(
       groups.set(line.fingerprint, group);
     }
     group.count += Math.max(1, line.occurrences);
-    group.severity = line.severity;
-    group.lastSeenAt = line.at;
-    group.latest = line;
+    if (line.at < group.firstSeenAt) group.firstSeenAt = line.at;
+    // Held-back counts are written late with the time they were last seen.
+    if (line.at >= group.lastSeenAt) {
+      group.severity = line.severity;
+      group.lastSeenAt = line.at;
+      group.latest = line;
+    }
     if (line.scope === null) {
       group.unscopedSeen = true;
     } else {
-      group.scopes.delete(line.scope);
-      group.scopes.set(line.scope, { lastSeenAt: line.at, resolvedAt: null });
+      const scope = group.scopes.get(line.scope);
+      if (!scope || line.at >= scope.lastSeenAt) {
+        group.scopes.delete(line.scope);
+        group.scopes.set(line.scope, {
+          lastSeenAt: line.at,
+          resolvedAt:
+            scope?.resolvedAt && scope.resolvedAt >= line.at
+              ? scope.resolvedAt
+              : null,
+        });
+      }
     }
   }
   const issues = [...groups.values()]
@@ -228,7 +245,11 @@ export async function groupIssues(
       return {
         ...group,
         status: open ? 'open' : unscopedSeen ? 'unscoped' : 'resolved',
-        scopes: [...scopes.keys()].reverse().slice(0, MAX_GROUP_SCOPES),
+        scopes: [...scopes.entries()]
+          .reverse()
+          .sort(([, a], [, b]) => b.lastSeenAt.localeCompare(a.lastSeenAt))
+          .slice(0, MAX_GROUP_SCOPES)
+          .map(([scope]) => scope),
         sample: {
           at: latest.at,
           scope: latest.scope,

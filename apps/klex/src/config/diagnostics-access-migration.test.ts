@@ -6,8 +6,13 @@ import { afterEach, expect, it } from 'vitest';
 
 import type { RootLogger } from '@stagewise/logger';
 
-import { createLocalData } from '@/local-data';
+import {
+  DIAGNOSTICS_ACCESS_STORE_DEFINITION,
+  writeAccessGrant,
+} from '@/diagnostics/access';
+import { createLocalData, type LocalDataStoreDefinition } from '@/local-data';
 import { configV15Schema } from '@/local-data-migrations/config/v15-to-v16/v15';
+import { KLEX_VERSION } from '@/release';
 
 import { createConfig } from './config';
 import { CONFIG_STORE_DEFINITION } from './storage-definition';
@@ -40,11 +45,14 @@ async function setup() {
     'utf8',
   );
   await writeFile(path, bytes);
-  const start = async (store = CONFIG_STORE_DEFINITION) => {
+  const start = async (
+    store: LocalDataStoreDefinition = CONFIG_STORE_DEFINITION,
+    klexVersion = '0.47.0',
+  ) => {
     const local = createLocalData({
       logging,
       dataDirectory: directory,
-      klexVersion: '0.47.0',
+      klexVersion,
       stores: [store],
     });
     try {
@@ -141,3 +149,31 @@ it.each(['invalid', 'newer'])(
     expect(await readFile(path, 'utf8')).toBe(bytes);
   },
 );
+
+// `minimumKlexVersion` names the first release with the new schema, so
+// pre-release builds still report an older version. Only schema and
+// compatibility numbers may gate opening a store.
+it('lets the pre-release build that wrote the new stores reopen them', async () => {
+  const { directory, path, start } = await setup();
+  await start(CONFIG_STORE_DEFINITION, KLEX_VERSION);
+  await writeAccessGrant(directory, {
+    enabled: true,
+    expiresAt: null,
+    updatedAt: '2026-12-07T16:00:00.000Z',
+  });
+  const access = join(directory, 'diagnostics', 'access.json');
+  for (const file of [path, access])
+    expect(JSON.parse(await readFile(file, 'utf8'))._klex).toMatchObject({
+      minimumKlexVersion: '0.47.0',
+      writtenByKlexVersion: KLEX_VERSION,
+    });
+  for (const store of [
+    CONFIG_STORE_DEFINITION,
+    DIAGNOSTICS_ACCESS_STORE_DEFINITION,
+  ])
+    await expect(start(store, KLEX_VERSION)).resolves.toBeUndefined();
+  const config = createConfig({ logging, dataDirectory: directory, env });
+  await config.start();
+  expect(config.get().disableDiagnosticsAccess).toBe(false);
+  await config.close();
+});

@@ -51,6 +51,8 @@ const tokens: DiagnosticsTokenVerifier & { calls: number } = {
       };
     if (authorization === 'Bearer user')
       throw new DiagnosticsTokenError('insufficient_scope', 'Not an admin');
+    if (authorization === 'Bearer offline')
+      throw new DiagnosticsTokenError('unavailable', 'Keys unavailable');
     throw new DiagnosticsTokenError('invalid_token', 'Invalid token');
   },
 };
@@ -121,6 +123,14 @@ describe('diagnostics routes', () => {
       'insufficient_scope',
     );
     expect(await user.json()).toMatchObject({ code: 'insufficient_scope' });
+    const offline = await api.request(
+      get('/v1/diagnostics/issues', 'Bearer offline'),
+    );
+    expect(offline.status).toBe(503);
+    expect(offline.headers.get('www-authenticate')).toBeNull();
+    expect(await offline.json()).toMatchObject({
+      code: 'diagnostics_keys_unavailable',
+    });
   });
 
   it('serve admins and audit every read', async () => {

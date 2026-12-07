@@ -94,6 +94,15 @@ describe('RotatingJsonlFile', () => {
     ]);
   });
 
+  it('keeps complete lines from a failed write even when nothing retries', async () => {
+    const { path, log } = await file(10_000);
+    faults.partialWrites = 1;
+    log.append({ index: 0 });
+    log.append({ index: 1, pad: 'x'.repeat(40) });
+    await log.close();
+    expect(await readFile(path, 'utf8')).toBe('{"index":0}\n');
+  });
+
   it('keeps lines whose write failed and rejects every flush until written', async () => {
     const { directory, path, log } = await file(10_000);
     await mkdir(path, { recursive: true });

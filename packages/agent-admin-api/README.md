@@ -243,7 +243,8 @@ access is off, before looking at the token. Otherwise they need
 (issuer `<cloud>/api/auth`, audience `urn:stagewise:agent:<client id>`, scope
 `diagnostics:read`, `platform_admin: true`, `sub`, `jti`, `reason`, at most 15
 minutes). Invalid tokens return `401 invalid_token`; valid tokens without the
-admin grant return `403 insufficient_scope`.
+admin grant return `403 insufficient_scope`. When the bot cannot fetch Cloud's signing keys,
+they return `503` with code `diagnostics_keys_unavailable`; retry later.
 
 ## Todos
 

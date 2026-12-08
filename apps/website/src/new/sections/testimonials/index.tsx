@@ -23,6 +23,7 @@ const allTestimonials: {
   person: string;
   photo: string;
   quote: Message;
+  role?: Message;
 }[] = [
   {
     bot: 'hugging-sox',
@@ -73,8 +74,9 @@ const allTestimonials: {
     logo: { src: '/customers/stagewise-logo.svg', width: 591, height: 120 },
     person: 'Julian Götze',
     photo: '/customers/julian-goetze.webp',
+    role: 'Co-founder & CTO, building Klex',
     quote:
-      'We run stagewise on Klex Bots. Go-to-market, support, marketing, coding, product management: every part of the company.',
+      'We build Klex Bots with Klex Bots. They run our go-to-market, support, marketing and code, so every feature works for us first.',
   },
 ];
 
@@ -117,7 +119,14 @@ function Testimonial({
           loading="lazy"
           decoding="async"
         />
-        {testimonial.person}
+        <span className="new-testimonial-person">
+          {testimonial.person}
+          {testimonial.role && (
+            <span className="new-testimonial-role" dir="auto">
+              {t(testimonial.role)}
+            </span>
+          )}
+        </span>
       </figcaption>
     </figure>
   );

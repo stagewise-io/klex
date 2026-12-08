@@ -29,7 +29,12 @@ export function copiesNeeded(
 ) {
   const width = copyWidth(track, itemsPerCopy);
   if (!width) return 0;
-  const side = Math.max(2, Math.ceil((track.clientWidth * runway) / width));
+  // The visible track and the early-wrap margin at the far end take up two
+  // more track widths on each side.
+  const side = Math.max(
+    2,
+    Math.ceil((track.clientWidth * (runway + 2)) / width),
+  );
   return side * 2 + 1;
 }
 

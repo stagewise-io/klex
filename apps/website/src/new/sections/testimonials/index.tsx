@@ -39,15 +39,16 @@ const testimonials: {
     quote:
       'I drop a name into Attio, our bot does the research. When an idea hits, I just call it and talk it through.',
   },
-  {
-    bot: 'rebulk',
-    company: 'Rebulk',
-    logo: { src: '/customers/rebulk-logo.webp', width: 360, height: 88 },
-    person: 'Cole Robertson',
-    photo: '/customers/cole-robertson.webp',
-    quote:
-      'Our bot runs our coding agents on cloud machines. It picks up our T3 threads and keeps every one up to date and working.',
-  },
+  // Rebulk is hidden until Cole signs off on the quote; uncomment to show it.
+  // {
+  //   bot: 'rebulk',
+  //   company: 'Rebulk',
+  //   logo: { src: '/customers/rebulk-logo.webp', width: 360, height: 88 },
+  //   person: 'Cole Robertson',
+  //   photo: '/customers/cole-robertson.webp',
+  //   quote:
+  //     'Our bot runs our coding agents on cloud machines. It picks up our T3 threads and keeps every one up to date and working.',
+  // },
   {
     bot: 'stagewise',
     company: 'stagewise',

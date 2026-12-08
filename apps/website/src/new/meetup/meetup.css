@@ -80,6 +80,17 @@
   text-underline-offset: 0.25em;
 }
 
+/* Native form posts redirect to #signup-ok or #signup-error, so results show without JavaScript. */
+.meetup-target:not(:target) {
+  display: none;
+}
+
+[data-meetup-form-state="done"] .meetup-success {
+  display: block;
+}
+
+.meetup-card:has(#signup-ok:target)
+  > :is(.meetup-form, .new-eyebrow, h1, .meetup-lead),
 [data-meetup-form-state="done"] .meetup-form,
 [data-meetup-form-state="done"] > .new-eyebrow,
 [data-meetup-form-state="done"] > h1,

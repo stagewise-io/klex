@@ -165,6 +165,16 @@ class MeetupSignup {
       request,
       Buffer.concat(chunks).toString('utf8'),
     );
+    const accept = String(request.headers?.accept ?? '');
+    // Native form posts (no JavaScript yet) return to the page's result anchors.
+    if (!accept.includes('application/json') && accept.includes('text/html')) {
+      response.writeHead(303, {
+        Location: `/meetup#signup-${result.status === 200 ? 'ok' : 'error'}`,
+        'Cache-Control': 'no-store',
+      });
+      response.end();
+      return;
+    }
     response.writeHead(result.status, result.headers);
     response.end(result.body);
   }

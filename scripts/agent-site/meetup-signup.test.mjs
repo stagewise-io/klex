@@ -65,9 +65,9 @@ it('rejects invalid emails and ignores honeypot submissions without calling Atti
 
 it('reports unavailability when unconfigured or when Attio fails', async () => {
   const body = '{"email":"ada@example.com"}';
-  expect(
-    (await createMeetupSignup({}, vi.fn()).response(json, body)).status,
-  ).toBe(503);
+  const unconfigured = createMeetupSignup({}, vi.fn());
+  expect((await unconfigured.response(json, body)).status).toBe(503);
+  expect((await unconfigured.response(json, '{"email":"x"}')).status).toBe(503);
   const failing = vi.fn(async () => ({ ok: false, status: 403, body: null }));
   const error = vi.spyOn(console, 'error').mockImplementation(() => {});
   expect(

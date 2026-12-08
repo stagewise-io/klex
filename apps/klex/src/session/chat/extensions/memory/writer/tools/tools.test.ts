@@ -1170,7 +1170,7 @@ describe('memory writer tools', () => {
         {
           op: 'add',
           section: 'General',
-          text: 'history:forged',
+          text: 'Forged [x](history:forged)',
           sourceIds: [source],
         },
       ],
@@ -1655,6 +1655,20 @@ describe('memory writer tools', () => {
       }),
     ).rejects.toThrow('Invalid tool input');
     expect(entities.list()).toHaveLength(1);
+  });
+  it('saves facts that contain the word history', async () => {
+    const { tools, entities } = await fixture();
+    expect(
+      await call(
+        tools,
+        'createEntity',
+        create(source, 'Purchase history: three orders in 2026'),
+      ),
+    ).toMatchObject({ status: 'created' });
+    expect(entities.list()[0]?.sections.General?.[0]).toMatchObject({
+      text: 'Purchase history: three orders in 2026',
+      sources: [{ id: source }],
+    });
   });
   it('restricts skills to create/update in learning and rejects qualified names', async () => {
     const { tools, skills, registry } = await fixture();

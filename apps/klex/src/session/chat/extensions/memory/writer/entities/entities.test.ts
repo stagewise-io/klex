@@ -558,6 +558,23 @@ describe('flat titled entities', () => {
     );
     await expect(readFile(lf)).rejects.toMatchObject({ code: 'ENOENT' });
   });
+  it('loads a note whose fact text contains history:', async () => {
+    const { root } = await fixture();
+    await seed(
+      root,
+      'Release Notes.md',
+      '---\nFormatVersion: 9\nTags:\n  - projects\nCreatedAt: 2026-12-01T00:00:00.000Z\nLastUpdatedAt: 2026-12-01T00:00:00.000Z\nLastReadAt: null\nLinkedIdentities: []\nLoadOn: []\nTrustScore: 2\nAuthorityScore: 5\n---\n\n## General\n\n- Release history: v1.0 in May [old](history:abc)\n',
+    );
+    expect(
+      (await restart(root)).get('Release Notes')?.sections.General,
+    ).toEqual([
+      {
+        text: 'Release history: v1.0 in May',
+        sources: [{ label: 'old', id: 'abc' }],
+        history: [],
+      },
+    ]);
+  });
   it('defines involutive inverses for every curated predicate', () => {
     for (const [predicate, inverse] of Object.entries(RELATION_INVERSES)) {
       expect(RELATION_INVERSES[inverse]).toBe(predicate);

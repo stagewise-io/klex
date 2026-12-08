@@ -2540,7 +2540,11 @@ class McpModule implements Mcp {
     const attempt = runtime.attempt as McpConnectionAttempt | undefined;
     const settled: Promise<unknown> =
       attempt?.settled ?? Promise.resolve(undefined);
-    const outcome = await Promise.race([
+    let outcome:
+      | { authorization: PendingAuthorization | undefined }
+      | {
+          result: unknown;
+        } = await Promise.race([
       this.deps.pendingAuthorizations
         .waitForServer(serverName, Math.max(0, deadline - Date.now()))
         .then((authorization) => ({ authorization })),
@@ -2550,9 +2554,15 @@ class McpModule implements Mcp {
       if (outcome.authorization)
         return { outcome: 'pending', authorization: outcome.authorization };
       if (runtime.connection) return { outcome: 'already_connected' };
-      // Nobody will learn this draft's authorization URL any more.
-      if (runtime.draft) this.dropDraft(serverName, runtime.draft);
-      return { outcome: 'timeout' };
+      const draft = runtime.draft;
+      // A draft whose config write has begun ends with its attempt, saved or
+      // dropped; answer with that instead of discarding a saved server.
+      if (!draft || this.drafts.get(serverName) === draft) {
+        // Nobody will learn this draft's authorization URL any more.
+        if (draft) this.dropDraft(serverName, draft);
+        return { outcome: 'timeout' };
+      }
+      outcome = { result: await settled };
     }
     // The attempt may also have parked just before failing or connecting.
     const parked = this.deps.pendingAuthorizations.findByServer(serverName);

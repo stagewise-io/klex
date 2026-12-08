@@ -661,6 +661,31 @@ describe('MCP server draft races', () => {
     });
   });
 
+  it('keeps a draft whose config write outlasts the deadline', async () => {
+    const written = gate();
+    const release = gate();
+    let hold = true;
+    const h = await setup({}, () => ({}), undefined, {
+      afterMutate: async () => {
+        if (!hold) return;
+        hold = false;
+        written.open();
+        await release.opened;
+      },
+    });
+    await h.mcp.start();
+    await h.mcp.addDraftServer('slow', { url });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    const request = h.mcp.requestAuthorization('slow');
+    await written.opened;
+    await vi.advanceTimersByTimeAsync(15_000);
+    vi.useRealTimers();
+    release.open();
+    expect(await request).toEqual({ outcome: 'already_connected' });
+    expect(h.servers().slow).toEqual({ url, addedAt: expect.any(String) });
+    expect(row(h.mcp, 'slow')?.status).toBe('connected');
+  });
+
   it('reconnects a draft whose connection closes while it is being saved', async () => {
     const written = gate();
     const release = gate();

@@ -5,6 +5,7 @@ export {
   type FingerprintParts,
   fingerprintIssue,
   fitCauseChain,
+  providerErrorParam,
   type ProviderErrorDetails,
   rootCause,
   withoutMessages,

@@ -1,7 +1,11 @@
 import { isToolUIPart } from 'ai';
 
 import type { ExtendedUIMessage } from '../message-types';
-import { repairToolCallInput } from './tool-call-input';
+import {
+  MAX_REPLAYED_TOOL_RESULT_LENGTH,
+  repairToolCallInput,
+  shortenText,
+} from './tool-call-input';
 
 const UNFINISHED_TOOL_ERROR_TEXT =
   'The tool call was not executed for unknown reasons. Try again.';
@@ -14,6 +18,7 @@ type StoredToolPart = {
   input?: unknown;
   rawInput?: unknown;
   errorText?: string;
+  output?: unknown;
   providerExecuted?: boolean;
 };
 
@@ -22,8 +27,12 @@ export type HistoryRepairInfo = {
   /**
    * `unfinished`: a tool call left without a result got an error result.
    * `invalid_input`: arguments that are not a JSON object were replaced.
+   * `oversized_input`: arguments too long to replay were replaced.
+   * `oversized_result`: error text or text output too long to replay was
+   * shortened. Object outputs may carry media and are shortened only when
+   * sent.
    */
-  kind: 'unfinished' | 'invalid_input';
+  kind: 'unfinished' | 'invalid_input' | 'oversized_input' | 'oversized_result';
   messageId: string;
   partType: string;
   toolCallId: string;
@@ -70,19 +79,42 @@ export const checkAndFixHistory = (
         });
       }
 
-      // Replayed arguments must be a JSON object (see repairToolCallInput).
-      // The SDK replays `rawInput` when an errored call has no `input`.
       if (part.providerExecuted === true) continue;
-      const input = repairToolCallInput(
+      const errorText =
+        typeof part.errorText === 'string'
+          ? shortenText(part.errorText, MAX_REPLAYED_TOOL_RESULT_LENGTH)
+          : null;
+      const output =
+        typeof part.output === 'string'
+          ? shortenText(part.output, MAX_REPLAYED_TOOL_RESULT_LENGTH)
+          : null;
+      if (errorText !== null) part.errorText = errorText;
+      if (output !== null) part.output = output;
+      if (errorText !== null || output !== null)
+        repaired.push({
+          kind: 'oversized_result',
+          messageId: msg.id,
+          partType: part.type,
+          toolCallId: part.toolCallId,
+          previousState: part.state,
+          newState: part.state,
+          errorText: part.errorText ?? '',
+        });
+
+      // Replayed arguments must be a JSON object of bounded length (see
+      // repairToolCallInput). The SDK replays `rawInput` when an errored call
+      // has no `input`.
+      const repair = repairToolCallInput(
         part.state === 'output-error'
           ? (part.input ?? part.rawInput)
           : part.input,
       );
-      if (input === null) continue;
-      part.input = input;
+      if (repair === null) continue;
+      part.input = repair.input;
       delete part.rawInput;
       repaired.push({
-        kind: 'invalid_input',
+        kind:
+          repair.reason === 'oversized' ? 'oversized_input' : 'invalid_input',
         messageId: msg.id,
         partType: part.type,
         toolCallId: part.toolCallId,

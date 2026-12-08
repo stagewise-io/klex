@@ -207,7 +207,12 @@ Responses providers return reasoning items (`rs_…` ids, `encrypted_content`) a
 
 ### Replayed tool-call arguments
 
-Providers require replayed tool-call arguments to be a JSON object. When a model emits arguments that don't parse, the SDK keeps the raw text as the call's `input`, and history keeps the call with its error result so the model can correct itself. Replayed as is, that text is rejected on every later request (`Invalid 'input[N].arguments'`), and fallback models fail the same way. `checkAndFixHistory` replaces such inputs, and those of interrupted calls, with the parsed object or `{}` in canonical history before each step, so the repair is persisted. Model-message conversion and `runStreamedGeneration` apply the same repair to what is sent. The raw text stays visible to the model in the call's error result.
+Providers require replayed tool-call arguments to be a JSON object, and OpenAI caps both `function_call.arguments` and `function_call_output.output` at 1,048,576 characters (`string_above_max_length`). When a model emits arguments that don't parse, the SDK keeps the raw text as the call's `input`, and history keeps the call with its error result so the model can correct itself. Replayed as is, such a call is rejected on every later request, and fallback models fail the same way.
+
+- `checkAndFixHistory` runs on canonical history before each step, so its repairs are persisted. It replaces inputs that aren't a JSON object, including those of interrupted calls, with the parsed object or `{}`. Inputs over 262,144 serialized characters become a small `klexOmittedInput` note with the original length and a preview. Error text and string outputs over that length are shortened to their start and end.
+- Model-message conversion and `runStreamedGeneration` apply the same repair to what is sent, and also shorten oversized text and JSON tool results. Media parts are kept. Object outputs are shortened only when sent, because stored ones can carry sandbox media.
+- Every call keeps its result, so call/result pairing stays valid.
+- The error text recorded for an unparseable or invalid tool input is cut to 4,000 characters when it is created, because the SDK's message embeds the entire raw arguments.
 
 ### Stream deadlines
 

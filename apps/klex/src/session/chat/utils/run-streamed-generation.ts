@@ -22,7 +22,10 @@ import { toWellFormedDeep } from '@/shared-utilities/text';
 
 import type { ExtendedUIMessage } from '../message-types';
 import type { AgentTools } from '../tools';
-import { repairModelToolCallInputs } from './tool-call-input';
+import {
+  boundToolInputErrorText,
+  repairReplayedToolCalls,
+} from './tool-call-input';
 import { toolsWithoutExecute } from './tools-without-execute';
 
 export type StreamedGenerationOutput = {
@@ -119,16 +122,16 @@ export async function runStreamedGeneration(
 
   // Extensions may rewrite model messages after conversion; recheck here.
   const { messages: modelMessages, repairedToolCallIds } =
-    repairModelToolCallInputs(params.modelMessages);
+    repairReplayedToolCalls(params.modelMessages);
   if (repairedToolCallIds.length > 0) {
     params.logger.warn(
       {
-        'event.name': 'generation.tool_input_repaired',
+        'event.name': 'generation.tool_call_repaired',
         generationId: id,
         sessionId: params.sessionId,
         toolCallIds: repairedToolCallIds,
       },
-      'Replaced replayed tool-call arguments that were not a JSON object',
+      'Repaired replayed tool calls the provider would reject',
     );
   }
 
@@ -199,8 +202,9 @@ export async function runStreamedGeneration(
       if (InvalidToolInputError.isInstance(error)) {
         // The SDK emits the typed error first, then a tool-error containing
         // error.toString(). Preserve both, or the second chunk hides the first.
-        toolInputErrors.set(error.toString(), error.message);
-        return error.message;
+        const errorText = boundToolInputErrorText(error.message);
+        toolInputErrors.set(error.toString(), errorText);
+        return errorText;
       }
       return (
         (typeof error === 'string' ? toolInputErrors.get(error) : undefined) ??

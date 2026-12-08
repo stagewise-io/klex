@@ -2,6 +2,34 @@
 
 All notable Klex changes are documented here.
 
+## 0.47.0 (2026-12-08)
+
+### Features
+
+- add platform-admin diagnostics access to bot issues and debug log (c851c15)
+- report every bot error as a fingerprinted klex.bot_issue (43a9e92)
+
+### Bug Fixes
+
+- drop landed lines from retries and stop diagnostics writes after close (ddfd581)
+- hold unwritten issue counts, order late lines by time and report unavailable Cloud keys as 503 (1874b6a)
+- keep oversized and dropped issue lines countable and avoid duplicate retries (9a2250e)
+- keep diagnostics lines until written and repair partial tails (1f32a3b)
+- symbolicate Windows executable paths with spaces (53a1501)
+- gate free-text issue reasons and symbolicate executable frames (038478e)
+- scrub unquoted authorization and client_assertion fields (1fe9d45)
+- address bot issue review feedback (ce86910)
+- keep bot issue scopes, cause JSON and MCP causes intact (45278f0)
+- report deadline-capped instinct attempts as timeout (f42b1b3)
+- read memory notes and skills re-saved with CRLF or a BOM (7697937)
+
+### Other Changes
+
+- history writes survive a throwing bot issue sink (24e15ad)
+- organize generation-runner imports (33bf028)
+- format expected todo ids as YAML scalars (e1d12d0)
+- press Ink keys only after mounted input handlers attach (2994ab3)
+
 ## 0.46.0 (2026-12-07)
 
 ### Features

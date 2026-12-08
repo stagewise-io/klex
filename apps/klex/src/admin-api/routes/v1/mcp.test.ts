@@ -683,6 +683,34 @@ describe('POST /v1/mcp-servers — create MCP server', () => {
     expect(await response.json()).toMatchObject({ code: 'invalid_draft' });
   });
 
+  it('answers 400 for a draft whose environment value is missing', async () => {
+    const app = createApp(
+      makeDeps(
+        {},
+        {
+          addDraftServer: vi.fn(async () => {
+            throw new ConfigValidationError(
+              'Environment variable MISSING_TOKEN is not set',
+              { code: 'environment_missing' },
+            );
+          }),
+        },
+      ),
+    );
+    const response = await app.request('/v1/mcp-servers', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        name: 'env',
+        // biome-ignore lint/suspicious/noTemplateCurlyInString: Klex's own environment placeholder, not a template.
+        url: 'https://example.com/mcp?key=${env:MISSING_TOKEN}',
+        draft: true,
+      }),
+    });
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({ code: 'invalid_draft' });
+  });
+
   it('maps ConfigValidationError to 409', async () => {
     const app = createApp(
       makeDeps({

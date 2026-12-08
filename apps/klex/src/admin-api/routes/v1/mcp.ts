@@ -179,7 +179,9 @@ export function createMcpServer(
       return c.json(serverListResponse(deps.mcp), 201);
     } catch (error) {
       if (error instanceof ConfigValidationError) {
-        if (error.code === 'validation' && 'draft' in body && body.draft)
+        // Only a name in use is a conflict; anything else a draft can't
+        // be, such as a missing `${env:…}` value, is the draft's own.
+        if (error.code !== 'already_exists' && 'draft' in body && body.draft)
           return c.json({ error: error.message, code: 'invalid_draft' }, 400);
         return c.json({ error: error.message, code: 'server_exists' }, 409);
       }

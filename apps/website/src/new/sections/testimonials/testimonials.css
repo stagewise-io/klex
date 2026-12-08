@@ -103,6 +103,7 @@
 
 .new-testimonial figcaption {
   display: flex;
+  align-self: flex-end;
   align-items: center;
   gap: 0.625rem;
   color: var(--muted-foreground);

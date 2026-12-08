@@ -1,6 +1,7 @@
 import './hero.css';
 
 import { buttonVariants } from '@stagewise/ui';
+import { flushSync } from 'react-dom';
 
 import { html } from '@/i18n';
 
@@ -28,10 +29,33 @@ export function mountHero() {
   const entrance = new Promise<void>((resolve) => {
     startTeam = resolve;
   });
-  const disposeTeam = mountHeroTeam(host, entrance);
+  let disposed = false;
+  let disposeTeam = () => {};
+  let disposeTestimonials = () => {};
+  const mountTeam = () => {
+    disposeTeam = mountHeroTeam(host, entrance);
+  };
+  // The team stands above the testimonials, so without prerendered cards it
+  // waits for them instead of jumping up once they arrive.
+  const prerendered = !!hero.querySelector('.new-testimonials-mount')
+    ?.firstChild;
+  if (prerendered) mountTeam();
+  import('../testimonials')
+    .then(({ mountTestimonials }) => {
+      if (disposed) return;
+      flushSync(() => {
+        disposeTestimonials = mountTestimonials();
+      });
+    })
+    .catch((error) => console.error('Could not load the testimonials', error))
+    .finally(() => {
+      if (!disposed && !prerendered) mountTeam();
+    });
   const disposeIntro = playHeroIntro(hero, startTeam);
   return () => {
+    disposed = true;
     disposeIntro();
     disposeTeam();
+    disposeTestimonials();
   };
 }

@@ -50,14 +50,30 @@ export function loopCarousel(
   let focused = false;
   let dragging = false;
   let touching = false;
+  let coasting = false;
   let visible = false;
+
+  // Writing scrollLeft cancels a native scroll's momentum, so drift and
+  // wrapping wait until touch, wheel or key scrolling has come to rest. The
+  // copies on either side leave enough room for a fling to coast into.
+  let settle = 0;
+  const settleLater = () => {
+    coasting = true;
+    window.clearTimeout(settle);
+    settle = window.setTimeout(() => {
+      coasting = false;
+      if (!touching) scrollTo(track.scrollLeft);
+    }, 150);
+  };
 
   // Browsers round scrollLeft, so the drift accumulates in `position` and
   // only adopts scrollLeft when someone else (touch, wheel, keys) moved it.
   track.addEventListener(
     'scroll',
     () => {
-      if (Math.abs(track.scrollLeft - position) > 1) scrollTo(track.scrollLeft);
+      if (Math.abs(track.scrollLeft - position) <= 1) return;
+      position = track.scrollLeft;
+      settleLater();
     },
     { signal, passive: true },
   );
@@ -70,6 +86,7 @@ export function loopCarousel(
       focused ||
       dragging ||
       touching ||
+      coasting ||
       !visible ||
       reducedMotion.matches;
     if (!paused && last) scrollTo(position + ((now - last) / 1000) * speed);
@@ -113,14 +130,12 @@ export function loopCarousel(
     signal,
     passive: true,
   });
-  track.addEventListener('touchend', () => (touching = false), {
-    signal,
-    passive: true,
-  });
-  track.addEventListener('touchcancel', () => (touching = false), {
-    signal,
-    passive: true,
-  });
+  const endTouch = () => {
+    touching = false;
+    settleLater();
+  };
+  track.addEventListener('touchend', endTouch, { signal, passive: true });
+  track.addEventListener('touchcancel', endTouch, { signal, passive: true });
 
   let startX = 0;
   let startScroll = 0;
@@ -178,5 +193,6 @@ export function loopCarousel(
     observer.disconnect();
     resize.disconnect();
     cancelAnimationFrame(frame);
+    window.clearTimeout(settle);
   };
 }

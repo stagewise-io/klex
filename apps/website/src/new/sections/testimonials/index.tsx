@@ -18,6 +18,7 @@ const testimonials: {
   company: string;
   logo: { src: string; width: number; height: number };
   person: string;
+  photo: string;
   quote: Message;
 }[] = [
   {
@@ -25,6 +26,7 @@ const testimonials: {
     company: 'Miss Mineva’s',
     logo: { src: '/customers/miss-minevas-logo.webp', width: 360, height: 59 },
     person: 'Minever Zevker',
+    photo: '/customers/minever-zevker.webp',
     quote:
       'Our bot keeps an eye on Shopify for us and tells the team in Teams what to reorder before anything sells out.',
   },
@@ -33,6 +35,7 @@ const testimonials: {
     company: 'kontori',
     logo: { src: '/customers/kontori-logo.svg', width: 447, height: 115 },
     person: 'Marcel Banmann',
+    photo: '/customers/marcel-banmann.webp',
     quote:
       'We build an AI agent for accounting, so of course a bot runs our pipeline too. It books demos while we build.',
   },
@@ -41,6 +44,7 @@ const testimonials: {
     company: 'Rebulk',
     logo: { src: '/customers/rebulk-logo.webp', width: 360, height: 88 },
     person: 'Cole Robertson',
+    photo: '/customers/cole-robertson.webp',
     quote:
       'Every new terminal used to cost us a week of spreadsheet cleanup. Now our bot does it, and our engineers stay on the product.',
   },
@@ -73,7 +77,18 @@ function Testimonial({
       </div>
       {/* Untranslated quotes stay English, also on right-to-left pages. */}
       <blockquote dir="auto">“{t(testimonial.quote)}”</blockquote>
-      <figcaption>{testimonial.person}</figcaption>
+      <figcaption>
+        <img
+          className="new-testimonial-photo"
+          src={testimonial.photo}
+          alt=""
+          width={160}
+          height={160}
+          loading="lazy"
+          decoding="async"
+        />
+        {testimonial.person}
+      </figcaption>
     </figure>
   );
 }

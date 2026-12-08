@@ -101,6 +101,7 @@ function HeroBot({
   width,
   height,
   copyBottom,
+  floorLift,
   selected,
   profileOpen,
   dimmed,
@@ -121,6 +122,8 @@ function HeroBot({
   height: number;
   /** Where the hero's copy and button end, from the top of the stage. */
   copyBottom: number;
+  /** Floor at the bottom of the stage that the testimonials cover. */
+  floorLift: number;
   selected: boolean;
   profileOpen: boolean;
   dimmed: boolean;
@@ -153,7 +156,7 @@ function HeroBot({
   // window height below the copy so previews stay large and readable.
   const availableLift = Math.max(
     bottomClearance,
-    height - copyBottom - (mobile ? 300 : 340),
+    height - floorLift - copyBottom - (mobile ? 300 : 340),
   );
   const arcTop = mobile ? Math.min(150, availableLift) : availableLift;
   // Lower the middle pair into a shallow arc. Keep the bottom link clear
@@ -166,7 +169,9 @@ function HeroBot({
   // Compensate for Jonathan's hover so his body shares the team's baseline.
   const flightLift = bot.mode === 'fly' ? size * 0.45 : 0;
   const spotY =
-    (index === 0 || index === 3 ? -arcTop : arcDip - arcTop) + flightLift;
+    (index === 0 || index === 3 ? -arcTop : arcDip - arcTop) +
+    flightLift -
+    floorLift;
   const entranceOffset = size * (compact ? 0.06 : 0.35);
   // Spread the team over at most teamSpread px so wide screens keep it
   // gathered around the headline.
@@ -481,6 +486,7 @@ function HeroTeam({ entrance }: { entrance: Promise<void> }) {
   const handles = useRef(new Map<string, RefObject<KlexHandle | null>>());
   const [dimensions, setDimensions] = useState({ width: 0, height: 0 });
   const [copyBottom, setCopyBottom] = useState(0);
+  const [floorLift, setFloorLift] = useState(0);
   const [selectedId, setSelectedId] = useState<string>(bots[0].id);
   const [arrivalCount, setArrivalCount] = useState(0);
   const ready = started && arrivalCount === bots.length;
@@ -530,6 +536,7 @@ function HeroTeam({ entrance }: { entrance: Promise<void> }) {
     const hero = element?.closest('.new-hero');
     const headline = hero?.querySelector<HTMLElement>('h1');
     const cta = hero?.querySelector<HTMLElement>('.new-hero-cta');
+    const testimonials = hero?.querySelector<HTMLElement>('.new-testimonials');
     if (!element || !floor || !headline || !cta) return;
     const observer = new ResizeObserver(() => {
       const reach =
@@ -538,11 +545,20 @@ function HeroTeam({ entrance }: { entrance: Promise<void> }) {
         '--floor-radius',
         `${Math.max(0, reach) * floorDepthScale}px`,
       );
-      flushSync(() => setCopyBottom(cta.offsetTop + cta.offsetHeight));
+      flushSync(() => {
+        setCopyBottom(cta.offsetTop + cta.offsetHeight);
+        setFloorLift(
+          testimonials
+            ? testimonials.offsetHeight +
+                Number.parseFloat(getComputedStyle(testimonials).marginTop)
+            : 0,
+        );
+      });
     });
     observer.observe(element);
     observer.observe(headline);
     observer.observe(cta);
+    if (testimonials) observer.observe(testimonials);
     return () => observer.disconnect();
   }, []);
 
@@ -726,7 +742,7 @@ function HeroTeam({ entrance }: { entrance: Promise<void> }) {
               x: trackX(bounds.width, size, x),
               y: Math.max(
                 -bounds.height * 0.5,
-                Math.min(-150, y - bounds.height),
+                Math.min(-150 - floorLift, y - bounds.height),
               ),
             },
             bots.find((bot) => bot.id === selectedId)?.mode,
@@ -760,6 +776,7 @@ function HeroTeam({ entrance }: { entrance: Promise<void> }) {
               width={dimensions.width}
               height={dimensions.height}
               copyBottom={copyBottom}
+              floorLift={floorLift}
               selected={selectedId === bot.id}
               profileOpen={focusedId === bot.id}
               dimmed={focusedIds.length > 0 && !focusedIds.includes(bot.id)}

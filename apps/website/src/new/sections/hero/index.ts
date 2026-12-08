@@ -6,6 +6,7 @@ import { buttonVariants } from '@stagewise/ui';
 
 import { html } from '@/i18n';
 
+import { testimonialsMarkup } from '../testimonials/markup';
 import { playHeroIntro } from './intro';
 import { mountHeroTeam } from './team';
 
@@ -17,6 +18,7 @@ export const heroMarkup = `
         <a class="new-hero-cta ${buttonVariants({ size: 'lg' })}" data-slot="button" href="https://cloud.klex.bot">${html('Create a Klex Bot')}</a>
         <div class="new-hero-mount"></div>
         <a class="new-hero-next ${buttonVariants({ variant: 'outline', size: 'lg' })}" data-slot="button" href="#how-it-works">${html('How Klex Bots work together')} <span aria-hidden="true">↓</span></a>
+        ${testimonialsMarkup}
       </section>
 `;
 

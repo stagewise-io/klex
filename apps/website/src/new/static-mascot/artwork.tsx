@@ -6,7 +6,7 @@ import { IconDiscord } from '@stagewise/ui/icons/provider/IconDiscord.tsx';
 import { IconSlack } from '@stagewise/ui/icons/provider/IconSlack.tsx';
 
 import { mascotMarkup } from '../../mascot';
-import { heroLooks, klexLook } from '../bot-looks';
+import { heroLooks, klexLook, testimonialLooks } from '../bot-looks';
 
 /** Build-only renderer: keep the package's exact static avatar artwork. */
 export function renderStaticMascots() {
@@ -21,7 +21,16 @@ export function renderStaticMascots() {
       ]),
     ),
     ...Object.fromEntries(
-      Object.entries({ ...heroLooks, brand: klexLook }).map(([name, look]) => [
+      Object.entries({
+        ...heroLooks,
+        ...Object.fromEntries(
+          Object.entries(testimonialLooks).map(([name, look]) => [
+            `testimonial-${name}`,
+            look,
+          ]),
+        ),
+        brand: klexLook,
+      }).map(([name, look]) => [
         name,
         renderToStaticMarkup(
           <Klex {...look} size={160} layout="avatar" idle={false} />,

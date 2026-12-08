@@ -1,13 +1,13 @@
 import './testimonials.css';
 
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import { type Message, t } from '@/i18n';
 
 import type { testimonialLooks } from '../../bot-looks';
 import { mountIsland } from '../../island';
 import { StaticMascot } from '../../static-mascot';
-import { loopCarousel } from './carousel';
+import { copiesNeeded, loopCarousel } from './carousel';
 
 /**
  * TODO(KLEX-116): the quotes are our wording of each customer's real usage
@@ -60,9 +60,8 @@ const testimonials: {
   },
 ];
 
-// The loop needs the track to be at most half as wide as all copies together.
-const copies = [0, 1, 2, 3, 4];
-const realCopy = Math.floor(copies.length / 2);
+// The prerendered count; wide tracks get more copies once they are measured.
+const initialCopies = 5;
 
 function Testimonial({
   testimonial,
@@ -105,9 +104,27 @@ function Testimonial({
 
 export function Testimonials() {
   const track = useRef<HTMLUListElement>(null);
+  const [copyCount, setCopyCount] = useState(initialCopies);
+  const copies = Array.from({ length: copyCount }, (_, copy) => copy);
+  const realCopy = Math.floor(copyCount / 2);
   useEffect(() => {
-    if (track.current)
-      return loopCarousel(track.current, copies.length, 'var(--page-inline)');
+    const element = track.current;
+    if (!element) return;
+    const dispose = loopCarousel(
+      element,
+      testimonials.length,
+      'var(--page-inline)',
+    );
+    const grow = () =>
+      setCopyCount((count) =>
+        Math.max(count, copiesNeeded(element, testimonials.length)),
+      );
+    const resize = new ResizeObserver(grow);
+    resize.observe(element);
+    return () => {
+      resize.disconnect();
+      dispose();
+    };
   }, []);
   return (
     <ul

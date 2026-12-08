@@ -1,0 +1,109 @@
+/* Full-bleed strip on the hero's floor, right above where the floor ends. */
+.new-testimonials {
+  position: relative;
+  z-index: 3;
+  align-self: stretch;
+  margin: 1.5rem -1.5rem 0;
+  text-align: start;
+}
+
+/* The loop scrolls by scrollLeft, which is negative in RTL. */
+.new-testimonials-track {
+  direction: ltr;
+  display: flex;
+  gap: 1rem;
+  margin: 0;
+  padding: 0.25rem 0;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  list-style: none;
+  scrollbar-width: none;
+  mask: linear-gradient(
+    to right,
+    transparent,
+    #000 var(--page-gutter),
+    #000 calc(100% - var(--page-gutter)),
+    transparent
+  );
+}
+
+.new-testimonials-track::-webkit-scrollbar {
+  display: none;
+}
+
+.new-testimonials-track:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+
+.new-testimonials-track[data-dragging] {
+  user-select: none;
+}
+
+.new-testimonials-track img {
+  -webkit-user-drag: none;
+}
+
+.new-testimonials-item {
+  display: flex;
+  flex: none;
+  width: min(24rem, 80vw);
+}
+
+.new-testimonial {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 0.875rem;
+  margin: 0;
+  padding: 1rem 1.125rem 1.125rem;
+  border: 1px solid var(--border);
+  border-radius: 0.75rem;
+  background: var(--background);
+}
+
+[dir="rtl"] .new-testimonial {
+  direction: rtl;
+}
+
+.new-testimonial-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.new-testimonial-logo {
+  width: auto;
+  max-width: 6.5rem;
+  height: 1.25rem;
+  object-fit: contain;
+  object-position: right center;
+}
+
+.dark .new-testimonial-logo {
+  filter: brightness(0) invert(1);
+}
+
+.new-testimonial blockquote {
+  flex: 1;
+  margin: 0;
+  font-size: 0.9375rem;
+  line-height: 1.5;
+  text-wrap: pretty;
+}
+
+.new-testimonial figcaption {
+  color: var(--muted-foreground);
+  font-size: 0.8125rem;
+  line-height: 1.35;
+}
+
+@media (max-width: 649px) {
+  .new-testimonials {
+    margin-top: 1rem;
+  }
+  .new-testimonial blockquote {
+    font-size: 0.875rem;
+  }
+}

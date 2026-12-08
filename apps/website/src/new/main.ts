@@ -39,6 +39,13 @@ const disposers = [
   mountHero(),
   mountNearViewport([
     [
+      '.new-testimonials',
+      () =>
+        import('./sections/testimonials').then(
+          (module) => module.mountTestimonials,
+        ),
+    ],
+    [
       '.new-workflow',
       async () => {
         const [slack, build, pr, report, workflow] = await Promise.all([

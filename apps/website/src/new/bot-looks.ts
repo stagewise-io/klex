@@ -50,3 +50,10 @@ export const heroLooks: Record<
   monica: { color: '#b9a4e3', shape: capabilityShapes.Momo },
   jeff: { color: '#fdfdfc', shape: capabilityShapes.Harry },
 };
+
+/** The customers' own bots, quoted in the hero's testimonials. */
+export const testimonialLooks = {
+  'miss-minevas': { color: '#c8e7a7', shape: BODY_SHAPES[1] },
+  kontori: { color: '#ffbdd7', shape: collaborationShapes.antenna },
+  rebulk: heroLooks.kristine,
+} satisfies typeof heroLooks;

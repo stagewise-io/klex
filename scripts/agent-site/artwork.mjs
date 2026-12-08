@@ -23,7 +23,7 @@ class StaticArtwork {
         node.attrs?.find((attr) => attr.name === 'class')?.value ?? '';
       const inHydratedIsland =
         hydrated ||
-        /(?:^|\s)new-(?:features|coworkers|guides-faq)-mount(?:\s|$)/.test(
+        /(?:^|\s)new-(?:features|coworkers|guides-faq|testimonials)-mount(?:\s|$)/.test(
           className,
         );
       if (

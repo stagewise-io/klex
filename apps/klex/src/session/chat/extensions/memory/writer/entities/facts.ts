@@ -34,8 +34,11 @@ export function factText(text: string): string {
   if (!value) throw new Error('Fact text must not be empty');
   if (value.length > MAX_FACT_LENGTH)
     throw new Error(`Fact exceeds ${MAX_FACT_LENGTH} characters`);
-  if (/history:|^#{1,6}\s/.test(value))
-    throw new Error('Citations and headings are tool-managed');
+  // Rejects every shape the parser could read back as a source.
+  if (value.includes('](history:'))
+    throw new Error('Citations are tool-managed; pass sourceIds instead');
+  if (/^#{1,6}\s/.test(value))
+    throw new Error('Fact text must not start with a heading');
   return value;
 }
 

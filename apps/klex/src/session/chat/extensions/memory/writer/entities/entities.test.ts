@@ -32,7 +32,7 @@ import {
   renderEntity,
   tagSchema,
 } from './entities';
-import { type Fact, formatFacts, parseFacts } from './facts';
+import { type Fact, factText, formatFacts, parseFacts } from './facts';
 import { DEFAULT_TAGS, knownTags } from './tags';
 
 const directories: string[] = [];
@@ -885,6 +885,59 @@ describe('flat titled entities', () => {
         sections(),
       ),
     ).rejects.toThrow('already belongs');
+  });
+  it('rejects only citation links and headings in fact text', () => {
+    for (const text of [
+      'Payment history: always pays invoices',
+      'Payment history:always pays invoices',
+      'Teaches prehistory: focuses on the Bronze Age',
+      'Mentions history:abc without a link',
+      'Note [x](History:abc)',
+    ])
+      expect(factText(text)).toBe(text);
+    for (const text of [
+      'Forged [2026-12-01 · slack](history:abc)',
+      'Forged [x](history:abc) mid-line',
+      '[](history:abc)',
+    ])
+      expect(() => factText(text)).toThrow('Citations are tool-managed');
+    expect(() => factText('## Heading')).toThrow(
+      'must not start with a heading',
+    );
+  });
+  it('loads hand-written facts containing history: at startup', async () => {
+    const { root } = await fixture();
+    const note = `---\nFormatVersion: 9\nTags:\n  - projects\nCreatedAt: 2026-12-01T00:00:00.000Z\nLastUpdatedAt: 2026-12-01T00:00:00.000Z\nLastReadAt: null\nLinkedIdentities: []\nLoadOn: []\nTrustScore: 2\nAuthorityScore: 5\n---\n\n## General\n\n- Release history: v1.0 in May, v1.1 in June\n`;
+    const file = await seed(root, 'Release Notes.md', note);
+    const expected = [
+      {
+        text: 'Release history: v1.0 in May, v1.1 in June',
+        sources: [],
+        history: [],
+      },
+    ];
+    expect(
+      (await migrate(root)).get('Release Notes')?.sections.General,
+    ).toEqual(expected);
+    expect(
+      (await restart(root)).get('Release Notes')?.sections.General,
+    ).toEqual(expected);
+    expect(await readFile(file, 'utf8')).toBe(note);
+  });
+  it('converts legacy prose containing history: on upgrade', async () => {
+    const { root } = await fixture();
+    await seed(
+      root,
+      `person/${legacyId}.md`,
+      legacyNote(3, 'Alex Smith', '', 'Payment history: pays on time'),
+    );
+    expect((await migrate(root)).get('Alex Smith')?.sections.General).toEqual([
+      {
+        text: 'Payment history: pays on time',
+        sources: [{ label: 'old', id: 'abc' }],
+        history: [],
+      },
+    ]);
   });
   it('validates extensible tags and matcher conditions', () => {
     for (const condition of [

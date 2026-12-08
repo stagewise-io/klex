@@ -208,6 +208,15 @@ describe('memory writer tools', () => {
     expect(f.entities.list()[0]?.sections.General?.[0]?.sources).toEqual([
       { label: 'unknown date · agent', id: 'live' },
     ]);
+    expect(
+      await call(tools, 'createEntity', {
+        ...create('live', 'Purchase history: three orders in 2026'),
+        fields: { title: 'Buyer', tags: ['people'] },
+      }),
+    ).toMatchObject({ status: 'created' });
+    expect(f.entities.get('Buyer')?.sections.General?.[0]?.text).toBe(
+      'Purchase history: three orders in 2026',
+    );
     vi.mocked(f.activities.readPage).mockResolvedValue(null);
     expect(
       await call(tools, 'createEntity', {
@@ -1170,7 +1179,7 @@ describe('memory writer tools', () => {
         {
           op: 'add',
           section: 'General',
-          text: 'history:forged',
+          text: 'Forged [2026-12-01 · slack](history:forged)',
           sourceIds: [source],
         },
       ],

@@ -34,8 +34,9 @@ export function factText(text: string): string {
   if (!value) throw new Error('Fact text must not be empty');
   if (value.length > MAX_FACT_LENGTH)
     throw new Error(`Fact exceeds ${MAX_FACT_LENGTH} characters`);
-  if (/history:|^#{1,6}\s/.test(value))
-    throw new Error('Citations and headings are tool-managed');
+  if (/\]\(history:/.test(value))
+    throw new Error('Citation links are tool-managed');
+  if (/^#{1,6}\s/.test(value)) throw new Error('Headings are tool-managed');
   return value;
 }
 

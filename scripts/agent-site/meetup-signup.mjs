@@ -96,6 +96,13 @@ class MeetupSignup {
   }
 
   async response(request, body) {
+    // Checked first so an invalid request can probe configuration without writing.
+    if (!this.token && !this.dryRun)
+      return problem(
+        503,
+        'SIGNUP_UNAVAILABLE',
+        'Signups are not configured on this deployment.',
+      );
     let fields;
     try {
       fields = await this.parse(request, body);
@@ -112,12 +119,6 @@ class MeetupSignup {
     if (email.length > 254 || !EMAIL.test(email))
       return problem(400, 'INVALID_EMAIL', 'Enter a valid email address.');
     if (this.dryRun) return ok();
-    if (!this.token)
-      return problem(
-        503,
-        'SIGNUP_UNAVAILABLE',
-        'Signups are not configured on this deployment.',
-      );
     try {
       const record = await this.upsertPerson(email);
       if (this.list)

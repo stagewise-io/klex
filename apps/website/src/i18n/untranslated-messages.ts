@@ -8,9 +8,10 @@ import type { Translations } from './messages.ts';
  */
 const untranslated = [
   'What customers say about their Klex Bots',
-  'Our bot keeps an eye on Shopify for us and tells the team in Teams what to reorder before anything sells out.',
-  'We build an AI agent for accounting, so of course a bot runs our pipeline too. It books demos while we build.',
-  'Every new terminal used to cost us a week of spreadsheet cleanup. Now our bot does it, and our engineers stay on the product.',
+  'Our bots work our Shopify store with us: analytics, product data, competitor moves. We brief them in Teams, they get it done.',
+  'I drop a name into Attio, our bot does the research. When an idea hits, I just call it and talk it through.',
+  'Our bot runs our coding agents on cloud machines. It picks up our T3 threads and keeps every one up to date and working.',
+  'We run stagewise on Klex Bots. Go-to-market, support, marketing, coding, product management: every part of the company.',
 ] as const;
 
 const english = (source: string): Translations => [

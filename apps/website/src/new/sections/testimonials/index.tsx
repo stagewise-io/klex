@@ -10,8 +10,8 @@ import { StaticMascot } from '../../static-mascot';
 import { loopCarousel } from './carousel';
 
 /**
- * TODO(KLEX-116): the quotes are drafts written by us and still need each
- * customer's sign-off.
+ * TODO(KLEX-116): the quotes are our wording of each customer's real usage
+ * and still need their sign-off.
  */
 const testimonials: {
   bot: keyof typeof testimonialLooks;
@@ -28,7 +28,7 @@ const testimonials: {
     person: 'Minever Zevker',
     photo: '/customers/minever-zevker.webp',
     quote:
-      'Our bot keeps an eye on Shopify for us and tells the team in Teams what to reorder before anything sells out.',
+      'Our bots work our Shopify store with us: analytics, product data, competitor moves. We brief them in Teams, they get it done.',
   },
   {
     bot: 'kontori',
@@ -37,7 +37,7 @@ const testimonials: {
     person: 'Marcel Banmann',
     photo: '/customers/marcel-banmann.webp',
     quote:
-      'We build an AI agent for accounting, so of course a bot runs our pipeline too. It books demos while we build.',
+      'I drop a name into Attio, our bot does the research. When an idea hits, I just call it and talk it through.',
   },
   {
     bot: 'rebulk',
@@ -46,7 +46,16 @@ const testimonials: {
     person: 'Cole Robertson',
     photo: '/customers/cole-robertson.webp',
     quote:
-      'Every new terminal used to cost us a week of spreadsheet cleanup. Now our bot does it, and our engineers stay on the product.',
+      'Our bot runs our coding agents on cloud machines. It picks up our T3 threads and keeps every one up to date and working.',
+  },
+  {
+    bot: 'stagewise',
+    company: 'stagewise',
+    logo: { src: '/customers/stagewise-logo.svg', width: 591, height: 120 },
+    person: 'Julian Götze',
+    photo: '/customers/julian-goetze.webp',
+    quote:
+      'We run stagewise on Klex Bots. Go-to-market, support, marketing, coding, product management: every part of the company.',
   },
 ];
 

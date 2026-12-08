@@ -2,6 +2,16 @@
 
 All notable Klex changes are documented here.
 
+## 0.47.1 (2026-12-08)
+
+### Bug Fixes
+
+- repair tool calls in userless history and describe omitted inputs accurately (ee7bad3)
+- bound parsed tool arguments and multi-part tool results as a whole (d52049a)
+- keep the raw arguments of a repaired tool call in its error text (fe5a939)
+- cap replayed tool calls and results at the provider length limit (c78c6b0)
+- repair replayed tool-call arguments that are not a JSON object (fe47a64)
+
 ## 0.47.0 (2026-12-08)
 
 ### Features

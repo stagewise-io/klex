@@ -160,4 +160,38 @@ describe('checkAndFixHistory', () => {
       'output-error',
     );
   });
+
+  it('replaces arguments of an interrupted tool call that are not a JSON object', () => {
+    const part = {
+      ...makeToolPart('input-streaming'),
+      input: undefined,
+      rawInput: '{"query": "trunc',
+    } as ExtendedUIMessage['parts'][number];
+    const history = [makeMessage('assistant', [part])];
+    const { repaired } = checkAndFixHistory(history);
+    expect(repaired.map(({ kind }) => kind)).toEqual([
+      'unfinished',
+      'invalid_input',
+    ]);
+    expect(history[0]?.parts[0]).toMatchObject({
+      state: 'output-error',
+      input: {},
+    });
+    expect(history[0]?.parts[0]).not.toHaveProperty('rawInput');
+  });
+
+  it('keeps valid arguments and skips provider-executed calls', () => {
+    const providerCall = {
+      ...makeToolPart('output-available', 'call-2'),
+      input: 'raw provider input',
+      providerExecuted: true,
+    } as ExtendedUIMessage['parts'][number];
+    const history = [
+      makeMessage('assistant', [makeToolPart('output-error'), providerCall]),
+    ];
+    expect(checkAndFixHistory(history).repaired).toEqual([]);
+    expect(
+      (history[0]?.parts[1] as Record<string, unknown> | undefined)?.input,
+    ).toBe('raw provider input');
+  });
 });

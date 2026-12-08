@@ -487,6 +487,10 @@ function providerRejectionAttributes(error: unknown): Attributes {
       attributes[`klex.provider.error.${field}`] = value;
     }
   }
+  // The rejected request field, e.g. `input[57].arguments`: a path, not text.
+  const param = eventField(envelope, 'param');
+  if (typeof param === 'string' && /^[\w.\-[\]]{1,128}$/.test(param))
+    attributes['klex.provider.error.param'] = param;
   return attributes;
 }
 

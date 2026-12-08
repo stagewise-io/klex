@@ -551,6 +551,7 @@ describe('Step — decision: skip', () => {
             (p as Record<string, unknown>).errorText =
               'The tool call was not executed for unknown reasons. Try again.';
             repaired.push({
+              kind: 'unfinished',
               messageId: msg.id,
               partType: p.type,
               toolCallId: p.toolCallId,
@@ -662,6 +663,7 @@ describe('Step — decision: proceed', () => {
             (p as Record<string, unknown>).errorText =
               'The tool call was not executed for unknown reasons. Try again.';
             repaired.push({
+              kind: 'unfinished',
               messageId: msg.id,
               partType: p.type,
               toolCallId: p.toolCallId,

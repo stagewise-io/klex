@@ -22,6 +22,7 @@ import { toWellFormedDeep } from '@/shared-utilities/text';
 
 import type { ExtendedUIMessage } from '../message-types';
 import type { AgentTools } from '../tools';
+import { repairModelToolCallInputs } from './tool-call-input';
 import { toolsWithoutExecute } from './tools-without-execute';
 
 export type StreamedGenerationOutput = {
@@ -116,6 +117,21 @@ export async function runStreamedGeneration(
   // Capture the original so the classifier sees the real APICallError.
   let streamError: unknown;
 
+  // Extensions may rewrite model messages after conversion; recheck here.
+  const { messages: modelMessages, repairedToolCallIds } =
+    repairModelToolCallInputs(params.modelMessages);
+  if (repairedToolCallIds.length > 0) {
+    params.logger.warn(
+      {
+        'event.name': 'generation.tool_input_repaired',
+        generationId: id,
+        sessionId: params.sessionId,
+        toolCallIds: repairedToolCallIds,
+      },
+      'Replaced replayed tool-call arguments that were not a JSON object',
+    );
+  }
+
   const result = streamText({
     model: params.model,
     tools: toWellFormedDeep(toolsWithoutExecute(params.tools)),
@@ -166,7 +182,7 @@ export async function runStreamedGeneration(
     }),
     maxRetries: 0,
     ...(params.reasoning !== undefined && { reasoning: params.reasoning }),
-    messages: toWellFormedDeep(params.modelMessages),
+    messages: toWellFormedDeep(modelMessages),
     ...(params.providerOptions !== undefined && {
       providerOptions: toWellFormedDeep(params.providerOptions),
     }),

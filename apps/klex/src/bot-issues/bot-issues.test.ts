@@ -126,6 +126,45 @@ describe('bot issues', () => {
     );
   });
 
+  it('exports the provider error envelope, with its message only when allowed', () => {
+    const rejected = Object.assign(new Error("Invalid 'input[57].arguments'"), {
+      name: 'AI_APICallError',
+      statusCode: 400,
+      data: {
+        error: {
+          message:
+            "Invalid 'input[57].arguments': the full provider text, key sk-abcdefghijklmnopqrstuvwx",
+          type: 'invalid_request_error',
+          code: 'invalid_value',
+          param: 'input[57].arguments',
+        },
+      },
+    });
+    const basic = capturedLogs();
+    createBotIssues({
+      logging: basic.logging,
+      exportMessages: () => false,
+    }).report(turnFailure(rejected));
+    expect(
+      JSON.parse(String(basic.records[0]?.['klex.issue.provider_error'])),
+    ).toEqual({
+      statusCode: 400,
+      code: 'invalid_value',
+      type: 'invalid_request_error',
+      param: 'input[57].arguments',
+    });
+    const managed = capturedLogs();
+    createBotIssues({
+      logging: managed.logging,
+      exportMessages: () => true,
+    }).report(turnFailure(rejected));
+    const exported = JSON.parse(
+      String(managed.records[0]?.['klex.issue.provider_error']),
+    ) as { message: string };
+    expect(exported.message).toContain('the full provider text');
+    expect(exported.message).not.toContain('sk-abcdefghijklmnopqrstuvwx');
+  });
+
   it('resolves by scope and logs a reopened issue immediately', () => {
     const { logging, records } = capturedLogs();
     const sink: BotIssueSink = { record: vi.fn(), resolve: vi.fn() };

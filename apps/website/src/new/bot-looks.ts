@@ -56,4 +56,5 @@ export const testimonialLooks = {
   'miss-minevas': { color: '#c8e7a7', shape: BODY_SHAPES[1] },
   kontori: { color: '#ffbdd7', shape: collaborationShapes.antenna },
   rebulk: heroLooks.kristine,
+  stagewise: klexLook,
 } satisfies typeof heroLooks;

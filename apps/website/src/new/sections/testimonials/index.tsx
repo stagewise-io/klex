@@ -13,16 +13,34 @@ import { copiesNeeded, loopCarousel } from './carousel';
  * TODO(KLEX-116): the quotes are our wording of each customer's real usage
  * and still need their sign-off.
  */
-const testimonials: {
+const allTestimonials: {
   bot: keyof typeof testimonialLooks;
   company: string;
-  logo: { src: string; width: number; height: number };
+  /** Kept in the code but left out of the carousel, e.g. until sign-off. */
+  hidden?: true;
+  /** `stacked` wordmarks need more height to stay legible. */
+  logo: { src: string; width: number; height: number; stacked?: true };
   person: string;
   photo: string;
   quote: Message;
 }[] = [
   {
+    bot: 'hugging-sox',
+    company: 'Hugging Sox',
+    logo: {
+      src: '/customers/hugging-sox-logo.webp',
+      width: 211,
+      height: 129,
+      stacked: true,
+    },
+    person: 'Noah Yildiz',
+    photo: '/customers/noah-yildiz.webp',
+    quote:
+      'Our bots handle the busywork behind our sock shop: sales numbers, product listings, what competitors are up to. We just set the direction.',
+  },
+  {
     bot: 'miss-minevas',
+    hidden: true, // Off the carousel for now; delete this line to show it again.
     company: 'Miss Mineva’s',
     logo: { src: '/customers/miss-minevas-logo.webp', width: 360, height: 59 },
     person: 'Minever Zevker',
@@ -39,16 +57,16 @@ const testimonials: {
     quote:
       'I drop a name into Attio, our bot does the research. When an idea hits, I just call it and talk it through.',
   },
-  // Rebulk is hidden until Cole signs off on the quote; uncomment to show it.
-  // {
-  //   bot: 'rebulk',
-  //   company: 'Rebulk',
-  //   logo: { src: '/customers/rebulk-logo.webp', width: 360, height: 88 },
-  //   person: 'Cole Robertson',
-  //   photo: '/customers/cole-robertson.webp',
-  //   quote:
-  //     'Our bot runs our coding agents on cloud machines. It picks up our T3 threads and keeps every one up to date and working.',
-  // },
+  {
+    bot: 'rebulk',
+    hidden: true, // Until Cole signs off on the quote.
+    company: 'Rebulk',
+    logo: { src: '/customers/rebulk-logo.webp', width: 360, height: 88 },
+    person: 'Cole Robertson',
+    photo: '/customers/cole-robertson.webp',
+    quote:
+      'Our bot runs our coding agents on cloud machines. It picks up our T3 threads and keeps every one up to date and working.',
+  },
   {
     bot: 'stagewise',
     company: 'stagewise',
@@ -59,6 +77,8 @@ const testimonials: {
       'We run stagewise on Klex Bots. Go-to-market, support, marketing, coding, product management: every part of the company.',
   },
 ];
+
+const testimonials = allTestimonials.filter(({ hidden }) => !hidden);
 
 // The prerendered count; wide tracks get more copies once they are measured.
 const initialCopies = 5;
@@ -76,6 +96,7 @@ function Testimonial({
         </span>
         <img
           className="new-testimonial-logo"
+          data-stacked={testimonial.logo.stacked}
           src={testimonial.logo.src}
           alt={testimonial.company}
           width={testimonial.logo.width}

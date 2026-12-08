@@ -159,7 +159,7 @@ function HeroBot({
     height - floorLift - copyBottom - (mobile ? 300 : 340),
   );
   const arcTop = mobile ? Math.min(150, availableLift) : availableLift;
-  // Lower the middle pair into a shallow arc. Keep the bottom link clear
+  // Lower the middle pair into a shallow arc. Keep the testimonials clear
   // on short desktops and retain the compact phone layout.
   const arcDip = mobile
     ? compact
@@ -584,12 +584,6 @@ function HeroTeam({ entrance }: { entrance: Promise<void> }) {
     const timer = window.setTimeout(reveal, walkAfter);
     return () => window.clearTimeout(timer);
   }, [started, reducedMotion]);
-
-  // Reveal the "See how…" link when the team is ready to use its apps.
-  useEffect(() => {
-    if (!ready && !reducedMotion) return;
-    stage.current?.closest('.new-hero')?.classList.add('has-apps');
-  }, [ready, reducedMotion]);
 
   // While the ground tilts into place, project where each bot stands right
   // now through the floor's current transform, so the team walks on the

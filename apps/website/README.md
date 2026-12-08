@@ -18,6 +18,18 @@ The press page links to the brand kit and explains the product and stagewise tea
 
 Validate the resource markup with `pnpm exec vitest run apps/website/src/new/resources/resources.test.ts` and the website build. Both resource pages initialize the same analytics module as the homepage.
 
+## Meetup signup page
+
+`/meetup` is a noindex, mobile-first page with a single email field, linked from event QR codes. It is excluded from the sitemap, agent indexes and Markdown mirrors in `discovery.config.json`. The form posts to `POST /api/meetup-signup`, handled by `scripts/agent-site/meetup-signup.mjs` inside the packaged site function.
+
+The handler looks up an Attio Person by email and creates one only if none exists, so existing contacts keep their other email addresses. When `ATTIO_MEETUP_LIST` is set, it also adds the person to that Attio list, which records the meetup as the source. Configure these server-side Vercel environment variables (not `VITE_` variables):
+
+- `ATTIO_MEETUP_API_TOKEN`: Attio workspace API token with `record_permission:read-write`, `object_configuration:read`, `list_entry:read-write` and `list_configuration:read`. Without it, the endpoint returns 503.
+- `ATTIO_MEETUP_LIST`: optional list slug or ID whose parent object is People.
+- `MEETUP_SIGNUP_DRY_RUN=true`: accepts valid submissions without calling Attio. Use it for local previews and tests only.
+
+Run `MEETUP_SIGNUP_DRY_RUN=true pnpm --filter @klex/website preview` after a build to try the form locally. Validate the handler with `pnpm exec vitest run scripts/agent-site/meetup-signup.test.mjs`.
+
 ## Logo context menu
 
 The header and footer Klex logos on `/`, `/brand`, and `/press` open the shared UI context menu on right-click or long press. It offers the square logo SVG, logo + wordmark SVG, and a link to `/brand`. Downloads match the site theme when the menu opens. Normal clicks still navigate home. The menu uses the shared accessible context-menu component and cleans up its React roots on hot reload.

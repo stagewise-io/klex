@@ -216,6 +216,18 @@ Registered-startup tests cover preservation, policy persistence, repeat startup,
 older-reader rejection, invalid/newer data, and rollback/retry. Valid installations
 need no manual recovery.
 
+Config schema 17 adds an optional ISO `addedAt` to both MCP server variants
+through a 16→17 step that validates and returns the payload unchanged; existing
+entries get no invented time. The baseline is release `v0.47.1` (config schema
+16, compatibility 8, minimum 0.47.0). This is a schema migration from 16/8 to
+17/8, minimum Klex 0.48.0: schema-16 readers are strict and must not open
+entries that carry `addedAt`. The `mcp-oauth` store gains an optional
+`connectedAt` per server entry as a compatible additive change (schema and
+compatibility stay 1/1): every object boundary there already preserves unknown
+fields, and older readers ignore it. Registered-startup tests cover the frozen
+v16 fixture, repeat startup, older-reader rejection, invalid/newer data, and
+rollback/retry. Valid installations need no manual recovery.
+
 `local-data-migrations/` groups frozen snapshots by store and transition:
 
 ```text

@@ -74,6 +74,11 @@ const serverOAuthStateSchema = z
       .default({}),
     clientRedirectUrlsByIssuer: z.record(z.string(), z.url()).default({}),
     codeVerifier: z.string().optional(),
+    /**
+     * First successful connect to this namespace and URL (ISO). Kept through
+     * `invalidate()`, so a revoked server still reads as connected once.
+     */
+    connectedAt: z.string().optional(),
     discoveryState: oauthDiscoveryStateSchema.optional(),
     lastTokenIssuer: z.string().optional(),
     tokensByIssuer: z.record(z.string(), storedOAuthTokensSchema).default({}),
@@ -252,6 +257,65 @@ export class McpOAuthStore {
     return persistence;
   }
 
+  /** Records the first successful connect once and returns the stored time. */
+  public async markConnected(serverName: string, at: string): Promise<string> {
+    let connectedAt = at;
+    await this.mutate((data) => {
+      const server = this.getOrCreateServer(data, serverName);
+      if (server.connectedAt) {
+        connectedAt = server.connectedAt;
+        return false;
+      }
+      server.connectedAt = at;
+    });
+    return connectedAt;
+  }
+
+  /**
+   * Lists first-connect times by store key. `legacyKeys` name entries of
+   * servers configured before `connectedAt` existed: those count as connected
+   * when they still hold tokens and are stamped with `at` once, so the fact
+   * survives a later revocation. Every other entry is stamped only by a
+   * successful connect.
+   */
+  public async connectedAtByServer(
+    at: string,
+    legacyKeys: ReadonlySet<string> = new Set(),
+  ): Promise<Map<string, string>> {
+    const result = new Map<string, string>();
+    await this.mutate((data) => {
+      let changed = false;
+      for (const [key, server] of Object.entries(data.servers)) {
+        if (
+          !server.connectedAt &&
+          legacyKeys.has(key) &&
+          server.lastTokenIssuer &&
+          server.tokensByIssuer[server.lastTokenIssuer]
+        ) {
+          server.connectedAt = at;
+          changed = true;
+        }
+        if (server.connectedAt) result.set(key, server.connectedAt);
+      }
+      if (!changed) return false;
+    });
+    return result;
+  }
+
+  /** Forgets the first-connect time of every URL used by this namespace. */
+  public async clearConnectedAt(namespace: string): Promise<void> {
+    await this.mutate((data) => {
+      let changed = false;
+      for (const [key, server] of Object.entries(data.servers)) {
+        if (!key.startsWith(`${namespace}\u0000`) || !server.connectedAt)
+          continue;
+        delete server.connectedAt;
+        changed = true;
+      }
+      if (!changed) return false;
+    });
+  }
+
   public async summarize(serverName: string): Promise<OAuthStoreSummary> {
     const server = await this.readServer(serverName);
     const current = server?.lastTokenIssuer
@@ -360,7 +424,23 @@ export class McpOAuthStore {
     return created;
   }
 
-  private async mutate(
+  /** Lets a draft store forward to the persistent store it was promoted to. */
+  protected static forwardMutation(
+    store: McpOAuthStore,
+    update: (data: OAuthStoreData) => undefined | false,
+    signal?: AbortSignal,
+  ): Promise<void> {
+    return store.mutate(update, signal);
+  }
+
+  protected static forwardRead(
+    store: McpOAuthStore,
+    serverName: string,
+  ): Promise<ServerOAuthState | undefined> {
+    return store.readServer(serverName);
+  }
+
+  protected async mutate(
     update: (data: OAuthStoreData) => undefined | false,
     signal?: AbortSignal,
   ): Promise<void> {
@@ -386,7 +466,7 @@ export class McpOAuthStore {
     return document.payload;
   }
 
-  private async readServer(
+  protected async readServer(
     serverName: string,
   ): Promise<ServerOAuthState | undefined> {
     await this.mutationQueue;
@@ -401,5 +481,83 @@ export class McpOAuthStore {
       KLEX_VERSION,
       this.metadata,
     );
+  }
+}
+
+/**
+ * OAuth state of a draft MCP server: held in memory only, so an interrupted or
+ * abandoned sign-in leaves no client secret or token on disk. `promote` hands
+ * the state to the persistent store in one write; afterwards every read and
+ * write goes there, so the live connection keeps its refreshed tokens. After
+ * `discard` the state is gone and late writes land nowhere.
+ */
+export class McpDraftOAuthStore extends McpOAuthStore {
+  private data: OAuthStoreData | undefined = { servers: {} };
+  private promoted = false;
+  private queue: Promise<void> = Promise.resolve();
+
+  public constructor(private readonly persistent: McpOAuthStore) {
+    // Never read or written: every access goes through the overrides below.
+    super('draft/credentials/mcp-oauth.json');
+  }
+
+  /**
+   * Writes the held state to the persistent store in one write, replacing
+   * whatever an earlier owner of the name left under `serverName`, and stamps
+   * that entry `connectedAt`. Rejects once discarded.
+   */
+  public promote(serverName: string, connectedAt: string): Promise<void> {
+    const promotion = this.queue.then(async () => {
+      const held = this.data;
+      if (!held) throw new Error('MCP OAuth draft was discarded');
+      await McpOAuthStore.forwardMutation(this.persistent, (data) => {
+        Object.assign(data.servers, held.servers);
+        data.servers[serverName] = {
+          clientInformationByIssuer: {},
+          clientRedirectUrlsByIssuer: {},
+          tokensByIssuer: {},
+          ...held.servers[serverName],
+          connectedAt,
+        };
+      });
+      this.data = undefined;
+      this.promoted = true;
+    });
+    this.queue = promotion.catch(() => undefined);
+    return promotion;
+  }
+
+  /** Drops the held state and returns it, e.g. for token revocation. */
+  public discard(): ServerOAuthState[] {
+    if (this.promoted || !this.data) return [];
+    const states = Object.values(this.data.servers);
+    this.data = undefined;
+    return states;
+  }
+
+  protected override async mutate(
+    update: (data: OAuthStoreData) => undefined | false,
+    signal?: AbortSignal,
+  ): Promise<void> {
+    const mutation = this.queue.then(async () => {
+      if (this.promoted)
+        return McpOAuthStore.forwardMutation(this.persistent, update, signal);
+      signal?.throwIfAborted();
+      if (!this.data) return;
+      const next = structuredClone(this.data);
+      if (update(next) !== false && this.data) this.data = next;
+    });
+    this.queue = mutation.catch(() => undefined);
+    await mutation;
+  }
+
+  protected override async readServer(
+    serverName: string,
+  ): Promise<ServerOAuthState | undefined> {
+    await this.queue;
+    if (this.promoted)
+      return McpOAuthStore.forwardRead(this.persistent, serverName);
+    const server = this.data?.servers[serverName];
+    return server ? structuredClone(server) : undefined;
   }
 }

@@ -30,6 +30,12 @@ export interface OAuthAuthorizationSessionContext {
   serverName: string;
   /** Remote MCP server URL. */
   serverUrl: string;
+  /**
+   * False for attempts nobody asked to sign in to (startup, reconnects). The
+   * cloud adapter then fails instead of parking an authorization no one will
+   * open. Absent means interactive.
+   */
+  interactive?: boolean;
 }
 
 export interface OAuthAuthorizationSessionFactory {

@@ -217,7 +217,7 @@ describe('config v2', () => {
 
   it('advances compatibility metadata for consult model selection', async () => {
     expect(CONFIG_STORE_DEFINITION.compatibilityVersion).toBe(8);
-    expect(CONFIG_STORE_DEFINITION.minimumKlexVersion).toBe('0.47.0');
+    expect(CONFIG_STORE_DEFINITION.minimumKlexVersion).toBe('0.48.0');
 
     const dataDirectory = await directory();
     await writeFile(
@@ -1072,7 +1072,7 @@ describe('config v2', () => {
 
   it('records the current config compatibility metadata', async () => {
     expect(CONFIG_STORE_DEFINITION.compatibilityVersion).toBe(8);
-    expect(CONFIG_STORE_DEFINITION.minimumKlexVersion).toBe('0.47.0');
+    expect(CONFIG_STORE_DEFINITION.minimumKlexVersion).toBe('0.48.0');
 
     const dataDirectory = await directory();
     await writeFile(
@@ -1735,7 +1735,11 @@ describe('config v2', () => {
       }),
     ]);
     expect(config.getMcpServers()).toEqual({
-      local: { command: 'node', args: ['server.js'] },
+      local: {
+        command: 'node',
+        args: ['server.js'],
+        addedAt: expect.any(String),
+      },
     });
     expect(config.get().providers['openai-main']).toMatchObject({
       type: 'openai',
@@ -1791,6 +1795,7 @@ describe('config v2', () => {
         ...(type === undefined ? {} : { type }),
         url: 'https://pending.example/mcp',
         approvalRequired: true,
+        addedAt: expect.any(String),
       });
       await config.close();
     },
@@ -1819,7 +1824,10 @@ describe('config v2', () => {
         requireApprovalForAutonomousHttp: true,
       });
 
-      expect(updated.mcpServers.local).toEqual(server);
+      expect(updated.mcpServers.local).toEqual({
+        ...server,
+        addedAt: expect.any(String),
+      });
       await config.close();
     },
   );
@@ -1858,11 +1866,13 @@ describe('config v2', () => {
               requireApprovalForAutonomousHttp,
             });
 
-            expect(updated.mcpServers[name]).toEqual(
-              requireApprovalForAutonomousHttp && !allowAutonomousMcpServers
-                ? { ...input, approvalRequired: true }
-                : input,
-            );
+            expect(updated.mcpServers[name]).toEqual({
+              ...input,
+              ...(requireApprovalForAutonomousHttp && !allowAutonomousMcpServers
+                ? { approvalRequired: true }
+                : {}),
+              addedAt: expect.any(String),
+            });
           }
         }
       }

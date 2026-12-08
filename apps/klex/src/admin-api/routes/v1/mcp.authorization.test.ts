@@ -94,6 +94,7 @@ describe('PUT /v1/mcp-servers/{name}/authorization', () => {
 
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({
+      status: 'pending',
       id: 'auth-1',
       serverName: 'qonto',
       serverUrl: 'https://qonto.example/mcp',
@@ -165,7 +166,6 @@ describe('PUT /v1/mcp-servers/{name}/authorization', () => {
     ['approval_required', 409, 'approval_required'],
     ['unsupported_transport', 409, 'unsupported_transport'],
     ['manual_credentials', 409, 'manual_credentials'],
-    ['already_connected', 409, 'already_connected'],
     ['not_running', 503, 'not_running'],
     ['unavailable', 503, 'cloud_unavailable'],
     ['timeout', 504, 'authorization_timeout'],
@@ -180,6 +180,43 @@ describe('PUT /v1/mcp-servers/{name}/authorization', () => {
 
     expect(response.status).toBe(status);
     expect(await response.json()).toMatchObject({ code });
+  });
+
+  it('answers a server that connected without sign-in with 200', async () => {
+    const response = await app(
+      makeDeps({
+        requestAuthorization: vi.fn(
+          async (): Promise<RequestAuthorizationResult> => ({
+            outcome: 'already_connected',
+          }),
+        ),
+      }),
+    ).request(put('/v1/mcp-servers/qonto/authorization'));
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({
+      status: 'already_connected',
+      serverName: 'qonto',
+    });
+  });
+
+  it('answers a failed attempt with its fixed public reason', async () => {
+    const response = await app(
+      makeDeps({
+        requestAuthorization: vi.fn(
+          async (): Promise<RequestAuthorizationResult> => ({
+            outcome: 'connect_failed',
+            message: 'The server could not be reached.',
+          }),
+        ),
+      }),
+    ).request(put('/v1/mcp-servers/qonto/authorization'));
+
+    expect(response.status).toBe(502);
+    expect(await response.json()).toEqual({
+      error: 'The server could not be reached.',
+      code: 'connect_failed',
+    });
   });
 });
 

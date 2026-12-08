@@ -124,7 +124,7 @@ export const createMcpServerRoute = createRoute({
   tags: ['MCP Servers'],
   summary: 'Add an MCP server',
   description:
-    'Adds a new MCP server configuration. The body must include a non-empty "name" plus either stdio configuration or HTTP configuration. Remote HTTP servers automatically negotiate MCP OAuth when challenged unless an Authorization header is configured.',
+    'Adds a new MCP server configuration. The body must include a non-empty "name" plus either stdio configuration or HTTP configuration. Remote HTTP servers automatically negotiate MCP OAuth when challenged unless an Authorization header is configured. With "draft": true an HTTP server is held in memory only: it is not listed, has no tools, and is saved only once its first connect through PUT /v1/mcp-servers/{name}/authorization succeeds. Any other end of that attempt (cancel, denial, expiry, failed exchange, connect error) discards it with its OAuth state. Re-adding a draft name replaces the draft. A draft must use automatic OAuth (no Authorization header) and expires after 20 minutes.',
   request: {
     body: {
       content: {
@@ -165,14 +165,22 @@ export function createMcpServer(
   deps: McpRouteDependencies,
 ): RouteHandler<typeof createMcpServerRoute> {
   return async (c) => {
-    const { name, ...serverConfig } = c.req.valid('json');
-    const server: McpServerConfig = serverConfig;
+    const body = c.req.valid('json');
 
     try {
-      await deps.config.addMcpServer(name, server);
+      if ('draft' in body) {
+        const { name, draft, ...server } = body;
+        if (draft) await deps.mcp.addDraftServer(name, server);
+        else await deps.config.addMcpServer(name, server);
+      } else {
+        const { name, ...server } = body;
+        await deps.config.addMcpServer(name, server);
+      }
       return c.json(serverListResponse(deps.mcp), 201);
     } catch (error) {
       if (error instanceof ConfigValidationError) {
+        if (error.code === 'validation' && 'draft' in body && body.draft)
+          return c.json({ error: error.message, code: 'invalid_draft' }, 400);
         return c.json({ error: error.message, code: 'server_exists' }, 409);
       }
       deps.logger.error({ error }, 'MCP server create failed');
@@ -295,10 +303,12 @@ export function updateMcpServer(
 
         if (!('command' in server)) delete server.approvalRequired;
 
-        if (!latest.mcpServers[name])
+        const existing = latest.mcpServers[name];
+        if (!existing)
           throw new ConfigValidationError('MCP server not found', {
             code: 'not_found',
           });
+        if (existing.addedAt) server = { ...server, addedAt: existing.addedAt };
         return {
           ...latest,
           mcpServers: { ...latest.mcpServers, [name]: server },

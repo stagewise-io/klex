@@ -391,6 +391,10 @@ const mcpServerInfoSchema = z
     authorization: mcpServerAuthorizationSchema.nullable(),
     lastError: mcpServerErrorSchema.nullable(),
     nextRetryAt: z.string().datetime().nullable(),
+    // First successful connect, persisted; survives revocation. Null for stdio.
+    connectedAt: z.string().datetime().nullable(),
+    // When the server was added to the config. Null for older entries.
+    addedAt: z.string().datetime().nullable(),
   })
   .openapi('McpServerInfo');
 
@@ -440,6 +444,9 @@ const createMcpServerBodySchema = z
         headers: z.record(z.string(), z.string()).optional(),
         versionNegotiation: mcpVersionNegotiationSchema.optional(),
         events: z.array(eventWatchConfigSchema).max(32).optional(),
+        // Kept in memory until the first connect through PUT …/authorization
+        // succeeds, then saved; any other end of that attempt discards it.
+        draft: z.boolean().optional(),
       })
       .strict(),
   ])
@@ -508,6 +515,21 @@ const mcpServerAuthorizationStartedSchema = z
     expiresAt: z.string().datetime(),
   })
   .openapi('McpServerAuthorizationStarted');
+
+// 200 answer of PUT …/authorization, discriminated by `status`.
+const mcpServerAuthorizationResultSchema = z
+  .union([
+    mcpServerAuthorizationStartedSchema.extend({
+      status: z.literal('pending'),
+    }),
+    z
+      .object({
+        status: z.literal('already_connected'),
+        serverName: z.string(),
+      })
+      .openapi('McpServerAlreadyConnected'),
+  ])
+  .openapi('McpServerAuthorizationResult');
 
 // Preserve issuer and error details for SDK callback validation. Other provider
 // extras such as `scope` are stripped rather than rejecting the callback.
@@ -1713,6 +1735,7 @@ export {
   knownModelIdParamSchema,
   knownModelSchema,
   knownModelsResponseSchema,
+  mcpServerAuthorizationResultSchema,
   mcpServerAuthorizationSchema,
   mcpServerAuthorizationStartedSchema,
   mcpServerErrorSchema,

@@ -126,6 +126,13 @@ export interface ConnectMcpServerOptions {
   signal: AbortSignal;
   realtimeMediaCapability?: RealtimeMediaExtensionCapability;
   cloudAuth?: CloudAuthProvider;
+  /** False: fail instead of parking a cloud authorization. Default true. */
+  interactiveAuthorization?: boolean;
+  /**
+   * Replaces the factory's persistent OAuth store for this attempt: a draft's
+   * memory-only store. Factories that build `oauth` themselves honor it.
+   */
+  oauthStore?: McpOAuthStore;
   onToolsChanged(connection: McpConnection): void;
   onEventsChanged?(connection: McpConnection): void;
   onPushNotification(
@@ -515,6 +522,9 @@ async function createOAuthTransportOptions(
   const session = await options.oauth.sessionFactory.start({
     serverName: options.namespace,
     serverUrl: options.config.url,
+    ...(options.interactiveAuthorization === false
+      ? { interactive: false }
+      : {}),
   });
   let callback: Promise<URLSearchParams> | undefined;
   const logger = options.oauth.logger;

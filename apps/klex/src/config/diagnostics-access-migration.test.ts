@@ -80,8 +80,8 @@ it('migrates frozen v15 through startup, persists the override, and blocks older
     ...payload,
     _klex: {
       ..._klex,
-      schemaVersion: 16,
-      minimumKlexVersion: '0.47.0',
+      schemaVersion: CONFIG_STORE_DEFINITION.schemaVersion,
+      minimumKlexVersion: CONFIG_STORE_DEFINITION.minimumKlexVersion,
       writtenByKlexVersion: '0.47.0',
     },
   });
@@ -131,7 +131,9 @@ it('restores a failed override migration and retries cleanly', async () => {
   ).rejects.toThrow(/restored/);
   expect(await readFile(path, 'utf8')).toBe(bytes);
   await start();
-  expect(JSON.parse(await readFile(path, 'utf8'))._klex.schemaVersion).toBe(16);
+  expect(JSON.parse(await readFile(path, 'utf8'))._klex.schemaVersion).toBe(
+    CONFIG_STORE_DEFINITION.schemaVersion,
+  );
 });
 
 it.each(['invalid', 'newer'])(
@@ -162,9 +164,12 @@ it('lets the pre-release build that wrote the new stores reopen them', async () 
     updatedAt: '2026-12-07T16:00:00.000Z',
   });
   const access = join(directory, 'diagnostics', 'access.json');
-  for (const file of [path, access])
+  for (const [file, store] of [
+    [path, CONFIG_STORE_DEFINITION],
+    [access, DIAGNOSTICS_ACCESS_STORE_DEFINITION],
+  ] as const)
     expect(JSON.parse(await readFile(file, 'utf8'))._klex).toMatchObject({
-      minimumKlexVersion: '0.47.0',
+      minimumKlexVersion: store.minimumKlexVersion,
       writtenByKlexVersion: KLEX_VERSION,
     });
   for (const store of [

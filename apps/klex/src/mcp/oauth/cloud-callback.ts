@@ -76,15 +76,19 @@ export function createCloudOAuthAuthorizationSessionFactory(
         redirectUrl,
         ...(clientMetadataUrl && { clientMetadataUrl }),
         authorize: ({ authorizationUrl, signal, state }) =>
-          options.registry.register(
-            {
-              serverName: context.serverName,
-              serverUrl: context.serverUrl,
-              authorizationUrl: authorizationUrl.toString(),
-              state,
-            },
-            { signal, timeoutMs },
-          ),
+          context.interactive === false
+            ? Promise.reject(
+                new Error('MCP OAuth authorization was not requested'),
+              )
+            : options.registry.register(
+                {
+                  serverName: context.serverName,
+                  serverUrl: context.serverUrl,
+                  authorizationUrl: authorizationUrl.toString(),
+                  state,
+                },
+                { signal, timeoutMs },
+              ),
         // Intentionally a no-op: `connectMcpServer` closes the session in a
         // `finally` block while the authorization promise is still awaited by
         // the caller, so cancelling the pending entry here would abort every

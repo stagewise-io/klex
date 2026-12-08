@@ -6,7 +6,7 @@ import type { Mcp } from '@/mcp';
 
 import {
   errorResponseSchema,
-  mcpServerAuthorizationStartedSchema,
+  mcpServerAuthorizationResultSchema,
   mcpServerNameParamSchema,
   oauthCallbackAcceptedSchema,
   oauthCallbackBodySchema,
@@ -25,7 +25,7 @@ export const startAuthorizationRoute = createRoute({
   tags: ['MCP Servers'],
   summary: 'Start or reuse a cloud-relayed MCP OAuth authorization',
   description:
-    'Drives a connection attempt for the named MCP server until it produces an authorization URL, then returns that URL together with the OAuth "state" to the caller. Without a client body, a live pending authorization is reused. Supplying a client replaces its credentials and restarts authorization. The returned "state" and authorization URL appear in no other response. Poll GET /v1/mcp-servers/{name} for the authorization lifetime. Requires an enrolled agent with a connected Klex Cloud tunnel.',
+    'Drives a connection attempt for the named MCP server or draft until it produces an authorization URL or ends. Answers 200 with status "pending" plus the URL and OAuth "state", or 200 with status "already_connected" when the server connected without a sign-in (a draft is saved by then). A failed attempt answers 502 with code "connect_failed" and a fixed reason that never quotes the upstream error. Without a client body, a live pending authorization is reused. Supplying a client replaces its credentials and restarts authorization. The returned "state" and authorization URL appear in no other response. Poll GET /v1/mcp-servers/{name} for the authorization lifetime. Requires an enrolled agent with a connected Klex Cloud tunnel.',
   request: {
     params: mcpServerNameParamSchema,
     body: {
@@ -51,9 +51,10 @@ export const startAuthorizationRoute = createRoute({
   responses: {
     200: {
       content: {
-        'application/json': { schema: mcpServerAuthorizationStartedSchema },
+        'application/json': { schema: mcpServerAuthorizationResultSchema },
       },
-      description: 'Authorization is pending user consent',
+      description:
+        'Authorization is pending user consent, or the server is already connected',
     },
     400: {
       content: { 'application/json': { schema: errorResponseSchema } },
@@ -65,8 +66,12 @@ export const startAuthorizationRoute = createRoute({
     },
     409: {
       content: { 'application/json': { schema: errorResponseSchema } },
+      description: 'MCP server cannot be authorized interactively',
+    },
+    502: {
+      content: { 'application/json': { schema: errorResponseSchema } },
       description:
-        'MCP server cannot be authorized interactively, or needs no authorization',
+        'The connection attempt failed (code "connect_failed"); a draft is discarded',
     },
     503: {
       content: { 'application/json': { schema: errorResponseSchema } },
@@ -110,6 +115,7 @@ export function startAuthorization(
       case 'pending':
         return c.json(
           {
+            status: 'pending' as const,
             id: result.authorization.id,
             serverName: result.authorization.serverName,
             serverUrl: result.authorization.serverUrl,
@@ -151,11 +157,8 @@ export function startAuthorization(
         );
       case 'already_connected':
         return c.json(
-          {
-            error: 'MCP server is already connected',
-            code: 'already_connected',
-          },
-          409,
+          { status: 'already_connected' as const, serverName: name },
+          200,
         );
       case 'not_running':
         return c.json(
@@ -178,6 +181,8 @@ export function startAuthorization(
           },
           504,
         );
+      case 'connect_failed':
+        return c.json({ error: result.message, code: 'connect_failed' }, 502);
     }
   };
 }

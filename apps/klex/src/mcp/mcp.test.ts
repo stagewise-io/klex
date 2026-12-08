@@ -24,7 +24,12 @@ import {
   type McpConnectionFactory,
   type McpServerMetadata,
 } from './connection';
-import { createMcp, type Mcp, shouldUseCloudAuthorization } from './mcp';
+import {
+  connectFailureMessage,
+  createMcp,
+  type Mcp,
+  shouldUseCloudAuthorization,
+} from './mcp';
 import { McpPendingAuthorizationRegistry } from './oauth/pending-authorizations';
 import * as registeredClient from './oauth/register-client';
 
@@ -262,7 +267,7 @@ function setup(
       logging,
       config: config.config,
       realtimeMediaCapability,
-      dataDirectory: join(tmpdir(), 'klex-mcp-test'),
+      dataDirectory: join(tmpdir(), randomTestDirectory()),
       connect,
       ...(cloudConnectivity
         ? { cloudConnectivity: cloudConnectivity as CloudConnectivity }
@@ -2029,7 +2034,7 @@ function setupAuthorization(
     mcp: createMcp({
       logging,
       config: config.config,
-      dataDirectory: join(tmpdir(), 'klex-mcp-test'),
+      dataDirectory: join(tmpdir(), randomTestDirectory()),
       connect,
       cloudConnectivity: cloudConnectivity as CloudConnectivity,
       pendingAuthorizations,
@@ -2367,10 +2372,17 @@ describe('MCP cloud authorization requests', () => {
 
   it('times out when the attempt never reaches the authorization step', async () => {
     vi.useFakeTimers();
+    let attempts = 0;
     const { mcp } = setupAuthorization(
       { protected: { url: 'https://protected.example/mcp' } },
-      async () => {
-        throw new McpAuthorizationRequiredError(new Error('unauthorized'));
+      async ({ signal }) => {
+        if (++attempts === 1)
+          throw new McpAuthorizationRequiredError(new Error('unauthorized'));
+        return new Promise<McpConnection>((_resolve, reject) =>
+          signal.addEventListener('abort', () => reject(signal.reason), {
+            once: true,
+          }),
+        );
       },
     );
 
@@ -2380,6 +2392,35 @@ describe('MCP cloud authorization requests', () => {
     await vi.advanceTimersByTimeAsync(15_000);
     expect(await result).toEqual({ outcome: 'timeout' });
     await mcp.close();
+  });
+
+  it('answers a failure before authorization with a fixed reason, never upstream text', async () => {
+    const { mcp } = setupAuthorization(
+      { protected: { url: 'https://protected.example/mcp' } },
+      async () => {
+        throw new McpAuthorizationRequiredError(
+          new Error('invalid_client: client_secret=s3cr3t rejected'),
+        );
+      },
+    );
+
+    await mcp.start();
+    expect(await mcp.requestAuthorization('protected')).toEqual({
+      outcome: 'connect_failed',
+      message: 'The server’s sign-in could not be started.',
+    });
+    await mcp.close();
+  });
+
+  it('maps connect failures to fixed public reasons', () => {
+    expect(connectFailureMessage(new TypeError('fetch failed'))).toBe(
+      'The server could not be reached.',
+    );
+    expect(
+      connectFailureMessage(
+        new Error('https://signed.example/?sig=secret refresh_token=r'),
+      ),
+    ).toBe('The connection attempt failed.');
   });
 
   it('cancels a pending authorization', async () => {

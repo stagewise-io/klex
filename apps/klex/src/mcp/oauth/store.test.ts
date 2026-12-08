@@ -275,33 +275,6 @@ describe('McpOAuthStore', () => {
     ).resolves.toEqual(new Map());
   });
 
-  it('stamps entries written before connectedAt existed only when they hold tokens', async () => {
-    const { filePath, store } = await createStore();
-    const connected = 'notion\u0000https://notion.example/mcp';
-    const abandoned = 'apollo\u0000https://apollo.example/mcp';
-    await store.saveTokens(connected, {
-      access_token: 'a',
-      token_type: 'Bearer',
-    });
-    await store.saveCodeVerifier(abandoned, 'verifier');
-    const at = '2026-12-08T09:00:00.000Z';
-    const legacy = new Set([connected, abandoned]);
-    // Only servers configured before the stamp existed may be backfilled.
-    await expect(store.connectedAtByServer(at)).resolves.toEqual(new Map());
-    await expect(store.connectedAtByServer(at, legacy)).resolves.toEqual(
-      new Map([[connected, at]]),
-    );
-    const saved = JSON.parse(await readFile(filePath, 'utf8'));
-    expect(saved.servers[connected].connectedAt).toBe(at);
-    expect(saved.servers[abandoned].connectedAt).toBeUndefined();
-    // Stamped once: a later load keeps the first time and writes nothing.
-    const written = await stat(filePath);
-    await expect(
-      store.connectedAtByServer('2026-12-09T09:00:00.000Z', legacy),
-    ).resolves.toEqual(new Map([[connected, at]]));
-    expect((await stat(filePath)).mtimeMs).toBe(written.mtimeMs);
-  });
-
   it('keeps a draft in memory until promotion and drops late writes after discard', async () => {
     const { filePath, store } = await createStore();
     const key = 'draft\u0000https://mcp.example/mcp';

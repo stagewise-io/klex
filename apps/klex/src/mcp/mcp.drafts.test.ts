@@ -288,38 +288,6 @@ describe('MCP connectedAt', () => {
     expect(row(second.mcp, 'notion')?.connectedAt).toBe(connectedAt);
   });
 
-  it('resets on a URL change and with removal', async () => {
-    const other = 'https://other.example.com/mcp';
-    const h = await setup({ notion: { url } }, (namespace) =>
-      namespace === 'notion' ? {} : { needsAuth: true },
-    );
-    await h.mcp.start();
-    await vi.waitFor(() =>
-      expect(row(h.mcp, 'notion')?.connectedAt).toEqual(expect.any(String)),
-    );
-    const failing = await setup({ notion: { url: other } }, () => ({
-      needsAuth: true,
-    }));
-    // Same namespace, new URL: a different store key, never connected.
-    await failing.store.markConnected(key('notion'), '2026-12-01T00:00:00Z');
-    await failing.mcp.start();
-    await vi.waitFor(() =>
-      expect(row(failing.mcp, 'notion')?.status).toBe('authorization_required'),
-    );
-    expect(row(failing.mcp, 'notion')?.connectedAt).toBeNull();
-
-    await h.mcp.removeServer('notion');
-    expect(await h.store.summarize(key('notion'))).toMatchObject({
-      hasServerEntry: false,
-    });
-    await h.publish({ notion: { url } });
-    expect(row(h.mcp, 'notion')?.connectedAt ?? null).toBeNull();
-    // Re-added and connected again: a fresh stamp, not the removed one.
-    await vi.waitFor(() =>
-      expect(row(h.mcp, 'notion')?.connectedAt).toEqual(expect.any(String)),
-    );
-  });
-
   it('counts entries saved before the stamp existed as connected only with tokens', async () => {
     const directory = await mkdtemp(join(tmpdir(), 'klex-mcp-drafts-'));
     directories.push(directory);

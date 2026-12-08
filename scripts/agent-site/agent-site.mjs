@@ -490,6 +490,10 @@ class AgentBuild {
       resolve(functionDirectory, 'cloud-status.mjs'),
     );
     await cp(
+      new URL('./meetup-signup.mjs', import.meta.url),
+      resolve(functionDirectory, 'meetup-signup.mjs'),
+    );
+    await cp(
       new URL('./runtime.mjs', import.meta.url),
       resolve(functionDirectory, 'runtime.mjs'),
     );

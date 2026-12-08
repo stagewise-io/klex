@@ -1,5 +1,5 @@
 {
-  "sitemap": [],
-  "agents": [],
-  "markdown": []
+  "sitemap": ["/meetup"],
+  "agents": ["/meetup"],
+  "markdown": ["/meetup"]
 }

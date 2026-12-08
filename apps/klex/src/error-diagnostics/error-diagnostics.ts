@@ -111,6 +111,90 @@ export function describeErrorChain(error: unknown): ErrorCauseEntry[] {
   return chain;
 }
 
+/**
+ * The provider's own error envelope (`{ error: { message, type, code, param } }`
+ * from OpenAI and Anthropic, `{ error: { code, message, status } }` from
+ * Google), found on the first cause-chain link that carries one. `message`
+ * is the provider's text in full, which the error's own message may cut or
+ * wrap.
+ */
+export interface ProviderErrorDetails {
+  statusCode?: number;
+  code?: string | number;
+  type?: string;
+  /** The request field the provider rejected, e.g. `input[57].arguments`. */
+  param?: string;
+  /** Credential-scrubbed. */
+  message?: string;
+}
+
+const MAX_PROVIDER_MESSAGE_LENGTH = 4_096;
+const PROVIDER_TOKEN_PATTERN = /^[\w.\-[\]]{1,128}$/;
+
+function providerEnvelope(record: Record<string, unknown>): unknown {
+  const data = record.data;
+  if (data && typeof data === 'object' && 'error' in data)
+    return (data as { error: unknown }).error;
+  if (typeof record.responseBody !== 'string') return undefined;
+  try {
+    const parsed: unknown = JSON.parse(record.responseBody);
+    if (parsed && typeof parsed === 'object' && 'error' in parsed)
+      return (parsed as { error: unknown }).error;
+  } catch {
+    // A non-JSON body is the provider's message itself.
+  }
+  return record.responseBody.trim() ? record.responseBody : undefined;
+}
+
+function providerToken(value: unknown): string | undefined {
+  return typeof value === 'string' && PROVIDER_TOKEN_PATTERN.test(value)
+    ? value
+    : undefined;
+}
+
+export function describeProviderError(
+  error: unknown,
+): ProviderErrorDetails | undefined {
+  const seen = new Set<unknown>();
+  let current: unknown = error;
+  for (
+    let depth = 0;
+    depth < MAX_CAUSE_DEPTH && current && typeof current === 'object';
+    depth++
+  ) {
+    if (seen.has(current)) break;
+    seen.add(current);
+    const record = current as Record<string, unknown>;
+    const envelope = providerEnvelope(record);
+    if (envelope !== undefined) {
+      const details: ProviderErrorDetails = {};
+      if (typeof record.statusCode === 'number')
+        details.statusCode = record.statusCode;
+      const fields =
+        envelope && typeof envelope === 'object'
+          ? (envelope as Record<string, unknown>)
+          : { message: envelope };
+      const code = fields.code;
+      if (typeof code === 'number') details.code = code;
+      else if (providerToken(code)) details.code = code as string;
+      const type = providerToken(fields.type) ?? providerToken(fields.status);
+      if (type) details.type = type;
+      const param = providerToken(fields.param);
+      if (param) details.param = param;
+      if (typeof fields.message === 'string' && fields.message) {
+        const scrubbed = scrubCredentials(fields.message);
+        details.message =
+          scrubbed.length > MAX_PROVIDER_MESSAGE_LENGTH
+            ? `${scrubbed.slice(0, MAX_PROVIDER_MESSAGE_LENGTH)}…`
+            : scrubbed;
+      }
+      return details;
+    }
+    current = nextCause(current);
+  }
+  return undefined;
+}
+
 export function rootCause(
   causes: readonly ErrorCauseEntry[],
 ): ErrorCauseEntry | undefined {

@@ -19,6 +19,7 @@ import type { ExtendedUIMessage } from '../message-types';
 import { createDataPartDispatcher, renderBlockSegments } from './history-view';
 import { contextBlock } from './history-view/context-block';
 import { projectSandboxToolMedia } from './project-sandbox-media';
+import { repairModelToolCallInputs } from './tool-call-input';
 
 /**
  * Converts UI messages into the format expected by the model.
@@ -126,7 +127,7 @@ export const convertToModelMessagesExtended = async (
 };
 
 function projectRecallResults(messages: ModelMessage[]): ModelMessage[] {
-  return messages.map((message) =>
+  return repairModelToolCallInputs(messages).messages.map((message) =>
     message.role !== 'tool'
       ? message
       : {

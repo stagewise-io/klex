@@ -1,9 +1,11 @@
 export {
   describeErrorChain,
+  describeProviderError,
   type ErrorCauseEntry,
   type FingerprintParts,
   fingerprintIssue,
   fitCauseChain,
+  type ProviderErrorDetails,
   rootCause,
   withoutMessages,
 } from './error-diagnostics';

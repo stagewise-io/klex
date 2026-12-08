@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
 
-import { describeErrorChain, fingerprintIssue } from './error-diagnostics';
+import {
+  describeErrorChain,
+  describeProviderError,
+  fingerprintIssue,
+} from './error-diagnostics';
 
 function withStack(error: Error, stack: string): Error {
   error.stack = `${error.name}: ${error.message}\n${stack}`;
@@ -95,5 +99,71 @@ describe('fingerprintIssue', () => {
     expect(fingerprintIssue({ ...base, causes: frames(1) })).not.toBe(
       fingerprintIssue({ ...base, causes: frames(1, 'other') }),
     );
+  });
+});
+
+describe('describeProviderError', () => {
+  const apiCallError = (fields: Record<string, unknown>) =>
+    Object.assign(new Error('Bad Request'), {
+      name: 'AI_APICallError',
+      statusCode: 400,
+      ...fields,
+    });
+
+  it('reads the parsed envelope behind a retry wrapper', () => {
+    const cause = apiCallError({
+      data: {
+        error: {
+          message: "Invalid 'input[57].arguments': expected an object",
+          type: 'invalid_request_error',
+          code: null,
+          param: 'input[57].arguments',
+        },
+      },
+    });
+    expect(
+      describeProviderError(new Error('Failed after 3 attempts', { cause })),
+    ).toEqual({
+      statusCode: 400,
+      type: 'invalid_request_error',
+      param: 'input[57].arguments',
+      message: "Invalid 'input[57].arguments': expected an object",
+    });
+  });
+
+  it('falls back to the raw response body', () => {
+    expect(
+      describeProviderError(
+        apiCallError({
+          responseBody: JSON.stringify({
+            error: { code: 400, status: 'INVALID_ARGUMENT', message: 'bad' },
+          }),
+        }),
+      ),
+    ).toEqual({
+      statusCode: 400,
+      code: 400,
+      type: 'INVALID_ARGUMENT',
+      message: 'bad',
+    });
+    expect(
+      describeProviderError(apiCallError({ responseBody: 'upstream timeout' })),
+    ).toEqual({ statusCode: 400, message: 'upstream timeout' });
+  });
+
+  it('scrubs credentials, drops non-token fields and ignores plain errors', () => {
+    expect(
+      describeProviderError(
+        apiCallError({
+          data: {
+            error: {
+              message: 'key sk-abcdefghijklmnopqrstuvwx is invalid',
+              param: 'not a path; with spaces',
+            },
+          },
+        }),
+      ),
+    ).toEqual({ statusCode: 400, message: 'key [REDACTED] is invalid' });
+    expect(describeProviderError(new Error('boom'))).toBeUndefined();
   });
 });

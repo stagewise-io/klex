@@ -7,6 +7,7 @@ import {
 
 import {
   describeErrorChain,
+  describeProviderError,
   type ErrorCauseEntry,
   fingerprintIssue,
   fitCauseChain,
@@ -94,6 +95,7 @@ export function buildBotIssue(
   at: Date,
 ): BotIssueRecord {
   const cause = causeFor(report);
+  const providerError = describeProviderError(report.error);
   const timestamp = at.toISOString();
   return {
     fingerprint: fingerprintIssue({
@@ -110,6 +112,7 @@ export function buildBotIssue(
     category: report.category ?? null,
     code: report.code ?? null,
     cause,
+    ...(providerError && { providerError }),
     context: boundedContext(report.context),
     count: 1,
     firstSeenAt: timestamp,
@@ -180,6 +183,15 @@ class OtelLogSink {
           }
         : {}),
       'klex.issue.cause': causeJson(cause),
+      ...(issue.providerError
+        ? {
+            'klex.issue.provider_error': JSON.stringify(
+              detailed
+                ? issue.providerError
+                : { ...issue.providerError, message: undefined },
+            ),
+          }
+        : {}),
       'klex.issue.context': JSON.stringify(context),
     };
     if (issue.severity === 'transient') this.logger.warn(fields, 'Bot issue');

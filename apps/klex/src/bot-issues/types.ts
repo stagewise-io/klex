@@ -1,4 +1,7 @@
-import type { ErrorCauseEntry } from '@/error-diagnostics';
+import type {
+  ErrorCauseEntry,
+  ProviderErrorDetails,
+} from '@/error-diagnostics';
 
 export const BOT_ISSUE_KINDS = [
   'turn_failed',
@@ -68,6 +71,8 @@ export interface BotIssueRecord {
   category: string | null;
   code: string | number | null;
   cause: ErrorCauseEntry[];
+  /** The provider's error envelope, when the cause chain carries one. */
+  providerError?: ProviderErrorDetails;
   context: Record<string, BotIssueContextValue>;
   /** Occurrences of this fingerprint in this process, including this one. */
   count: number;

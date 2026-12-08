@@ -476,6 +476,11 @@ interface McpDraftServer {
   /** Memory-only OAuth state until the draft is saved. */
   oauthStore: McpDraftOAuthStore;
   expiry: ReturnType<typeof setTimeout>;
+  /**
+   * Its config write was accepted: it ends with its attempt, saved or (when
+   * the write fails) dropped, not with a cancel, expiry or deadline.
+   */
+  saving?: boolean;
 }
 
 interface ResourceCatalogBudget {
@@ -1728,6 +1733,7 @@ class McpModule implements Mcp {
               { code: 'already_exists' },
             );
           this.drafts.delete(namespace);
+          draft.saving = true;
           clearTimeout(draft.expiry);
           return {
             ...current,
@@ -2555,9 +2561,9 @@ class McpModule implements Mcp {
         return { outcome: 'pending', authorization: outcome.authorization };
       if (runtime.connection) return { outcome: 'already_connected' };
       const draft = runtime.draft;
-      // A draft whose config write has begun ends with its attempt, saved or
-      // dropped; answer with that instead of discarding a saved server.
-      if (!draft || this.drafts.get(serverName) === draft) {
+      // A draft whose config write was accepted ends with its attempt, saved
+      // or dropped; answer with that instead of discarding a saved server.
+      if (!draft?.saving) {
         // Nobody will learn this draft's authorization URL any more.
         if (draft) this.dropDraft(serverName, draft);
         return { outcome: 'timeout' };

@@ -686,6 +686,27 @@ describe('MCP server draft races', () => {
     expect(row(h.mcp, 'slow')?.status).toBe('connected');
   });
 
+  it('answers at the deadline for a draft cancelled before its attempt parked', async () => {
+    const never = gate();
+    const h = await setup({}, () => ({
+      needsAuth: true,
+      beforePark: never.opened,
+    }));
+    await h.mcp.start();
+    await h.mcp.addDraftServer('stuck', { url });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    const request = h.mcp.requestAuthorization('stuck');
+    await vi.waitFor(() => expect(h.attempts).toHaveLength(1));
+    expect(h.mcp.cancelAuthorization('stuck')).toBe(true);
+    await vi.advanceTimersByTimeAsync(15_000);
+    vi.useRealTimers();
+    expect(await request).toEqual({ outcome: 'timeout' });
+    expect(h.servers()).toEqual({});
+    await expect(h.mcp.requestAuthorization('stuck')).resolves.toEqual({
+      outcome: 'not_found',
+    });
+  });
+
   it('reconnects a draft whose connection closes while it is being saved', async () => {
     const written = gate();
     const release = gate();

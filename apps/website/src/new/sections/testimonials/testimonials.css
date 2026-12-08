@@ -81,6 +81,14 @@
   object-position: right center;
 }
 
+.new-testimonial-photo {
+  flex: none;
+  width: 1.75rem;
+  height: 1.75rem;
+  border-radius: 50%;
+  object-fit: cover;
+}
+
 .dark .new-testimonial-logo {
   filter: brightness(0) invert(1);
 }
@@ -94,6 +102,9 @@
 }
 
 .new-testimonial figcaption {
+  display: flex;
+  align-items: center;
+  gap: 0.625rem;
   color: var(--muted-foreground);
   font-size: 0.8125rem;
   line-height: 1.35;

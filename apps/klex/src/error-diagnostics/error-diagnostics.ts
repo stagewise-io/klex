@@ -129,7 +129,38 @@ export interface ProviderErrorDetails {
 }
 
 const MAX_PROVIDER_MESSAGE_LENGTH = 4_096;
+// Leaves room for the other fields within the exported 8,192 characters.
+const MAX_PROVIDER_MESSAGE_JSON_LENGTH = 7_000;
 const PROVIDER_TOKEN_PATTERN = /^[\w.\-[\]]{1,128}$/;
+const PROVIDER_PARAM_PATTERN =
+  /^[A-Za-z_][A-Za-z0-9_]*(?:\[\d{1,9}\]|\.[A-Za-z_][A-Za-z0-9_]*)*$/;
+
+/**
+ * The provider's rejected request field when it is a request path such as
+ * `input[57].arguments`; anything else, including credential-shaped values,
+ * is dropped.
+ */
+export function providerErrorParam(value: unknown): string | undefined {
+  return typeof value === 'string' &&
+    value.length <= 128 &&
+    PROVIDER_PARAM_PATTERN.test(value) &&
+    scrubCredentials(value) === value
+    ? value
+    : undefined;
+}
+
+/** Cuts `text` so its JSON encoding fits `limit` characters. */
+function fitJsonString(text: string, limit: number): string {
+  let fitted = text;
+  for (
+    let overflow = JSON.stringify(fitted).length - limit;
+    overflow > 0;
+    overflow = JSON.stringify(fitted).length - limit
+  ) {
+    fitted = `${fitted.slice(0, Math.max(0, fitted.length - overflow - 1))}…`;
+  }
+  return fitted;
+}
 
 function providerEnvelope(record: Record<string, unknown>): unknown {
   const data = record.data;
@@ -147,7 +178,9 @@ function providerEnvelope(record: Record<string, unknown>): unknown {
 }
 
 function providerToken(value: unknown): string | undefined {
-  return typeof value === 'string' && PROVIDER_TOKEN_PATTERN.test(value)
+  return typeof value === 'string' &&
+    PROVIDER_TOKEN_PATTERN.test(value) &&
+    scrubCredentials(value) === value
     ? value
     : undefined;
 }
@@ -179,14 +212,16 @@ export function describeProviderError(
       else if (providerToken(code)) details.code = code as string;
       const type = providerToken(fields.type) ?? providerToken(fields.status);
       if (type) details.type = type;
-      const param = providerToken(fields.param);
+      const param = providerErrorParam(fields.param);
       if (param) details.param = param;
       if (typeof fields.message === 'string' && fields.message) {
         const scrubbed = scrubCredentials(fields.message);
-        details.message =
+        details.message = fitJsonString(
           scrubbed.length > MAX_PROVIDER_MESSAGE_LENGTH
             ? `${scrubbed.slice(0, MAX_PROVIDER_MESSAGE_LENGTH)}…`
-            : scrubbed;
+            : scrubbed,
+          MAX_PROVIDER_MESSAGE_JSON_LENGTH,
+        );
       }
       return details;
     }

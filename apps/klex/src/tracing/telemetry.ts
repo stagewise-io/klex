@@ -19,6 +19,7 @@ import {
   type Telemetry,
 } from 'ai';
 
+import { providerErrorParam } from '@/error-diagnostics';
 import type { ModelCallRecord, ModelCallSource } from '@/model-call-logger';
 import { DEFAULT_SESSION_ID } from '@/session/types';
 import { normalizeAgentName } from '@/telemetry-resource';
@@ -488,9 +489,8 @@ function providerRejectionAttributes(error: unknown): Attributes {
     }
   }
   // The rejected request field, e.g. `input[57].arguments`: a path, not text.
-  const param = eventField(envelope, 'param');
-  if (typeof param === 'string' && /^[\w.\-[\]]{1,128}$/.test(param))
-    attributes['klex.provider.error.param'] = param;
+  const param = providerErrorParam(eventField(envelope, 'param'));
+  if (param) attributes['klex.provider.error.param'] = param;
   return attributes;
 }
 

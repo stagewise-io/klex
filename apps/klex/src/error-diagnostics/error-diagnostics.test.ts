@@ -166,4 +166,22 @@ describe('describeProviderError', () => {
     ).toEqual({ statusCode: 400, message: 'key [REDACTED] is invalid' });
     expect(describeProviderError(new Error('boom'))).toBeUndefined();
   });
+
+  it('drops credential-shaped fields', () => {
+    const token = 'sk-abcdefghijklmnopqrstuvwx';
+    expect(
+      describeProviderError(
+        apiCallError({ data: { error: { code: token, param: token } } }),
+      ),
+    ).toEqual({ statusCode: 400 });
+  });
+
+  it('keeps the exported JSON within the log field limit', () => {
+    const details = describeProviderError(
+      apiCallError({ data: { error: { message: '"\\'.repeat(4_000) } } }),
+    );
+    const json = JSON.stringify(details);
+    expect(json.length).toBeLessThan(8_192);
+    expect(() => JSON.parse(json)).not.toThrow();
+  });
 });

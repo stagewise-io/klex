@@ -2,8 +2,12 @@ import type { ModelMessage } from 'ai';
 import { describe, expect, it } from 'vitest';
 
 import {
-  repairModelToolCallInputs,
+  boundToolInputErrorText,
+  MAX_REPLAYED_TOOL_INPUT_LENGTH,
+  MAX_REPLAYED_TOOL_RESULT_LENGTH,
+  repairReplayedToolCalls,
   repairToolCallInput,
+  shortenText,
 } from './tool-call-input';
 
 describe('repairToolCallInput', () => {
@@ -13,7 +17,10 @@ describe('repairToolCallInput', () => {
   });
 
   it('parses object-shaped JSON text', () => {
-    expect(repairToolCallInput('{"question":"a"}')).toEqual({ question: 'a' });
+    expect(repairToolCallInput('{"question":"a"}')).toEqual({
+      input: { question: 'a' },
+      reason: 'invalid',
+    });
   });
 
   it.each([
@@ -27,17 +34,46 @@ describe('repairToolCallInput', () => {
     ['date', new Date(0)],
     ['BigInt value', { n: 1n }],
   ])('replaces %s with an empty object', (_name, input) => {
-    expect(repairToolCallInput(input)).toEqual({});
+    expect(repairToolCallInput(input)).toEqual({
+      input: {},
+      reason: 'invalid',
+    });
   });
 
   it('replaces cyclic objects', () => {
     const cyclic: Record<string, unknown> = {};
     cyclic.self = cyclic;
-    expect(repairToolCallInput(cyclic)).toEqual({});
+    expect(repairToolCallInput(cyclic)).toEqual({
+      input: {},
+      reason: 'invalid',
+    });
+  });
+
+  it('keeps an object at the length limit', () => {
+    const atLimit = {
+      a: 'x'.repeat(MAX_REPLAYED_TOOL_INPUT_LENGTH - '{"a":""}'.length),
+    };
+    expect(JSON.stringify(atLimit)).toHaveLength(
+      MAX_REPLAYED_TOOL_INPUT_LENGTH,
+    );
+    expect(repairToolCallInput(atLimit)).toBeNull();
+  });
+
+  it.each([
+    ['an object', { content: 'y'.repeat(1_100_000) }],
+    ['JSON text', JSON.stringify({ content: 'y'.repeat(1_100_000) })],
+    ['unparseable text', `{"content": "${'y'.repeat(1_100_000)}`],
+  ])('replaces %s over 1 MiB with a short note', (_name, input) => {
+    const repair = repairToolCallInput(input);
+    expect(repair?.reason).toBe('oversized');
+    const note = repair?.input.klexOmittedInput as Record<string, unknown>;
+    expect(note.originalLength).toBeGreaterThan(1_100_000);
+    expect(String(note.preview)).toMatch(/^\{"content": ?"y+$/);
+    expect(JSON.stringify(repair?.input).length).toBeLessThan(2_000);
   });
 });
 
-describe('repairModelToolCallInputs', () => {
+describe('repairReplayedToolCalls', () => {
   it('repairs client tool calls and keeps unchanged messages', () => {
     const user: ModelMessage = { role: 'user', content: 'hi' };
     const valid: ModelMessage = {
@@ -60,7 +96,7 @@ describe('repairModelToolCallInputs', () => {
         },
       ],
     };
-    const { messages, repairedToolCallIds } = repairModelToolCallInputs([
+    const { messages, repairedToolCallIds } = repairReplayedToolCalls([
       user,
       valid,
       broken,
@@ -86,6 +122,81 @@ describe('repairModelToolCallInputs', () => {
 
   it('returns the same array when nothing changed', () => {
     const input: ModelMessage[] = [{ role: 'user', content: 'hi' }];
-    expect(repairModelToolCallInputs(input).messages).toBe(input);
+    expect(repairReplayedToolCalls(input).messages).toBe(input);
+  });
+});
+
+describe('shortenText', () => {
+  it('keeps text up to the limit', () => {
+    expect(shortenText('abc', 3)).toBeNull();
+  });
+
+  it('keeps the start and the end', () => {
+    const text = `start${'x'.repeat(100)}end`;
+    expect(shortenText(text, 50, 20)).toBe(
+      `start${'x'.repeat(10)}\n…[88 characters omitted]…\nxxend`,
+    );
+  });
+
+  it('bounds tool-input error text at creation', () => {
+    const text = `Invalid input for tool t: ${'y'.repeat(2_000_000)}`;
+    expect(boundToolInputErrorText(text).length).toBeLessThan(4_100);
+    expect(boundToolInputErrorText('short')).toBe('short');
+  });
+});
+
+describe('repairReplayedToolCalls tool results', () => {
+  const huge = 'z'.repeat(MAX_REPLAYED_TOOL_RESULT_LENGTH + 1);
+  const result = (
+    output: Extract<
+      Extract<ModelMessage, { role: 'tool' }>['content'][number],
+      { type: 'tool-result' }
+    >['output'],
+  ): ModelMessage => ({
+    role: 'tool',
+    content: [{ type: 'tool-result', toolCallId: 'c', toolName: 't', output }],
+  });
+  const outputOf = (message: ModelMessage | undefined) =>
+    (message?.content as { output: { type: string; value: unknown } }[])[0]
+      ?.output;
+
+  it.each([
+    ['error text', { type: 'error-text' as const, value: huge }, 'error-text'],
+    ['text', { type: 'text' as const, value: huge }, 'text'],
+    ['JSON', { type: 'json' as const, value: { huge } }, 'text'],
+    [
+      'error JSON',
+      { type: 'error-json' as const, value: { huge } },
+      'error-text',
+    ],
+  ])('shortens oversized %s', (_name, output, type) => {
+    const { messages, repairedToolCallIds } = repairReplayedToolCalls([
+      result(output),
+    ]);
+    expect(repairedToolCallIds).toEqual(['c']);
+    const repaired = outputOf(messages[0]);
+    expect(repaired?.type).toBe(type);
+    expect(String(repaired?.value).length).toBeLessThan(10_000);
+  });
+
+  it('shortens text content and keeps media', () => {
+    const image = {
+      type: 'image-data' as const,
+      data: 'i'.repeat(2_000_000),
+      mediaType: 'image/png',
+    };
+    const { messages } = repairReplayedToolCalls([
+      result({ type: 'content', value: [{ type: 'text', text: huge }, image] }),
+    ]);
+    const value = outputOf(messages[0])?.value as unknown[];
+    expect(String((value[0] as { text: string }).text).length).toBeLessThan(
+      10_000,
+    );
+    expect(value[1]).toBe(image);
+  });
+
+  it('keeps results within the limit', () => {
+    const input = [result({ type: 'text', value: 'ok' })];
+    expect(repairReplayedToolCalls(input).messages).toBe(input);
   });
 });

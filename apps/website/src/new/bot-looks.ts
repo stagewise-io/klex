@@ -53,6 +53,7 @@ export const heroLooks: Record<
 
 /** The customers' own bots, quoted in the hero's testimonials. */
 export const testimonialLooks = {
+  'hugging-sox': { color: '#e7b98f', shape: collaborationShapes.listener },
   'miss-minevas': { color: '#c8e7a7', shape: BODY_SHAPES[1] },
   kontori: { color: '#ffbdd7', shape: collaborationShapes.antenna },
   rebulk: heroLooks.kristine,

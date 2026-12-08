@@ -81,6 +81,10 @@
   object-position: right center;
 }
 
+.new-testimonial-logo[data-stacked] {
+  height: 2rem;
+}
+
 .new-testimonial-photo {
   flex: none;
   width: 1.75rem;

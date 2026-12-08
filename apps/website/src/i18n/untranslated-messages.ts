@@ -8,6 +8,7 @@ import type { Translations } from './messages.ts';
  */
 const untranslated = [
   'What customers say about their Klex Bots',
+  'Our bots handle the busywork behind our sock shop: sales numbers, product listings, what competitors are up to. We just set the direction.',
   'Our bots work our Shopify store with us: analytics, product data, competitor moves. We brief them in Teams, they get it done.',
   'I drop a name into Attio, our bot does the research. When an idea hits, I just call it and talk it through.',
   'Our bot runs our coding agents on cloud machines. It picks up our T3 threads and keeps every one up to date and working.',

@@ -114,6 +114,16 @@
   line-height: 1.35;
 }
 
+.new-testimonial-person {
+  display: flex;
+  flex-direction: column;
+}
+
+.new-testimonial-role {
+  font-size: 0.75rem;
+  opacity: 0.8;
+}
+
 @media (max-width: 649px) {
   .new-testimonials {
     margin-top: 1rem;

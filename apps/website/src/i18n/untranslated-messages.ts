@@ -12,7 +12,8 @@ const untranslated = [
   'Our bots work our Shopify store with us: analytics, product data, competitor moves. We brief them in Teams, they get it done.',
   'I drop a name into Attio, our bot does the research. When an idea hits, I just call it and talk it through.',
   'Our bot runs our coding agents on cloud machines. It picks up our T3 threads and keeps every one up to date and working.',
-  'We run stagewise on Klex Bots. Go-to-market, support, marketing, coding, product management: every part of the company.',
+  'We build Klex Bots with Klex Bots. They run our go-to-market, support, marketing and code, so every feature works for us first.',
+  'Co-founder & CTO, building Klex',
 ] as const;
 
 const english = (source: string): Translations => [

@@ -74,7 +74,10 @@ describe('repairToolCallInput', () => {
     expect(repair?.reason).toBe('oversized');
     const note = repair?.input.klexOmittedInput as Record<string, unknown>;
     expect(note.originalLength).toBeGreaterThan(1_100_000);
-    expect(String(note.preview)).toMatch(/^\{"content": ?"y+$/);
+    expect(String(note.preview)).toMatch(
+      /^\{"content": ?"y+\n…\[\d+ characters omitted\]…\ny+/,
+    );
+    expect(String(note.preview).length).toBeLessThan(1_100);
     expect(JSON.stringify(repair?.input).length).toBeLessThan(2_000);
   });
 });

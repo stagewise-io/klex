@@ -333,6 +333,23 @@ describe('the stuck bot: a malformed runInSandbox call over 1 MiB', () => {
     expect(checkAndFixHistory(history).repaired).toEqual([]);
   });
 
+  it('is also repaired when the history has no user message', async () => {
+    const [, assistant] = stuckHistory();
+    const messages = await convertToModelMessagesExtended(
+      assistant ? [assistant] : [],
+      {},
+    );
+    const call = messages
+      .flatMap(({ content }) =>
+        typeof content === 'string' ? [] : (content as { type: string }[]),
+      )
+      .find((part) => part.type === 'tool-call') as
+      | { input: unknown }
+      | undefined;
+    expect(call?.input).toBeTypeOf('object');
+    expect(JSON.stringify(call?.input).length).toBeLessThan(2_000);
+  });
+
   it('records a short error text when the model emits such a call', async () => {
     const history = await toolCallHistory(rawArguments);
     const part = history[1]?.parts.find(isToolUIPart);

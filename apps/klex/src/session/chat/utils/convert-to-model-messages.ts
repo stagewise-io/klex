@@ -61,22 +61,24 @@ export const convertToModelMessagesExtended = async (
   }
 
   if (lastUserMsgIdx === -1) {
-    return projectRecallResults(
-      projectSandboxToolMedia(
-        await convertToModelMessages<ExtendedUIMessage>(
-          materializeExtensionParts(
-            materializeMemories(
-              materializeSkills(materialized),
-              onMemoryMetrics,
+    return repairReplayedToolCalls(
+      projectRecallResults(
+        projectSandboxToolMedia(
+          await convertToModelMessages<ExtendedUIMessage>(
+            materializeExtensionParts(
+              materializeMemories(
+                materializeSkills(materialized),
+                onMemoryMetrics,
+              ),
+              transformers,
             ),
-            transformers,
+            {
+              convertDataPart: convertCoreDataPart,
+            },
           ),
-          {
-            convertDataPart: convertCoreDataPart,
-          },
         ),
       ),
-    );
+    ).messages;
   }
 
   // Determine whether the last user message's signal part is needed.

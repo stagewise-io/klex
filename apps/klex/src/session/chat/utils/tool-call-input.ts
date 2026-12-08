@@ -72,9 +72,14 @@ function omittedInput(serialized: string): JSONObject {
   return {
     klexOmittedInput: {
       reason:
-        'These tool-call arguments were too long to send to the model again and were removed from history. The call already ran with its full arguments.',
+        'These tool-call arguments were too long to send to the model again and were removed from history. The tool result shows whether the call ran.',
       originalLength: serialized.length,
-      preview: serialized.slice(0, OMITTED_INPUT_PREVIEW_LENGTH),
+      preview:
+        shortenText(
+          serialized,
+          OMITTED_INPUT_PREVIEW_LENGTH,
+          OMITTED_INPUT_PREVIEW_LENGTH,
+        ) ?? serialized,
     },
   };
 }

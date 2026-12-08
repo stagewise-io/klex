@@ -49,6 +49,12 @@ describe('repairToolCallInput', () => {
     });
   });
 
+  it('bounds parsed JSON text by its serialized length', () => {
+    const expanding = `{"n":[${Array(13_000).fill('1e20').join(',')}]}`;
+    expect(expanding.length).toBeLessThan(MAX_REPLAYED_TOOL_INPUT_LENGTH);
+    expect(repairToolCallInput(expanding)?.reason).toBe('oversized');
+  });
+
   it('keeps an object at the length limit', () => {
     const atLimit = {
       a: 'x'.repeat(MAX_REPLAYED_TOOL_INPUT_LENGTH - '{"a":""}'.length),
@@ -193,6 +199,20 @@ describe('repairReplayedToolCalls tool results', () => {
       10_000,
     );
     expect(value[1]).toBe(image);
+  });
+
+  it('bounds text content items together', () => {
+    const part = 'w'.repeat(MAX_REPLAYED_TOOL_RESULT_LENGTH / 2);
+    const { messages } = repairReplayedToolCalls([
+      result({
+        type: 'content',
+        value: [0, 1, 2, 3].map(() => ({ type: 'text' as const, text: part })),
+      }),
+    ]);
+    const value = outputOf(messages[0])?.value as { text: string }[];
+    expect(
+      value.reduce((total, { text }) => total + text.length, 0),
+    ).toBeLessThan(MAX_REPLAYED_TOOL_RESULT_LENGTH);
   });
 
   it('keeps results within the limit', () => {

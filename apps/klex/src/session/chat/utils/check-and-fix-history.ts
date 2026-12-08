@@ -2,6 +2,7 @@ import { isToolUIPart } from 'ai';
 
 import type { ExtendedUIMessage } from '../message-types';
 import {
+  boundToolInputErrorText,
   MAX_REPLAYED_TOOL_RESULT_LENGTH,
   repairToolCallInput,
   shortenText,
@@ -104,14 +105,25 @@ export const checkAndFixHistory = (
       // Replayed arguments must be a JSON object of bounded length (see
       // repairToolCallInput). The SDK replays `rawInput` when an errored call
       // has no `input`.
-      const repair = repairToolCallInput(
+      const original =
         part.state === 'output-error'
           ? (part.input ?? part.rawInput)
-          : part.input,
-      );
+          : part.input;
+      const repair = repairToolCallInput(original);
       if (repair === null) continue;
       part.input = repair.input;
       delete part.rawInput;
+      // The model needs its own arguments to correct the call. Error text
+      // from the SDK already quotes them; an interrupted call's does not.
+      if (
+        repair.reason === 'invalid' &&
+        part.state === 'output-error' &&
+        typeof original === 'string' &&
+        original.trim() !== '' &&
+        !(part.errorText ?? '').includes(original.slice(0, 200))
+      ) {
+        part.errorText = `${part.errorText ?? ''}\nArguments as received: ${boundToolInputErrorText(original)}`;
+      }
       repaired.push({
         kind:
           repair.reason === 'oversized' ? 'oversized_input' : 'invalid_input',

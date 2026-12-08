@@ -178,6 +178,10 @@ describe('checkAndFixHistory', () => {
       input: {},
     });
     expect(history[0]?.parts[0]).not.toHaveProperty('rawInput');
+    expect((history[0]?.parts[0] as { errorText: string }).errorText).toContain(
+      'Arguments as received: {"query": "trunc',
+    );
+    expect(checkAndFixHistory(history).repaired).toEqual([]);
   });
 
   it('keeps valid arguments and skips provider-executed calls', () => {

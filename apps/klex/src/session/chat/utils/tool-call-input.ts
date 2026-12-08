@@ -53,8 +53,14 @@ export function repairToolCallInput(
       return { input: omittedInput(input), reason: 'oversized' };
     try {
       const parsed: unknown = JSON.parse(input);
+      // Serializing can expand the text (`1e20` becomes 21 digits), so bound the result.
       if (isPlainObject(parsed))
-        return { input: parsed as JSONObject, reason: 'invalid' };
+        return (
+          repairToolCallInput(parsed) ?? {
+            input: parsed as JSONObject,
+            reason: 'invalid',
+          }
+        );
     } catch {
       // Not JSON.
     }
@@ -141,15 +147,23 @@ function repairToolResultOutput(
       };
     }
     case 'content': {
-      let changed = false;
+      // The limit applies to the whole result, so text items share it.
+      let textItems = 0;
+      let textLength = 0;
+      for (const item of output.value) {
+        if (item.type !== 'text') continue;
+        textItems += 1;
+        textLength += item.text.length;
+      }
+      if (textLength <= MAX_REPLAYED_TOOL_RESULT_LENGTH) return null;
+      const share = Math.floor(MAX_REPLAYED_TOOL_RESULT_LENGTH / textItems);
+      const keep = Math.min(share, SHORTENED_TEXT_LENGTH);
       const value = output.value.map((item) => {
         if (item.type !== 'text') return item;
-        const text = shortenText(item.text, MAX_REPLAYED_TOOL_RESULT_LENGTH);
-        if (text === null) return item;
-        changed = true;
-        return { ...item, text };
+        const text = shortenText(item.text, share, keep);
+        return text === null ? item : { ...item, text };
       });
-      return changed ? { ...output, value } : null;
+      return { ...output, value };
     }
     default:
       return null;

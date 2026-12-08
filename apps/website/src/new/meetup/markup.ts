@@ -24,8 +24,9 @@ export const meetupMarkup = `
         </div>
         <button class="meetup-submit ${buttonVariants({ size: 'lg' })}" data-slot="button" type="submit">Keep me posted</button>
         <p class="meetup-error" role="alert" hidden></p>
+        <p class="meetup-error meetup-target" id="signup-error">Your signup could not be saved. Please try again.</p>
       </form>
-      <div class="meetup-success" role="status" hidden>
+      <div class="meetup-success meetup-target" id="signup-ok" role="status">
         <h2>You're on the list.</h2>
         <p>Thanks! We'll be in touch. Meanwhile, <a href="/">meet Klex</a>.</p>
       </div>

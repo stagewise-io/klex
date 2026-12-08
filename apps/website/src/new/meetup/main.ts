@@ -16,8 +16,7 @@ const form = app.querySelector<HTMLFormElement>('.meetup-form');
 const email = form?.querySelector<HTMLInputElement>('input[name="email"]');
 const submit = form?.querySelector<HTMLButtonElement>('button[type="submit"]');
 const error = form?.querySelector<HTMLElement>('.meetup-error');
-const success = app.querySelector<HTMLElement>('.meetup-success');
-if (!card || !form || !email || !submit || !error || !success)
+if (!card || !form || !email || !submit || !error)
   throw new Error('The meetup form is incomplete.');
 
 const showError = (message: string) => {
@@ -29,7 +28,6 @@ const showError = (message: string) => {
 
 const showSuccess = () => {
   card.dataset.meetupFormState = 'done';
-  success.hidden = false;
 };
 
 email.addEventListener('input', () => {

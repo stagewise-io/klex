@@ -32,11 +32,6 @@ const showSuccess = () => {
   success.hidden = false;
 };
 
-const status = new URLSearchParams(location.search).get('signup');
-if (status === 'ok') showSuccess();
-else if (status === 'error')
-  showError('Your signup could not be saved. Please try again.');
-
 email.addEventListener('input', () => {
   error.hidden = true;
   email.removeAttribute('aria-invalid');

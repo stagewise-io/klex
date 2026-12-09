@@ -1,6 +1,9 @@
 import type { ModelMessage } from 'ai';
 
-import { checkInlineMedia } from '@/shared-utilities/inline-media';
+import {
+  checkInlineMedia,
+  MAX_INLINE_MEDIA_BYTES,
+} from '@/shared-utilities/inline-media';
 
 import { repairReplayedToolCalls, shortenText } from './tool-call-input';
 
@@ -247,18 +250,29 @@ function fromData(
   return { mediaType, data: text };
 }
 
+/** Decodes at most one byte past the inline media limit, so the check fails. */
 function percentDecode(text: string): Uint8Array {
-  const bytes: number[] = [];
-  for (let index = 0; index < text.length; index++) {
+  const bytes = Buffer.allocUnsafe(
+    Math.min(text.length * 3, MAX_INLINE_MEDIA_BYTES + 4),
+  );
+  let length = 0;
+  for (
+    let index = 0;
+    index < text.length && length <= MAX_INLINE_MEDIA_BYTES;
+    index++
+  ) {
     const hex = text.slice(index + 1, index + 3);
     if (text[index] === '%' && /^[0-9a-f]{2}$/i.test(hex)) {
-      bytes.push(Number.parseInt(hex, 16));
+      bytes[length++] = Number.parseInt(hex, 16);
       index += 2;
     } else {
-      bytes.push(...Buffer.from(text[index] ?? '', 'utf8'));
+      const codePoint = text.codePointAt(index) ?? 0;
+      const char = String.fromCodePoint(codePoint);
+      length += bytes.write(char, length, 'utf8');
+      index += char.length - 1;
     }
   }
-  return Uint8Array.from(bytes);
+  return new Uint8Array(bytes.subarray(0, length));
 }
 
 function serializedLength(value: unknown): number {

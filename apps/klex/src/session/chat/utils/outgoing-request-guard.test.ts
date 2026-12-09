@@ -1,6 +1,8 @@
 import type { ModelMessage } from 'ai';
 import { describe, expect, it } from 'vitest';
 
+import { MAX_INLINE_MEDIA_BYTES } from '@/shared-utilities/inline-media';
+
 import {
   guardOutgoingMessages,
   isReadableInlineMedia,
@@ -45,6 +47,16 @@ describe('guardOutgoingMessages', () => {
       NOTE,
     ]);
     expect(JSON.stringify(guard.messages)).toContain('svg+xml');
+  });
+
+  it('stops decoding a percent-encoded data URL past the media limit', () => {
+    const image = `data:image/png,${'%00'.repeat(MAX_INLINE_MEDIA_BYTES + 10)}`;
+    const guard = guardOutgoingMessages([
+      { role: 'user', content: [{ type: 'image', image }] },
+    ]);
+    expect(guard.omittedMedia).toEqual([
+      expect.stringContaining('exceeds the 20 MB limit'),
+    ]);
   });
 
   it('bounds tool-call inputs and JSON tool results too', () => {

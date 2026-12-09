@@ -24,10 +24,7 @@ import { toWellFormedDeep } from '@/shared-utilities/text';
 import type { ExtendedUIMessage } from '../message-types';
 import type { AgentTools } from '../tools';
 import { guardOutgoingMessages } from './outgoing-request-guard';
-import {
-  boundToolInputErrorText,
-  repairReplayedToolCalls,
-} from './tool-call-input';
+import { boundToolInputErrorText } from './tool-call-input';
 import { toolsWithoutExecute } from './tools-without-execute';
 
 export type StreamedGenerationOutput = {
@@ -155,8 +152,9 @@ export async function runStreamedGeneration(
   let streamError: unknown;
 
   // Extensions may rewrite model messages after conversion; recheck here.
-  const { messages: repairedMessages, repairedToolCallIds } =
-    repairReplayedToolCalls(params.modelMessages);
+  const guard = guardOutgoingMessages(params.modelMessages);
+  const modelMessages = guard.messages;
+  const { repairedToolCallIds } = guard;
   if (repairedToolCallIds.length > 0) {
     params.logger.warn(
       {
@@ -168,8 +166,6 @@ export async function runStreamedGeneration(
       'Repaired replayed tool calls the provider would reject',
     );
   }
-  const guard = guardOutgoingMessages(repairedMessages);
-  const modelMessages = guard.messages;
   if (guard.omittedMedia.length > 0 || guard.shortenedTexts > 0) {
     params.logger.warn(
       {

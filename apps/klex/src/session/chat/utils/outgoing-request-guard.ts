@@ -61,7 +61,7 @@ export function guardOutgoingMessages(
   let changed = false;
   const guarded = messages.map((message): ModelMessage => {
     if (typeof message.content === 'string') {
-      const text = boundText(message.content, state);
+      const text = boundText(stripControls(message.content, state), state);
       if (text === message.content) return message;
       changed = true;
       return { ...message, content: text } as ModelMessage;

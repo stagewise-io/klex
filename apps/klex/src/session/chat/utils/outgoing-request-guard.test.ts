@@ -162,6 +162,18 @@ describe('guardOutgoingMessages', () => {
     expect(JSON.stringify(messages)).toContain('\\u0000');
   });
 
+  it('strips terminal controls from string message content', () => {
+    const guard = guardOutgoingMessages([
+      { role: 'system', content: 'Be brief.\u0000' },
+      { role: 'user', content: '\u001b[31mred\u001b[0m\u0007' },
+    ]);
+    expect(guard.messages).toEqual([
+      { role: 'system', content: 'Be brief.' },
+      { role: 'user', content: 'red' },
+    ]);
+    expect(guard.strippedControlTexts).toBe(2);
+  });
+
   it('keeps a request without problems untouched', () => {
     const messages: ModelMessage[] = [
       { role: 'system', content: 'Be brief.' },

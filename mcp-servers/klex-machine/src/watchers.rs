@@ -335,13 +335,10 @@ impl WatcherService {
             )
             .await;
         }
+        let running = !watcher.done.load(Ordering::SeqCst);
         let (code, signal) = *lock(&watcher.exit);
-        lock(&watcher.inspector_output).read(
-            cursor,
-            !watcher.done.load(Ordering::SeqCst),
-            code,
-            signal,
-        )
+        let page = lock(&watcher.inspector_output).page(cursor)?;
+        Ok(page.json(running, code, signal))
     }
 
     fn archive(&self, id: &str) {

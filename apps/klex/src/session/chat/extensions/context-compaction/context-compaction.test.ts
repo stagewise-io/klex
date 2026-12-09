@@ -616,6 +616,54 @@ describe('compaction media adaptation', () => {
     expect(attachments).not.toContain('could not be decoded');
   });
 
+  it('skips the candidate when a decodable image fails optimization', async () => {
+    const deps = makeWindowDeps(
+      sliceOf(
+        {
+          id: 'png-image',
+          role: 'user',
+          parts: [
+            {
+              type: 'file',
+              mediaType: 'image/png',
+              url: `data:image/png;base64,${PNG}`,
+            },
+          ],
+        },
+        makeTextMessage('assistant', 'Image received.'),
+        makeTextMessage('user', 'active turn'),
+      ),
+      { generateText: vi.fn().mockResolvedValue(genSuccess('Summary')) },
+    );
+    vi.mocked(deps.config.getModelSelection).mockImplementation((purpose) =>
+      purpose === 'compaction'
+        ? [{ providerId: 'test', modelId: 'compactor' }]
+        : [],
+    );
+    vi.mocked(deps.modelResolver.resolveModelInfo).mockReturnValue({
+      contextSize: 20000,
+      inputCapabilities: { image: { mediaTypes: ['image/png'] } },
+    } as never);
+    const { runOptimization } = await import(
+      '../image-input-optimizer/image-processing'
+    );
+    vi.mocked(runOptimization).mockRejectedValueOnce(
+      new Error('resize failed'),
+    );
+    await step(
+      createContextCompactionExt.create(deps),
+      FALLBACK_COMPACTION_THRESHOLD,
+    );
+    await vi.waitFor(() =>
+      expect(deps.logger.warn).toHaveBeenCalledWith(
+        expect.anything(),
+        'Could not adapt compaction candidate',
+      ),
+    );
+    expect(deps.generateText).not.toHaveBeenCalled();
+    expect(deps.checkpoints.commit).not.toHaveBeenCalled();
+  });
+
   it.each(['imageVision', 'audioListening'] as const)(
     'stops compaction when %s adaptation is aborted',
     async (purpose) => {

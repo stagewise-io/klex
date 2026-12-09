@@ -87,6 +87,12 @@ class JavaScriptToolModule implements JavaScriptTool {
         code: z
           .string()
           .max(JAVASCRIPT_SANDBOX_LIMITS.sourceBytes)
+          .refine(
+            (code) =>
+              Buffer.byteLength(code, 'utf8') <=
+              JAVASCRIPT_SANDBOX_LIMITS.sourceBytes,
+            `Source exceeds ${JAVASCRIPT_SANDBOX_LIMITS.sourceBytes} bytes`,
+          )
           .describe(
             `JavaScript to execute, at most ${JAVASCRIPT_SANDBOX_LIMITS.sourceBytes} bytes.`,
           ),

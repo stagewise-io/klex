@@ -71,8 +71,9 @@ function toolContent(output: unknown): unknown[] {
 
 /**
  * Collect only media; the history view remains the authority for safe
- * transcript text. Media that cannot be decoded is left out: a provider
- * rejects the whole request for it, and the transcript already notes it.
+ * transcript text. Media that cannot be decoded is left out without a note,
+ * because a provider rejects the whole request for it; the transcript keeps
+ * its usual media placeholder.
  */
 export function collectMedia(
   messages: readonly ModelMessage[],

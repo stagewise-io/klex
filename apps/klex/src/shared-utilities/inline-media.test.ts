@@ -72,6 +72,8 @@ describe('checkInlineMedia', () => {
     });
     expect(checkInlineMedia('application/pdf', text)).toEqual({ ok: true });
     expect(checkInlineMedia('audio/wav', text)).toEqual({ ok: true });
+    for (const inherited of ['constructor', 'toString', '__proto__'])
+      expect(checkInlineMedia(inherited, text)).toEqual({ ok: true });
     // Providers sniff content, so a mislabeled intact image passes.
     expect(checkInlineMedia('image/jpeg', PNG)).toEqual({ ok: true });
   });

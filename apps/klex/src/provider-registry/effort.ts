@@ -13,6 +13,7 @@ export type NativeEffort =
 export interface EffortEvidence {
   readonly source: 'reviewed' | 'discovered' | 'operator' | 'tentative';
   readonly reference: string;
+  readonly reviewedAt?: string;
 }
 export type EffortControl =
   | {
@@ -25,7 +26,8 @@ export type EffortControl =
       readonly minimum: number;
       readonly maximum: number;
       readonly outputHeadroom: number;
-      readonly budgets: Readonly<Record<EffortTier, number>>;
+      readonly defaultMaxOutputTokens?: number;
+      readonly budgets: Readonly<Partial<Record<EffortTier, number>>>;
     }
   | { readonly kind: 'switch'; readonly canDisable: boolean };
 export type EffortEncoding =
@@ -34,6 +36,7 @@ export type EffortEncoding =
   | 'openrouter'
   | 'anthropic-budget'
   | 'google-budget'
+  | 'google-level'
   | 'anthropic-adaptive';
 export type EffortCapability =
   | { readonly kind: 'unknown'; readonly reason: string }
@@ -49,6 +52,8 @@ export type EffortCapability =
       readonly encoding: EffortEncoding;
       readonly namespace: string;
       readonly mandatory: boolean;
+      readonly defaultEnabled?: boolean;
+      readonly defaultLevel?: NativeEffort;
       readonly evidence: EffortEvidence;
     };
 export interface EffortIdentity {
@@ -117,6 +122,78 @@ export function reviewedEffortCapability(
 ): EffortCapability {
   if (identity.providerType === 'typesafe-ai')
     return { kind: 'unsupported', reason: 'evaluation-only' };
+  if (
+    identity.providerType === 'google-gemini' ||
+    identity.providerType === 'google-vertex'
+  ) {
+    const modelId = identity.modelId.replace(/^models\//, '');
+    const namespace =
+      identity.providerType === 'google-vertex' ? 'vertex' : 'google';
+    const evidence: EffortEvidence = {
+      source: 'reviewed',
+      reference:
+        namespace === 'vertex'
+          ? 'https://docs.cloud.google.com/gemini/platform/models/capabilities/thinking'
+          : 'https://aistudio.google.com/docs/thinking',
+      reviewedAt: '2026-12-09',
+    };
+    const standardLevels = ['low', 'medium', 'high'] as const;
+    const minimalLevels = ['minimal', ...standardLevels] as const;
+    const modelLevels: Record<string, readonly NativeEffort[]> = {
+      'gemini-4-carbon': standardLevels,
+      // Gemini 4 Neon/Hydrogen also document xhigh; @ai-sdk/google@4.0.87
+      // accepts only minimal|low|medium|high, so exceptional is not enabled.
+      'gemini-4-neon': standardLevels,
+      'gemini-4-hydrogen': standardLevels,
+      'gemini-3.8-flash': minimalLevels,
+      'gemini-3.6-flash': minimalLevels,
+      'gemini-3.5-flash-lite': minimalLevels,
+      'gemini-3.1-flash-lite': minimalLevels,
+      'gemini-3.1-pro-preview': standardLevels,
+      'gemini-3-flash-preview': minimalLevels,
+    };
+    const values = Object.hasOwn(modelLevels, modelId)
+      ? modelLevels[modelId]
+      : undefined;
+    if (values) {
+      const defaultLevel = [
+        'gemini-3.5-flash-lite',
+        'gemini-3.1-flash-lite',
+      ].includes(modelId)
+        ? 'minimal'
+        : 'high';
+      return {
+        kind: 'controlled',
+        controls: [{ kind: 'levels', values, default: defaultLevel }],
+        encoding: 'google-level',
+        namespace,
+        // Minimal reduces thinking but does not guarantee it is disabled.
+        mandatory: true,
+        defaultEnabled: true,
+        defaultLevel,
+        evidence,
+      };
+    }
+    if (modelId === 'gemini-2.5-flash-lite')
+      return {
+        kind: 'controlled',
+        controls: [
+          {
+            kind: 'budget',
+            budgets: { low: 1_024, medium: 4_096, high: 16_384 },
+            minimum: 512,
+            maximum: 24_576,
+            outputHeadroom: 4_096,
+            defaultMaxOutputTokens: 65_536,
+          },
+        ],
+        encoding: 'google-budget',
+        namespace,
+        mandatory: false,
+        defaultEnabled: false,
+        evidence,
+      };
+  }
   if (
     identity.providerType === 'openai' &&
     ['o3', 'o3-mini', 'o4-mini', 'gpt-5', 'gpt-5-mini', 'gpt-5-nano'].includes(
@@ -305,6 +382,25 @@ export function resolveEffort(input: {
         },
       },
     };
+  if (
+    input.intent === 'off' &&
+    capability.encoding === 'google-budget' &&
+    !capability.mandatory
+  )
+    return {
+      ...base,
+      status: evidence.source === 'tentative' ? 'tentative' : 'exact',
+      effective: 0,
+      reason: 'native-disable',
+      evidence,
+      providerOptions: {
+        ...providerOptions,
+        [capability.namespace]: {
+          ...providerOptions?.[capability.namespace],
+          thinkingConfig: { thinkingBudget: 0 },
+        },
+      },
+    };
   const discrete = capability.controls.find(
     (control) => control.kind === 'levels',
   );
@@ -348,6 +444,15 @@ export function resolveEffort(input: {
         evidence,
       };
     const selected = budget.budgets[input.intent];
+    if (selected === undefined)
+      return {
+        ...base,
+        status: 'unsupported',
+        reason: 'requested-level-unavailable',
+        evidence,
+      };
+    const maxOutputTokens =
+      input.maxOutputTokens ?? budget.defaultMaxOutputTokens;
     if (
       !Number.isSafeInteger(selected) ||
       !Number.isSafeInteger(budget.minimum) ||
@@ -358,8 +463,8 @@ export function resolveEffort(input: {
       budget.outputHeadroom < 1 ||
       selected < budget.minimum ||
       selected > budget.maximum ||
-      !Number.isSafeInteger(input.maxOutputTokens) ||
-      selected + budget.outputHeadroom > (input.maxOutputTokens ?? 0)
+      !Number.isSafeInteger(maxOutputTokens) ||
+      selected + budget.outputHeadroom > (maxOutputTokens ?? 0)
     )
       return {
         ...base,
@@ -426,6 +531,12 @@ export function resolveEffort(input: {
     typeof effective === 'number'
   )
     generated = { thinking: { type: 'enabled', budgetTokens: effective } };
+  else if (
+    capability.encoding === 'google-level' &&
+    typeof effective === 'string' &&
+    ['minimal', 'low', 'medium', 'high'].includes(effective)
+  )
+    generated = { thinkingConfig: { thinkingLevel: effective } };
   else if (
     capability.encoding === 'google-budget' &&
     typeof effective === 'number'

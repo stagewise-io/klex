@@ -387,6 +387,7 @@ export interface ProviderModelResolver {
   resolveEffort?(
     reference: ModelSelectionEntry,
     intent: EffortIntent,
+    options?: { maxOutputTokens?: number },
   ): EffortResolution;
 }
 
@@ -1493,6 +1494,7 @@ class ProviderRegistryModule implements ProviderRegistry {
   resolveEffort(
     reference: ModelSelectionEntry,
     intent: EffortIntent,
+    options?: { maxOutputTokens?: number },
   ): EffortResolution {
     this.assertStarted();
     const resolved = this.resolveModel(reference);
@@ -1513,6 +1515,7 @@ class ProviderRegistryModule implements ProviderRegistry {
     return resolveEffort({
       identity,
       intent,
+      maxOutputTokens: options?.maxOutputTokens,
       capability:
         discovered ??
         (instance.value.settings.baseUrl

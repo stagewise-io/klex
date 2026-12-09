@@ -1,4 +1,6 @@
 import { createAnthropic } from '@ai-sdk/anthropic';
+import { createGoogleGenerativeAI } from '@ai-sdk/google';
+import { createVertex } from '@ai-sdk/google-vertex';
 import { createOpenAI } from '@ai-sdk/openai';
 import { createOpenAICompatible } from '@ai-sdk/openai-compatible';
 import { describe, expect, it } from 'vitest';
@@ -158,6 +160,257 @@ describe('effort resolution', () => {
       },
     });
   });
+});
+
+const googleModels = [
+  'gemini-4-carbon',
+  'gemini-4-neon',
+  'gemini-4-hydrogen',
+  'gemini-3.8-flash',
+  'gemini-3.6-flash',
+  'gemini-3.5-flash-lite',
+  'gemini-3.1-flash-lite',
+  'gemini-3.1-pro-preview',
+  'gemini-3-flash-preview',
+  'gemini-2.5-flash-lite',
+] as const;
+const googleIntents = [
+  'low',
+  'medium',
+  'high',
+  'exceptional',
+  'off',
+  'provider-default',
+] as const;
+
+describe.each([
+  ['google-gemini', 'google'],
+  ['google-vertex', 'vertex'],
+] as const)('%s reviewed effort', (providerType, namespace) => {
+  const googleIdentity = (modelId: string) => ({
+    ...identity,
+    providerType,
+    modelId,
+  });
+  it.each(
+    googleModels.flatMap((modelId) =>
+      googleIntents.map((intent) => ({ modelId, intent })),
+    ),
+  )('$modelId resolves $intent', ({ modelId, intent }) => {
+    const id = googleIdentity(modelId);
+    const capability = reviewedEffortCapability(id);
+    const providerOptions = { [namespace]: { unrelated: true } };
+    const result = resolveEffort({
+      identity: id,
+      intent,
+      capability,
+      providerOptions,
+    });
+    expect(result.reasoning).toBeUndefined();
+    expect(providerOptions).toEqual({ [namespace]: { unrelated: true } });
+    if (intent === 'provider-default') {
+      expect(result).toMatchObject({
+        status: 'provider-default',
+        reason: 'configured-default',
+        providerOptions,
+      });
+      expect(result.effective).toBeUndefined();
+    } else if (
+      intent === 'exceptional' ||
+      (intent === 'off' && modelId !== 'gemini-2.5-flash-lite')
+    ) {
+      expect(result).toMatchObject({
+        status: 'unsupported',
+        reason:
+          intent === 'off'
+            ? 'mandatory-thinking'
+            : 'requested-level-unavailable',
+        providerOptions,
+      });
+      expect(result.effective).toBeUndefined();
+    } else {
+      const effective =
+        modelId === 'gemini-2.5-flash-lite'
+          ? { low: 1_024, medium: 4_096, high: 16_384, off: 0 }[intent]
+          : intent;
+      expect(result).toMatchObject({
+        status: 'exact',
+        effective,
+        reason: intent === 'off' ? 'native-disable' : 'native-control',
+        providerOptions: {
+          [namespace]: {
+            unrelated: true,
+            thinkingConfig:
+              typeof effective === 'number'
+                ? { thinkingBudget: effective }
+                : { thinkingLevel: effective },
+          },
+        },
+      });
+    }
+    expect(capability).toMatchObject({
+      kind: 'controlled',
+      namespace,
+      mandatory: modelId !== 'gemini-2.5-flash-lite',
+      defaultEnabled: modelId !== 'gemini-2.5-flash-lite',
+      evidence: {
+        source: 'reviewed',
+        reviewedAt: '2026-12-09',
+        reference:
+          namespace === 'google'
+            ? 'https://aistudio.google.com/docs/thinking'
+            : 'https://docs.cloud.google.com/gemini/platform/models/capabilities/thinking',
+      },
+    });
+    if (modelId !== 'gemini-2.5-flash-lite') {
+      expect(capability).toMatchObject({
+        defaultLevel: [
+          'gemini-3.5-flash-lite',
+          'gemini-3.1-flash-lite',
+        ].includes(modelId)
+          ? 'minimal'
+          : 'high',
+      });
+    }
+  });
+  it('normalizes only the optional models/ prefix', () => {
+    expect(
+      reviewedEffortCapability(googleIdentity('models/gemini-4-carbon')),
+    ).toEqual(reviewedEffortCapability(googleIdentity('gemini-4-carbon')));
+  });
+  it.each([
+    'gemini-4-argon',
+    'gemini-3.7-flash',
+    'gemini-3.5-flash',
+    'gemini-2.5-pro',
+    'gemini-2.5-flash',
+    'gemini-4-carbon-latest',
+    'gemini-4-future',
+  ])('does not promote %s', (modelId) => {
+    const id = googleIdentity(modelId);
+    expect(
+      resolveEffort({
+        identity: id,
+        intent: 'medium',
+        capability: reviewedEffortCapability(id),
+      }).status,
+    ).toBe('unknown');
+  });
+  it.each(
+    namespace === 'vertex' ? ['vertex', 'googleVertex', 'google'] : ['google'],
+  )('preserves fixed thinkingConfig under %s', (fixedNamespace) => {
+    for (const intent of googleIntents) {
+      const id = googleIdentity('gemini-4-carbon');
+      const providerOptions = {
+        [fixedNamespace]: {
+          thinkingConfig: { thinkingLevel: 'high' },
+          unrelated: true,
+        },
+      };
+      const result = resolveEffort({
+        identity: id,
+        intent,
+        capability: reviewedEffortCapability(id),
+        providerOptions,
+      });
+      expect(result.status).toBe('fixed');
+      expect(result.providerOptions).toEqual(providerOptions);
+      expect(result.providerOptions).not.toBe(providerOptions);
+      expect(providerOptions[fixedNamespace]?.thinkingConfig).toEqual({
+        thinkingLevel: 'high',
+      });
+    }
+  });
+  it.each([
+    [undefined, 'exact'],
+    [20_480, 'exact'],
+    [20_479, 'unsupported'],
+    [0, 'unsupported'],
+    [Number.NaN, 'unsupported'],
+    [Infinity, 'unsupported'],
+    [20_480.5, 'unsupported'],
+  ] as const)(
+    'checks high budget headroom with output limit %s',
+    (maxOutputTokens, status) => {
+      const id = googleIdentity('gemini-2.5-flash-lite');
+      const result = resolveEffort({
+        identity: id,
+        intent: 'high',
+        capability: reviewedEffortCapability(id),
+        maxOutputTokens,
+      });
+      expect(result.status).toBe(status);
+      if (status === 'unsupported') {
+        expect(result.reason).toBe('invalid-budget-or-output-headroom');
+        expect(result.providerOptions).toBeUndefined();
+      }
+    },
+  );
+  it.each([
+    ['gemini-4-carbon', 'low', { thinkingLevel: 'low' }],
+    ['gemini-4-neon', 'high', { thinkingLevel: 'high' }],
+    ['gemini-4-hydrogen', 'medium', { thinkingLevel: 'medium' }],
+    ['gemini-3.8-flash', 'medium', { thinkingLevel: 'medium' }],
+    ['gemini-2.5-flash-lite', 'medium', { thinkingBudget: 4_096 }],
+    ['gemini-2.5-flash-lite', 'off', { thinkingBudget: 0 }],
+  ] as const)(
+    'serializes %s %s through the installed adapter without warnings',
+    async (modelId, intent, thinkingConfig) => {
+      let body: Record<string, unknown> = {};
+      const settings = {
+        apiKey: 'fixture',
+        fetch: async (_url: unknown, init?: RequestInit) => {
+          body = JSON.parse(String(init?.body));
+          return Response.json({
+            candidates: [
+              {
+                content: { role: 'model', parts: [{ text: 'ok' }] },
+                finishReason: 'STOP',
+              },
+            ],
+            usageMetadata: {
+              promptTokenCount: 1,
+              candidatesTokenCount: 1,
+              totalTokenCount: 2,
+            },
+          });
+        },
+      };
+      const model = (
+        namespace === 'vertex'
+          ? createVertex(settings)
+          : createGoogleGenerativeAI(settings)
+      ).languageModel(modelId);
+      const id = googleIdentity(modelId);
+      const resolved = resolveEffort({
+        identity: id,
+        intent,
+        capability: reviewedEffortCapability(id),
+      });
+      expect(resolved.status).toBe('exact');
+      const result = await model.doGenerate({
+        prompt: [
+          { role: 'user', content: [{ type: 'text', text: 'fixture' }] },
+        ],
+        providerOptions: resolved.providerOptions,
+      });
+      expect(body.generationConfig).toMatchObject({ thinkingConfig });
+      expect(
+        (body.generationConfig as Record<string, unknown>).thinkingConfig,
+      ).toEqual(thinkingConfig);
+      expect(result.warnings).toEqual([]);
+    },
+  );
+});
+
+it('does not infer Google effort controls for custom protocol endpoints', () => {
+  expect(
+    reviewedEffortCapability({
+      ...identity,
+      providerType: 'google-generative',
+      modelId: 'gemini-4-carbon',
+    }).kind,
+  ).toBe('unknown');
 });
 
 describe('installed SDK wire contracts (no live inference)', () => {

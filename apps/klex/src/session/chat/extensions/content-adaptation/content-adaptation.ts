@@ -122,6 +122,10 @@ async function adaptImagePart(
     } catch (error) {
       deps.logger.warn({ error }, 'Could not adapt image');
     }
+    // The local decoder can be stricter than the provider (e.g. libheif limits).
+    const mediaType = part.mediaType && normalizeMediaType(part.mediaType);
+    if (mediaType && settings.supportedMediaTypes.includes(mediaType))
+      return part;
     if (!(await canDecodeImage(buffer))) return undecodableImageNote(part);
   } else {
     const hash = buffer

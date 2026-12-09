@@ -567,6 +567,55 @@ describe('compaction media adaptation', () => {
     },
   );
 
+  it('sends an image the local decoder rejects to a model declaring its type', async () => {
+    const entry = { providerId: 'test', modelId: 'compactor' };
+    const heic = Buffer.from('heic bytes').toString('base64');
+    const deps = makeWindowDeps(
+      sliceOf(
+        {
+          id: 'heic-image',
+          role: 'user',
+          parts: [
+            {
+              type: 'file',
+              mediaType: 'image/heic',
+              url: `data:image/heic;base64,${heic}`,
+            },
+          ],
+        },
+        makeTextMessage('assistant', 'Photo received.'),
+        makeTextMessage('user', 'active turn'),
+      ),
+      { generateText: vi.fn().mockResolvedValue(genSuccess('Photo summary')) },
+    );
+    vi.mocked(deps.config.getModelSelection).mockImplementation((purpose) =>
+      purpose === 'compaction' ? [entry] : [],
+    );
+    vi.mocked(deps.modelResolver.resolveModelInfo).mockReturnValue({
+      contextSize: 20000,
+      inputCapabilities: {
+        image: { mediaTypes: ['image/jpeg', 'image/heic'] },
+      },
+    } as never);
+    const { runOptimization } = await import(
+      '../image-input-optimizer/image-processing'
+    );
+    vi.mocked(runOptimization).mockRejectedValueOnce(
+      new Error('heif: Security limit exceeded'),
+    );
+    await step(
+      createContextCompactionExt.create(deps),
+      FALLBACK_COMPACTION_THRESHOLD,
+    );
+    await vi.waitFor(() =>
+      expect(deps.checkpoints.commit).toHaveBeenCalledOnce(),
+    );
+    const args = vi.mocked(deps.generateText).mock.calls.at(-1)?.[0];
+    const attachments = JSON.stringify((args?.messages ?? []).slice(1));
+    expect(attachments).toContain('"mediaType":"image/heic"');
+    expect(attachments).not.toContain('could not be decoded');
+  });
+
   it.each(['imageVision', 'audioListening'] as const)(
     'stops compaction when %s adaptation is aborted',
     async (purpose) => {

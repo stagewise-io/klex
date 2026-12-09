@@ -19,9 +19,10 @@ adaptation of the original media. Text-only histories keep the existing batched
 fallback call. If audio or images cannot be optimized or described, that candidate is
 skipped; if all candidates fail, no checkpoint is committed. This preserves the
 unsummarized history for a later attempt. An image whose bytes the local decoder
-rejects (for example an unsupported HEIC variant) is the exception: it fails the
-same way for every candidate and retry, so it becomes a safe attachment note
-instead of blocking compaction for good.
+rejects (for example a HEIC over libheif's limits) is the exception. A candidate
+that declares the original media type receives the original bytes; otherwise the
+image becomes a safe attachment note, because it would fail the same way on every
+retry and block compaction for good.
 
 Image attachments reuse the image helper and optimization pipeline, adapting the
 original separately for each helper candidate. Other file

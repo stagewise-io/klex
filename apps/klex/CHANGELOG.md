@@ -2,6 +2,25 @@
 
 All notable Klex changes are documented here.
 
+## 0.48.0 (2026-12-09)
+
+### Features
+
+- strengthen system prompt data integrity and compaction state (f405d2d)
+
+### Bug Fixes
+
+- gate undecodable image passthrough on declared maxBytes only (5936fa9)
+- pass through only images the local decoder rejects (5f0cfae)
+- send locally undecodable images to models declaring their type (3f02a24)
+- compact past images no decoder can read (b328994)
+- refuse only citation links in memory fact text (b01a5ea)
+
+### Other Changes
+
+- note canDecodeImage failure classification trade-off (ca619cd)
+- cover memory facts that contain the word history (81d8055)
+
 ## 0.47.3 (2026-12-09)
 
 ### Bug Fixes

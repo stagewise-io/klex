@@ -101,7 +101,7 @@ impl Buffer {
     }
 
     pub(crate) fn at_end(&self, cursor: Option<usize>) -> bool {
-        cursor.is_some_and(|cursor| cursor != 0 && cursor >= self.end)
+        cursor.filter(|c| *c != 0).unwrap_or(self.start) >= self.end
     }
 
     pub(crate) fn read(
@@ -649,7 +649,11 @@ mod tests {
     #[test]
     fn inspector_paginates_all_retained_utf16_output() {
         let mut buffer = Buffer::new();
+        assert!(buffer.at_end(None));
+        assert!(buffer.at_end(Some(0)));
         buffer.append(&"😀".repeat(MAX_BUFFER_UNITS));
+        assert!(!buffer.at_end(None));
+        assert!(!buffer.at_end(Some(0)));
         let first = buffer.read(None, false, Some(0), None).unwrap();
         assert_eq!(first["startCursor"], MAX_BUFFER_UNITS);
         assert_eq!(first["hasMore"], true);
@@ -682,6 +686,41 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let service = ShellService::new(MachinePathResolver::new(directory.path()), 2, None);
         (directory, service)
+    }
+
+    #[tokio::test]
+    async fn empty_running_shell_waits_for_first_output() {
+        let (_directory, service) = service();
+        for cursor in [Some(0), None] {
+            let info = service
+                .create(
+                    CreateOptions {
+                        shell: Some("/bin/sh".into()),
+                        args: Some(vec!["-c".into(), "sleep 30".into()]),
+                        ..Default::default()
+                    },
+                    None,
+                )
+                .unwrap();
+            let session = service.get(&info.id).unwrap();
+            let read = service.read_output(&info.id, cursor, Some(15000));
+            tokio::pin!(read);
+            assert!(
+                tokio::time::timeout(Duration::from_millis(25), &mut read)
+                    .await
+                    .is_err(),
+                "an empty running shell must wait for output"
+            );
+            session.append("first output");
+            let output = tokio::time::timeout(Duration::from_secs(1), &mut read)
+                .await
+                .expect("first output must wake the read before wait_ms expires")
+                .unwrap();
+            assert_eq!(output["output"], "first output");
+            assert_eq!(output["cursor"], 12);
+            assert_eq!(output["running"], true);
+            service.close(&info.id).unwrap();
+        }
     }
 
     #[tokio::test]

@@ -109,7 +109,7 @@
   },
   {
     "name": "write",
-    "description": "Atomically write a UTF-8 or base64 file.",
+    "description": "Atomically write a UTF-8 or base64 file of at most 262144 content characters. Create larger files with a shell command.",
     "inputSchema": {
       "type": "object",
       "$schema": "https://json-schema.org/draft/2020-12/schema",

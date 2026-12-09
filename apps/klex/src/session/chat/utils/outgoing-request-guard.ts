@@ -174,6 +174,7 @@ function isMediaPart(part: Part): boolean {
     part.type === 'image' ||
     part.type === 'file' ||
     part.type === 'reasoning-file' ||
+    part.type === 'media' ||
     (typeof part.type === 'string' &&
       /^(?:image|file)-(?:data|url|id|reference|file-id|file-reference)$/.test(
         part.type,
@@ -202,6 +203,7 @@ function inlinePayload(
     }
     case 'image-data':
     case 'file-data':
+    case 'media':
       return typeof part.data === 'string'
         ? { mediaType: declared ?? 'image', data: part.data }
         : null;
@@ -235,15 +237,28 @@ function fromData(
   if (typeof text !== 'string') return null;
   const url = /^data:([^;,]*)((?:;[^;,]*)*),/i.exec(text.slice(0, 256));
   if (url) {
-    // Non-base64 data URLs carry percent-encoded text; leave them alone.
-    if (!/;base64/i.test(url[2] ?? '')) return null;
+    const body = text.slice(url[0].length);
     return {
       mediaType: url[1] || mediaType,
-      data: text.slice(url[0].length),
+      data: /;base64/i.test(url[2] ?? '') ? body : percentDecode(body),
     };
   }
   if (/^[a-z][a-z0-9+.-]*:\/\//i.test(text)) return null;
   return { mediaType, data: text };
+}
+
+function percentDecode(text: string): Uint8Array {
+  const bytes: number[] = [];
+  for (let index = 0; index < text.length; index++) {
+    const hex = text.slice(index + 1, index + 3);
+    if (text[index] === '%' && /^[0-9a-f]{2}$/i.test(hex)) {
+      bytes.push(Number.parseInt(hex, 16));
+      index += 2;
+    } else {
+      bytes.push(...Buffer.from(text[index] ?? '', 'utf8'));
+    }
+  }
+  return Uint8Array.from(bytes);
 }
 
 function serializedLength(value: unknown): number {

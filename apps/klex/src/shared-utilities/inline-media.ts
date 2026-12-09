@@ -80,7 +80,10 @@ function checkImageBytes(
   mediaType: string,
   bytes: Uint8Array,
 ): InlineMediaCheck {
-  const declared = DECLARED_FORMATS[mediaType.toLowerCase()];
+  const key = mediaType.toLowerCase();
+  const declared = Object.hasOwn(DECLARED_FORMATS, key)
+    ? DECLARED_FORMATS[key]
+    : undefined;
   // Providers sniff the content, so a mislabeled but intact image is fine.
   const format = sniff(bytes);
   if (format === null)

@@ -14,6 +14,39 @@ const TRUNCATED = PNG.slice(0, 30) + PNG.slice(31);
 const NOTE = `[Image omitted: the image/png data is unreadable (invalid base64 (${TRUNCATED.length} characters)), so it was not sent to the model.]`;
 
 describe('guardOutgoingMessages', () => {
+  it('checks media tool items and percent-encoded data URLs', () => {
+    const guard = guardOutgoingMessages([
+      {
+        role: 'user',
+        content: [
+          { type: 'image', image: 'data:image/png,not-a-png' },
+          { type: 'image', image: 'data:image/svg+xml,%3Csvg%2F%3E' },
+        ],
+      },
+      {
+        role: 'tool',
+        content: [
+          {
+            type: 'tool-result',
+            toolCallId: 'call',
+            toolName: 'screenshot',
+            output: {
+              type: 'content',
+              value: [
+                { type: 'media', data: TRUNCATED, mediaType: 'image/png' },
+              ],
+            },
+          } as never,
+        ],
+      },
+    ]);
+    expect(guard.omittedMedia).toEqual([
+      expect.stringContaining('not a PNG image'),
+      NOTE,
+    ]);
+    expect(JSON.stringify(guard.messages)).toContain('svg+xml');
+  });
+
   it('bounds tool-call inputs and JSON tool results too', () => {
     const huge = 'a'.repeat(MAX_OUTGOING_TEXT_LENGTH + 1);
     const guard = guardOutgoingMessages([

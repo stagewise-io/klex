@@ -527,7 +527,7 @@ fn spawn_exit_watcher(
 }
 
 const EXIT_POLL: Duration = Duration::from_millis(20);
-const MAX_EXIT_DRAIN: Duration = Duration::from_secs(5);
+const MAX_EXIT_DRAIN: Duration = Duration::from_secs(2);
 
 /// Blocks after the shell exits until its output is buffered, so a read that
 /// reports `running: false` already holds everything the shell wrote.

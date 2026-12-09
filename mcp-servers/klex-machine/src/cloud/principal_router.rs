@@ -66,13 +66,13 @@ impl PrincipalRouter {
             super::edit_ledger::BotEditLedger::open(&options.data_dir, options.logger.clone())
                 .map_err(|e| e.to_string())?,
         );
-        edit_ledger.spawn_persister();
         let metrics = super::metrics::Metrics::start(
             &options.data_dir,
             &options.default_cwd,
             options.logger.clone(),
         )
         .map_err(|e| e.to_string())?;
+        edit_ledger.spawn_persister();
         Ok(Self {
             edit_ledger,
             metrics,

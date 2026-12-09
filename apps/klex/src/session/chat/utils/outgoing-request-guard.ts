@@ -2,7 +2,7 @@ import type { ModelMessage } from 'ai';
 
 import { checkInlineMedia } from '@/shared-utilities/inline-media';
 
-import { shortenText } from './tool-call-input';
+import { repairReplayedToolCalls, shortenText } from './tool-call-input';
 
 /**
  * Longest single text string sent to a provider. OpenAI caps request
@@ -23,6 +23,8 @@ export interface OutgoingRequestGuard {
   omittedMedia: string[];
   /** Number of text strings that were shortened. */
   shortenedTexts: number;
+  /** IDs of tool calls whose input or result was repaired or shortened. */
+  repairedToolCallIds: string[];
   /** Rough input token estimate; media counts as a fixed allowance. */
   estimatedTokens: number;
 }
@@ -34,12 +36,14 @@ type Part = Record<string, unknown>;
  * decode (malformed base64, a truncated or corrupt PNG, ...) becomes a short
  * text note, and every text string is bounded. A provider rejects the whole
  * request for either, and every later request that replays the same item,
- * so one stored item could otherwise disable a session. Unchanged messages
- * keep their identity.
+ * so one stored item could otherwise disable a session. Tool calls and
+ * results are repaired by {@link repairReplayedToolCalls} first. Unchanged
+ * messages keep their identity.
  */
 export function guardOutgoingMessages(
-  messages: ModelMessage[],
+  original: ModelMessage[],
 ): OutgoingRequestGuard {
+  const { messages, repairedToolCallIds } = repairReplayedToolCalls(original);
   const state = {
     omittedMedia: [] as string[],
     shortenedTexts: 0,
@@ -68,6 +72,7 @@ export function guardOutgoingMessages(
     messages: changed ? guarded : messages,
     omittedMedia: state.omittedMedia,
     shortenedTexts: state.shortenedTexts,
+    repairedToolCallIds,
     estimatedTokens:
       Math.ceil(state.chars / CHARS_PER_TOKEN) + state.media * MEDIA_TOKENS,
   };

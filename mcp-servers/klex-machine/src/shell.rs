@@ -532,24 +532,31 @@ const MAX_EXIT_DRAIN: Duration = Duration::from_secs(5);
 /// Blocks after the shell exits until its output is buffered, so a read that
 /// reports `running: false` already holds everything the shell wrote.
 fn wait_for_output(session: &Session, drained: &std::sync::mpsc::Receiver<()>) {
+    let reader_running = wait_until_settled(session, drained);
+    session.pty.release_terminal();
+    if reader_running {
+        let _ = drained.recv_timeout(pty::EXIT_DRAIN);
+    }
+}
+
+/// Returns false once the reader has hit EOF, so everything is buffered.
+fn wait_until_settled(session: &Session, drained: &std::sync::mpsc::Receiver<()>) -> bool {
     use std::sync::mpsc::RecvTimeoutError;
     let started = std::time::Instant::now();
     let mut last_read = session.chunks_read.load(Ordering::SeqCst);
     let mut settled_polls = 0;
     loop {
         match drained.recv_timeout(EXIT_POLL) {
-            Ok(()) | Err(RecvTimeoutError::Disconnected) => return,
+            Ok(()) | Err(RecvTimeoutError::Disconnected) => return false,
             Err(RecvTimeoutError::Timeout) => {}
         }
-        let elapsed = started.elapsed();
-        if elapsed >= MAX_EXIT_DRAIN {
-            break;
+        if started.elapsed() >= MAX_EXIT_DRAIN {
+            return true;
         }
+        // Without a pending count, closing the terminal and waiting for EOF
+        // is all that can be done.
         let Some(pending) = session.pty.pending_output() else {
-            if elapsed >= pty::EXIT_DRAIN {
-                return;
-            }
-            continue;
+            return true;
         };
         // A chunk the reader took from the terminal can still be waiting for
         // the buffer lock, which readers of a large buffer hold for a while.
@@ -559,11 +566,9 @@ fn wait_for_output(session: &Session, drained: &std::sync::mpsc::Receiver<()>) {
         last_read = read;
         settled_polls = if settled { settled_polls + 1 } else { 0 };
         if settled_polls >= 2 {
-            break;
+            return true;
         }
     }
-    session.pty.release_terminal();
-    let _ = drained.recv_timeout(pty::EXIT_DRAIN);
 }
 
 #[cfg(all(test, unix))]
@@ -744,6 +749,7 @@ mod tests {
     }
 
     struct LaggingPty {
+        pending: Option<usize>,
         released: Arc<AtomicBool>,
     }
 
@@ -756,17 +762,15 @@ mod tests {
         }
         fn hangup(&self) {}
         fn pending_output(&self) -> Option<usize> {
-            Some(0)
+            self.pending
         }
         fn release_terminal(&self) {
             self.released.store(true, Ordering::SeqCst);
         }
     }
 
-    #[test]
-    fn exit_waits_for_a_chunk_still_on_its_way_to_the_buffer() {
-        let released = Arc::new(AtomicBool::new(false));
-        let session = Arc::new(Session {
+    fn lagging_session(pending: Option<usize>, released: &Arc<AtomicBool>) -> Arc<Session> {
+        Arc::new(Session {
             info: Mutex::new(ShellInfo {
                 id: "lagging".into(),
                 shell: String::new(),
@@ -784,12 +788,19 @@ mod tests {
             }),
             changed: Notify::new(),
             pty: Box::new(LaggingPty {
+                pending,
                 released: released.clone(),
             }),
             closing: AtomicBool::new(false),
             chunks_read: AtomicU64::new(1),
             chunks_buffered: AtomicU64::new(0),
-        });
+        })
+    }
+
+    #[test]
+    fn exit_waits_for_a_chunk_still_on_its_way_to_the_buffer() {
+        let released = Arc::new(AtomicBool::new(false));
+        let session = lagging_session(Some(0), &released);
         session.append("AAAA");
         let (drained_tx, drained_rx) = std::sync::mpsc::channel::<()>();
         // The terminal is empty, but the reader's last chunk waits on the
@@ -807,5 +818,37 @@ mod tests {
         assert_eq!(session.output(), "AAAA==\n");
         assert!(released.load(Ordering::SeqCst));
         drop(reader.join().unwrap());
+    }
+
+    #[test]
+    fn exit_releases_the_terminal_without_a_pending_count() {
+        let released = Arc::new(AtomicBool::new(false));
+        let session = lagging_session(None, &released);
+        let (drained_tx, drained_rx) = std::sync::mpsc::channel::<()>();
+        // The reader only reaches EOF once the terminal is released.
+        let reader = {
+            let session = session.clone();
+            let released = released.clone();
+            std::thread::spawn(move || {
+                while !released.load(Ordering::SeqCst) {
+                    std::thread::sleep(EXIT_POLL);
+                }
+                session.append("tail");
+                let _ = drained_tx.send(());
+            })
+        };
+        wait_for_output(&session, &drained_rx);
+        assert_eq!(session.output(), "tail");
+        reader.join().unwrap();
+    }
+
+    #[test]
+    fn exit_releases_the_terminal_after_the_reader_stops_early() {
+        let released = Arc::new(AtomicBool::new(false));
+        let session = lagging_session(Some(0), &released);
+        let (drained_tx, drained_rx) = std::sync::mpsc::channel::<()>();
+        drained_tx.send(()).unwrap();
+        wait_for_output(&session, &drained_rx);
+        assert!(released.load(Ordering::SeqCst));
     }
 }

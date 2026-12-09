@@ -1091,19 +1091,23 @@ class ChatSessionModule implements AgentSession {
             : undefined;
           if (
             guard &&
-            (guard.omittedMedia.length > 0 || guard.shortenedTexts > 0)
+            (guard.omittedMedia.length > 0 ||
+              guard.shortenedTexts > 0 ||
+              guard.repairedToolCallIds.length > 0)
           ) {
             this.deps.logger.warn(
               {
                 extension: extensionIdentifier,
                 omittedMedia: guard.omittedMedia,
                 shortenedTexts: guard.shortenedTexts,
+                repairedToolCallIds: guard.repairedToolCallIds,
               },
               'Replaced unreadable media or shortened text in an extension generation',
             );
             span.addEvent('gen.request_guarded', {
               'gen.omittedMediaCount': guard.omittedMedia.length,
               'gen.shortenedTextCount': guard.shortenedTexts,
+              'gen.repairedToolCallCount': guard.repairedToolCallIds.length,
             });
           }
           const aborted = () => {

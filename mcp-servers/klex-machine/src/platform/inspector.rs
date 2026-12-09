@@ -2,6 +2,77 @@
 use std::path::Path;
 type Ticks = (u64, u64);
 
+#[cfg(target_os = "macos")]
+mod darwin {
+    pub const PROCESSOR_CPU_LOAD_INFO: libc::c_int = 2;
+    pub const CPU_STATE_MAX: usize = 4;
+    pub const CPU_STATE_IDLE: usize = 2;
+    pub const HOST_VM_INFO64: libc::c_int = 4;
+    pub const RENAME_EXCL: libc::c_uint = 0x00000004;
+
+    // Darwin's mach/vm_statistics.h, including the rev2 swapped_count field.
+    #[repr(C, align(8))]
+    pub struct VmStatistics64 {
+        pub free_count: u32,
+        pub active_count: u32,
+        pub inactive_count: u32,
+        pub wire_count: u32,
+        pub zero_fill_count: u64,
+        pub reactivations: u64,
+        pub pageins: u64,
+        pub pageouts: u64,
+        pub faults: u64,
+        pub cow_faults: u64,
+        pub lookups: u64,
+        pub hits: u64,
+        pub purges: u64,
+        pub purgeable_count: u32,
+        pub speculative_count: u32,
+        pub decompressions: u64,
+        pub compressions: u64,
+        pub swapins: u64,
+        pub swapouts: u64,
+        pub compressor_page_count: u32,
+        pub throttled_count: u32,
+        pub external_page_count: u32,
+        pub internal_page_count: u32,
+        pub total_uncompressed_pages_in_compressor: u64,
+        pub swapped_count: u64,
+    }
+
+    unsafe extern "C" {
+        pub static mach_task_self_: libc::mach_port_t;
+        pub fn mach_host_self() -> libc::mach_port_t;
+        pub fn mach_port_deallocate(
+            task: libc::mach_port_t,
+            name: libc::mach_port_t,
+        ) -> libc::kern_return_t;
+        pub fn host_processor_info(
+            host: libc::mach_port_t,
+            flavor: libc::c_int,
+            processor_count: *mut libc::natural_t,
+            info: *mut *mut libc::integer_t,
+            count: *mut libc::mach_msg_type_number_t,
+        ) -> libc::kern_return_t;
+        pub fn vm_deallocate(
+            task: libc::mach_port_t,
+            address: libc::vm_address_t,
+            size: libc::vm_size_t,
+        ) -> libc::kern_return_t;
+        pub fn host_statistics64(
+            host: libc::mach_port_t,
+            flavor: libc::c_int,
+            info: *mut libc::integer_t,
+            count: *mut libc::mach_msg_type_number_t,
+        ) -> libc::kern_return_t;
+        pub fn renamex_np(
+            from: *const libc::c_char,
+            to: *const libc::c_char,
+            flags: libc::c_uint,
+        ) -> libc::c_int;
+    }
+}
+
 #[cfg(target_os = "linux")]
 pub(crate) fn native_load() -> std::io::Result<(Ticks, u64, u64)> {
     let stat = std::fs::read_to_string("/proc/stat")?;
@@ -109,46 +180,47 @@ pub(crate) fn disk(workspace: &Path) -> std::io::Result<(u64, u64, u64)> {
 pub(crate) fn native_load() -> std::io::Result<(Ticks, u64, u64)> {
     // Mach owns the processor array; release it after summing cumulative ticks.
     unsafe {
-        let host = libc::mach_host_self();
+        let host = darwin::mach_host_self();
+        let task = darwin::mach_task_self_;
         let mut count = 0;
         let mut processors = 0;
-        let mut info: libc::processor_info_array_t = std::ptr::null_mut();
-        if libc::host_processor_info(
+        let mut info: *mut libc::integer_t = std::ptr::null_mut();
+        if darwin::host_processor_info(
             host,
-            libc::PROCESSOR_CPU_LOAD_INFO,
+            darwin::PROCESSOR_CPU_LOAD_INFO,
             &mut processors,
             &mut info,
             &mut count,
         ) != libc::KERN_SUCCESS
         {
-            libc::mach_port_deallocate(libc::mach_task_self(), host);
+            darwin::mach_port_deallocate(task, host);
             return Err(std::io::Error::other("host_processor_info failed"));
         }
         let values = std::slice::from_raw_parts(info, count as usize);
         let mut ticks = (0, 0);
-        for cpu in values.chunks_exact(libc::CPU_STATE_MAX as usize) {
+        for cpu in values.chunks_exact(darwin::CPU_STATE_MAX) {
             ticks.0 += cpu.iter().map(|v| *v as u32 as u64).sum::<u64>();
-            ticks.1 += cpu[libc::CPU_STATE_IDLE as usize] as u32 as u64;
+            ticks.1 += cpu[darwin::CPU_STATE_IDLE] as u32 as u64;
         }
-        libc::vm_deallocate(
-            libc::mach_task_self(),
+        darwin::vm_deallocate(
+            task,
             info as libc::vm_address_t,
             count as libc::vm_size_t * std::mem::size_of::<libc::integer_t>() as libc::vm_size_t,
         );
-        let mut vm: libc::vm_statistics64 = std::mem::zeroed();
+        let mut vm: darwin::VmStatistics64 = std::mem::zeroed();
         let mut vm_count =
             (std::mem::size_of_val(&vm) / std::mem::size_of::<libc::integer_t>()) as u32;
-        let status = libc::host_statistics64(
+        let status = darwin::host_statistics64(
             host,
-            libc::HOST_VM_INFO64,
-            &mut vm as *mut _ as libc::host_info64_t,
+            darwin::HOST_VM_INFO64,
+            &mut vm as *mut _ as *mut libc::integer_t,
             &mut vm_count,
         );
-        libc::mach_port_deallocate(libc::mach_task_self(), host);
+        darwin::mach_port_deallocate(task, host);
         if status != libc::KERN_SUCCESS {
             return Err(std::io::Error::other("host_statistics64 failed"));
         }
-        let total = crate::platform::host::total_memory()
+        let total = crate::platform::macos::total_memory()
             .ok_or_else(|| std::io::Error::other("hw.memsize failed"))?;
         let page = libc::sysconf(libc::_SC_PAGESIZE);
         if page <= 0 {
@@ -166,22 +238,36 @@ pub(crate) fn move_path(from: &Path, to: &Path, overwrite: bool) -> std::io::Res
     #[cfg(target_os = "linux")]
     {
         use std::os::unix::ffi::OsStrExt;
-        let from = std::ffi::CString::new(from.as_os_str().as_bytes())?;
-        let to = std::ffi::CString::new(to.as_os_str().as_bytes())?;
+        let from_c = std::ffi::CString::new(from.as_os_str().as_bytes())?;
+        let to_c = std::ffi::CString::new(to.as_os_str().as_bytes())?;
         // Both paths are valid NUL-terminated strings; NOREPLACE atomically enforces conflicts.
         if unsafe {
-            libc::renameat2(
+            libc::syscall(
+                libc::SYS_renameat2,
                 libc::AT_FDCWD,
-                from.as_ptr(),
+                from_c.as_ptr(),
                 libc::AT_FDCWD,
-                to.as_ptr(),
-                libc::RENAME_NOREPLACE,
+                to_c.as_ptr(),
+                1u32, // RENAME_NOREPLACE in the Linux kernel ABI.
             )
         } == 0
         {
             Ok(())
         } else {
-            Err(std::io::Error::last_os_error())
+            let error = std::io::Error::last_os_error();
+            if error.raw_os_error() != Some(libc::ENOSYS) {
+                return Err(error);
+            }
+            // Older kernels lack renameat2. Include dangling symlinks as conflicts
+            // and propagate lookup errors. This fallback cannot prevent a race
+            // with another process creating the destination after the check.
+            match std::fs::symlink_metadata(to) {
+                Ok(_) => Err(std::io::Error::from(std::io::ErrorKind::AlreadyExists)),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                    std::fs::rename(from, to)
+                }
+                Err(error) => Err(error),
+            }
         }
     }
     #[cfg(target_os = "macos")]
@@ -189,7 +275,7 @@ pub(crate) fn move_path(from: &Path, to: &Path, overwrite: bool) -> std::io::Res
         use std::os::unix::ffi::OsStrExt;
         let from = std::ffi::CString::new(from.as_os_str().as_bytes())?;
         let to = std::ffi::CString::new(to.as_os_str().as_bytes())?;
-        if unsafe { libc::renamex_np(from.as_ptr(), to.as_ptr(), libc::RENAME_EXCL) } == 0 {
+        if unsafe { darwin::renamex_np(from.as_ptr(), to.as_ptr(), darwin::RENAME_EXCL) } == 0 {
             Ok(())
         } else {
             Err(std::io::Error::last_os_error())

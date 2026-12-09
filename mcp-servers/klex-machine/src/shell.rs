@@ -101,7 +101,8 @@ impl Buffer {
     }
 
     pub(crate) fn at_end(&self, cursor: Option<usize>) -> bool {
-        cursor.filter(|c| *c != 0).unwrap_or(self.start) >= self.end
+        // A cursor past the end is invalid, so it must fail in `page` without waiting.
+        cursor.filter(|c| *c != 0).unwrap_or(self.start) == self.end
     }
 
     #[cfg(test)]
@@ -712,6 +713,29 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let service = ShellService::new(MachinePathResolver::new(directory.path()), 2, None);
         (directory, service)
+    }
+
+    #[tokio::test]
+    async fn future_cursor_fails_without_waiting() {
+        let (_directory, service) = service();
+        let info = service
+            .create(
+                CreateOptions {
+                    shell: Some("/bin/sh".into()),
+                    args: Some(vec!["-c".into(), "sleep 30".into()]),
+                    ..Default::default()
+                },
+                None,
+            )
+            .unwrap();
+        let read = tokio::time::timeout(
+            Duration::from_secs(1),
+            service.read_output(&info.id, Some(5), Some(15_000)),
+        )
+        .await
+        .expect("a cursor past the end must not long-poll");
+        assert!(read.is_err());
+        service.close(&info.id).unwrap();
     }
 
     #[tokio::test]

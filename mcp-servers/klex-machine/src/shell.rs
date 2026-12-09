@@ -77,10 +77,59 @@ pub struct ReadOptions {
 
 pub type ExitHook = Arc<dyn Fn(ShellInfo, String) + Send + Sync>;
 
-struct Buffer {
+pub(crate) struct Buffer {
     output: Vec<u16>,
     start: usize,
     end: usize,
+}
+
+impl Buffer {
+    pub(crate) fn new() -> Self {
+        Self {
+            output: Vec::new(),
+            start: 0,
+            end: 0,
+        }
+    }
+
+    pub(crate) fn append(&mut self, text: &str) {
+        self.output.extend(text.encode_utf16());
+        self.end = self.start + self.output.len();
+        let remove = self.output.len().saturating_sub(MAX_BUFFER_UNITS);
+        self.output.drain(..remove);
+        self.start += remove;
+    }
+
+    pub(crate) fn at_end(&self, cursor: Option<usize>) -> bool {
+        cursor.is_some_and(|cursor| cursor != 0 && cursor >= self.end)
+    }
+
+    pub(crate) fn read(
+        &self,
+        cursor: Option<usize>,
+        running: bool,
+        exit_code: Option<i64>,
+        signal: Option<i64>,
+    ) -> Result<Value, String> {
+        let requested = cursor.filter(|c| *c != 0).unwrap_or(self.start);
+        if requested > self.end {
+            return Err("cursor is beyond the available output".into());
+        }
+        let from = requested.max(self.start);
+        let mut next = from.saturating_add(MAX_READ_UNITS).min(self.end);
+        // Keep surrogate pairs together so concatenating pages preserves Unicode.
+        if next < self.end
+            && next > from
+            && (0xD800..=0xDBFF).contains(&self.output[next - self.start - 1])
+        {
+            next -= 1;
+        }
+        Ok(
+            json!({ "output": String::from_utf16_lossy(&self.output[from-self.start..next-self.start]), "cursor": next,
+            "startCursor": self.start, "endCursor": self.end, "truncated": requested < self.start,
+            "hasMore": next < self.end, "running": running, "exitCode": exit_code, "signal": signal }),
+        )
+    }
 }
 
 struct Session {
@@ -457,6 +506,28 @@ impl ShellService {
         sessions
     }
 
+    pub async fn read_output(
+        &self,
+        id: &str,
+        cursor: Option<usize>,
+        wait_ms: Option<u64>,
+    ) -> Result<Value, String> {
+        let session = self.get(id)?;
+        let notified = session.changed.notified();
+        tokio::pin!(notified);
+        notified.as_mut().enable();
+        let idle = lock(&session.buffer).at_end(cursor) && session.info().running;
+        if idle {
+            let _ = tokio::time::timeout(
+                Duration::from_millis(wait_ms.unwrap_or(0).min(15000)),
+                notified,
+            )
+            .await;
+        }
+        let info = session.info();
+        lock(&session.buffer).read(cursor, info.running, info.exit_code, info.signal)
+    }
+
     pub async fn close_all(&self) {
         let ids: Vec<String> = {
             let mut inner = lock(&self.inner);
@@ -574,6 +645,38 @@ fn wait_until_settled(session: &Session, drained: &std::sync::mpsc::Receiver<()>
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn inspector_paginates_all_retained_utf16_output() {
+        let mut buffer = Buffer::new();
+        buffer.append(&"😀".repeat(MAX_BUFFER_UNITS));
+        let first = buffer.read(None, false, Some(0), None).unwrap();
+        assert_eq!(first["startCursor"], MAX_BUFFER_UNITS);
+        assert_eq!(first["hasMore"], true);
+        assert_eq!(first, buffer.read(Some(0), false, Some(0), None).unwrap());
+        let stale = buffer.read(Some(1), false, Some(0), None).unwrap();
+        assert_eq!(stale["truncated"], true);
+        let mut cursor = None;
+        let mut full = String::new();
+        loop {
+            let page = buffer.read(cursor, false, Some(0), None).unwrap();
+            full.push_str(page["output"].as_str().unwrap());
+            cursor = Some(page["cursor"].as_u64().unwrap() as usize);
+            if page["hasMore"] == false {
+                break;
+            }
+        }
+        assert_eq!(full, "😀".repeat(MAX_BUFFER_UNITS / 2));
+        assert_eq!(
+            buffer.read(cursor, false, Some(0), None).unwrap()["output"],
+            ""
+        );
+        assert!(
+            buffer
+                .read(Some(buffer.end + 1), false, None, None)
+                .is_err()
+        );
+    }
 
     fn service() -> (tempfile::TempDir, ShellService) {
         let directory = tempfile::tempdir().unwrap();

@@ -215,6 +215,40 @@ impl Authenticator {
         &self.challenge
     }
 
+    #[cfg(test)]
+    pub(super) async fn test_authenticator() -> Self {
+        let auth = Self::new(
+            "issuer".into(),
+            "audience".into(),
+            "http://127.0.0.1:9".into(),
+            "metadata",
+        );
+        let key = ed25519_dalek::SigningKey::from_bytes(&[3; 32]);
+        let jwk = serde_json::json!({ "kty": "OKP", "crv": "Ed25519", "alg": "EdDSA", "x": URL_SAFE_NO_PAD.encode(key.verifying_key().as_bytes()) });
+        {
+            let mut cache = auth.cache.lock().await;
+            cache.keys = vec![jwk.as_object().unwrap().clone()];
+            cache.fetched_at = Some(Instant::now());
+        }
+        auth
+    }
+
+    #[cfg(test)]
+    pub(super) fn test_token(scope: &str, principal: &str) -> String {
+        use ed25519_dalek::Signer;
+        let header = URL_SAFE_NO_PAD.encode(r#"{"alg":"EdDSA"}"#);
+        let claims = serde_json::json!({"iss": "issuer", "aud": "audience", "exp": crate::time::now_ms()/1000+60, "scope": scope, "client_id": principal});
+        let input = format!("{header}.{}", URL_SAFE_NO_PAD.encode(claims.to_string()));
+        format!(
+            "{input}.{}",
+            URL_SAFE_NO_PAD.encode(
+                ed25519_dalek::SigningKey::from_bytes(&[3; 32])
+                    .sign(input.as_bytes())
+                    .to_bytes()
+            )
+        )
+    }
+
     async fn fetch_jwks(&self) -> Option<Vec<Map<String, Value>>> {
         let response = http::manual_redirect_client()
             .get(&self.jwks_url)
@@ -271,6 +305,14 @@ impl Authenticator {
 
     /// Returns the `client_id` of a valid MCP access token.
     pub async fn authenticate(&self, headers: &HeaderMap) -> Option<String> {
+        self.authenticate_scope(headers, "mcp:use").await
+    }
+
+    pub async fn authenticate_inspector(&self, headers: &HeaderMap) -> Option<String> {
+        self.authenticate_scope(headers, "machine:inspect").await
+    }
+
+    async fn authenticate_scope(&self, headers: &HeaderMap, scope: &str) -> Option<String> {
         let authorization = headers.get("authorization")?.to_str().ok()?;
         let (scheme, token) = authorization.split_at_checked(6)?;
         if !scheme.eq_ignore_ascii_case("bearer")
@@ -299,10 +341,14 @@ impl Authenticator {
         {
             return None;
         }
-        self.validate_claims(&parsed.payload)
+        self.validate_claims(&parsed.payload, scope)
     }
 
-    fn validate_claims(&self, payload: &Map<String, Value>) -> Option<String> {
+    fn validate_claims(
+        &self,
+        payload: &Map<String, Value>,
+        required_scope: &str,
+    ) -> Option<String> {
         let now = (crate::time::now_ms().div_euclid(1000)) as f64;
         if payload.get("iss").and_then(Value::as_str) != Some(self.issuer.as_str()) {
             return None;
@@ -315,6 +361,9 @@ impl Authenticator {
             _ => false,
         };
         if !audience_ok {
+            return None;
+        }
+        if required_scope == "machine:inspect" && !payload.contains_key("exp") {
             return None;
         }
         for (claim, check) in [
@@ -336,14 +385,24 @@ impl Authenticator {
             }
         }
         let scope_ok = match payload.get("scope") {
-            Some(Value::String(scope)) => scope.split_whitespace().any(|scope| scope == "mcp:use"),
-            Some(Value::Array(scopes)) => {
-                scopes.iter().any(|scope| scope.as_str() == Some("mcp:use"))
-            }
+            Some(Value::String(scope)) => scope
+                .split_whitespace()
+                .any(|scope| scope == required_scope),
+            Some(Value::Array(scopes)) => scopes
+                .iter()
+                .any(|scope| scope.as_str() == Some(required_scope)),
             _ => false,
         };
         if !scope_ok {
             return None;
+        }
+        if required_scope == "machine:inspect"
+            && let Some(sub) = payload
+                .get("sub")
+                .and_then(Value::as_str)
+                .filter(|s| !s.trim().is_empty())
+        {
+            return Some(sub.to_owned());
         }
         match payload.get("client_id") {
             Some(Value::String(client_id)) if !client_id.trim().is_empty() => {
@@ -359,6 +418,81 @@ mod tests {
     use super::*;
     use ed25519_dalek::Signer;
     use serde_json::json;
+
+    #[tokio::test]
+    async fn inspector_verifies_signature_claims_and_identity() {
+        let auth = Authenticator::test_authenticator().await;
+        let key = ed25519_dalek::SigningKey::from_bytes(&[3; 32]);
+        let now = crate::time::now_ms() / 1000;
+        let claims = json!({"iss":"issuer", "aud":"audience", "exp":now+60, "nbf":now, "scope":"machine:inspect", "sub":"human"});
+        let headers = |key: &ed25519_dalek::SigningKey, claims: Value| {
+            let mut headers = HeaderMap::new();
+            headers.insert(
+                "authorization",
+                format!("Bearer {}", sign(key, json!({"alg":"EdDSA"}), claims))
+                    .parse()
+                    .unwrap(),
+            );
+            headers
+        };
+        assert_eq!(
+            auth.authenticate_inspector(&headers(&key, claims.clone()))
+                .await
+                .as_deref(),
+            Some("human")
+        );
+        assert!(
+            auth.authenticate(&headers(&key, claims.clone()))
+                .await
+                .is_none()
+        );
+        for (field, value) in [
+            ("iss", json!("wrong")),
+            ("aud", json!("wrong")),
+            ("exp", json!(now)),
+            ("nbf", json!(now + 60)),
+            ("scope", json!("mcp:use")),
+            ("sub", json!("")),
+        ] {
+            let mut invalid = claims.clone();
+            invalid[field] = value;
+            assert!(
+                auth.authenticate_inspector(&headers(&key, invalid))
+                    .await
+                    .is_none(),
+                "{field}"
+            );
+        }
+        let mut missing_exp = claims.clone();
+        missing_exp.as_object_mut().unwrap().remove("exp");
+        assert!(
+            auth.authenticate_inspector(&headers(&key, missing_exp))
+                .await
+                .is_none()
+        );
+        assert!(
+            auth.authenticate_inspector(&headers(
+                &ed25519_dalek::SigningKey::from_bytes(&[4; 32]),
+                claims
+            ))
+            .await
+            .is_none()
+        );
+        let mut fallback = HeaderMap::new();
+        fallback.insert(
+            "authorization",
+            format!(
+                "Bearer {}",
+                Authenticator::test_token("machine:inspect", "client")
+            )
+            .parse()
+            .unwrap(),
+        );
+        assert_eq!(
+            auth.authenticate_inspector(&fallback).await.as_deref(),
+            Some("client")
+        );
+    }
 
     fn sign(key: &ed25519_dalek::SigningKey, header: Value, payload: Value) -> String {
         let input = format!(

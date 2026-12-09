@@ -116,6 +116,7 @@ pub async fn serve(options: ServeOptions, logger: Logger) -> Result<ExitCode, St
     let store = Arc::new(NotificationStore::new(Some(&data_dir), logger.clone()));
     store.ready().await.map_err(|error| error.0)?;
     let machine = Machine::new(MachineOptions {
+        edit_ledger: None,
         default_cwd: config.cwd.clone(),
         principal_id: "local".into(),
         store: store.clone(),

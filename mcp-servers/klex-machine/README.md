@@ -46,6 +46,38 @@ TLS trusts the bundled Mozilla roots plus any certificates in `NODE_EXTRA_CA_CER
 
 Clients must speak MCP protocol `2026-07-28`, for example `@modelcontextprotocol/client` 2.4.0 or newer. Older clients fall back to the legacy `initialize` handshake and get no Push Notifications.
 
+## Cloud inspector
+
+Cloud proxy requests under `/internal/cloud/*` require a signed JWT with
+`machine:inspect`, the enrolled issuer and audience, and a valid expiration.
+`mcp:use` alone cannot access the inspector; inspector-only tokens cannot access
+MCP. Inspector requests never create a principal.
+
+The filesystem API supports `GET fs/list`, `GET fs/read`, `POST fs/write`,
+`POST fs/mkdir`, `POST fs/move`, and `DELETE fs` below that prefix. Paths resolve
+against the configured workspace and retain the daemon's unrestricted filesystem
+permissions. Reads and binary uploads are limited to 50 MiB. Writes publish
+atomically, and deletion refuses the filesystem root and workspace itself.
+
+`GET terminals` lists shells and watchers across all active principals.
+`GET terminals/{principalId}/{sessionId}/output` accepts UTF-16 `cursor` and
+`waitMs` parameters (waiting at most 15 seconds). Start with an omitted or zero
+cursor, then use the returned cursor until `hasMore` is false before live tailing.
+Each session retains up to 1 MiB of UTF-16 units; `startCursor` identifies the
+earliest retained position and `truncated` reports a stale cursor. Completed
+watchers retain metadata and output for the last 50 completions per principal.
+Shell history follows the existing 32-session bound. Terminal access is read-only.
+
+`GET metrics?window=1h|6h|12h` returns native host CPU, RAM and workspace-volume
+usage, sampled immediately and every 30 seconds. The first CPU sample is zero
+because CPU utilization requires two tick readings. Up to 1,440 samples persist
+in `metrics-history.json`, every ten samples and on clean shutdown. Successful
+MCP filesystem edits from all principals persist in `file-edits.json`, bounded
+to the 5,000 most recently updated paths. Inspector edits do not count as bot edits.
+Both files live in the machine data directory and reload on startup; neither
+changes the bot agent's local-data schemas. These are new daemon stores, absent
+from the `v0.42.0` release baseline. Existing daemon storage contracts are unchanged.
+
 ## MCP icons
 
 The MCP `initialize` response advertises light/dark SVG icons through standard `serverInfo.icons`. Images are self-contained base64 data URLs with scalable `sizes: ["any"]`, designed for 16px badges. Laptop, desktop, server and container shapes follow the same device-type detector as Cloud machine facts. Virtual machines use the server rack icon. Unknown devices use a generic monitor.

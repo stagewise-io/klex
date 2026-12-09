@@ -74,8 +74,22 @@ struct Running {
     info: Mutex<WatcherInfo>,
     output: Mutex<String>,
     done: AtomicBool,
+    /// Set once output and exit status are final, which is after `done` when
+    /// a cancel or timeout still has to kill and drain the process.
+    settled: AtomicBool,
     killed: AtomicBool,
     exited_at: Mutex<Option<String>>,
+}
+
+impl Running {
+    fn settle(&self) {
+        self.settled.store(true, Ordering::SeqCst);
+        self.changed.notify_waiters();
+    }
+
+    fn inspector_running(&self) -> bool {
+        !self.settled.load(Ordering::SeqCst)
+    }
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -174,6 +188,7 @@ impl WatcherService {
                 info: Mutex::new(info.clone()),
                 output: Mutex::new(String::new()),
                 done: AtomicBool::new(false),
+                settled: AtomicBool::new(false),
                 killed: AtomicBool::new(false),
                 exited_at: Mutex::new(None),
             });
@@ -279,7 +294,7 @@ impl WatcherService {
                     .as_deref()
                     .and_then(crate::platform::inspector::signal_number),
             );
-            watcher.changed.notify_waiters();
+            watcher.settle();
             service.finish(&watcher, outcome, code, signal).await;
         });
         Ok(())
@@ -304,7 +319,7 @@ impl WatcherService {
             let (code, signal) = *lock(&watcher.exit);
             json!({ "id": info.id, "kind": "watcher", "title": info.title, "shell": null,
                 "command": info.command, "cwd": info.cwd, "pid": info.pid,
-                "running": !watcher.done.load(Ordering::SeqCst), "exitCode": code, "signal": signal, "createdAt": info.created_at })
+                "running": watcher.inspector_running(), "exitCode": code, "signal": signal, "createdAt": info.created_at })
         }).collect()
     }
 
@@ -326,8 +341,7 @@ impl WatcherService {
         let notified = watcher.changed.notified();
         tokio::pin!(notified);
         notified.as_mut().enable();
-        let idle =
-            lock(&watcher.inspector_output).at_end(cursor) && !watcher.done.load(Ordering::SeqCst);
+        let idle = lock(&watcher.inspector_output).at_end(cursor) && watcher.inspector_running();
         if idle {
             let _ = tokio::time::timeout(
                 Duration::from_millis(wait_ms.unwrap_or(0).min(15000)),
@@ -335,7 +349,7 @@ impl WatcherService {
             )
             .await;
         }
-        let running = !watcher.done.load(Ordering::SeqCst);
+        let running = watcher.inspector_running();
         let (code, signal) = *lock(&watcher.exit);
         let page = lock(&watcher.inspector_output).page(cursor)?;
         Ok(page.json(running, code, signal))
@@ -381,6 +395,7 @@ impl WatcherService {
         self.archive(&id);
         watcher.changed.notify_waiters();
         self.kill(watcher);
+        settle_unspawned(watcher);
     }
 
     async fn finish(
@@ -404,6 +419,7 @@ impl WatcherService {
         watcher.changed.notify_waiters();
         // Also clean up descendants left behind by a completed shell command.
         self.kill(watcher);
+        settle_unspawned(watcher);
         let completion = WatcherCompletion {
             outcome,
             exit_code,
@@ -428,6 +444,13 @@ impl WatcherService {
         if let Err(error) = platform::process::terminate_tree(pid) {
             (self.hooks.on_error)(error.to_string());
         }
+    }
+}
+
+/// A spawned watcher settles from its process task once its pipes drain.
+fn settle_unspawned(watcher: &Running) {
+    if lock(&watcher.info).pid.is_none() {
+        watcher.settle();
     }
 }
 
@@ -497,12 +520,10 @@ mod tests {
             .cancel(cancelled["id"].as_str().unwrap())
             .await
             .unwrap();
-        assert_eq!(
-            service
-                .read_output(cancelled["id"].as_str().unwrap(), None, None)
-                .await
-                .unwrap()["running"],
-            false
+        let settled = read_until_settled(&service, cancelled["id"].as_str().unwrap()).await;
+        assert!(
+            !settled["signal"].is_null() || !settled["exitCode"].is_null(),
+            "{settled}"
         );
         for _ in 0..50 {
             service.create(options("true")).await.unwrap();
@@ -570,6 +591,62 @@ mod tests {
             cwd: None,
             env: None,
         }
+    }
+
+    async fn read_until_settled(service: &WatcherService, id: &str) -> Value {
+        for _ in 0..100 {
+            let page = service.read_output(id, None, Some(100)).await.unwrap();
+            if page["running"] == false {
+                return page;
+            }
+        }
+        panic!("watcher {id} never settled");
+    }
+
+    #[tokio::test]
+    async fn cancelled_tail_ends_only_after_exit_is_recorded() {
+        let (_directory, service, _completions) = service(1);
+        let info = service.create(options("sleep 30")).await.unwrap();
+        let id = info["id"].as_str().unwrap();
+        let tail = service.read_output(id, None, Some(15_000));
+        tokio::pin!(tail);
+        assert!(
+            tokio::time::timeout(Duration::from_millis(25), &mut tail)
+                .await
+                .is_err()
+        );
+        service.cancel(id).await.unwrap();
+        let page = tokio::time::timeout(Duration::from_secs(5), &mut tail)
+            .await
+            .unwrap()
+            .unwrap();
+        let page = if page["running"] == false {
+            page
+        } else {
+            read_until_settled(&service, id).await
+        };
+        assert!(
+            !page["signal"].is_null() || !page["exitCode"].is_null(),
+            "{page}"
+        );
+        assert_eq!(service.list_inspector_entries()[0]["running"], false);
+        service.close_all().await;
+    }
+
+    #[tokio::test]
+    async fn future_cursor_fails_without_waiting() {
+        let (_directory, service, _completions) = service(1);
+        let info = service.create(options("sleep 30")).await.unwrap();
+        let id = info["id"].as_str().unwrap();
+        let read = tokio::time::timeout(
+            Duration::from_secs(1),
+            service.read_output(id, Some(5), Some(15_000)),
+        )
+        .await
+        .expect("a cursor past the end must not long-poll");
+        assert!(read.is_err());
+        service.cancel(id).await.unwrap();
+        service.close_all().await;
     }
 
     #[tokio::test]

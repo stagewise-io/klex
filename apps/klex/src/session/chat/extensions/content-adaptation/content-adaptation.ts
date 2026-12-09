@@ -125,10 +125,11 @@ async function adaptImagePart(
     if (!(await canDecodeImage(buffer))) {
       // The local decoder can be stricter than the provider (e.g. libheif limits).
       const mediaType = part.mediaType && normalizeMediaType(part.mediaType);
+      const maxBytes = model.inputCapabilities?.image?.maxBytes;
       if (
         mediaType &&
         settings.supportedMediaTypes.includes(mediaType) &&
-        buffer.length <= settings.maxDataSize
+        (maxBytes === undefined || buffer.length <= maxBytes)
       )
         return part;
       return undecodableImageNote(part);

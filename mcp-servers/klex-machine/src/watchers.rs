@@ -229,6 +229,8 @@ impl WatcherService {
         if now_ms() >= deadline {
             watcher.spawning.store(false, Ordering::SeqCst);
             self.finish(watcher, "timed_out", None, None).await;
+            // `finish` returns early when a cancel already marked it done.
+            watcher.settle();
             return Ok(());
         }
         let (file, mut command) = platform::process::shell_command(&options.command);
@@ -249,7 +251,10 @@ impl WatcherService {
                 watcher.spawning.store(false, Ordering::SeqCst);
                 let service = self.clone();
                 let watcher = watcher.clone();
-                tokio::spawn(async move { service.finish(&watcher, "failed", None, None).await });
+                tokio::spawn(async move {
+                    service.finish(&watcher, "failed", None, None).await;
+                    watcher.settle();
+                });
                 return Ok(());
             }
         };

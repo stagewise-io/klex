@@ -104,6 +104,7 @@ impl Buffer {
         cursor.filter(|c| *c != 0).unwrap_or(self.start) >= self.end
     }
 
+    #[cfg(test)]
     pub(crate) fn read(
         &self,
         cursor: Option<usize>,
@@ -111,6 +112,12 @@ impl Buffer {
         exit_code: Option<i64>,
         signal: Option<i64>,
     ) -> Result<Value, String> {
+        Ok(self.page(cursor)?.json(running, exit_code, signal))
+    }
+
+    /// Copies one page out, so callers can convert it after releasing the
+    /// lock the output reader appends under.
+    pub(crate) fn page(&self, cursor: Option<usize>) -> Result<Page, String> {
         let requested = cursor.filter(|c| *c != 0).unwrap_or(self.start);
         if requested > self.end {
             return Err("cursor is beyond the available output".into());
@@ -124,11 +131,29 @@ impl Buffer {
         {
             next -= 1;
         }
-        Ok(
-            json!({ "output": String::from_utf16_lossy(&self.output[from-self.start..next-self.start]), "cursor": next,
-            "startCursor": self.start, "endCursor": self.end, "truncated": requested < self.start,
-            "hasMore": next < self.end, "running": running, "exitCode": exit_code, "signal": signal }),
-        )
+        Ok(Page {
+            output: self.output[from - self.start..next - self.start].to_vec(),
+            cursor: next,
+            start: self.start,
+            end: self.end,
+            truncated: requested < self.start,
+        })
+    }
+}
+
+pub(crate) struct Page {
+    output: Vec<u16>,
+    cursor: usize,
+    start: usize,
+    end: usize,
+    truncated: bool,
+}
+
+impl Page {
+    pub(crate) fn json(&self, running: bool, exit_code: Option<i64>, signal: Option<i64>) -> Value {
+        json!({ "output": String::from_utf16_lossy(&self.output), "cursor": self.cursor,
+        "startCursor": self.start, "endCursor": self.end, "truncated": self.truncated,
+        "hasMore": self.cursor < self.end, "running": running, "exitCode": exit_code, "signal": signal })
     }
 }
 
@@ -525,7 +550,8 @@ impl ShellService {
             .await;
         }
         let info = session.info();
-        lock(&session.buffer).read(cursor, info.running, info.exit_code, info.signal)
+        let page = lock(&session.buffer).page(cursor)?;
+        Ok(page.json(info.running, info.exit_code, info.signal))
     }
 
     pub async fn close_all(&self) {

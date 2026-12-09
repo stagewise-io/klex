@@ -293,7 +293,7 @@ pub mod pty {
     use std::time::Duration;
 
     use indexmap::IndexMap;
-    use portable_pty::{CommandBuilder, MasterPty, PtySize, native_pty_system};
+    use portable_pty::{CommandBuilder, MasterPty, PtySize, SlavePty, native_pty_system};
 
     use crate::platform::pty::{Child, Pty, SpawnOptions, Spawned};
 
@@ -341,7 +341,8 @@ pub mod pty {
             .slave
             .spawn_command(command)
             .map_err(|error| format!("{error:#}"))?;
-        drop(pair.slave);
+        // Kept open until the output is drained: once the last terminal-side
+        // handle closes, some kernels (macOS) discard output not yet read.
         let output = pair
             .master
             .try_clone_reader()
@@ -357,6 +358,7 @@ pub mod pty {
                 pid,
                 writer: Mutex::new(writer),
                 master: Mutex::new(pair.master),
+                slave: Mutex::new(Some(pair.slave)),
             }),
             output,
             child: Box::new(UnixChild { child }),
@@ -368,6 +370,7 @@ pub mod pty {
         pid: u32,
         writer: Mutex<Box<dyn Write + Send>>,
         master: Mutex<Box<dyn MasterPty + Send>>,
+        slave: Mutex<Option<Box<dyn SlavePty + Send>>>,
     }
 
     impl Pty for UnixPty {
@@ -393,6 +396,18 @@ pub mod pty {
                 // SAFETY: plain signal delivery to the child's pid.
                 unsafe { libc::kill(pid, libc::SIGHUP) };
             }
+        }
+
+        fn pending_output(&self) -> Option<usize> {
+            let fd = lock(&self.master).as_raw_fd()?;
+            let mut pending: libc::c_int = 0;
+            // SAFETY: FIONREAD writes one int through the valid pointer.
+            let result = unsafe { libc::ioctl(fd, libc::FIONREAD, &mut pending) };
+            (result == 0).then(|| usize::try_from(pending).unwrap_or(0))
+        }
+
+        fn release_terminal(&self) {
+            lock(&self.slave).take();
         }
     }
 

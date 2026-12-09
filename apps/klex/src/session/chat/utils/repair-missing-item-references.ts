@@ -36,7 +36,8 @@ export function extractMissingOpenAIItemId(error: unknown): string | null {
  * Error codes with which a Responses upstream fails a request whose replayed
  * reasoning or item ids it cannot resolve. Through OpenRouter such a request
  * typically surfaces as a `server_error` stream event ("Provider returned an
- * empty response") rather than a 4xx.
+ * empty response") rather than a 4xx. The Klex Cloud gateway turns that event
+ * into an HTTP 502 whose body carries the code as `error.upstream_code`.
  */
 const REPLAY_FAILURE_CODES = new Set([
   'server_error',
@@ -89,7 +90,7 @@ export function extractReplayFailureCode(error: unknown): string | null {
       UNRELATED_STATUS_CODES.has(value.statusCode)
     )
       unrelated = true;
-    for (const key of ['code', 'type']) {
+    for (const key of ['code', 'type', 'upstream_code']) {
       const code = value[key];
       if (typeof code !== 'string') continue;
       if (UNRELATED_CODES.has(code) || isContextOverflowError(code))

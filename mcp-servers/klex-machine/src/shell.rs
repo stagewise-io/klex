@@ -95,7 +95,14 @@ impl Buffer {
     pub(crate) fn append(&mut self, text: &str, limit: usize) {
         self.output.extend(text.encode_utf16());
         self.end = self.start + self.output.len();
-        let remove = self.output.len().saturating_sub(limit);
+        let mut remove = self.output.len().saturating_sub(limit);
+        // Start the retained tail on a character, as `utf16::tail` does.
+        if remove > 0
+            && remove < self.output.len()
+            && (0xDC00..=0xDFFF).contains(&self.output[remove])
+        {
+            remove += 1;
+        }
         self.output.drain(..remove);
         self.start += remove;
         // A single large burst would otherwise keep its allocation after the drain.

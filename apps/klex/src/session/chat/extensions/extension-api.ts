@@ -294,6 +294,12 @@ export interface GenerateTextFailure {
   failureReason: GenerateTextFailureReason;
   /** Human-readable details (per-model error messages). */
   failureDetails?: string;
+  /**
+   * Every model rejected the request itself (an HTTP 4xx such as a
+   * malformed image or an oversized input). Retrying the same input will
+   * not help; a smaller or text-only input might.
+   */
+  requestRejected?: boolean;
 }
 
 /**

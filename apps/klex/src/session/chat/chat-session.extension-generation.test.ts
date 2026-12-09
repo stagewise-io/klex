@@ -1,4 +1,4 @@
-import { tool } from 'ai';
+import { APICallError, tool } from 'ai';
 import { MockLanguageModelV4 } from 'ai/test';
 import { describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
@@ -360,6 +360,75 @@ describe('extension generation', () => {
     },
   );
 
+  it('replaces unreadable images before sending, as compaction needs', async () => {
+    const png =
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAAAAAA6fptVAAAACklEQVR4nGNgAAAAAgABSK+kcQAAAABJRU5ErkJggg==';
+    const truncated = png.slice(0, 30) + png.slice(31);
+    const model = new MockLanguageModelV4({
+      doGenerate: [structuredResponse('Summary')],
+    });
+    const { generate, session } = await harness([model]);
+    try {
+      expect(
+        await generate({
+          modelIds: [{ providerId: 'test', modelId: '0' }],
+          messages: [
+            {
+              role: 'user',
+              content: [
+                { type: 'text', text: 'Summarize.' },
+                { type: 'image', image: truncated, mediaType: 'image/png' },
+              ],
+            },
+          ],
+        }),
+      ).toMatchObject({ success: true, text: 'Summary' });
+      const prompt = JSON.stringify(model.doGenerateCalls[0]?.prompt);
+      expect(prompt).not.toContain(truncated);
+      expect(prompt).toContain(
+        'Image omitted: the image/png data is unreadable',
+      );
+    } finally {
+      await session.close();
+    }
+  });
+  it('reports when every model rejected the request itself', async () => {
+    const rejection = (statusCode: number) =>
+      new APICallError({
+        message: 'Invalid image',
+        url: 'https://provider.test',
+        requestBodyValues: {},
+        statusCode,
+      });
+    const rejected = new MockLanguageModelV4({
+      doGenerate: async () => {
+        throw rejection(400);
+      },
+    });
+    const unavailable = new MockLanguageModelV4({
+      doGenerate: async () => {
+        throw rejection(503);
+      },
+    });
+    const all = await harness([rejected, rejected]);
+    const mixed = await harness([rejected, unavailable]);
+    try {
+      expect(await all.generate(all.args)).toMatchObject({
+        success: false,
+        failureReason: 'all-models-failed',
+        requestRejected: true,
+      });
+      const result = await mixed.generate(mixed.args);
+      expect(result).toMatchObject({
+        success: false,
+        failureReason: 'all-models-failed',
+      });
+      expect(result).not.toHaveProperty('requestRejected');
+    } finally {
+      await all.session.close();
+      await mixed.session.close();
+    }
+  });
   it('cancels before starting a model', async () => {
     const model = new MockLanguageModelV4({ doGenerate: [call('unused')] });
     const { generate, session, args } = await harness([model]);

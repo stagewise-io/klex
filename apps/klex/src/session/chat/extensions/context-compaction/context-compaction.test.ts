@@ -98,6 +98,10 @@ function skipRetryBackoff(): void {
 
 // --- helpers ---
 
+/** A 1x1 grayscale PNG. */
+const PNG =
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAAAAAA6fptVAAAACklEQVR4nGNgAAAAAgABSK+kcQAAAABJRU5ErkJggg==';
+
 function makeUsage(input: number, output: number): LanguageModelUsage {
   return {
     inputTokens: input,
@@ -509,7 +513,7 @@ describe('compaction media adaptation', () => {
               {
                 type: 'file',
                 mediaType,
-                url: `data:${mediaType};base64,YWJvcnQ=`,
+                url: `data:${mediaType};base64,${purpose === 'imageVision' ? PNG : 'YWJvcnQ='}`,
               },
             ],
           },
@@ -561,7 +565,7 @@ describe('compaction media adaptation', () => {
     async (wrapped) => {
       const url =
         'https://example.test/image?token=PRIVATE_TOKEN&signature=PRIVATE_SIGNATURE';
-      const payload = 'UFJJVkFURV9QQVlMT0FE';
+      const payload = PNG;
       const value = {
         content: [
           { type: 'image-url', url },
@@ -2522,5 +2526,148 @@ describe('ContextCompactionExt — introspection', () => {
       status: 'idle',
       latestSummary: null,
     });
+  });
+});
+
+describe('ContextCompactionExt — unreadable media and overflow', () => {
+  /** Lost one character, as the sandbox images on the nightly bot did. */
+  const TRUNCATED = PNG.slice(0, 30) + PNG.slice(31);
+
+  function sandboxImages(...images: string[]): ExtendedUIMessage {
+    return {
+      id: 'sandbox-images',
+      role: 'assistant',
+      parts: [
+        {
+          type: 'dynamic-tool',
+          toolName: 'runInSandbox',
+          toolCallId: 'sandbox',
+          state: 'output-available',
+          input: { code: 'return chart()' },
+          output: {
+            content: images.map((data) => ({
+              type: 'image',
+              mimeType: 'image/png',
+              data,
+            })),
+          },
+        },
+      ],
+    } as ExtendedUIMessage;
+  }
+
+  function overflowResult(): StepCompleteEvent {
+    return {
+      ...makeResult(null),
+      requestRejected: true,
+      contextOverflow: true,
+    };
+  }
+
+  it('summarizes a session holding a truncated PNG without sending it', async () => {
+    const deps = makeWindowDeps(
+      sliceOf(sandboxImages(TRUNCATED), makeTextMessage('user', 'active turn')),
+      { generateText: vi.fn().mockResolvedValue(genSuccess('Summary')) },
+    );
+    vi.mocked(deps.modelResolver.resolveModelInfo).mockReturnValue({
+      contextSize: 20000,
+      inputCapabilities: { image: {} },
+    } as never);
+    await step(
+      createContextCompactionExt.create(deps),
+      FALLBACK_COMPACTION_THRESHOLD,
+    );
+    await vi.waitFor(() =>
+      expect(deps.checkpoints.commit).toHaveBeenCalledOnce(),
+    );
+    expect(deps.generateText).toHaveBeenCalledOnce();
+    const args = vi.mocked(deps.generateText).mock.calls[0]?.[0];
+    expect(args?.messages).toBeUndefined();
+    expect(JSON.stringify(args)).not.toContain(TRUNCATED);
+  });
+
+  it('retries without media when a model rejects the request', async () => {
+    const deps = makeWindowDeps(
+      sliceOf(sandboxImages(PNG), makeTextMessage('user', 'active turn')),
+    );
+    vi.mocked(deps.modelResolver.resolveModelInfo).mockReturnValue({
+      contextSize: 20000,
+      inputCapabilities: { image: {} },
+    } as never);
+    vi.mocked(deps.generateText)
+      .mockResolvedValueOnce({
+        success: false,
+        failureReason: 'all-models-failed',
+        failureDetails: 'could not parse image',
+        requestRejected: true,
+      })
+      .mockResolvedValue(genSuccess('Summary'));
+    await step(
+      createContextCompactionExt.create(deps),
+      FALLBACK_COMPACTION_THRESHOLD,
+    );
+    await vi.waitFor(() =>
+      expect(deps.checkpoints.commit).toHaveBeenCalledOnce(),
+    );
+    const [first, second] = vi
+      .mocked(deps.generateText)
+      .mock.calls.map(([args]) => args);
+    expect(JSON.stringify(first?.messages)).toContain(PNG);
+    expect(second?.messages).toBeUndefined();
+    expect(second?.prompt).toContain('[Image attachment: image/png]');
+    expect(deps.generateText).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not retry without media for other failures', async () => {
+    const deps = makeWindowDeps(
+      sliceOf(sandboxImages(PNG), makeTextMessage('user', 'active turn')),
+    );
+    vi.mocked(deps.config.getModelSelection).mockImplementation((purpose) =>
+      purpose === 'compaction'
+        ? [{ providerId: 'test', modelId: 'native' }]
+        : [],
+    );
+    vi.mocked(deps.modelResolver.resolveModelInfo).mockReturnValue({
+      contextSize: 20000,
+      inputCapabilities: { image: {} },
+    } as never);
+    await step(
+      createContextCompactionExt.create(deps),
+      FALLBACK_COMPACTION_THRESHOLD,
+    );
+    await vi.waitFor(() => expect(deps.generateText).toHaveBeenCalledOnce());
+    expect(deps.checkpoints.commit).not.toHaveBeenCalled();
+  });
+
+  it('drops older messages behind the previous summary when overflow compaction keeps failing', async () => {
+    const window = [
+      makeHeader('Earlier summary'),
+      makeTextMessage('user', 'Keep testing'),
+      ...Array.from({ length: 60 }, (_, i) =>
+        makeToolCallMessage('read', { i }, 'x'.repeat(400)),
+      ),
+    ];
+    const deps = makeWindowDeps(window);
+    const ext = createContextCompactionExt.create(deps);
+
+    await ext.onStepComplete!(overflowResult());
+    expect(deps.checkpoints.commit).not.toHaveBeenCalled();
+
+    await ext.onStepComplete!(overflowResult());
+    expect(deps.checkpoints.commit).toHaveBeenCalledOnce();
+    const request = deps.checkpoints.commit.mock.calls[0]?.[0];
+    const anchorIndex = window.findIndex(
+      (message) => message.id === request?.coversThroughMessageId,
+    );
+    expect(anchorIndex).toBeGreaterThan(1);
+    expect(request?.summary).toMatch(
+      new RegExp(
+        `^Earlier summary\\n\\n\\[${anchorIndex} earlier messages were removed from context without a summary`,
+      ),
+    );
+
+    // A pending checkpoint covers the next overflow; nothing more is dropped.
+    await ext.onStepComplete!(overflowResult());
+    expect(deps.checkpoints.commit).toHaveBeenCalledOnce();
   });
 });

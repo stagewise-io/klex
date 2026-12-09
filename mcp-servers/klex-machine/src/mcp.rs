@@ -864,3 +864,32 @@ fn validate_params(schema: &Value, params: &Value) -> Result<Value, String> {
     crate::schema::validate(&declared, params)?;
     Ok(Value::Object(object.clone()))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn input_schema<'a>(tools: &'a [Value], name: &str) -> &'a Value {
+        &tools
+            .iter()
+            .find(|tool| tool["name"] == name)
+            .unwrap_or_else(|| panic!("{name} is defined"))["inputSchema"]
+    }
+
+    #[test]
+    fn rejects_text_inputs_too_large_to_send_back_to_a_model() {
+        for tools in [&*LOCAL_TOOLS, &*PUSH_TOOLS] {
+            let write = input_schema(tools, "writeShellSession");
+            let data = |len: usize| json!({ "id": "00000000-0000-0000-0000-000000000000", "data": "a".repeat(len) });
+            assert!(crate::schema::validate(write, &data(65_536)).is_ok());
+            assert!(
+                crate::schema::validate(write, &data(65_537))
+                    .unwrap_err()
+                    .contains("Too big")
+            );
+            let file = input_schema(tools, "write");
+            let content = json!({ "path": "/tmp/a", "content": "a".repeat(262_145) });
+            assert!(crate::schema::validate(file, &content).is_err());
+        }
+    }
+}

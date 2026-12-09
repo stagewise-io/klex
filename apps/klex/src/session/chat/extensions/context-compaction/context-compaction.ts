@@ -84,6 +84,32 @@ export const COMPACTION_RETRY_BASE_DELAY_MS = 30_000;
 /** Upper bound for {@link COMPACTION_RETRY_BASE_DELAY_MS} backoff. */
 export const COMPACTION_RETRY_MAX_DELAY_MS = 30 * 60_000;
 
+/**
+ * Failed overflow-forced compactions in a row after which older messages are
+ * dropped behind a checkpoint without a new summary.
+ */
+export const OVERFLOW_FALLBACK_AFTER_FAILURES = 2;
+
+/** The summary text of a checkpoint header, if it has one. */
+function checkpointSummary(
+  header: ExtendedUIMessage | undefined,
+): string | null {
+  for (const part of (header?.parts ?? []) as Array<{
+    type: string;
+    data?: unknown;
+  }>) {
+    if (
+      isDataPartOf<typeof CONTEXT_SUMMARY_KEY, { summary?: unknown }>(
+        CONTEXT_SUMMARY_KEY,
+        part,
+      ) &&
+      typeof part.data.summary === 'string'
+    )
+      return part.data.summary;
+  }
+  return null;
+}
+
 /** Rough serialized-characters-per-token ratio for raw tail sizing. */
 export const RAW_TAIL_CHARS_PER_TOKEN = 4;
 
@@ -415,6 +441,56 @@ class ContextCompactionExt implements Extension {
       'Context window exceeded — forcing compaction',
     );
     await this.startCompaction('context-overflow');
+    if (
+      this.awaitingCheckpointAnchor === null &&
+      this.consecutiveFailures >= OVERFLOW_FALLBACK_AFTER_FAILURES
+    )
+      this.commitUnsummarizedCheckpoint();
+  }
+
+  /**
+   * Last resort when the window no longer fits and no model can summarize
+   * it: drop older messages behind a checkpoint that keeps the previous
+   * summary and says what was lost. Without it every turn fails until an
+   * operator intervenes.
+   */
+  private commitUnsummarizedCheckpoint(): void {
+    const history = this.deps.getHistory();
+    const thresholdChars =
+      this.getCompactionThreshold() * RAW_TAIL_CHARS_PER_TOKEN;
+    const selection = selectCheckpointAnchor(
+      history,
+      thresholdChars * RAW_TAIL_THRESHOLD_RATIO,
+      thresholdChars * PINNED_TAIL_THRESHOLD_RATIO,
+    );
+    const anchorId = selection ? history[selection.anchorIndex]?.id : undefined;
+    if (!selection || anchorId === undefined) return;
+    const header = history[0];
+    const hasHeader = isCheckpointHeader(header);
+    const dropped = selection.anchorIndex + 1 - (hasHeader ? 1 : 0);
+    const note = `[${dropped} earlier messages were removed from context without a summary: the conversation no longer fit the model's context window and summarizing it failed ${this.consecutiveFailures} times in a row. Ask the user about anything that seems missing.]`;
+    const summary = [hasHeader ? checkpointSummary(header) : null, note]
+      .filter((part): part is string => !!part)
+      .join('\n\n');
+    const span = startChildSpan('context_compaction', {
+      attributes: {
+        'compaction.trigger': 'overflow-fallback',
+        'compaction.consecutiveFailures': this.consecutiveFailures,
+        'compaction.droppedMessages': dropped,
+      },
+    });
+    try {
+      const committed = this.commitCheckpoint(summary, anchorId, span);
+      if (committed === null) return;
+      this.awaitingCheckpointAnchor = committed;
+      this.postCompactionBaseline = 0;
+      this.deps.logger.warn(
+        { anchorId, droppedMessages: dropped },
+        'Compaction keeps failing on an overflowing window — dropped older messages without a summary',
+      );
+    } finally {
+      span.end();
+    }
   }
 
   private startCompaction(
@@ -633,7 +709,7 @@ class ContextCompactionExt implements Extension {
             ? (await import('../content-adaptation/content-adaptation'))
                 .adaptContent
             : null;
-          const messages = adapt
+          let messages = adapt
             ? await adapt(media, this.deps, {
                 modelId: candidate.modelId,
                 inputCapabilities:
@@ -654,7 +730,16 @@ class ContextCompactionExt implements Extension {
                   }
                 : { prompt: transcript }),
             });
-          const generated = await generate(messages);
+          let generated = await generate(messages);
+          if (!generated.success && generated.requestRejected && messages) {
+            // A rejected request with attachments is most often unreadable
+            // media; without the retry one bad image blocks compaction for good.
+            span.addEvent('compaction.retry_without_media', {
+              failureDetails: generated.failureDetails ?? '',
+            });
+            messages = undefined;
+            generated = await generate();
+          }
           result = validate(generated);
           const hasNativeMedia = messages?.some(
             (message) =>

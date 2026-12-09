@@ -762,6 +762,7 @@ class StepModule implements Step {
             tools,
             extensionSystemPromptParts,
             basePrompt: this.deps.basePrompt,
+            contextSize: resolvedModel.contextSize,
             fallbackManager: this.deps.fallbackManager,
             turnInitialFallbackIndex: this.deps.turnInitialFallbackIndex,
             compacted,

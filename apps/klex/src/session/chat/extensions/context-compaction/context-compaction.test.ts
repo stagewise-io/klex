@@ -499,6 +499,74 @@ describe('compaction media adaptation', () => {
     }
   });
 
+  it.each(['vision', 'helper'] as const)(
+    'compacts past an image no decoder can read (%s candidate)',
+    async (mode) => {
+      const entry = (modelId: string) => ({ providerId: 'test', modelId });
+      const undecodable = Buffer.from('not an image').toString('base64');
+      const deps = makeWindowDeps(
+        sliceOf(
+          {
+            id: 'undecodable-image',
+            role: 'user',
+            parts: [
+              {
+                type: 'file',
+                mediaType: 'image/heic',
+                url: `data:image/heic;base64,${undecodable}`,
+              },
+            ],
+          },
+          makeTextMessage('assistant', 'Photo received.'),
+          makeTextMessage('user', 'active turn'),
+        ),
+      );
+      vi.mocked(deps.config.getModelSelection).mockImplementation((purpose) =>
+        purpose === 'compaction'
+          ? [entry('compactor')]
+          : purpose === 'imageVision' && mode === 'helper'
+            ? [entry('helper')]
+            : [],
+      );
+      vi.mocked(deps.modelResolver.resolveModelInfo).mockImplementation(
+        ({ modelId }) =>
+          ({
+            contextSize: 20000,
+            inputCapabilities:
+              mode === 'vision' || modelId === 'helper' ? { image: {} } : {},
+          }) as never,
+      );
+      vi.mocked(deps.generateText).mockImplementation(async (args) =>
+        args.modelIds[0]?.modelId === 'helper'
+          ? genFailure()
+          : genSuccess('Photo summary'),
+      );
+      const { runOptimization } = await import(
+        '../image-input-optimizer/image-processing'
+      );
+      vi.mocked(runOptimization).mockRejectedValueOnce(
+        new Error('Input buffer has corrupt header'),
+      );
+      await step(
+        createContextCompactionExt.create(deps),
+        FALLBACK_COMPACTION_THRESHOLD,
+      );
+      await vi.waitFor(() =>
+        expect(deps.checkpoints.commit).toHaveBeenCalledWith(
+          expect.objectContaining({ summary: 'Photo summary' }),
+        ),
+      );
+      expect(runOptimization).toHaveBeenCalledOnce();
+      const args = vi.mocked(deps.generateText).mock.calls.at(-1)?.[0];
+      expect(args?.modelIds).toEqual([entry('compactor')]);
+      const attachments = (args?.messages ?? []).slice(1);
+      expect(JSON.stringify(attachments)).toContain(
+        '[Image attachment: image/heic]',
+      );
+      expect(JSON.stringify(attachments)).not.toContain(undecodable);
+    },
+  );
+
   it.each(['imageVision', 'audioListening'] as const)(
     'stops compaction when %s adaptation is aborted',
     async (purpose) => {

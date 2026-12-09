@@ -251,6 +251,21 @@ async function transformImage(
 }
 
 /**
+ * False only when sharp is loaded and rejects the bytes. Such an image fails
+ * identically for every model and retry, unlike a capability or helper failure.
+ */
+export async function canDecodeImage(buffer: Buffer): Promise<boolean> {
+  const sharp = loadSharp();
+  if (sharp === null) return true;
+  try {
+    await sharp(buffer).resize(1, 1, { fit: 'inside' }).raw().toBuffer();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Core image optimization pipeline: metadata extraction, resize,
  * format conversion, and data-size reduction. Does NOT handle
  * caching or error recovery — the caller is responsible for both.

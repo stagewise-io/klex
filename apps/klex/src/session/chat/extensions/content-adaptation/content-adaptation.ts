@@ -22,6 +22,7 @@ import {
 import audioSystemPrompt from '../audio-input-optimizer/audio-system-prompt.md';
 import type { ExtensionDeps } from '../extension-api';
 import {
+  canDecodeImage,
   extractImageBuffer,
   runOptimization as optimizeImage,
   resolveEffectiveVision,
@@ -86,14 +87,13 @@ export async function adaptContent(
             return { type: 'text' as const, text: describeMediaContent(part) };
           }
           const adapted = await adaptImagePart(part, trackedDeps, model);
+          if (aborted)
+            throw new Error('Media adaptation aborted', { cause: 'aborted' });
           if (
             adapted.type === 'text' &&
             adapted.text === UNSUPPORTED_IMAGE_TEXT
-          ) {
-            if (aborted)
-              throw new Error('Media adaptation aborted', { cause: 'aborted' });
+          )
             throw new Error('Image could not be adapted for compaction');
-          }
           return adapted;
         }),
       );
@@ -122,6 +122,7 @@ async function adaptImagePart(
     } catch (error) {
       deps.logger.warn({ error }, 'Could not adapt image');
     }
+    if (!(await canDecodeImage(buffer))) return undecodableImageNote(part);
   } else {
     const hash = buffer
       ? createHash('sha1').update(buffer).digest('hex').slice(0, 16)
@@ -150,8 +151,18 @@ async function adaptImagePart(
           ],
         }),
       };
+    if (buffer && !(await canDecodeImage(buffer)))
+      return undecodableImageNote(part);
   }
   return { type: 'text', text: UNSUPPORTED_IMAGE_TEXT };
+}
+
+// Failing the candidate here would block every later compaction attempt too.
+function undecodableImageNote(part: FilePart | ImagePart): TextPart {
+  return {
+    type: 'text',
+    text: `${describeMediaContent(part)} The image data could not be decoded, so no model can view it.`,
+  };
 }
 
 /** A target projection. Neither source parts nor canonical history are modified. */

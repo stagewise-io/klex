@@ -2670,4 +2670,47 @@ describe('ContextCompactionExt — unreadable media and overflow', () => {
     await ext.onStepComplete!(overflowResult());
     expect(deps.checkpoints.commit).toHaveBeenCalledOnce();
   });
+
+  function overflowingWindow(): ExtendedUIMessage[] {
+    return [
+      makeHeader('Earlier summary'),
+      makeTextMessage('user', 'Keep testing'),
+      ...Array.from({ length: 60 }, (_, i) =>
+        makeToolCallMessage('read', { i }, 'x'.repeat(400)),
+      ),
+    ];
+  }
+
+  it('does not count threshold failures toward the overflow fallback', async () => {
+    const deps = makeWindowDeps(overflowingWindow());
+    const ext = createContextCompactionExt.create(deps);
+
+    await step(ext, FALLBACK_COMPACTION_THRESHOLD);
+    skipRetryBackoff();
+    await step(ext, FALLBACK_COMPACTION_THRESHOLD);
+    await ext.onStepComplete!(overflowResult());
+
+    expect(deps.checkpoints.commit).not.toHaveBeenCalled();
+  });
+
+  it('needs two new overflow failures before dropping more messages', async () => {
+    const window = overflowingWindow();
+    const deps = makeWindowDeps(window);
+    const ext = createContextCompactionExt.create(deps);
+    await ext.onStepComplete!(overflowResult());
+    await ext.onStepComplete!(overflowResult());
+    expect(deps.checkpoints.commit).toHaveBeenCalledOnce();
+
+    applyLastCommit(window, deps);
+    window.push(
+      ...Array.from({ length: 60 }, (_, i) =>
+        makeToolCallMessage('read', { i }, 'y'.repeat(400)),
+      ),
+    );
+    await ext.onStepComplete!(overflowResult());
+    expect(deps.checkpoints.commit).toHaveBeenCalledOnce();
+
+    await ext.onStepComplete!(overflowResult());
+    expect(deps.checkpoints.commit).toHaveBeenCalledTimes(2);
+  });
 });

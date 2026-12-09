@@ -261,6 +261,8 @@ class ContextCompactionExt implements Extension {
   private compacting = false;
   /** Set by the attempt in progress when no model produced a summary. */
   private attemptFailed = false;
+  /** Failed overflow compactions since the last checkpoint commit. */
+  private overflowFailures = 0;
   private consecutiveFailures = 0;
   /** Epoch ms before which threshold-triggered compaction stays paused. */
   private retryNotBefore = 0;
@@ -441,10 +443,12 @@ class ContextCompactionExt implements Extension {
       'Context window exceeded — forcing compaction',
     );
     await this.startCompaction('context-overflow');
-    if (
-      this.awaitingCheckpointAnchor === null &&
-      this.consecutiveFailures >= OVERFLOW_FALLBACK_AFTER_FAILURES
-    )
+    if (this.awaitingCheckpointAnchor !== null) {
+      this.overflowFailures = 0;
+      return;
+    }
+    if (this.attemptFailed) this.overflowFailures++;
+    if (this.overflowFailures >= OVERFLOW_FALLBACK_AFTER_FAILURES)
       this.commitUnsummarizedCheckpoint();
   }
 
@@ -468,14 +472,14 @@ class ContextCompactionExt implements Extension {
     const header = history[0];
     const hasHeader = isCheckpointHeader(header);
     const dropped = selection.anchorIndex + 1 - (hasHeader ? 1 : 0);
-    const note = `[${dropped} earlier messages were removed from context without a summary: the conversation no longer fit the model's context window and summarizing it failed ${this.consecutiveFailures} times in a row. Ask the user about anything that seems missing.]`;
+    const note = `[${dropped} earlier messages were removed from context without a summary: the conversation no longer fit the model's context window and summarizing it failed ${this.overflowFailures} times in a row. Ask the user about anything that seems missing.]`;
     const summary = [hasHeader ? checkpointSummary(header) : null, note]
       .filter((part): part is string => !!part)
       .join('\n\n');
     const span = startChildSpan('context_compaction', {
       attributes: {
         'compaction.trigger': 'overflow-fallback',
-        'compaction.consecutiveFailures': this.consecutiveFailures,
+        'compaction.overflowFailures': this.overflowFailures,
         'compaction.droppedMessages': dropped,
       },
     });
@@ -483,6 +487,7 @@ class ContextCompactionExt implements Extension {
       const committed = this.commitCheckpoint(summary, anchorId, span);
       if (committed === null) return;
       this.awaitingCheckpointAnchor = committed;
+      this.overflowFailures = 0;
       this.postCompactionBaseline = 0;
       this.deps.logger.warn(
         { anchorId, droppedMessages: dropped },
@@ -566,6 +571,7 @@ class ContextCompactionExt implements Extension {
 
   private recordAttemptOutcome(committed: boolean, span: Span | null): void {
     if (committed) {
+      this.overflowFailures = 0;
       this.consecutiveFailures = 0;
       this.retryNotBefore = 0;
       return;

@@ -14,6 +14,38 @@ const TRUNCATED = PNG.slice(0, 30) + PNG.slice(31);
 const NOTE = `[Image omitted: the image/png data is unreadable (invalid base64 (${TRUNCATED.length} characters)), so it was not sent to the model.]`;
 
 describe('guardOutgoingMessages', () => {
+  it('bounds tool-call inputs and JSON tool results too', () => {
+    const huge = 'a'.repeat(MAX_OUTGOING_TEXT_LENGTH + 1);
+    const guard = guardOutgoingMessages([
+      {
+        role: 'assistant',
+        content: [
+          {
+            type: 'tool-call',
+            toolCallId: 'call',
+            toolName: 'runInSandbox',
+            input: { code: huge },
+          },
+        ],
+      },
+      {
+        role: 'tool',
+        content: [
+          {
+            type: 'tool-result',
+            toolCallId: 'call',
+            toolName: 'runInSandbox',
+            output: { type: 'json', value: { image: huge } },
+          },
+        ],
+      },
+    ]);
+    expect(guard.repairedToolCallIds).toEqual(['call', 'call']);
+    expect(JSON.stringify(guard.messages).length).toBeLessThan(
+      MAX_OUTGOING_TEXT_LENGTH,
+    );
+  });
+
   it('keeps a request without problems untouched', () => {
     const messages: ModelMessage[] = [
       { role: 'system', content: 'Be brief.' },
@@ -115,7 +147,8 @@ describe('guardOutgoingMessages', () => {
         ],
       },
     ]);
-    expect(guard.shortenedTexts).toBe(4);
+    expect(guard.shortenedTexts).toBe(3);
+    expect(guard.repairedToolCallIds).toEqual(['a']);
     const strings = JSON.stringify(guard.messages).match(/HEADx+[^"]*TAIL/g);
     expect(strings).toHaveLength(4);
     for (const text of strings ?? [])

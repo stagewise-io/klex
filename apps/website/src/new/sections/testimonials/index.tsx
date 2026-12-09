@@ -60,7 +60,6 @@ const allTestimonials: {
   },
   {
     bot: 'rebulk',
-    hidden: true, // Until Cole signs off on the quote.
     company: 'Rebulk',
     logo: { src: '/customers/rebulk-logo.webp', width: 360, height: 88 },
     person: 'Cole Robertson',

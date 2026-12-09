@@ -1,5 +1,7 @@
 import type { FilePart, ImagePart, ModelMessage } from 'ai';
 
+import { isReadableInlineMedia } from '../../utils/outgoing-request-guard';
+
 /** Normalize SDK/MCP tool media into ordinary input parts without serializing payloads. */
 export function projectToolMedia(
   value: unknown,
@@ -67,20 +69,27 @@ function toolContent(output: unknown): unknown[] {
   return [];
 }
 
-/** Collect only media; the history view remains the authority for safe transcript text. */
+/**
+ * Collect only media; the history view remains the authority for safe
+ * transcript text. Media that cannot be decoded is left out: a provider
+ * rejects the whole request for it, and the transcript already notes it.
+ */
 export function collectMedia(
   messages: readonly ModelMessage[],
 ): Array<FilePart | ImagePart> {
   const media: Array<FilePart | ImagePart> = [];
+  const add = (part: FilePart | ImagePart) => {
+    if (isReadableInlineMedia(part)) media.push(part);
+  };
   for (const message of messages) {
     if (!Array.isArray(message.content)) continue;
     for (const part of message.content) {
-      if (part.type === 'file' || part.type === 'image') media.push(part);
+      if (part.type === 'file' || part.type === 'image') add(part);
       if (part.type !== 'tool-result' || part.toolName === 'readAttachment')
         continue;
       for (const item of toolContent(part.output)) {
         const projected = projectToolMedia(item);
-        if (projected) media.push(projected);
+        if (projected) add(projected);
       }
     }
   }

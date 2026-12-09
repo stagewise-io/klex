@@ -13,6 +13,7 @@ import {
   LINES_FORMAT_PROMPT,
   renderDataBlock,
 } from '@/session/chat/utils/history-view';
+import { guardOutgoingMessages } from '@/session/chat/utils/outgoing-request-guard';
 import { scopeReplayToProducer } from '@/session/chat/utils/replay-scope';
 
 import type { InteractionLeaseRequest } from './types';
@@ -145,7 +146,9 @@ export async function assembleInferenceContext(options: {
     options.model,
   );
   return {
-    messages: contextResult.history,
+    // Realtime transports send these items without the generation path's
+    // recheck, so unreadable media and oversized text are handled here.
+    messages: guardOutgoingMessages(contextResult.history).messages,
     tools: options.extensionHandler.getTools(options.model),
     instructions: assembleInferenceInstructions(
       options.baseInstructions,

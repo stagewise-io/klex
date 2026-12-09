@@ -95,6 +95,11 @@ export interface GenerationRunnerDependencies {
    * Base system prompt forwarded to each generation attempt.
    */
   basePrompt: string;
+  /**
+   * Context window of the resolved model in tokens. A request clearly
+   * larger is refused locally as a context overflow.
+   */
+  contextSize?: number;
 }
 
 /** Outcome of a single generation attempt inside the retry loop. */
@@ -258,6 +263,9 @@ export class GenerationRunner {
           compacted: this.deps.compacted,
           extensionSystemPromptParts: this.deps.extensionSystemPromptParts,
           basePrompt: this.deps.basePrompt,
+          ...(this.deps.contextSize !== undefined && {
+            contextSize: this.deps.contextSize,
+          }),
           ...(this.deps.providerOptions !== undefined && {
             providerOptions: this.deps.providerOptions,
           }),

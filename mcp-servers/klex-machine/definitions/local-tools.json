@@ -55,7 +55,8 @@
           "minLength": 1
         },
         "content": {
-          "type": "string"
+          "type": "string",
+          "maxLength": 262144
         },
         "encoding": {
           "type": "string",
@@ -83,10 +84,12 @@
             "type": "object",
             "properties": {
               "oldString": {
-                "type": "string"
+                "type": "string",
+                "maxLength": 262144
               },
               "newString": {
-                "type": "string"
+                "type": "string",
+                "maxLength": 262144
               },
               "replaceAll": {
                 "type": "boolean"
@@ -300,7 +303,8 @@
           "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
         },
         "data": {
-          "type": "string"
+          "type": "string",
+          "maxLength": 65536
         }
       },
       "required": ["id", "data"]

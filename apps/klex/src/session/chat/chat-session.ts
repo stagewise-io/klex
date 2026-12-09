@@ -68,6 +68,7 @@ import {
   createConversationEpochTracker,
   isBackgroundHousekeepingExtension,
 } from '@/tracing';
+import { classifyGenerationError } from '@/utils/llm';
 
 import { type CheckpointManager, createCheckpointManager } from './checkpoint';
 import {
@@ -110,6 +111,7 @@ import { BackoffManager } from './utils/backoff-manager';
 import { convertToModelMessagesExtended } from './utils/convert-to-model-messages';
 import { createTranscriptHistoryView } from './utils/history-view';
 import { ModelFallbackManager } from './utils/model-fallback-manager';
+import { guardOutgoingMessages } from './utils/outgoing-request-guard';
 import {
   getExtensionIdentifier,
   sessionIdentityAttributes,
@@ -1083,6 +1085,27 @@ class ChatSessionModule implements AgentSession {
           const failures: string[] = [];
           let lastError: unknown;
           let contentFilterCount = 0;
+          let rejectedCount = 0;
+          const guard = args.messages
+            ? guardOutgoingMessages(args.messages)
+            : undefined;
+          if (
+            guard &&
+            (guard.omittedMedia.length > 0 || guard.shortenedTexts > 0)
+          ) {
+            this.deps.logger.warn(
+              {
+                extension: extensionIdentifier,
+                omittedMedia: guard.omittedMedia,
+                shortenedTexts: guard.shortenedTexts,
+              },
+              'Replaced unreadable media or shortened text in an extension generation',
+            );
+            span.addEvent('gen.request_guarded', {
+              'gen.omittedMediaCount': guard.omittedMedia.length,
+              'gen.shortenedTextCount': guard.shortenedTexts,
+            });
+          }
           const aborted = () => {
             span.setAttribute('gen.outcome', 'aborted');
             return {
@@ -1111,8 +1134,8 @@ class ChatSessionModule implements AgentSession {
               const result = await generateText({
                 model,
                 system: toWellFormedDeep(args.system),
-                ...(args.messages
-                  ? { messages: toWellFormedDeep(args.messages) }
+                ...(guard
+                  ? { messages: toWellFormedDeep(guard.messages) }
                   : { prompt: toWellFormedDeep(args.prompt ?? '') }),
                 tools: toWellFormedDeep(args.tools),
                 // Structured callers may execute tools once, then produce their
@@ -1236,6 +1259,8 @@ class ChatSessionModule implements AgentSession {
                 error instanceof Error ? error.message : String(error);
               failures.push(`${modelId}: ${msg}`);
               lastError = error;
+              if (classifyGenerationError(error).isRequestRejected)
+                rejectedCount++;
               this.deps.logger.warn(
                 { error, modelId },
                 'Extension generateText model failed',
@@ -1276,6 +1301,8 @@ class ChatSessionModule implements AgentSession {
               ? ('content-filter' as const)
               : ('all-models-failed' as const),
             failureDetails: failures.join('; '),
+            ...(rejectedCount > 0 &&
+              rejectedCount === failures.length && { requestRejected: true }),
           };
         },
       );

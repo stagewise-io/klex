@@ -49,11 +49,7 @@ impl Metrics {
         logger: crate::logger::Logger,
     ) -> std::io::Result<Arc<Self>> {
         let file = data_dir.join("metrics-history.json");
-        let mut samples = match std::fs::read(&file) {
-            Ok(bytes) => serde_json::from_slice(&bytes)?,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => VecDeque::new(),
-            Err(e) => return Err(e),
-        };
+        let mut samples: VecDeque<MetricSample> = super::edit_ledger::load(&file, &logger)?;
         prune(&mut samples, crate::time::now_ms());
         let (stop, mut stopping) = watch::channel(false);
         let metrics = Arc::new(Self {
@@ -224,6 +220,24 @@ mod tests {
         let mut many: VecDeque<_> = (0..2000).map(|i| fixture(now - i)).collect();
         prune(&mut many, now);
         assert_eq!(many.len(), CAPACITY);
+    }
+
+    #[tokio::test]
+    async fn starts_empty_after_moving_an_unreadable_history_aside() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("metrics-history.json"), "[{").unwrap();
+        let metrics =
+            Metrics::start(dir.path(), dir.path(), crate::logger::Logger::silent()).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("metrics-history.json.corrupt")).unwrap(),
+            "[{"
+        );
+        metrics.close().await.unwrap();
+        let saved: VecDeque<MetricSample> = serde_json::from_slice(
+            &std::fs::read(dir.path().join("metrics-history.json")).unwrap(),
+        )
+        .unwrap();
+        assert!(saved.len() <= 1);
     }
 
     #[tokio::test]

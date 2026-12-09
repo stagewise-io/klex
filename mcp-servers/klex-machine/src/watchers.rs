@@ -20,6 +20,9 @@ use crate::utf16::Utf8Decoder;
 pub const MAX_WATCHERS: usize = 32;
 pub const MAX_WATCHER_LIFETIME_MS: f64 = 604_800_000.0;
 const BUFFER_UNITS: usize = 64 * 1024;
+/// Completed watchers kept for the inspector, each holding up to
+/// `BUFFER_UNITS` of output twice.
+const HISTORY_LIMIT: usize = 10;
 /// Output still buffered after the command exits gets this long to drain.
 pub const WATCHER_OUTPUT_DRAIN: Duration = Duration::from_millis(2000);
 
@@ -110,7 +113,7 @@ impl Running {
         let kept = crate::utf16::tail(&output, BUFFER_UNITS).len();
         let remove = output.len() - kept;
         output.drain(..remove);
-        lock(&self.inspector_output).append(text);
+        lock(&self.inspector_output).append(text, BUFFER_UNITS);
         self.changed.notify_waiters();
     }
 }
@@ -378,7 +381,7 @@ impl WatcherService {
         let mut inner = lock(&self.inner);
         if let Some(watcher) = inner.running.shift_remove(id) {
             inner.history.insert(id.to_owned(), watcher);
-            while inner.history.len() > 50 {
+            while inner.history.len() > HISTORY_LIMIT {
                 inner.history.shift_remove_index(0);
             }
         }
@@ -544,34 +547,37 @@ mod tests {
             !settled["signal"].is_null() || !settled["exitCode"].is_null(),
             "{settled}"
         );
-        for _ in 0..50 {
+        for _ in 0..HISTORY_LIMIT {
             service.create(options("true")).await.unwrap();
             completions.recv().await.unwrap();
         }
-        assert_eq!(service.list_inspector_entries().len(), 50);
+        assert_eq!(service.list_inspector_entries().len(), HISTORY_LIMIT);
         assert!(service.read_output(id, None, None).await.is_err());
         service.close_all().await;
     }
 
     #[tokio::test]
-    async fn watcher_cursor_reads_full_retained_buffer() {
+    async fn watcher_cursor_reads_only_the_retained_tail() {
         let (_dir, service, mut completions) = service(1);
         let info = service.create(options("sleep 1")).await.unwrap();
         let id = info["id"].as_str().unwrap();
         let watcher = lock(&service.inner).running[id].clone();
         watcher.append(&"😀".repeat(600_000));
-        completions.recv().await.unwrap();
+        let (_, completion) = completions.recv().await.unwrap();
         let mut cursor = None;
-        let mut units = 0;
+        let mut output = String::new();
         loop {
             let page = service.read_output(id, cursor, Some(15001)).await.unwrap();
-            units += crate::utf16::len(page["output"].as_str().unwrap());
+            assert_eq!(page["startCursor"], 1_200_000 - BUFFER_UNITS);
+            output.push_str(page["output"].as_str().unwrap());
             cursor = Some(page["cursor"].as_u64().unwrap() as usize);
             if page["hasMore"] == false {
                 break;
             }
         }
-        assert_eq!(units, 1024 * 1024);
+        assert_eq!(crate::utf16::len(&output), BUFFER_UNITS);
+        assert_eq!(output, completion.output);
+        assert!(lock(&watcher.inspector_output).capacity() <= 2 * BUFFER_UNITS);
         service.close_all().await;
     }
 

@@ -383,25 +383,24 @@ impl Machine {
     }
 
     async fn execute(&self, name: &str, args: Value, push: bool) -> Result<Value, String> {
-        let result = self.execute_inner(name, args.clone(), push).await?;
-        if matches!(name, "write" | "multiEdit" | "mkdir" | "copy" | "delete")
-            && let Some(ledger) = &self.edit_ledger
-            && let Some(path) = args
-                .get(if name == "copy" {
+        let edited = self
+            .edit_ledger
+            .as_ref()
+            .filter(|_| matches!(name, "write" | "multiEdit" | "mkdir" | "copy" | "delete"))
+            .and_then(|_| {
+                args.get(if name == "copy" {
                     "destination"
                 } else {
                     "path"
                 })
-                .and_then(Value::as_str)
+            })
+            .and_then(Value::as_str)
+            .map(str::to_owned);
+        let result = self.execute_inner(name, args, push).await?;
+        if let (Some(ledger), Some(path)) = (&self.edit_ledger, edited)
+            && let Ok(path) = self.paths.resolve(&path)
         {
-            let path = self.paths.resolve(path)?;
-            let ledger = ledger.clone();
-            let principal = self.principal_id.clone();
-            let operation = name.to_string();
-            tokio::task::spawn_blocking(move || ledger.record(path, &principal, &operation))
-                .await
-                .map_err(error_text)?
-                .map_err(error_text)?;
+            ledger.record(path, &self.principal_id, name);
         }
         Ok(result)
     }
@@ -935,7 +934,13 @@ mod inspector_tests {
     #[tokio::test]
     async fn attributes_successful_mcp_edits_across_principals() {
         let dir = tempfile::tempdir().unwrap();
-        let ledger = Arc::new(crate::cloud::edit_ledger::BotEditLedger::open(dir.path()).unwrap());
+        let ledger = Arc::new(
+            crate::cloud::edit_ledger::BotEditLedger::open(
+                dir.path(),
+                crate::logger::Logger::silent(),
+            )
+            .unwrap(),
+        );
         let store = Arc::new(NotificationStore::new(
             None,
             crate::logger::Logger::silent(),

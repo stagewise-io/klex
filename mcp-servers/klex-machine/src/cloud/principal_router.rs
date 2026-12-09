@@ -63,9 +63,10 @@ fn text_response(status: StatusCode, body: &'static str) -> Response {
 impl PrincipalRouter {
     pub fn new(options: PrincipalRouterOptions) -> Result<Self, String> {
         let edit_ledger = Arc::new(
-            super::edit_ledger::BotEditLedger::open(&options.data_dir)
+            super::edit_ledger::BotEditLedger::open(&options.data_dir, options.logger.clone())
                 .map_err(|e| e.to_string())?,
         );
+        edit_ledger.spawn_persister();
         let metrics = super::metrics::Metrics::start(
             &options.data_dir,
             &options.default_cwd,
@@ -177,6 +178,7 @@ impl PrincipalRouter {
         let results =
             futures::future::join_all(endpoints.iter().map(|endpoint| endpoint.machine().close()))
                 .await;
+        self.edit_ledger.close().await;
         self.metrics.close().await?;
         if results.iter().any(Result::is_err) {
             return Err("Failed to close principal modules".into());

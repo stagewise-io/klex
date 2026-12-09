@@ -92,12 +92,21 @@ impl Buffer {
         }
     }
 
-    pub(crate) fn append(&mut self, text: &str) {
+    pub(crate) fn append(&mut self, text: &str, limit: usize) {
         self.output.extend(text.encode_utf16());
         self.end = self.start + self.output.len();
-        let remove = self.output.len().saturating_sub(MAX_BUFFER_UNITS);
+        let remove = self.output.len().saturating_sub(limit);
         self.output.drain(..remove);
         self.start += remove;
+        // A single large burst would otherwise keep its allocation after the drain.
+        if self.output.capacity() > 2 * limit {
+            self.output.shrink_to(limit);
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn capacity(&self) -> usize {
+        self.output.capacity()
     }
 
     pub(crate) fn at_end(&self, cursor: Option<usize>) -> bool {
@@ -678,7 +687,7 @@ mod tests {
         let mut buffer = Buffer::new();
         assert!(buffer.at_end(None));
         assert!(buffer.at_end(Some(0)));
-        buffer.append(&"😀".repeat(MAX_BUFFER_UNITS));
+        buffer.append(&"😀".repeat(MAX_BUFFER_UNITS), MAX_BUFFER_UNITS);
         assert!(!buffer.at_end(None));
         assert!(!buffer.at_end(Some(0)));
         let first = buffer.read(None, false, Some(0), None).unwrap();

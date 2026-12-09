@@ -1093,6 +1093,7 @@ class ChatSessionModule implements AgentSession {
             guard &&
             (guard.omittedMedia.length > 0 ||
               guard.shortenedTexts > 0 ||
+              guard.strippedControlTexts > 0 ||
               guard.repairedToolCallIds.length > 0)
           ) {
             this.deps.logger.warn(
@@ -1100,13 +1101,15 @@ class ChatSessionModule implements AgentSession {
                 extension: extensionIdentifier,
                 omittedMedia: guard.omittedMedia,
                 shortenedTexts: guard.shortenedTexts,
+                strippedControlTexts: guard.strippedControlTexts,
                 repairedToolCallIds: guard.repairedToolCallIds,
               },
-              'Replaced unreadable media or shortened text in an extension generation',
+              'Replaced unreadable media, shortened text or stripped control characters in an extension generation',
             );
             span.addEvent('gen.request_guarded', {
               'gen.omittedMediaCount': guard.omittedMedia.length,
               'gen.shortenedTextCount': guard.shortenedTexts,
+              'gen.strippedControlTextCount': guard.strippedControlTexts,
               'gen.repairedToolCallCount': guard.repairedToolCallIds.length,
             });
           }

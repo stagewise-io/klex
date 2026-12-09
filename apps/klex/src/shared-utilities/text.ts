@@ -50,6 +50,27 @@ export function tailText(text: string, length: number): string {
   return sliceText(text, text.length - length);
 }
 
+const TERMINAL_CONTROL =
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: matches terminal control output on purpose
+  /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/;
+const TERMINAL_ESCAPE =
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: matches terminal control output on purpose
+  /\u001b(?:\[[0-?]*[ -/]*[@-~]|\][^\u0007\u001b]*(?:\u0007|\u001b\\)|[PX^_][^\u001b]*\u001b\\|[ -/]*[0-~])?|\u009b[0-?]*[ -/]*[@-~]/g;
+const TERMINAL_CONTROLS =
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: matches terminal control output on purpose
+  /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/g;
+
+/**
+ * Removes ANSI escape sequences (CSI, OSC, DCS and two-character escapes),
+ * NUL, the other C0 controls except tab, line feed and carriage return, DEL
+ * and C1 controls, as raw PTY output carries them. Text without them is
+ * returned unchanged, by identity.
+ */
+export function stripTerminalControls(text: string): string {
+  if (!TERMINAL_CONTROL.test(text)) return text;
+  return text.replace(TERMINAL_ESCAPE, '').replace(TERMINAL_CONTROLS, '');
+}
+
 /**
  * Replaces lone surrogates in every string reachable through plain objects
  * and arrays with U+FFFD. Other objects (binary data, URLs, class instances)

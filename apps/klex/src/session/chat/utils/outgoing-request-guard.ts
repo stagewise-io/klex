@@ -4,6 +4,7 @@ import {
   checkInlineMedia,
   MAX_INLINE_MEDIA_BYTES,
 } from '@/shared-utilities/inline-media';
+import { stripTerminalControls } from '@/shared-utilities/text';
 
 import { repairReplayedToolCalls, shortenText } from './tool-call-input';
 
@@ -26,6 +27,8 @@ export interface OutgoingRequestGuard {
   omittedMedia: string[];
   /** Number of text strings that were shortened. */
   shortenedTexts: number;
+  /** Number of text and tool-output strings stripped of control characters. */
+  strippedControlTexts: number;
   /** IDs of tool calls whose input or result was repaired or shortened. */
   repairedToolCallIds: string[];
   /** Rough input token estimate; media counts as a fixed allowance. */
@@ -37,7 +40,8 @@ type Part = Record<string, unknown>;
 /**
  * Makes an outgoing request safe to send. Inline media a provider could not
  * decode (malformed base64, a truncated or corrupt PNG, ...) becomes a short
- * text note, and every text string is bounded. A provider rejects the whole
+ * text note, text parts and tool outputs lose terminal escapes and control
+ * characters (raw PTY output), and every text string is bounded. A provider rejects the whole
  * request for either, and every later request that replays the same item,
  * so one stored item could otherwise disable a session. Tool calls and
  * results are repaired by {@link repairReplayedToolCalls} first. Unchanged
@@ -50,6 +54,7 @@ export function guardOutgoingMessages(
   const state = {
     omittedMedia: [] as string[],
     shortenedTexts: 0,
+    strippedControlTexts: 0,
     chars: 0,
     media: 0,
   };
@@ -75,6 +80,7 @@ export function guardOutgoingMessages(
     messages: changed ? guarded : messages,
     omittedMedia: state.omittedMedia,
     shortenedTexts: state.shortenedTexts,
+    strippedControlTexts: state.strippedControlTexts,
     repairedToolCallIds,
     estimatedTokens:
       Math.ceil(state.chars / CHARS_PER_TOKEN) + state.media * MEDIA_TOKENS,
@@ -84,6 +90,7 @@ export function guardOutgoingMessages(
 type GuardState = {
   omittedMedia: string[];
   shortenedTexts: number;
+  strippedControlTexts: number;
   chars: number;
   media: number;
 };
@@ -103,9 +110,45 @@ function boundText(text: string, state: GuardState): string {
   return shortened;
 }
 
+function stripControls(text: string, state: GuardState): string {
+  const stripped = stripTerminalControls(text);
+  if (stripped !== text) state.strippedControlTexts += 1;
+  return stripped;
+}
+
+function stripControlsDeep(value: unknown, state: GuardState): unknown {
+  if (typeof value === 'string') return stripControls(value, state);
+  if (Array.isArray(value)) {
+    let changed = false;
+    const items = value.map((item) => {
+      const next = stripControlsDeep(item, state);
+      if (next !== item) changed = true;
+      return next;
+    });
+    return changed ? items : value;
+  }
+  if (
+    typeof value !== 'object' ||
+    value === null ||
+    Object.getPrototypeOf(value) !== Object.prototype
+  )
+    return value;
+  let changed = false;
+  const entries = Object.entries(value).map(([key, item]) => {
+    const next = stripControlsDeep(item, state);
+    if (next !== item) changed = true;
+    return [key, next] as const;
+  });
+  return changed ? Object.fromEntries(entries) : value;
+}
+
 function guardPart(part: Part, state: GuardState): Part {
   switch (part.type) {
-    case 'text':
+    case 'text': {
+      if (typeof part.text !== 'string') return part;
+      const text = boundText(stripControls(part.text, state), state);
+      return text === part.text ? part : { ...part, text };
+    }
     case 'reasoning': {
       if (typeof part.text !== 'string') return part;
       const text = boundText(part.text, state);
@@ -128,7 +171,13 @@ function guardToolOutput(output: Part, state: GuardState): Part {
     case 'text':
     case 'error-text': {
       if (typeof output.value !== 'string') return output;
-      const value = boundText(output.value, state);
+      const value = boundText(stripControls(output.value, state), state);
+      return value === output.value ? output : { ...output, value };
+    }
+    case 'json':
+    case 'error-json': {
+      const value = stripControlsDeep(output.value, state);
+      state.chars += serializedLength(value);
       return value === output.value ? output : { ...output, value };
     }
     case 'content': {

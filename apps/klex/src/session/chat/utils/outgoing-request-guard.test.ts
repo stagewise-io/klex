@@ -91,6 +91,77 @@ describe('guardOutgoingMessages', () => {
     );
   });
 
+  it('strips terminal controls from text and tool outputs but not reasoning', () => {
+    const pty = 'ls\u001b[?2004l\r\nfile\u0007\u0000\n';
+    const messages: ModelMessage[] = [
+      { role: 'user', content: [{ type: 'text', text: pty }] },
+      {
+        role: 'assistant',
+        content: [
+          { type: 'reasoning', text: pty },
+          {
+            type: 'tool-call',
+            toolCallId: 'call',
+            toolName: 'runInSandbox',
+            input: { code: 'x' },
+          },
+        ],
+      },
+      {
+        role: 'tool',
+        content: [
+          {
+            type: 'tool-result',
+            toolCallId: 'call',
+            toolName: 'runInSandbox',
+            output: {
+              type: 'json',
+              value: { result: { output: pty, cursor: 7 }, logs: [pty] },
+            },
+          },
+          {
+            type: 'tool-result',
+            toolCallId: 'call',
+            toolName: 'runInSandbox',
+            output: { type: 'error-text', value: pty },
+          },
+          {
+            type: 'tool-result',
+            toolCallId: 'call',
+            toolName: 'runInSandbox',
+            output: {
+              type: 'content',
+              value: [{ type: 'text', text: pty }],
+            },
+          },
+        ],
+      },
+    ];
+    const guard = guardOutgoingMessages(messages);
+    const clean = 'ls\r\nfile\n';
+    expect(guard.strippedControlTexts).toBe(5);
+    expect(guard.messages[0]).toEqual({
+      role: 'user',
+      content: [{ type: 'text', text: clean }],
+    });
+    expect(guard.messages[1]).toBe(messages[1]);
+    expect(guard.messages[2]?.content).toEqual([
+      expect.objectContaining({
+        output: {
+          type: 'json',
+          value: { result: { output: clean, cursor: 7 }, logs: [clean] },
+        },
+      }),
+      expect.objectContaining({
+        output: { type: 'error-text', value: clean },
+      }),
+      expect.objectContaining({
+        output: { type: 'content', value: [{ type: 'text', text: clean }] },
+      }),
+    ]);
+    expect(JSON.stringify(messages)).toContain('\\u0000');
+  });
+
   it('keeps a request without problems untouched', () => {
     const messages: ModelMessage[] = [
       { role: 'system', content: 'Be brief.' },
@@ -107,6 +178,7 @@ describe('guardOutgoingMessages', () => {
     expect(guard.messages).toBe(messages);
     expect(guard.omittedMedia).toEqual([]);
     expect(guard.shortenedTexts).toBe(0);
+    expect(guard.strippedControlTexts).toBe(0);
   });
 
   it('replaces unreadable inline media wherever a request carries it', () => {

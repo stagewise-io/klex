@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest';
 
-import { headText, sliceText, tailText, toWellFormedDeep } from './text';
+import {
+  headText,
+  sliceText,
+  stripTerminalControls,
+  tailText,
+  toWellFormedDeep,
+} from './text';
 
 const emoji = '😀';
 
@@ -139,5 +145,18 @@ describe('toWellFormedDeep', () => {
     expect(output[0]?.data).toBe(data);
     expect(output[0]?.url).toBe(url);
     expect(output[0]?.text).toBe('\ufffd');
+  });
+});
+
+describe('stripTerminalControls', () => {
+  it('removes terminal escapes and control characters from PTY output', () => {
+    const pty =
+      '\u001b[?2004l\r\u001b]0;user@host: ~\u0007\u001b[01;32mok\u001b[0m\u0000\b\u007f\u0085\u009b2K\u001bP1$r\u001b\\\u001b(Bend\u001b\tA\nB';
+    expect(stripTerminalControls(pty)).toBe('\rokend\tA\nB');
+  });
+
+  it('keeps tab, line breaks and printable text by identity', () => {
+    const text = `a\tb\r\nc ${emoji} é`;
+    expect(stripTerminalControls(text)).toBe(text);
   });
 });

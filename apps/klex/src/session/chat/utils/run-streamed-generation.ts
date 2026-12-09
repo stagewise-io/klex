@@ -166,7 +166,11 @@ export async function runStreamedGeneration(
       'Repaired replayed tool calls the provider would reject',
     );
   }
-  if (guard.omittedMedia.length > 0 || guard.shortenedTexts > 0) {
+  if (
+    guard.omittedMedia.length > 0 ||
+    guard.shortenedTexts > 0 ||
+    guard.strippedControlTexts > 0
+  ) {
     params.logger.warn(
       {
         'event.name': 'generation.request_guarded',
@@ -174,8 +178,9 @@ export async function runStreamedGeneration(
         sessionId: params.sessionId,
         omittedMedia: guard.omittedMedia,
         shortenedTexts: guard.shortenedTexts,
+        strippedControlTexts: guard.strippedControlTexts,
       },
-      'Replaced unreadable media or shortened text the provider would reject',
+      'Replaced unreadable media, shortened text or stripped control characters the provider could reject',
     );
   }
 

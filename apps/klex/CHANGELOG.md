@@ -2,6 +2,12 @@
 
 All notable Klex changes are documented here.
 
+## 0.47.3 (2026-12-09)
+
+### Bug Fixes
+
+- stop replaying expired readAttachment URLs (530e023)
+
 ## 0.47.2 (2026-12-09)
 
 ### Bug Fixes

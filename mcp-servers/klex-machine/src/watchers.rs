@@ -457,6 +457,34 @@ mod tests {
     use tokio::sync::mpsc;
 
     #[tokio::test]
+    async fn empty_running_watcher_waits_for_first_output() {
+        let (_directory, service, _completions) = service(1);
+        for cursor in [Some(0), None] {
+            let info = service.create(options("sleep 30")).await.unwrap();
+            let id = info["id"].as_str().unwrap();
+            let watcher = lock(&service.inner).running[id].clone();
+            let read = service.read_output(id, cursor, Some(15000));
+            tokio::pin!(read);
+            assert!(
+                tokio::time::timeout(Duration::from_millis(25), &mut read)
+                    .await
+                    .is_err(),
+                "an empty running watcher must wait for output"
+            );
+            watcher.append("first output");
+            let output = tokio::time::timeout(Duration::from_secs(1), &mut read)
+                .await
+                .expect("first output must wake the read before wait_ms expires")
+                .unwrap();
+            assert_eq!(output["output"], "first output");
+            assert_eq!(output["cursor"], 12);
+            assert_eq!(output["running"], true);
+            service.cancel(id).await.unwrap();
+        }
+        service.close_all().await;
+    }
+
+    #[tokio::test]
     async fn retains_completed_and_cancelled_outputs_with_bounded_history() {
         let (_dir, service, mut completions) = service(4);
         let first = service.create(options("printf ready")).await.unwrap();

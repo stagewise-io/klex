@@ -562,20 +562,22 @@ mod tests {
         let info = service.create(options("sleep 1")).await.unwrap();
         let id = info["id"].as_str().unwrap();
         let watcher = lock(&service.inner).running[id].clone();
-        watcher.append(&"😀".repeat(600_000));
+        // One trailing unit puts the trim point inside a surrogate pair.
+        watcher.append(&format!("{}a", "😀".repeat(600_000)));
         let (_, completion) = completions.recv().await.unwrap();
         let mut cursor = None;
         let mut output = String::new();
         loop {
             let page = service.read_output(id, cursor, Some(15001)).await.unwrap();
-            assert_eq!(page["startCursor"], 1_200_000 - BUFFER_UNITS);
+            assert_eq!(page["startCursor"], 1_200_001 - BUFFER_UNITS + 1);
             output.push_str(page["output"].as_str().unwrap());
             cursor = Some(page["cursor"].as_u64().unwrap() as usize);
             if page["hasMore"] == false {
                 break;
             }
         }
-        assert_eq!(crate::utf16::len(&output), BUFFER_UNITS);
+        assert_eq!(crate::utf16::len(&output), BUFFER_UNITS - 1);
+        assert!(!output.contains(char::REPLACEMENT_CHARACTER));
         assert_eq!(output, completion.output);
         assert!(lock(&watcher.inspector_output).capacity() <= 2 * BUFFER_UNITS);
         service.close_all().await;

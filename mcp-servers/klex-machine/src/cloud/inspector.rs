@@ -587,8 +587,7 @@ mod tests {
         assert!(!dir.path().join("too-large").exists());
         router
             .edit_ledger
-            .record(dir.path().join("folder/large"), "bot", "write")
-            .unwrap();
+            .record(dir.path().join("folder/large"), "bot", "write");
         let list = json_body(call(&router, "GET", "fs/list", "").await).await;
         let folder = list["entries"]
             .as_array()

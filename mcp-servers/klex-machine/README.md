@@ -63,9 +63,10 @@ atomically, and deletion refuses the filesystem root and workspace itself.
 `GET terminals/{principalId}/{sessionId}/output` accepts UTF-16 `cursor` and
 `waitMs` parameters (waiting at most 15 seconds). Start with an omitted or zero
 cursor, then use the returned cursor until `hasMore` is false before live tailing.
-Each session retains up to 1 MiB of UTF-16 units; `startCursor` identifies the
-earliest retained position and `truncated` reports a stale cursor. Completed
-watchers retain metadata and output for the last 50 completions per principal.
+Shell sessions retain up to 1 MiB of UTF-16 units and watchers the same 64 KiB
+tail their completions report; `startCursor` identifies the earliest retained
+position and `truncated` reports a stale cursor. Completed watchers retain
+metadata and output for the last 10 completions per principal.
 Shell history follows the existing 32-session bound. Terminal access is read-only.
 
 `GET metrics?window=1h|6h|12h` returns native host CPU, RAM and workspace-volume
@@ -73,8 +74,11 @@ usage, sampled immediately and every 30 seconds. The first CPU sample is zero
 because CPU utilization requires two tick readings. Up to 1,440 samples persist
 in `metrics-history.json`, every ten samples and on clean shutdown. Successful
 MCP filesystem edits from all principals persist in `file-edits.json`, bounded
-to the 5,000 most recently updated paths. Inspector edits do not count as bot edits.
-Both files live in the machine data directory and reload on startup; neither
+to the 5,000 most recently updated paths and written in the background at most
+every five seconds and on clean shutdown. Inspector edits do not count as bot edits.
+Both files live in the machine data directory and reload on startup. A file that
+no longer parses is renamed to `*.json.corrupt` and replaced with an empty one;
+neither
 changes the bot agent's local-data schemas. These are new daemon stores, absent
 from the `v0.42.0` release baseline. Existing daemon storage contracts are unchanged.
 

@@ -327,6 +327,26 @@ describe('extractReplayFailureCode', () => {
       'invalid_request_error',
     ],
     [
+      'Klex Cloud gateway 502 carrying the upstream code',
+      new NoOutputGeneratedError({
+        cause: new APICallError({
+          message: 'Provider returned an empty response',
+          statusCode: 502,
+          url: 'https://example.com',
+          requestBodyValues: {},
+          responseBody: JSON.stringify({
+            error: {
+              message: 'Provider returned an empty response',
+              type: 'upstream_error',
+              code: 'upstream_error',
+              upstream_code: 'server_error',
+            },
+          }),
+        }),
+      }),
+      'server_error',
+    ],
+    [
       'wrapped cause',
       new NoOutputGeneratedError({
         cause: Object.assign(new Error('x'), { code: 'server_error' }),
@@ -365,6 +385,12 @@ describe('extractReplayFailureCode', () => {
       { error: { code: 'context_length_exceeded', message: 'Too big.' } },
     ],
     ['invalid API key', { error: { code: 'invalid_api_key' } }],
+    [
+      'gateway-reported rate limit',
+      {
+        error: { code: 'upstream_error', upstream_code: 'rate_limit_exceeded' },
+      },
+    ],
     ['quota', { error: { code: 'insufficient_quota' } }],
     ['auth status', { statusCode: 401 }],
   ])('ignores a nested %s under a generic code', (_name, nested) => {

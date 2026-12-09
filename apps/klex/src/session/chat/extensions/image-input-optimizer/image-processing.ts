@@ -253,6 +253,8 @@ async function transformImage(
 /**
  * False only when sharp is loaded and rejects the bytes. Such an image fails
  * identically for every model and retry, unlike a capability or helper failure.
+ * Every rejection counts: libvips decode errors carry no stable class, and the
+ * rare resource failure costs one image in one checkpoint, not every compaction.
  */
 export async function canDecodeImage(buffer: Buffer): Promise<boolean> {
   const sharp = loadSharp();

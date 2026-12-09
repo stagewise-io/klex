@@ -2,6 +2,12 @@
 
 All notable Klex changes are documented here.
 
+## 0.47.2 (2026-12-09)
+
+### Bug Fixes
+
+- keep unreadable images and oversized requests from reaching providers (36b9fda)
+
 ## 0.47.1 (2026-12-08)
 
 ### Bug Fixes

@@ -59,8 +59,6 @@ const MODEL_CATALOG = [
       ['gemini-4-carbon', 'Gemini 4 Carbon'],
       ['gemini-4-neon', 'Gemini 4 Neon'],
       ['gemini-4-hydrogen', 'Gemini 4 Hydrogen'],
-      // Google routes this ID to gemini-4-carbon from 2026-12-15.
-      ['gemini-4-argon', 'Gemini 4 Argon (deprecated)'],
     ] as const
   ).map(([modelId, displayName]) =>
     exactModel(
@@ -82,16 +80,12 @@ const MODEL_CATALOG = [
   ...(
     [
       ['gemini-3.8-flash', 'Gemini 3.8 Flash'],
-      ['gemini-3.7-flash', 'Gemini 3.7 Flash'],
       ['gemini-3.6-flash', 'Gemini 3.6 Flash'],
-      ['gemini-3.5-flash', 'Gemini 3.5 Flash'],
       ['gemini-3.5-flash-lite', 'Gemini 3.5 Flash-Lite'],
       ['gemini-3.1-flash-lite', 'Gemini 3.1 Flash-Lite'],
       ['gemini-3.1-pro-preview', 'Gemini 3.1 Pro'],
       ['gemini-3-flash-preview', 'Gemini 3 Flash'],
-      ['gemini-2.5-flash', 'Gemini 2.5 Flash'],
       ['gemini-2.5-flash-lite', 'Gemini 2.5 Flash-Lite'],
-      ['gemini-2.5-pro', 'Gemini 2.5 Pro'],
     ] as const
   ).map(([modelId, displayName]) =>
     exactModel(
@@ -105,6 +99,32 @@ const MODEL_CATALOG = [
         },
       },
       `${MODEL_DOCS}/${modelId}`,
+    ),
+  ),
+  // Deprecated IDs remain discoverable, but are not automatic effort profiles.
+  // Argon auto-routes to gemini-4-carbon from 2026-12-15.
+  ...(
+    [
+      ['gemini-4-argon', 'Gemini 4 Argon (deprecated)'],
+      ['gemini-3.7-flash', 'Gemini 3.7 Flash (deprecated)'],
+      ['gemini-3.5-flash', 'Gemini 3.5 Flash (deprecated)'],
+      ['gemini-2.5-flash', 'Gemini 2.5 Flash (deprecated)'],
+      ['gemini-2.5-pro', 'Gemini 2.5 Pro (deprecated)'],
+    ] as const
+  ).map(([modelId, displayName]) =>
+    exactModel(
+      modelId,
+      {
+        kind: 'language',
+        displayName,
+        contextSize: 1_048_576,
+        capabilities: {
+          input: { image: IMAGE_CAPABILITY, audio: AUDIO_CAPABILITY },
+          ...(modelId === 'gemini-4-argon' && { tools: true, reasoning: true }),
+        },
+      },
+      `${MODEL_DOCS}/${modelId}`,
+      modelId === 'gemini-4-argon' ? '2026-12-06' : '2026-12-09',
     ),
   ),
   exactModel(

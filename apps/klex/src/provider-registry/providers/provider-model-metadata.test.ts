@@ -54,6 +54,53 @@ const CASES: ReadonlyArray<{
 ];
 
 describe('built-in provider model catalogs', () => {
+  it.each(['google-gemini', 'google-vertex'] as const)(
+    '%s shares Gemini multimodal metadata and deprecation labels',
+    (type) => {
+      const definition = builtInProviderDefinitions.find(
+        (item) => item.type === type,
+      );
+      for (const [modelId, displayName] of [
+        ['gemini-4-carbon', 'Gemini 4 Carbon'],
+        ['gemini-4-neon', 'Gemini 4 Neon'],
+        ['gemini-4-hydrogen', 'Gemini 4 Hydrogen'],
+      ] as const) {
+        expect(definition?.resolveModelMetadata?.(modelId)).toMatchObject({
+          kind: 'language',
+          displayName,
+          contextSize: 1_048_576,
+          capabilities: {
+            input: {
+              image: {
+                mediaTypes: expect.arrayContaining(['image/png', 'image/jpeg']),
+                maxBytes: 20_000_000,
+              },
+              audio: {
+                mediaTypes: expect.arrayContaining(['audio/wav', 'audio/mpeg']),
+                maxLengthSeconds: 34_200,
+              },
+            },
+          },
+          provenance: [expect.objectContaining({ source: 'provider-exact' })],
+        });
+      }
+      for (const modelId of [
+        'gemini-4-argon',
+        'gemini-3.7-flash',
+        'gemini-3.5-flash',
+        'gemini-2.5-pro',
+        'gemini-2.5-flash',
+      ]) {
+        expect(
+          definition?.resolveModelMetadata?.(modelId)?.displayName,
+        ).toContain('(deprecated)');
+      }
+      expect(
+        definition?.resolveModelMetadata?.('gemini-2.5-flash-lite')
+          ?.displayName,
+      ).toBe('Gemini 2.5 Flash-Lite');
+    },
+  );
   it.each([
     ['mistral', 'deepseek-v4-1-flash-1017', 'DeepSeek V4.1 Flash 1017'],
     ['mistral', 'zai-glm-5-3-flash', 'Z.ai GLM 5.3 Flash'],

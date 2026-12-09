@@ -77,6 +77,8 @@ struct Running {
     /// Set once output and exit status are final, which is after `done` when
     /// a cancel or timeout still has to kill and drain the process.
     settled: AtomicBool,
+    /// Set while `start` may still spawn the process, which then settles it.
+    spawning: AtomicBool,
     killed: AtomicBool,
     exited_at: Mutex<Option<String>>,
 }
@@ -189,6 +191,7 @@ impl WatcherService {
                 output: Mutex::new(String::new()),
                 done: AtomicBool::new(false),
                 settled: AtomicBool::new(false),
+                spawning: AtomicBool::new(false),
                 killed: AtomicBool::new(false),
                 exited_at: Mutex::new(None),
             });
@@ -213,12 +216,18 @@ impl WatcherService {
             lock(&self.inner).running.shift_remove(&info.id);
             return Err(error);
         }
+        // Set before checking `done`, so a concurrent `stop` either is seen here
+        // or leaves settling to the process task.
+        watcher.spawning.store(true, Ordering::SeqCst);
         if lock(&self.inner).closed || watcher.done.load(Ordering::SeqCst) {
+            watcher.spawning.store(false, Ordering::SeqCst);
+            watcher.settle();
             (self.hooks.on_cancel)(info.id.clone()).await?;
             return Err("Watcher creation interrupted before starting".into());
         }
         let deadline = parse_iso(&info.deadline_at).unwrap_or(0);
         if now_ms() >= deadline {
+            watcher.spawning.store(false, Ordering::SeqCst);
             self.finish(watcher, "timed_out", None, None).await;
             return Ok(());
         }
@@ -237,6 +246,7 @@ impl WatcherService {
                 let code =
                     crate::fs_error::code(&error).map_or_else(|| error.to_string(), str::to_string);
                 watcher.append(&format!("spawn {file} {code}"));
+                watcher.spawning.store(false, Ordering::SeqCst);
                 let service = self.clone();
                 let watcher = watcher.clone();
                 tokio::spawn(async move { service.finish(&watcher, "failed", None, None).await });
@@ -244,6 +254,10 @@ impl WatcherService {
             }
         };
         lock(&watcher.info).pid = child.id();
+        // A cancel that raced the spawn found no pid to kill.
+        if watcher.done.load(Ordering::SeqCst) {
+            self.kill(watcher);
+        }
         let readers = [
             child
                 .stdout
@@ -449,7 +463,7 @@ impl WatcherService {
 
 /// A spawned watcher settles from its process task once its pipes drain.
 fn settle_unspawned(watcher: &Running) {
-    if lock(&watcher.info).pid.is_none() {
+    if !watcher.spawning.load(Ordering::SeqCst) {
         watcher.settle();
     }
 }

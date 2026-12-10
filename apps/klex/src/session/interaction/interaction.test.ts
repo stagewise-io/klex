@@ -54,14 +54,40 @@ describe('interaction bridge', () => {
       intent: 'task',
       text: 'Other work',
     });
-    expect(second).toMatchObject({
+    expect(second.requestId).not.toBe(request.requestId);
+    expect(second).toMatchObject({ revision: 1, intent: 'task' });
+    expect(bridge.requests().map((item) => item.requestId)).toEqual([
+      request.requestId,
+      second.requestId,
+    ]);
+  });
+
+  it('folds task speech into an open clarification', () => {
+    const { call, endpoint, request, output } = setup();
+    endpoint.publish({ ...output, kind: 'clarification', text: 'Which day?' });
+    expect(
+      call.submit({ eventId: 'answer', intent: 'task', text: 'Thursday' }),
+    ).toMatchObject({
       requestId: request.requestId,
       revision: 2,
       intent: 'correction',
     });
-    expect(bridge.requests().map((item) => item.requestId)).toEqual([
-      request.requestId,
-    ]);
+  });
+
+  it('does not let unfinished work from ended calls block later calls', () => {
+    const bridge = createInteraction({ capacity: 1 });
+    bridge.registerEndpoint(vi.fn());
+    const first = bridge.attach('first');
+    first.submit({ eventId: 'task', intent: 'task', text: 'Book a table' });
+    expect(() =>
+      first.submit({ eventId: 'more', intent: 'task', text: 'And a taxi' }),
+    ).toThrow('Request capacity reached');
+    first.detach();
+    expect(
+      bridge
+        .attach('second')
+        .submit({ eventId: 'task', intent: 'task', text: 'What time is it?' }),
+    ).toMatchObject({ callId: 'second', intent: 'task' });
   });
 
   it('rejects stale results and drops queued output after corrections', async () => {

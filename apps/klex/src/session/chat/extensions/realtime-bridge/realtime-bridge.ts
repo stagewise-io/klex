@@ -236,6 +236,24 @@ class RealtimeBridgeExtension implements Extension {
   }
 
   private accept(request: RealtimeRequest): void {
+    const related =
+      request.intent === 'task'
+        ? this.interaction
+            .requests()
+            .filter(
+              (other) =>
+                other.callId === request.callId &&
+                other.requestId !== request.requestId &&
+                !['completed', 'failed', 'cancelled'].includes(other.state),
+            )
+            .slice(-10)
+            .map(({ requestId, revision, state, text }) => ({
+              requestId,
+              revision,
+              state,
+              text: text.slice(0, 300),
+            }))
+        : [];
     this.deps.inbox.send({
       eventId: `voice:${request.callId}:${request.eventId}`,
       sourceEnv: SOURCE,
@@ -253,6 +271,14 @@ class RealtimeBridgeExtension implements Extension {
         },
         content: [
           { type: 'text', text: request.text },
+          ...(related.length
+            ? [
+                {
+                  type: 'text' as const,
+                  text: `Other unfinished requests from this call follow. If this speech changes or replaces one, finish the superseded request with kind cancelled instead of doing both.\n${JSON.stringify(related)}`,
+                },
+              ]
+            : []),
           ...(request.image
             ? [
                 {

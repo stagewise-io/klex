@@ -184,7 +184,7 @@ describe('voice work through the configured default model', () => {
         text: 'Use Thursday instead',
         eventId: 'correction',
       });
-      expect(interaction.requests()[0]?.revision).toBe(2);
+      expect(interaction.requests()).toHaveLength(2);
       attachment.detach();
       release();
       await expect(session!.waitForIdle(2000)).resolves.toBe(true);

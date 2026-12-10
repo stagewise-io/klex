@@ -69,6 +69,8 @@ export interface RealtimeSessionCoordinatorDependencies {
 }
 
 const TEARDOWN_PHASE_TIMEOUT_MS = 5_000;
+/** Reserved before offer expiry for voice-provider startup and accept. */
+const PICKUP_MARGIN_MS = 3_000;
 
 interface ActiveRealtimeSession {
   key: string;
@@ -357,7 +359,14 @@ class RealtimeSessionCoordinatorModule implements RealtimeSessionCoordinator {
 
     session.callConfiguration = this.deps.resolveCallConfiguration();
 
-    const lease = await this.acquireLease(session);
+    // The session reads the deadline against the wall clock, not `deps.now`.
+    const lease = await this.acquireLease(
+      session,
+      Date.now() +
+        Date.parse(offer.expiresAt) -
+        this.deps.now() -
+        PICKUP_MARGIN_MS,
+    );
     if (!lease) return;
     session.lease = lease;
     if (session.controller.signal.aborted) return;
@@ -482,11 +491,13 @@ class RealtimeSessionCoordinatorModule implements RealtimeSessionCoordinator {
 
   private async acquireLease(
     session: ActiveRealtimeSession,
+    deadline: number,
   ): Promise<RealtimeConversationAttachment | undefined> {
     try {
       return await this.deps.conversationHost.attachRealtime!({
         mode: 'realtime',
         externalSessionId: session.sessionId,
+        deadline,
         ...(session.externalContext !== undefined && {
           externalContext: session.externalContext,
         }),
@@ -813,8 +824,8 @@ class RealtimeSessionCoordinatorModule implements RealtimeSessionCoordinator {
     session.mcpEvents.clear({ discardPendingWriters: true });
     session.mcpEvents.close();
     session.finish = (async () => {
-      if (!session.lease)
-        session.acquisitionController.abort('realtime-session-ended');
+      // Also cancels a briefing still running for a call that is already gone.
+      session.acquisitionController.abort('realtime-session-ended');
       if (!session.processor || !session.accepted)
         session.controller.abort('realtime-session-ended');
       const setupSettled = await waitForSettlement(

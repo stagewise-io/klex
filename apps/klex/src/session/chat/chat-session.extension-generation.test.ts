@@ -269,6 +269,45 @@ describe('extension generation', () => {
     }
   });
 
+  it('records every model tried when reasoning exhausts the output budget', async () => {
+    const exhausted = () =>
+      new MockLanguageModelV4({
+        doGenerate: [
+          {
+            ...call('unused'),
+            content: [{ type: 'reasoning' as const, text: 'Thinking…' }],
+            finishReason: { unified: 'length' as const, raw: 'MAX_TOKENS' },
+          },
+        ],
+      });
+    const { generate, session, args } = await harness([
+      exhausted(),
+      exhausted(),
+    ]);
+    try {
+      const result = await generate({
+        ...args,
+        tools: undefined,
+        outputSchema: z.strictObject({ title: z.string().min(1) }),
+      });
+      expect(result).toMatchObject({
+        success: false,
+        failureReason: 'all-models-failed',
+        attempts: [
+          { modelId: '0', outcome: 'failed' },
+          { modelId: '1', outcome: 'failed' },
+        ],
+      });
+      expect(result.success ? undefined : result.lastError).toBeInstanceOf(
+        Error,
+      );
+      for (const attempt of result.attempts ?? [])
+        expect(attempt.durationMs).toBeGreaterThanOrEqual(0);
+    } finally {
+      await session.close();
+    }
+  });
+
   it('executes tools once before a tool-free structured output step', async () => {
     const model = new MockLanguageModelV4({
       doGenerate: [

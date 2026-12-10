@@ -167,6 +167,8 @@ export interface InteractionLeaseRequest {
   readonly namespace: string;
   readonly signal: AbortSignal;
   readonly model: InteractionModelMetadata;
+  /** Epoch ms by which the prepared context must be ready for pickup. */
+  readonly deadline?: number;
 }
 
 export interface RealtimeConversationAttachment extends RealtimeAttachment {

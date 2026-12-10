@@ -11,6 +11,7 @@ export const BOT_ISSUE_KINDS = [
   'session_restore_failed',
   'compaction_failed',
   'background_generation_failed',
+  'realtime_briefing_fallback',
   'history_write_failed',
   'mcp_unavailable',
   'soul_failed',

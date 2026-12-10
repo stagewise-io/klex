@@ -86,8 +86,12 @@ describe('interaction bridge', () => {
   it('keeps an open clarification through progress and context updates', () => {
     const { bridge, call, endpoint, request, output } = setup();
     endpoint.publish({ ...output, kind: 'clarification', text: 'Which day?' });
-    endpoint.publish({ ...output, eventId: 'progress', kind: 'progress' });
-    endpoint.publish({ ...output, eventId: 'context', kind: 'context' });
+    expect(
+      endpoint.publish({ ...output, eventId: 'progress', kind: 'progress' }),
+    ).toBe('accepted');
+    expect(
+      endpoint.publish({ ...output, eventId: 'context', kind: 'context' }),
+    ).toBe('accepted');
     expect(bridge.requests()[0]?.state).toBe('waiting-for-clarification');
     expect(
       call.submit({ eventId: 'answer', intent: 'task', text: 'Thursday' }),

@@ -578,6 +578,35 @@ describe('Gemini live session durability', () => {
     expect(second.setup.sessionResumption).toEqual({ handle: 'handle-1' });
   });
 
+  it('keeps the receipt silent when a cancellation arrives after a reconnect', async () => {
+    const { sockets, processor } = await start();
+    processorUnderTest = processor;
+    const events = processor.events[Symbol.asyncIterator]();
+    const first = sockets[0] as FakeGeminiSocket;
+    first.message(handleUpdate('handle-1'));
+    first.message({
+      toolCall: {
+        functionCalls: [{ id: 'call-1', name: 'get_weather', args: {} }],
+      },
+    });
+    await events.next();
+    first.drop(1011, 'Internal error');
+    const second = await nextSocket(sockets, 1);
+    second.open();
+    second.message({ setupComplete: {} });
+    second.message({ toolCallCancellation: { ids: ['call-1'] } });
+    await processor.sendToolResult({
+      executionId: 'call-1',
+      status: 'success',
+      output: { temperature: 18 },
+    });
+    const receipt = second.sent.at(-1);
+    expect(texts([receipt ?? {}])).toEqual([
+      expect.stringContaining('# tool-result'),
+    ]);
+    expect(receipt?.clientContent?.turnComplete).toBe(false);
+  });
+
   it('replays facts held for a model turn that a drop cut off', async () => {
     const { sockets, processor } = await start();
     processorUnderTest = processor;

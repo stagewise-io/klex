@@ -607,6 +607,35 @@ describe('Gemini live session durability', () => {
     expect(receipt?.clientContent?.turnComplete).toBe(false);
   });
 
+  it('drops held facts that went stale while reconnecting', async () => {
+    const { sockets, processor } = await start();
+    processorUnderTest = processor;
+    const first = sockets[0] as FakeGeminiSocket;
+    first.message(handleUpdate('handle-1'));
+    first.message({ serverContent: { outputTranscription: { text: 'So' } } });
+    let current = true;
+    await processor.sendDelivery!(
+      {
+        eventId: 'stale',
+        callId: 'call',
+        requestId: 'r1',
+        revision: 1,
+        sequence: 1,
+        kind: 'result',
+        text: 'Stale fact',
+        delivery: 'when-idle',
+      },
+      () => current,
+    );
+    first.drop(1011, 'Internal error');
+    const second = await nextSocket(sockets, 1);
+    current = false;
+    second.open();
+    second.message({ setupComplete: {} });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(texts(second.after(1)).join('\n')).not.toContain('Stale fact');
+  });
+
   it('replays facts held for a model turn that a drop cut off', async () => {
     const { sockets, processor } = await start();
     processorUnderTest = processor;

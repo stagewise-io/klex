@@ -74,6 +74,26 @@ describe('interaction bridge', () => {
     });
   });
 
+  it('keeps a request open when its result overflows the delivery queue', () => {
+    const { bridge, endpoint, output } = setup(1);
+    expect(endpoint.publish({ ...output, kind: 'progress' })).toBe('accepted');
+    expect(
+      endpoint.publish({ ...output, eventId: 'result', kind: 'result' }),
+    ).toBe('overflow');
+    expect(bridge.requests()[0]?.state).toBe('active');
+  });
+
+  it('keeps an open clarification through progress and context updates', () => {
+    const { bridge, call, endpoint, request, output } = setup();
+    endpoint.publish({ ...output, kind: 'clarification', text: 'Which day?' });
+    endpoint.publish({ ...output, eventId: 'progress', kind: 'progress' });
+    endpoint.publish({ ...output, eventId: 'context', kind: 'context' });
+    expect(bridge.requests()[0]?.state).toBe('waiting-for-clarification');
+    expect(
+      call.submit({ eventId: 'answer', intent: 'task', text: 'Thursday' }),
+    ).toMatchObject({ requestId: request.requestId, intent: 'correction' });
+  });
+
   it('accepts the revision a voice model expects to create, but not an older one', () => {
     const { call, request } = setup();
     const ahead = call.submit({

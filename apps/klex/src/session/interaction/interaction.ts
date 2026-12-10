@@ -359,7 +359,10 @@ class InteractionModule implements Interaction {
           output.kind !== 'failure'))
     )
       return 'stale';
-    if (request) {
+    // Recorded only once the update is admitted, so an overflowed result
+    // leaves the request open instead of finished but unheard.
+    const record = () => {
+      if (!request) return;
       const state: RealtimeRequestState =
         output.kind === 'result'
           ? 'completed'
@@ -367,13 +370,17 @@ class InteractionModule implements Interaction {
             ? 'failed'
             : output.kind === 'cancelled'
               ? 'cancelled'
-              : output.kind === 'clarification'
+              : output.kind === 'clarification' ||
+                  request.state === 'waiting-for-clarification'
                 ? 'waiting-for-clarification'
                 : 'active';
       const { image: _image, ...summary } = request;
       this.pending.set(request.requestId, { ...summary, state });
+    };
+    if (!call || call.id !== output.callId) {
+      record();
+      return 'detached';
     }
-    if (!call || call.id !== output.callId) return 'detached';
     if (call.outputs.size >= MAX_EVENTS) {
       call.close('delivery-overflow');
       return 'overflow';
@@ -388,6 +395,7 @@ class InteractionModule implements Interaction {
       call.close('delivery-overflow');
       return 'overflow';
     }
+    record();
     call.outputs.add(output.eventId);
     const delivery = { ...output, sequence: ++call.sequence };
     const reader = call.reader;

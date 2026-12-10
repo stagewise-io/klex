@@ -129,6 +129,49 @@ describe('JavaScriptTool', () => {
     },
   );
 
+  it.each([
+    {
+      name: 'repeatedly caught interrupts',
+      code: 'while (true) { try { for (let i = 0; i < 1e5; i++) {} } catch {} }',
+      pendingCall: false,
+    },
+    {
+      name: 'a caught interrupt followed by a return',
+      code: "try { while (true) {} } catch {} return 'survived'",
+      pendingCall: false,
+    },
+    {
+      name: 'a synchronous spin with an MCP call in flight',
+      code: `mcp['git.hub'].wait({}); while (true) { try {} catch {} }`,
+      pendingCall: true,
+    },
+  ])('enforces the CPU budget for $name', async ({ code, pendingCall }) => {
+    await configure({
+      cpuTimeMs: 50,
+      wallTimeMs: 5000,
+      providerRequestTimeoutMs: 5000,
+    });
+    let requestSignal: AbortSignal | undefined;
+    const invoke = vi
+      .spyOn(provider, 'invoke')
+      .mockImplementation((_reference, _input, context) => {
+        requestSignal = context.signal;
+        return new Promise(() => {});
+      });
+    const started = performance.now();
+    await expect(javaScriptTool.execute({ code })).rejects.toThrow(
+      /JavaScript CPU time limit exceeded \(50ms\).*Sandbox worker was reset and globalThis state was cleared/,
+    );
+    expect(performance.now() - started).toBeLessThan(1500);
+    if (pendingCall) {
+      expect(invoke).toHaveBeenCalledTimes(1);
+      expect(requestSignal?.aborted).toBe(true);
+    }
+    await expect(
+      javaScriptTool.execute({ code: 'return typeof globalThis.saved' }),
+    ).resolves.toBe('undefined');
+  });
+
   it.each([true, false])(
     'preserves state on provider timeout (caught=%s)',
     async (caught) => {

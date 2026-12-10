@@ -94,12 +94,13 @@ async function handleMessage(message: ParentMessage): Promise<void> {
   }
 
   activeExecutionId = message.executionId;
+  let fatalReported = false;
   try {
     const result = await runtime.execute({
       source: message.source,
       snapshot: message.snapshot,
       deadline: message.deadline,
-      cpuTimeMs: message.cpuTimeMs,
+      cpuTimeMs: message.cpuTimeMs ?? JAVASCRIPT_SANDBOX_LIMITS.cpuTimeMs,
       maximumOutputBytes:
         message.maximumOutputBytes ??
         JAVASCRIPT_SANDBOX_LIMITS.maximumOutputBytes,
@@ -107,10 +108,21 @@ async function handleMessage(message: ParentMessage): Promise<void> {
         message.maximumImageBytes ??
         JAVASCRIPT_SANDBOX_LIMITS.maximumImageBytes,
       request: (request) => requestProvider(message.executionId, request),
+      onFatalLimit: (error) => {
+        if (fatalReported) return;
+        fatalReported = true;
+        postFailure(message.executionId, error, true);
+      },
     });
-    post({ type: 'complete', executionId: message.executionId, result });
+    if (!fatalReported)
+      post({ type: 'complete', executionId: message.executionId, result });
   } catch (error) {
-    postFailure(message.executionId, error, error instanceof FatalQuickJsError);
+    if (!fatalReported)
+      postFailure(
+        message.executionId,
+        error,
+        error instanceof FatalQuickJsError,
+      );
   } finally {
     for (const [requestId, request] of pending) {
       if (request.executionId !== message.executionId) continue;

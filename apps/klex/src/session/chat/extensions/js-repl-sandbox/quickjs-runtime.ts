@@ -21,6 +21,7 @@ export interface QuickJsExecutionOptions extends OutputLimits {
   deadline: number;
   cpuTimeMs: number;
   isAborted?(): boolean;
+  onFatalLimit?(error: FatalQuickJsError): void;
   request(request: ProviderRequest): Promise<JsonValue>;
 }
 
@@ -134,7 +135,9 @@ class PersistentQuickJsRuntimeModule implements PersistentQuickJsRuntime {
     this.active = true;
     let cpuElapsedMs = 0;
     let cpuSliceStart: number | undefined;
+    let fatalLimit: FatalQuickJsError | undefined;
     const limitError = (): FatalQuickJsError | undefined => {
+      if (fatalLimit) return fatalLimit;
       if (options.isAborted?.() === true)
         return new FatalQuickJsError('JavaScript execution cancelled');
       if (Date.now() >= options.deadline)
@@ -163,7 +166,17 @@ class PersistentQuickJsRuntimeModule implements PersistentQuickJsRuntime {
         cpuSliceStart = undefined;
       }
     };
-    this.setInterruptHandler(() => limitError() !== undefined);
+    let fatalReported = false;
+    this.setInterruptHandler(() => {
+      const exceeded = limitError();
+      if (!exceeded) return false;
+      fatalLimit = exceeded;
+      if (!fatalReported) {
+        fatalReported = true;
+        options.onFatalLimit?.(exceeded);
+      }
+      return true;
+    });
     const output = new OutputBudget(options);
     let wake: (() => void) | undefined;
     const bridge: NamespaceBridge = {

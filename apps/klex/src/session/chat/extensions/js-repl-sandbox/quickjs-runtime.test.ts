@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { encodingCases, encodingErrors } from './encoding.fixture';
 import {
   createQuickJsRuntime,
+  FatalQuickJsError,
   type PersistentQuickJsRuntime,
   type QuickJsExecutionOptions,
 } from './quickjs-runtime';
@@ -74,6 +75,30 @@ describe('QuickJS error ownership', () => {
     );
     expect(performance.now() - started).toBeLessThan(1500);
   });
+
+  it.each(['', 'await Promise.resolve();'])(
+    'reports a caught fatal interrupt once and rejects its return (%s)',
+    async (prefix) => {
+      const onFatalLimit = vi.fn();
+      const execution = runtime.execute({
+        source: `${prefix} try { while (true) {} } catch {} return 'survived'`,
+        snapshot: { namespaces: [] },
+        deadline: Date.now() + 5000,
+        cpuTimeMs: 50,
+        maximumOutputBytes: 262_144,
+        maximumImageBytes: 4 * 1024 * 1024,
+        request: async () => null,
+        onFatalLimit,
+      });
+      await expect(execution).rejects.toThrow(
+        'JavaScript CPU time limit exceeded (50ms)',
+      );
+      expect(onFatalLimit).toHaveBeenCalledTimes(1);
+      const error = onFatalLimit.mock.calls[0]?.[0];
+      expect(error).toBeInstanceOf(FatalQuickJsError);
+      await expect(execution).rejects.toBe(error);
+    },
+  );
 
   it('preserves own __proto__ properties in provider results', async () => {
     const payload = JSON.parse('{"__proto__":{"polluted":true},"normal":1}');

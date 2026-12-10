@@ -42,7 +42,7 @@ export type ParentMessage =
       source: string;
       snapshot: ToolSnapshotMessage;
       deadline: number;
-      cpuTimeMs: number;
+      cpuTimeMs?: number;
       maximumOutputBytes?: number;
       maximumImageBytes?: number;
     }
@@ -90,7 +90,8 @@ export function parseParentMessage(value: unknown): ParentMessage {
       assertString(value.executionId, 'executionId');
       assertString(value.source, 'source');
       assertNumber(value.deadline, 'deadline');
-      assertPositive(value.cpuTimeMs, 'cpuTimeMs');
+      if (value.cpuTimeMs !== undefined)
+        assertPositive(value.cpuTimeMs, 'cpuTimeMs');
       if (value.maximumOutputBytes !== undefined)
         assertPositive(value.maximumOutputBytes, 'maximumOutputBytes');
       if (value.maximumImageBytes !== undefined)

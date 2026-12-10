@@ -19,7 +19,7 @@ describe('JavaScript sandbox protocol', () => {
     ).toBe('execute');
   });
 
-  it.each([0, -1, NaN, Infinity, '80', null])(
+  it.each([0, -1, NaN, Infinity, -Infinity, '80', null])(
     'rejects invalid budgets %s',
     (value) => {
       for (const field of [
@@ -47,7 +47,7 @@ describe('JavaScript sandbox protocol', () => {
     },
   );
 
-  it('requires a CPU budget and preserves optional overrides', () => {
+  it('accepts omitted budgets and preserves optional overrides', () => {
     const message = {
       type: 'execute',
       executionId: 'e',
@@ -55,7 +55,7 @@ describe('JavaScript sandbox protocol', () => {
       snapshot: { namespaces: [] },
       deadline: 1,
     };
-    expect(() => parseParentMessage(message)).toThrow(/cpuTimeMs/);
+    expect(parseParentMessage(message)).toEqual(message);
     expect(
       parseParentMessage({
         ...message,

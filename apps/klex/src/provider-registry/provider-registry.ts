@@ -1202,12 +1202,13 @@ class ProviderRegistryModule implements ProviderRegistry {
           if (
             voiceCapability === 'sts' &&
             provider.type === 'klex-cloud' &&
-            resolveKlexCloudProtocol(provider.settings, entry.modelId) !==
-              'openai-live'
+            !['openai-live', 'gemini-live'].includes(
+              resolveKlexCloudProtocol(provider.settings, entry.modelId),
+            )
           ) {
             return failure(
               'invalid_configuration',
-              `Klex Cloud realtime speech requires a model on the 'openai-live' protocol, received '${entry.modelId}'`,
+              `Klex Cloud realtime speech requires a model on the 'openai-live' or 'gemini-live' protocol, received '${entry.modelId}'`,
             );
           }
         } else if (

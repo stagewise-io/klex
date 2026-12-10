@@ -2232,13 +2232,89 @@ describe('config v2', () => {
 
       await selectVoice('vendor/voice');
       expect(() => config.resolveRealtimeProvider()).toThrow(
-        "Klex Cloud realtime speech requires a model on the 'openai-live' protocol",
+        "Klex Cloud realtime speech requires a model on the 'openai-live' or 'gemini-live' protocol",
       );
       await writeProvider({ protocols: { 'vendor/voice': 'openai-live' } });
       expect(config.resolveRealtimeProvider()).toMatchObject({
         kind: 'openai-live',
         config: { modelId: 'vendor/voice' },
       });
+    } finally {
+      await config.close();
+    }
+  });
+
+  it('resolves Klex Cloud Gemini Live through the gateway with bearer auth', async () => {
+    const config = createConfig({
+      logging,
+      dataDirectory: await directory(true),
+      env: {},
+    });
+    await config.start();
+    const selectVoice = (
+      modelId: string,
+      providerOptions?: Record<string, Record<string, unknown>>,
+    ) =>
+      config.writeModelSelection({
+        ...emptyModelSelection,
+        voice: {
+          ...emptyModelSelection.voice,
+          sts: [
+            {
+              providerId: 'stagewise-managed-cloud',
+              modelId,
+              voiceId: 'Kore',
+              ...(providerOptions && { providerOptions }),
+            },
+          ],
+        },
+      });
+    try {
+      await config.writeProviderInstance('stagewise-managed-cloud', {
+        type: 'klex-cloud',
+        settings: {
+          baseUrl: 'https://gateway.example/v1',
+          apiKey: 'sk_sw_synthetic',
+        },
+        knownModels: {
+          'gemini-3.8-live': { capabilities: { voice: { sts: true } } },
+          'google/gemini-3.1-flash-live-preview': {
+            capabilities: { voice: { sts: true } },
+          },
+          'gemini-4-live-translate': { capabilities: { voice: { sts: true } } },
+        },
+      });
+      await selectVoice('gemini-3.8-live', {
+        google: { live: { thinkingLevel: 'low' } },
+      });
+      const resolved = config.resolveRealtimeProvider();
+      expect(resolved).toEqual({
+        kind: 'gemini-live',
+        model: expect.objectContaining({ modelId: 'gemini-3.8-live' }),
+        config: {
+          voiceId: 'Kore',
+          modelId: 'gemini-3.8-live',
+          apiKey: 'sk_sw_synthetic',
+          websocketUrl:
+            'wss://gateway.example/v1/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent',
+          headers: { Authorization: 'Bearer sk_sw_synthetic' },
+          thinkingLevel: 'low',
+        },
+      });
+      expect(
+        resolved?.kind === 'gemini-live' && resolved.config.websocketUrl,
+      ).not.toContain('sk_sw_');
+
+      await selectVoice('google/gemini-3.1-flash-live-preview');
+      expect(config.resolveRealtimeProvider()).toMatchObject({
+        kind: 'gemini-live',
+        config: { modelId: 'google/gemini-3.1-flash-live-preview' },
+      });
+
+      await selectVoice('gemini-4-live-translate');
+      expect(() => config.resolveRealtimeProvider()).toThrow(
+        "requires a model on the 'openai-live' or 'gemini-live' protocol",
+      );
     } finally {
       await config.close();
     }

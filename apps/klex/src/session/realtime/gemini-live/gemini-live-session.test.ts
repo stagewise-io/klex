@@ -559,6 +559,59 @@ describe('Gemini live processor', () => {
     }
   });
 
+  it('handles the rest of an idle message before a pending goAway switch', async () => {
+    const { socket, processor } = await activate(undefined, {
+      modelId: 'gemini-3.8-live-extended-thinking',
+    });
+    const eventsIterator = processor.events[Symbol.asyncIterator]();
+    try {
+      socket.message({ serverContent: { interactionStatus: 'IN_PROGRESS' } });
+      socket.message({ goAway: { timeLeft: '30s' } });
+      socket.message({
+        sessionResumptionUpdate: { resumable: true, newHandle: 'handle-1' },
+      });
+      socket.message({
+        serverContent: { interactionStatus: 'IDLE' },
+        toolCall: {
+          functionCalls: [
+            { id: 'call-1', name: 'get_weather', args: { city: 'Berlin' } },
+          ],
+        },
+      });
+      expect(await eventsIterator.next()).toMatchObject({
+        value: { type: 'tool-call', eventId: 'call-1' },
+      });
+      // The tool call is pending, so the switch waits for its result.
+      expect(socket.close).not.toHaveBeenCalled();
+    } finally {
+      await processor.close();
+    }
+  });
+
+  it('ends background reasoning on interruption', async () => {
+    const { socket, processor } = await activate(undefined, {
+      modelId: 'gemini-3.8-live-extended-thinking',
+    });
+    const handleUpdate = {
+      sessionResumptionUpdate: { resumable: true, newHandle: 'handle-1' },
+    };
+    try {
+      socket.message({ serverContent: { interactionStatus: 'IN_PROGRESS' } });
+      socket.message({ serverContent: { interrupted: true } });
+      socket.message({
+        serverContent: {
+          outputTranscription: { text: 'Sure.' },
+          turnComplete: true,
+        },
+      });
+      socket.message({ goAway: { timeLeft: '30s' } });
+      socket.message(handleUpdate);
+      expect(socket.close).toHaveBeenCalledOnce();
+    } finally {
+      await processor.close();
+    }
+  });
+
   it('handles turn completion with full assistant transcript', async () => {
     const { socket, processor } = await activate();
     const eventsIterator = processor.events[Symbol.asyncIterator]();

@@ -37,7 +37,7 @@ Hosting determines where the Bot runs and stores its data. A self-hosted Bot can
 - **Models:** Check which model providers and endpoints the Bot uses and review their data policies. Model requests can include information from the Bot’s work. See [Models](/bot/concepts/models).
 - **Connected services:** MCP servers and their connected apps can exchange data with the Bot. Review each connection, the account’s permissions, and the service’s policies. See [MCP and Klex Bots](/bot/concepts/mcp) and [Use Klex Bots securely](/guides/secure-bot-usage).
 - **Analytics and telemetry:** These are separate systems. For a self-hosted Bot, check the process flags and environment, including any configured telemetry endpoint. See [Data privacy](/cloud/data-privacy) for the controls and for Cloud processing.
-- **Updates:** An installer-managed installation checks GitHub for new releases while the interactive app runs, and more often with automatic updates enabled. See [Updates](/bot/reliability/updates).
+- **Updates:** An installer-managed installation checks GitHub for new releases when the interactive app starts and every four hours while it runs. With automatic updates enabled, it checks every five minutes. See [Updates](/bot/reliability/updates).
 
 ## Manage access and stop a Bot
 

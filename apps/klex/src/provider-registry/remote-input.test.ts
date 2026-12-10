@@ -20,6 +20,7 @@ import {
   prepareRemoteInput,
   remoteInputModelOutput,
   remoteInputUnavailable,
+  TOOL_IMAGE_MOVED,
   withRemoteInputMapping,
 } from './remote-input';
 
@@ -402,6 +403,96 @@ describe('Google JSON tool result references (KLEX-61)', () => {
       expect(withRemoteInputMapping(selected, type)).toBe(selected);
     }
   });
+});
+
+describe('tool result images on Chat Completions adapters', () => {
+  const image = 'iVBORw0KGgo=';
+  const prompt: LanguageModelV4Prompt = [
+    {
+      role: 'assistant',
+      content: ['a', 'b'].map((id) => ({
+        type: 'tool-call' as const,
+        toolCallId: id,
+        toolName: 'runInSandbox',
+        input: {},
+      })),
+    },
+    {
+      role: 'tool',
+      content: [
+        {
+          type: 'tool-result',
+          toolCallId: 'a',
+          toolName: 'runInSandbox',
+          output: {
+            type: 'content',
+            value: [
+              { type: 'text', text: 'Attachment 1:' },
+              {
+                type: 'file',
+                mediaType: 'image/png',
+                data: { type: 'data', data: image },
+              },
+            ],
+          },
+        },
+      ],
+    },
+    {
+      role: 'tool',
+      content: [
+        {
+          type: 'tool-result',
+          toolCallId: 'b',
+          toolName: 'runInSandbox',
+          output: { type: 'json', value: { ok: true } },
+        },
+      ],
+    },
+  ];
+
+  it.each([
+    ['openrouter', 'anthropic/claude-sonnet-4.5'],
+    ['chat-completions', 'model'],
+    ['deepseek', 'deepseek-chat'],
+  ] as const)(
+    '%s sends them as user images after the tool messages',
+    async (type, modelId) => {
+      const requests: {
+        messages: { role: string; content: unknown; tool_call_id?: string }[];
+      }[] = [];
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async (_input, init) => {
+          requests.push(JSON.parse(init.body));
+          return new Response(
+            JSON.stringify({ error: { message: 'Test response' } }),
+            { status: 400, headers: { 'content-type': 'application/json' } },
+          );
+        }),
+      );
+      const before = structuredClone(prompt);
+      const selected = model(type, modelId);
+      await expect(selected.doGenerate({ prompt })).rejects.toThrow();
+      await expect(selected.doStream({ prompt })).rejects.toThrow();
+      expect(prompt).toEqual(before);
+      expect(requests).toHaveLength(2);
+      for (const { messages } of requests) {
+        expect(messages.map((message) => message.role)).toEqual([
+          'assistant',
+          'tool',
+          'tool',
+          'user',
+        ]);
+        expect(JSON.stringify(messages.slice(0, 3))).not.toContain(image);
+        expect(messages[1]?.content).toContain(TOOL_IMAGE_MOVED);
+        expect(messages[3]?.content).toContainEqual({
+          type: 'image_url',
+          image_url: { url: `data:image/png;base64,${image}` },
+        });
+      }
+    },
+  );
 });
 
 describe('remote input capability contract', () => {

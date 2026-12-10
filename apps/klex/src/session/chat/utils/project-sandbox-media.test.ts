@@ -4,8 +4,10 @@ import { describe, expect, it } from 'vitest';
 import type { ExtendedUIMessage } from '../message-types';
 import { convertToModelMessagesExtended } from './convert-to-model-messages';
 import {
+  MAX_HISTORY_SANDBOX_IMAGES,
   MAX_PROJECTED_SANDBOX_IMAGES,
   measureSandboxOutput,
+  OMITTED_ATTACHMENT,
   projectSandboxToolMedia,
 } from './project-sandbox-media';
 
@@ -183,6 +185,52 @@ describe('projectSandboxToolMedia', () => {
     expect(
       measureSandboxOutput(image, MAX_PROJECTED_SANDBOX_IMAGES - 1).images,
     ).toBe(1);
+  });
+
+  it('replays only the newest images from history', () => {
+    const results = MAX_HISTORY_SANDBOX_IMAGES + 3;
+    const messages = projectSandboxToolMedia(
+      Array.from({ length: results }, (_, index) =>
+        toolMessage('runInSandbox', {
+          step: index,
+          content: [
+            { type: 'image', mimeType: 'image/png', data: PIXEL },
+            ...(index === 3
+              ? [{ type: 'image', mimeType: 'image/png', data: PIXEL }]
+              : []),
+          ],
+        }),
+      ),
+    );
+    const outputs = messages.map(output);
+    expect(outputs.slice(4).every((item) => item.type === 'content')).toBe(
+      true,
+    );
+    expect(outputs[3]).toMatchObject({ type: 'content' });
+    expect(JSON.stringify(outputs[3])).toContain(OMITTED_ATTACHMENT);
+    for (const item of outputs.slice(0, 3)) {
+      expect(item).toEqual({
+        type: 'json',
+        value: expect.objectContaining({
+          content: [
+            {
+              type: 'image',
+              mimeType: 'image/png',
+              attachment: OMITTED_ATTACHMENT,
+            },
+          ],
+        }),
+      });
+    }
+    const files = outputs.flatMap((item) =>
+      item.type === 'content'
+        ? item.value.filter((part) => part.type === 'file')
+        : [],
+    );
+    expect(files).toHaveLength(MAX_HISTORY_SANDBOX_IMAGES);
+    expect(JSON.stringify(outputs.slice(0, 3))).not.toContain(
+      PIXEL.slice(0, 40),
+    );
   });
 
   it('applies during model message conversion', async () => {

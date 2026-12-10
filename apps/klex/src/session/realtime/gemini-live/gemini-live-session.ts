@@ -510,14 +510,17 @@ export class GeminiLiveSession implements RealtimeModelSession {
           }
         : { error: result.error ?? 'Tool execution failed', code: result.code };
     const text = toolResultText(result.executionId, name, responsePayload);
-    const cancelled = this.cancelledCallIds.delete(result.executionId);
+    // Non-blocking receipts and receipts for cancelled calls never ask for a
+    // turn, including when they are replayed or sent as context.
+    const silent =
+      this.cancelledCallIds.delete(result.executionId) || this.nonBlocking;
     this.appendCallLog('user', 'context', text);
     this.trackUnconfirmed(
-      cancelled
+      silent
         ? { kind: 'content', text, turnComplete: false }
         : { kind: 'tool-result', text },
     );
-    this.awaitingResponse = !this.nonBlocking && !cancelled;
+    this.awaitingResponse = !silent;
     const outage = this.outage;
     if (outage) {
       await outage.ready.promise.catch(() => undefined);
@@ -537,7 +540,7 @@ export class GeminiLiveSession implements RealtimeModelSession {
           ],
         },
       });
-    else this.sendLive(textContent(text, !cancelled));
+    else this.sendLive(textContent(text, !silent));
     this.maybeReconnectForGoAway();
   }
 
@@ -811,12 +814,30 @@ export class GeminiLiveSession implements RealtimeModelSession {
   }
 
   /** Releases deliveries held while the model was speaking. */
+  /**
+   * Releases deliveries held while the model was speaking as one message:
+   * each further client message would interrupt the turn the first one starts.
+   */
   private flushScheduled(): void {
-    for (const { update, isCurrent } of this.scheduled.splice(0))
-      if (isCurrent())
-        void this.sendUpdate(deliveryEnvelope(update)).catch((error: unknown) =>
-          this.fail(error),
-        );
+    if (this.settled) return;
+    const texts: string[] = [];
+    let turnComplete = false;
+    for (const { update, isCurrent } of this.scheduled.splice(0)) {
+      if (!isCurrent()) continue;
+      const envelope = deliveryEnvelope(update);
+      const text = this.recordUpdate(envelope);
+      if (text === undefined) continue;
+      texts.push(text);
+      turnComplete ||= envelope.requestResponse;
+    }
+    // During an outage the recorded facts ride in the replay batch.
+    if (texts.length === 0 || this.outage) return;
+    this.sendLive({
+      clientContent: {
+        turns: texts.map((text) => ({ role: 'user', parts: [{ text }] })),
+        turnComplete,
+      },
+    });
   }
 
   private recordScheduled(): void {

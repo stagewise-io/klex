@@ -50,7 +50,7 @@ Admission associates the application request with the native delegation. Passive
 
 ### Gemini Live
 
-Only `think` is declared, with caller task/correction/cancellation intent rather than execution tool names. A code-owned capability table enables `NON_BLOCKING` for known Gemini 3.8 Live variants; unknown and Gemini 3.1 Flash Live models use compatibility delivery without unsupported fields.
+Only `think` is declared, with caller task/correction/cancellation intent rather than execution tool names. A code-owned capability table enables `NON_BLOCKING` for known Gemini 3.8 Live variants and for every session with background reasoning (see thinking below), which requires it; other unknown models and Gemini 3.1 Flash Live use compatibility delivery without unsupported fields.
 
 All delegations receive an immediate accepted/request identity function response, closing the provider call without waiting for Chat. On non-blocking-capable models the receipt uses `response.scheduling: SILENT`; blocking-only providers omit unsupported scheduling fields. Eventual facts are separate correlated content, never a second response to the closed function call. Prompts encourage proactive memory recall with `think`, optional brief first-person recall acknowledgments for direct questions, and quiet background/group lookups. When-idle content waits behind active speech and rechecks request currency before sending.
 

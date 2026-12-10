@@ -2,6 +2,28 @@
 
 All notable Klex changes are documented here.
 
+## 0.49.0 (2026-12-10)
+
+### Features
+
+- route realtime work through the default session (02f0077)
+
+### Bug Fixes
+
+- keep voice delegations, capacity and calls alive under PR 474 risks (7f02cd8)
+- keep non-blocking delegation and idle delivery with Gemini Live background reasoning (61002de)
+- fall back instead of missing pickup when the voice briefing fails (bd0a8a6)
+- isolate voice memories and preserve visual context (d5a903e)
+- isolate realtime caller context and call lifecycle (b0e83ed)
+- prevent interrupt loops and stale video replay (c497de6)
+- address realtime bridge review findings (f0e40a6)
+- keep Gemini Live reasoning state consistent across interrupts and idle switches (c377874)
+- send the required Gemini Live thinking level for extended-thinking models (146a286)
+
+### Other Changes
+
+- reproduce PR 474 voice merge risks (7ffc355)
+
 ## 0.48.0 (2026-12-09)
 
 ### Features

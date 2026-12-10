@@ -10,6 +10,9 @@ describe('geminiLiveThinking', () => {
     expect(
       geminiLiveThinking('models/gemini-3.8-live-extended-thinking', 'medium'),
     ).toEqual({ thinkingLevel: 'MEDIUM', backgroundReasoning: true });
+    expect(
+      geminiLiveThinking('GOOGLE/gemini-3.8-live-extended-thinking', undefined),
+    ).toEqual({ thinkingLevel: 'LOW', backgroundReasoning: true });
   });
 
   it('replaces MINIMAL, which extended thinking rejects', () => {

@@ -64,7 +64,7 @@ export function geminiLiveThinking(
   modelId: string,
   configured: GeminiLiveThinkingLevel | undefined,
 ): GeminiLiveThinking {
-  const normalized = modelId.replace(/^(?:models|google)\//, '');
+  const normalized = modelId.replace(/^(?:models|google)\//i, '');
   const policy = POLICIES.find(({ pattern }) => pattern.test(normalized));
   // Unknown models get a level only when the operator configured one.
   if (!policy)

@@ -596,6 +596,8 @@ export class GeminiLiveSession implements RealtimeModelSession {
       this.fail(error);
       return;
     }
+    // Deferred so a switch cannot drop the rest of this message.
+    let interactionIdled = false;
     for (const event of events) {
       if (token !== this.connectionToken || this.settled) return;
       switch (event.type) {
@@ -626,6 +628,7 @@ export class GeminiLiveSession implements RealtimeModelSession {
         }
         case 'interrupted':
           this.modelTurnActive = false;
+          this.interactionInProgress = false;
           this.interrupt();
           this.videoInput?.modelIdle();
           break;
@@ -669,10 +672,11 @@ export class GeminiLiveSession implements RealtimeModelSession {
         case 'interaction-status': {
           const wasInProgress = this.interactionInProgress;
           this.interactionInProgress = event.inProgress;
-          if (wasInProgress && !event.inProgress) {
+          if (event.inProgress) this.modelTurnActive = true;
+          else if (wasInProgress) {
             this.finishAssistantTranscript(false);
             this.finishInteraction();
-            this.maybeReconnectForGoAway();
+            interactionIdled = true;
           }
           break;
         }
@@ -729,6 +733,8 @@ export class GeminiLiveSession implements RealtimeModelSession {
           break;
       }
     }
+    if (interactionIdled && token === this.connectionToken && !this.settled)
+      this.maybeReconnectForGoAway();
   }
 
   private finishInteraction(): void {

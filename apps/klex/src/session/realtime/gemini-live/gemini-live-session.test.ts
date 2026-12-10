@@ -173,6 +173,79 @@ it('acknowledges blocking-only delegation once and delivers later facts as conte
   controller.abort();
 });
 
+function delivery(
+  text: string,
+  mode: 'silent' | 'when-idle' | 'interrupt',
+  sequence = 1,
+) {
+  return {
+    eventId: `evt-${text}`,
+    callId: 'call',
+    requestId: 'r1',
+    revision: 1,
+    sequence,
+    kind: 'result' as const,
+    text,
+    delivery: mode,
+  };
+}
+
+function contentTexts(socket: FakeSocket): string[] {
+  return socket.sent
+    .map((raw) => JSON.parse(raw))
+    .flatMap(
+      (event) =>
+        event.clientContent?.turns.flatMap(
+          (turn: { parts: { text?: string }[] }) =>
+            turn.parts.map((part) => part.text ?? ''),
+        ) ?? [],
+    );
+}
+
+it('holds silent and when-idle facts while the model speaks and sends them after a barge-in', async () => {
+  const { socket, processor, controller } = await activate();
+  socket.message({ serverContent: { outputTranscription: { text: 'So' } } });
+  await processor.sendDelivery!(delivery('Quiet fact', 'silent'));
+  await processor.sendDelivery!(delivery('Idle fact', 'when-idle', 2));
+  expect(contentTexts(socket).join('\n')).not.toContain('fact');
+  socket.message({ serverContent: { interrupted: true } });
+  await vi.waitFor(() => {
+    const sent = contentTexts(socket).join('\n');
+    expect(sent).toContain('Quiet fact');
+    expect(sent).toContain('Idle fact');
+  });
+  controller.abort();
+});
+
+it('sends interrupt facts while the model speaks', async () => {
+  const { socket, processor, controller } = await activate();
+  socket.message({ serverContent: { outputTranscription: { text: 'So' } } });
+  await processor.sendDelivery!(delivery('Urgent fact', 'interrupt'));
+  expect(contentTexts(socket).join('\n')).toContain('Urgent fact');
+  controller.abort();
+});
+
+it('keeps the receipt of a cancelled delegation silent', async () => {
+  const { socket, processor, controller } = await activate();
+  socket.message({
+    toolCall: {
+      functionCalls: [
+        { id: 'cancelled', name: 'think', args: { intent: 'task', text: 'X' } },
+      ],
+    },
+  });
+  socket.message({ toolCallCancellation: { ids: ['cancelled'] } });
+  await processor.sendToolResult({
+    executionId: 'cancelled',
+    status: 'success',
+    output: { requestId: 'r1', status: 'accepted' },
+  });
+  const sent = socket.sent.map((raw) => JSON.parse(raw));
+  expect(sent.some((event) => event.toolResponse)).toBe(false);
+  expect(sent.at(-1)).toHaveProperty('clientContent.turnComplete', false);
+  controller.abort();
+});
+
 it('closes non-blocking delegation immediately and delivers eventual facts separately', async () => {
   const { setupMsg, socket, processor, controller } = await activate();
   expect(setupMsg.setup.tools[0].functionDeclarations).toHaveLength(1);

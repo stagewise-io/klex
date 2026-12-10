@@ -410,8 +410,19 @@ export class GeminiLiveSession implements RealtimeModelSession {
       this.handleConnectionLoss(token, error),
     );
     socket.on('close', (code: number, reason: Buffer) => {
-      if (token !== this.connectionToken || this.settled) return;
+      if (this.settled) return;
       const closeReason = reason.toString();
+      // A terminal gateway close refuses the replacement too, so it ends the
+      // call even after an error frame already fenced this connection off.
+      if (GATEWAY_TERMINAL_CLOSE_CODES.has(code)) {
+        this.fail(
+          new Error(
+            `Gemini live gateway closed the session (code ${code}${closeReason ? `: ${closeReason}` : ''})`,
+          ),
+        );
+        return;
+      }
+      if (token !== this.connectionToken) return;
       this.span.addEvent('gemini_live.socket_closed', {
         'gemini_live.close_code': code,
         'gemini_live.connection': this.connectionCount,
@@ -1057,11 +1068,7 @@ export class GeminiLiveSession implements RealtimeModelSession {
     details: CloseDetails = {},
   ): void {
     if (token !== this.connectionToken || this.settled) return;
-    if (
-      !this.readySettled ||
-      (details.closeCode !== undefined &&
-        GATEWAY_TERMINAL_CLOSE_CODES.has(details.closeCode))
-    ) {
+    if (!this.readySettled) {
       this.fail(error);
       return;
     }

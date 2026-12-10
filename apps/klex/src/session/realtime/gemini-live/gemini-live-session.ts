@@ -819,7 +819,8 @@ export class GeminiLiveSession implements RealtimeModelSession {
    * each further client message would interrupt the turn the first one starts.
    */
   private flushScheduled(): void {
-    if (this.settled) return;
+    // During an outage the reconnect rechecks and folds held facts itself.
+    if (this.settled || this.outage) return;
     const texts: string[] = [];
     let turnComplete = false;
     for (const { update, isCurrent } of this.scheduled.splice(0)) {
@@ -830,14 +831,17 @@ export class GeminiLiveSession implements RealtimeModelSession {
       texts.push(text);
       turnComplete ||= envelope.requestResponse;
     }
-    // During an outage the recorded facts ride in the replay batch.
-    if (texts.length === 0 || this.outage) return;
-    this.sendLive({
-      clientContent: {
-        turns: texts.map((text) => ({ role: 'user', parts: [{ text }] })),
-        turnComplete,
-      },
-    });
+    if (texts.length === 0) return;
+    try {
+      this.sendLive({
+        clientContent: {
+          turns: texts.map((text) => ({ role: 'user', parts: [{ text }] })),
+          turnComplete,
+        },
+      });
+    } catch (error) {
+      this.fail(error);
+    }
   }
 
   private recordScheduled(): void {

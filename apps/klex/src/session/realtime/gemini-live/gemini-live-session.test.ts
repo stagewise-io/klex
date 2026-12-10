@@ -958,6 +958,39 @@ describe('Gemini live processor', () => {
     }
   });
 
+  it('fails on a terminal gateway close after a reconnect error frame', async () => {
+    const sockets: FakeSocket[] = [];
+    const connect = vi.fn(() => {
+      const socket = new FakeSocket();
+      sockets.push(socket);
+      return socket;
+    });
+    const factory = createGeminiLiveProcessorFactory({
+      logging,
+      config,
+      connect,
+      reconnectPolicy: { initialDelayMs: 1 },
+    });
+    const promise = factory.create({
+      namespace: 'test',
+      sessionId: 'session',
+      signal: new AbortController().signal,
+    });
+    sockets[0]?.open();
+    sockets[0]?.message({ setupComplete: {} });
+    const processor = await promise;
+
+    sockets[0]?.emit('close', 1006, Buffer.from(''));
+    await vi.waitFor(() => expect(sockets).toHaveLength(2));
+    sockets[1]?.open();
+    sockets[1]?.message({ error: { message: 'Rejected' } });
+    sockets[1]?.emit('close', 4402, Buffer.from('insufficient_credits'));
+
+    await expect(processor.closed).resolves.toMatchObject({ type: 'failed' });
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    expect(connect).toHaveBeenCalledTimes(2);
+  });
+
   it('handles provider error and reports failure', async () => {
     const harness = await setup();
     harness.socket.open();

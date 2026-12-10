@@ -765,7 +765,9 @@ export class GeminiLiveSession implements RealtimeModelSession {
         case 'tool-call-cancellation':
           for (const id of event.ids) {
             this.pendingToolCalls.delete(id);
-            if (this.liveCallIds.delete(id)) this.cancelledCallIds.add(id);
+            this.liveCallIds.delete(id);
+            // A reconnect may have retired the live ID before this arrives.
+            this.cancelledCallIds.add(id);
           }
           this.maybeReconnectForGoAway();
           break;

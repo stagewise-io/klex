@@ -1,12 +1,13 @@
 //! Environment side of the `@klex/mcp-proxy-sdk` protocol v2: one outbound
 //! WebSocket to the Cloud proxy that carries HTTP exchanges as JSON frames.
 //! Reconnects with jittered exponential backoff and asks the connection
-//! provider for fresh credentials on every attempt.
+//! provider for fresh credentials on every attempt. After the host resumes
+//! from a pause or sleep it drops the old socket and reconnects at once.
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant, SystemTime};
 
 use axum::body::Body;
 use axum::http::{Request, Response};
@@ -26,10 +27,15 @@ use super::http;
 
 pub const PROXY_PROTOCOL_VERSION: u64 = 2;
 pub const MAX_PROXY_CHUNK_BYTES: usize = 64 * 1024;
-const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(25);
+const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(10);
 /// Two missed heartbeats. Without it a half-open link (a vanished Cloud pod
 /// or a dropped NAT mapping) would look connected until TCP gives up.
-const HEARTBEAT_TIMEOUT: Duration = Duration::from_secs(60);
+const HEARTBEAT_TIMEOUT: Duration = Duration::from_secs(20);
+const RESUME_CHECK_INTERVAL: Duration = Duration::from_secs(1);
+/// Clock drift between two checks beyond which the host counts as resumed.
+/// NTP slews far slower; a pause or sleep moves the clocks apart by its whole
+/// length.
+const RESUME_GAP: Duration = Duration::from_secs(5);
 const CLOSE_TIMEOUT: Duration = Duration::from_secs(30);
 const RECONNECT_INITIAL_MS: f64 = 250.0;
 const RECONNECT_MAXIMUM_MS: f64 = 30_000.0;
@@ -124,6 +130,61 @@ fn reconnect_delay(attempt: u32) -> Duration {
     Duration::from_millis(delay as u64)
 }
 
+#[derive(Clone, Copy)]
+struct ClockSample {
+    monotonic: Instant,
+    wall: SystemTime,
+}
+
+impl ClockSample {
+    fn now() -> Self {
+        Self {
+            monotonic: Instant::now(),
+            wall: SystemTime::now(),
+        }
+    }
+}
+
+/// Whether the host was paused or asleep between two checks taken
+/// `interval` apart. A restored VM snapshot or a woken laptop resumes the
+/// monotonic clock where it stopped, and the wall clock jumps when it is
+/// resynced; where the monotonic clock counts the suspension instead, the
+/// check itself comes late.
+fn resumed_between(previous: ClockSample, current: ClockSample, interval: Duration) -> bool {
+    let monotonic = current
+        .monotonic
+        .saturating_duration_since(previous.monotonic);
+    let wall = current
+        .wall
+        .duration_since(previous.wall)
+        .unwrap_or(Duration::ZERO);
+    wall.saturating_sub(monotonic) > RESUME_GAP || monotonic.saturating_sub(interval) > RESUME_GAP
+}
+
+/// Counts resumes of the host. Every socket opened before a resume is dead:
+/// the peer dropped it while the host was frozen.
+fn watch_resumes() -> (watch::Receiver<u64>, tokio::task::JoinHandle<()>) {
+    let (resumed, receiver) = watch::channel(0u64);
+    let task = tokio::spawn(async move {
+        let mut ticks = tokio::time::interval(RESUME_CHECK_INTERVAL);
+        ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        ticks.tick().await;
+        let mut previous = ClockSample::now();
+        loop {
+            ticks.tick().await;
+            let current = ClockSample::now();
+            if resumed_between(previous, current, RESUME_CHECK_INTERVAL) {
+                resumed.send_modify(|count| *count += 1);
+            }
+            previous = current;
+            if resumed.is_closed() {
+                return;
+            }
+        }
+    });
+    (receiver, task)
+}
+
 /// What the daemon's link to the Cloud proxy is doing right now. Connected
 /// means the proxy accepted the machine token and upgraded the WebSocket.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -147,7 +208,15 @@ impl ProxyDaemon {
         let socket = connect(&connection)
             .await
             .map_err(|failure| failure.message)?;
-        Ok(Self::spawn(connection, handler, Some(socket), None))
+        let (resumes, watcher) = watch_resumes();
+        Ok(Self::spawn(
+            connection,
+            handler,
+            Some(socket),
+            None,
+            resumes,
+            Some(watcher),
+        ))
     }
 
     /// Never fails: retries the first connection like a reconnect and
@@ -157,7 +226,15 @@ impl ProxyDaemon {
         handler: ProxyHandler,
         status: LinkStatus,
     ) -> Self {
-        Self::spawn(connection, handler, None, Some(status))
+        let (resumes, watcher) = watch_resumes();
+        Self::spawn(
+            connection,
+            handler,
+            None,
+            Some(status),
+            resumes,
+            Some(watcher),
+        )
     }
 
     fn spawn(
@@ -165,6 +242,8 @@ impl ProxyDaemon {
         handler: ProxyHandler,
         first: Option<Socket>,
         status: Option<LinkStatus>,
+        mut resumes: watch::Receiver<u64>,
+        watcher: Option<tokio::task::JoinHandle<()>>,
     ) -> Self {
         let (shutdown, mut stopped) = watch::channel(false);
         let report = move |state: LinkState| {
@@ -173,6 +252,8 @@ impl ProxyDaemon {
             }
         };
         let task = tokio::spawn(async move {
+            let _watcher = watcher.map(AbortOnDrop);
+            resumes.mark_unchanged();
             let mut immediate = first.is_none();
             let mut socket = first;
             if immediate {
@@ -181,10 +262,13 @@ impl ProxyDaemon {
             loop {
                 if let Some(current) = socket.take() {
                     report(LinkState::Connected);
-                    let ended = run_session(current, &handler, stopped.clone()).await;
+                    let ended = run_session(current, &handler, stopped.clone(), &mut resumes).await;
                     let stopping = *stopped.borrow();
                     if stopping {
                         return;
+                    }
+                    if ended == RESUMED {
+                        immediate = true;
                     }
                     report(LinkState::Offline(format!(
                         "Proxy connection closed: {ended}"
@@ -194,17 +278,20 @@ impl ProxyDaemon {
                 while socket.is_none() {
                     if !immediate {
                         tokio::select! {
-                            () = tokio::time::sleep(reconnect_delay(attempt)) => {}
+                            () = tokio::time::sleep(reconnect_delay(attempt)) => attempt += 1,
+                            Ok(()) = resumes.changed() => attempt = 0,
                             () = until_stopped(&mut stopped) => return,
                         }
-                        attempt += 1;
                     }
                     immediate = false;
+                    resumes.mark_unchanged();
                     tokio::select! {
                         result = connect(&connection) => match result {
                             Ok(connected) => socket = Some(connected),
                             Err(failure) => report(LinkState::Offline(failure.detail)),
                         },
+                        // An attempt begun before the pause hangs on a dead route.
+                        Ok(()) = resumes.changed() => immediate = true,
                         () = until_stopped(&mut stopped) => return,
                     }
                 }
@@ -223,6 +310,16 @@ impl ProxyDaemon {
         }
     }
 }
+
+struct AbortOnDrop(tokio::task::JoinHandle<()>);
+
+impl Drop for AbortOnDrop {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
+const RESUMED: &str = "the machine resumed from a pause";
 
 struct Exchange {
     generation: u64,
@@ -260,6 +357,7 @@ async fn run_session(
     socket: Socket,
     handler: &ProxyHandler,
     mut stopped: watch::Receiver<bool>,
+    resumes: &mut watch::Receiver<u64>,
 ) -> String {
     let (mut sink, mut stream) = socket.split();
     let (outgoing, mut queue) = mpsc::channel::<(Message, Option<oneshot::Sender<bool>>)>(64);
@@ -303,8 +401,14 @@ async fn run_session(
                 let _ = outgoing.send((Message::Close(None), None)).await;
                 close_deadline = Some(tokio::time::Instant::now() + CLOSE_TIMEOUT);
             }
+            // The peer dropped this socket while the host was frozen; a close
+            // frame would only wait for an answer that never comes.
+            Ok(()) = resumes.changed() => {
+                ended = RESUMED.into();
+                break;
+            }
             _ = heartbeat.tick(), if close_deadline.is_none() => {
-                if heard.elapsed() > HEARTBEAT_TIMEOUT {
+                if heard.elapsed() >= HEARTBEAT_TIMEOUT {
                     ended = format!(
                         "no heartbeat reply from Klex Cloud for {} s",
                         HEARTBEAT_TIMEOUT.as_secs()
@@ -748,6 +852,84 @@ mod tests {
             failure.detail,
             "Proxy connection failed: Cloud answered HTTP 401"
         );
+    }
+
+    #[test]
+    fn detects_a_resume_from_the_clocks() {
+        let start = ClockSample::now();
+        let after = |monotonic: u64, wall: u64| ClockSample {
+            monotonic: start.monotonic + Duration::from_millis(monotonic),
+            wall: start.wall + Duration::from_millis(wall),
+        };
+        let interval = Duration::from_secs(1);
+        assert!(!resumed_between(start, after(1_000, 1_000), interval));
+        assert!(!resumed_between(start, after(1_000, 5_900), interval));
+        // A restored snapshot: the monotonic clock stood still, then the
+        // wall clock was stepped forward by the pause.
+        assert!(resumed_between(start, after(1_000, 120_000), interval));
+        // A monotonic clock that counts the suspension: the check is late.
+        assert!(resumed_between(start, after(90_000, 90_000), interval));
+        assert!(!resumed_between(start, after(5_900, 5_900), interval));
+        // Stepping the wall clock back is no resume.
+        assert!(!resumed_between(
+            after(0, 60_000),
+            after(1_000, 1_000),
+            interval
+        ));
+    }
+
+    #[tokio::test]
+    async fn drops_the_socket_and_reconnects_at_once_after_a_resume() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!(
+            "ws://{}/machine-connections",
+            listener.local_addr().unwrap()
+        );
+        let (dropped, mut first_closed) = oneshot::channel();
+        tokio::spawn(async move {
+            // The pre-pause socket: Cloud no longer answers on it.
+            let (stream, _) = listener.accept().await.unwrap();
+            let mut silent = tokio_tungstenite::accept_async(stream).await.unwrap();
+            tokio::spawn(async move {
+                while let Some(Ok(_)) = silent.next().await {}
+                let _ = dropped.send(());
+            });
+            let (stream, _) = listener.accept().await.unwrap();
+            let mut socket = tokio_tungstenite::accept_async(stream).await.unwrap();
+            while let Some(Ok(_)) = socket.next().await {}
+        });
+        let connection: ConnectionProvider = Arc::new(move || {
+            let url = url.clone();
+            Box::pin(async move {
+                Ok(ProxyConnection {
+                    url,
+                    headers: Vec::new(),
+                })
+            })
+        });
+        let handler: ProxyHandler = Arc::new(|_| Box::pin(async { Response::new(Body::empty()) }));
+        let (status, mut states) = mpsc::unbounded_channel();
+        let (resumed, resumes) = watch::channel(0u64);
+        let daemon = ProxyDaemon::spawn(connection, handler, None, Some(status), resumes, None);
+        let next = async |states: &mut mpsc::UnboundedReceiver<LinkState>| {
+            tokio::time::timeout(Duration::from_secs(2), states.recv())
+                .await
+                .expect("the link changes well before a heartbeat could notice")
+                .unwrap()
+        };
+        assert_eq!(next(&mut states).await, LinkState::Connecting);
+        assert_eq!(next(&mut states).await, LinkState::Connected);
+        resumed.send_modify(|count| *count += 1);
+        assert_eq!(
+            next(&mut states).await,
+            LinkState::Offline("Proxy connection closed: the machine resumed from a pause".into())
+        );
+        assert_eq!(next(&mut states).await, LinkState::Connected);
+        tokio::time::timeout(Duration::from_secs(2), &mut first_closed)
+            .await
+            .unwrap()
+            .unwrap();
+        daemon.close().await;
     }
 
     #[test]

@@ -2061,6 +2061,59 @@ describe('config v2', () => {
     await config.close();
   });
 
+  it('resolves and validates the Gemini Live thinking level option', async () => {
+    const config = createConfig({
+      logging,
+      dataDirectory: await directory(true),
+      env: {},
+    });
+    await config.start();
+    await config.writeProviderInstance('gemini-voice', {
+      type: 'google-gemini',
+      settings: { apiKey: 'sk-gemini-test' },
+      knownModels: {
+        'gemini-3.8-live-extended-thinking': {
+          capabilities: { voice: { sts: true } },
+        },
+      },
+    });
+    const select = (
+      providerOptions?: Record<string, Record<string, unknown>>,
+    ) =>
+      config.writeModelSelection({
+        ...emptyModelSelection,
+        voice: {
+          ...emptyModelSelection.voice,
+          sts: [
+            {
+              providerId: 'gemini-voice',
+              modelId: 'gemini-3.8-live-extended-thinking',
+              ...(providerOptions && { providerOptions }),
+            },
+          ],
+        },
+      });
+
+    await select();
+    expect(config.resolveRealtimeProvider()?.config).not.toHaveProperty(
+      'thinkingLevel',
+    );
+    await select({ google: { live: { thinkingLevel: 'MEDIUM' } } });
+    expect(config.resolveRealtimeProvider()).toMatchObject({
+      kind: 'gemini-live',
+      config: { thinkingLevel: 'medium' },
+    });
+    await select({ google: { live: { thinkingLevel: 'xhigh' } } });
+    expect(() => config.resolveRealtimeProvider()).toThrow(
+      'Gemini Live thinkingLevel must be one of minimal, low, medium, high',
+    );
+    await select({ google: { live: 'low' } });
+    expect(() => config.resolveRealtimeProvider()).toThrow(
+      'Gemini Live provider option must be an object',
+    );
+    await config.close();
+  });
+
   it('rejects invalid GPT-Live Responses model options', async () => {
     const config = createConfig({
       logging,

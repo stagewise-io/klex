@@ -50,4 +50,28 @@ describe('parseGeminiLiveServerEvents', () => {
       ),
     ).toEqual([{ type: 'model-thought' }]);
   });
+
+  it('reports background reasoning status before turn completion', () => {
+    for (const [interactionStatus, inProgress] of [
+      ['IN_PROGRESS', true],
+      ['IDLE', false],
+    ] as const)
+      expect(
+        parseGeminiLiveServerEvents(
+          JSON.stringify({
+            serverContent: { turnComplete: true, interactionStatus },
+          }),
+        ),
+      ).toEqual([
+        { type: 'interaction-status', inProgress },
+        { type: 'turn-complete' },
+      ]);
+    expect(
+      parseGeminiLiveServerEvents(
+        JSON.stringify({
+          serverContent: { turnComplete: true, interactionStatus: 'OTHER' },
+        }),
+      ),
+    ).toEqual([{ type: 'turn-complete' }]);
+  });
 });

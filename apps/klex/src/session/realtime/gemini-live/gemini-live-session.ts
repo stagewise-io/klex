@@ -460,8 +460,20 @@ export class GeminiLiveSession implements RealtimeModelSession {
 
   async sendUpdate(update: InteractionUpdateEnvelope): Promise<void> {
     if (this.settled) return;
+    const text = this.recordUpdate(update);
+    if (text === undefined) return;
+    const outage = this.outage;
+    if (outage) {
+      await outage.ready.promise.catch(() => undefined);
+      return;
+    }
+    this.sendLive(textContent(text, update.requestResponse));
+  }
+
+  /** Adds an update to the call log and the replay set; returns its text. */
+  private recordUpdate(update: InteractionUpdateEnvelope): string | undefined {
     const text = update.modelText ?? renderInteractionUpdateText(update.event);
-    if (!text.trim()) return;
+    if (!text.trim()) return undefined;
     this.appendCallLog('user', 'context', text);
     this.trackUnconfirmed({
       kind: 'content',
@@ -469,12 +481,7 @@ export class GeminiLiveSession implements RealtimeModelSession {
       turnComplete: update.requestResponse,
     });
     if (update.requestResponse) this.awaitingResponse = true;
-    const outage = this.outage;
-    if (outage) {
-      await outage.ready.promise.catch(() => undefined);
-      return;
-    }
-    this.sendLive(textContent(text, update.requestResponse));
+    return text;
   }
 
   /** Video notes are call context, so resumes replay and restarts reseed them. */
@@ -812,6 +819,11 @@ export class GeminiLiveSession implements RealtimeModelSession {
         );
   }
 
+  private recordScheduled(): void {
+    for (const { update, isCurrent } of this.scheduled.splice(0))
+      if (isCurrent()) this.recordUpdate(deliveryEnvelope(update));
+  }
+
   private markModelOutput(): void {
     this.modelTurnActive = true;
     this.awaitingResponse = false;
@@ -842,6 +854,9 @@ export class GeminiLiveSession implements RealtimeModelSession {
     clearTimeout(outage.graceTimer);
     clearTimeout(outage.retryTimer);
     const resumed = this.connectionHandle !== undefined;
+    // Held facts are revalidated now and ride in the replay batch: a second
+    // client message would interrupt the turn the replay completes.
+    if (!modelSpeaking) this.recordScheduled();
     // Gap audio must precede anything that completes a turn, or the model
     // starts answering before it heard the caller.
     let replayedItems: number;
@@ -896,8 +911,6 @@ export class GeminiLiveSession implements RealtimeModelSession {
     this.armDebugTimers(token);
     // After gap audio and replay, so the frame lands in the current turn.
     this.videoInput?.connectionReady({ flushDescriptions: !modelSpeaking });
-    // Held facts are revalidated now rather than replayed as of the drop.
-    if (!modelSpeaking) this.flushScheduled();
     outage.ready.resolve();
   }
 

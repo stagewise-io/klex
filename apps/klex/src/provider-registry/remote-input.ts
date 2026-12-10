@@ -202,6 +202,7 @@ export function withRemoteInputMapping(
   model: LanguageModelV4,
   type: ProviderType,
 ): LanguageModelV4 {
+  if (isChatCompletionsAdapter(model)) return withToolImagesAsUserInput(model);
   if (!['google-gemini', 'google-generative', 'google-vertex'].includes(type))
     return model;
   const map = (prompt: LanguageModelV4Prompt): LanguageModelV4Prompt =>
@@ -275,5 +276,79 @@ export function withRemoteInputMapping(
         ),
         prompt: map(options.prompt),
       }),
+  };
+}
+
+/** OpenAI and OpenAI-compatible Chat Completions; Vertex Gemini is not one. */
+function isChatCompletionsAdapter(model: LanguageModelV4): boolean {
+  const provider = model.provider ?? '';
+  return provider.endsWith('.chat') && !provider.startsWith('google.');
+}
+
+export const TOOL_IMAGE_MOVED = 'Image attached in the next user message.';
+const TOOL_IMAGES_INTRO = 'Images returned by the preceding tool results:';
+
+/**
+ * Chat Completions tool messages carry only text, so the compatible adapters
+ * serialize tool-result images into the tool message as base64 JSON, which
+ * the model cannot see and which can exceed the context window. Send them as
+ * adjacent native user images instead, keeping each tool result paired with
+ * its call.
+ */
+function withToolImagesAsUserInput(model: LanguageModelV4): LanguageModelV4 {
+  // Tool messages answering one assistant turn must stay contiguous, so the
+  // images follow the last of them.
+  const map = (prompt: LanguageModelV4Prompt): LanguageModelV4Prompt => {
+    const mapped: LanguageModelV4Prompt = [];
+    let files: LanguageModelV4FilePart[] = [];
+    const flush = () => {
+      if (files.length === 0) return;
+      mapped.push({
+        role: 'user',
+        content: [{ type: 'text', text: TOOL_IMAGES_INTRO }, ...files],
+      });
+      files = [];
+    };
+    for (const message of prompt) {
+      if (message.role !== 'tool') {
+        flush();
+        mapped.push(message);
+        continue;
+      }
+      const content = message.content.map((part) => {
+        if (part.type !== 'tool-result' || part.output.type !== 'content')
+          return part;
+        let moved = false;
+        const value = part.output.value.map((item) => {
+          if (
+            item.type !== 'file' ||
+            item.data.type !== 'data' ||
+            !item.mediaType.startsWith('image/')
+          )
+            return item;
+          files.push(item);
+          moved = true;
+          return { type: 'text' as const, text: TOOL_IMAGE_MOVED };
+        });
+        return moved
+          ? { ...part, output: { type: 'content' as const, value } }
+          : part;
+      });
+      mapped.push({ ...message, content });
+    }
+    flush();
+    return mapped;
+  };
+  return {
+    specificationVersion: 'v4',
+    provider: model.provider,
+    modelId: model.modelId,
+    get supportedUrls() {
+      return model.supportedUrls;
+    },
+    doGenerate: (options) =>
+      model.doGenerate({ ...options, prompt: map(options.prompt) }),
+    doStream: (options) =>
+      model.doStream({ ...options, prompt: map(options.prompt) }),
   };
 }

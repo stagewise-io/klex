@@ -11,12 +11,25 @@ type ContentOutputItem = Extract<
   { type: 'content' }
 >['value'][number];
 
+/**
+ * Bounds the sandbox images one request replays from history. Providers
+ * restrict many-image requests (Bedrock takes 20 images, Anthropic limits each
+ * to 2000 px above 20), so older payloads are dropped, newest kept.
+ */
+export const MAX_HISTORY_SANDBOX_IMAGES = 16;
+
 interface Projection {
   value: JSONValue;
   images: Array<{ mediaType: string; data: string }>;
   /** Images already attached by earlier values of the same result. */
   offset: number;
+  /** Images this result may attach; at most {@link MAX_PROJECTED_SANDBOX_IMAGES}. */
+  limit: number;
+  /** Images over `limit` whose payload was dropped. */
+  dropped: number;
 }
+
+export const OMITTED_ATTACHMENT = 'omitted: older image no longer attached';
 
 export interface SandboxOutputSize {
   /** UTF-8 bytes of the JSON text sent to the model, without image payloads. */
@@ -38,6 +51,8 @@ export function measureSandboxOutput(
     value: null,
     images: [],
     offset: projectedImages,
+    limit: MAX_PROJECTED_SANDBOX_IMAGES,
+    dropped: 0,
   };
   projection.value = project(value, projection);
   return {
@@ -59,38 +74,56 @@ export function measureSandboxOutput(
 export function projectSandboxToolMedia(
   messages: ModelMessage[],
 ): ModelMessage[] {
-  return messages.map((message) => {
-    if (message.role !== 'tool') return message;
-    let changed = false;
-    const content = message.content.map((part) => {
-      if (
-        part.type !== 'tool-result' ||
-        part.toolName !== SANDBOX_TOOL_NAME ||
-        part.output.type !== 'json'
-      )
-        return part;
-      const projection: Projection = { value: null, images: [], offset: 0 };
-      projection.value = project(part.output.value, projection);
-      if (projection.images.length === 0) return part;
-      changed = true;
-      const value: ContentOutputItem[] = [
-        {
-          type: 'text',
-          text: `${JSON.stringify(projection.value)}\n\nImages referenced by "attachment" follow in order.`,
-        },
-      ];
-      projection.images.forEach((image, index) => {
-        value.push({ type: 'text', text: `Attachment ${index + 1}:` });
-        value.push({
-          type: 'file',
-          mediaType: image.mediaType,
-          data: { type: 'data', data: image.data },
-        });
+  let remaining = MAX_HISTORY_SANDBOX_IMAGES;
+  return messages
+    .toReversed()
+    .map((message) => {
+      if (message.role !== 'tool') return message;
+      let changed = false;
+      const content = message.content.toReversed().map((part) => {
+        if (
+          part.type !== 'tool-result' ||
+          part.toolName !== SANDBOX_TOOL_NAME ||
+          part.output.type !== 'json'
+        )
+          return part;
+        const projection: Projection = {
+          value: null,
+          images: [],
+          offset: 0,
+          limit: Math.min(MAX_PROJECTED_SANDBOX_IMAGES, remaining),
+          dropped: 0,
+        };
+        projection.value = project(part.output.value, projection);
+        remaining -= projection.images.length;
+        if (projection.images.length === 0 && projection.dropped === 0)
+          return part;
+        changed = true;
+        return { ...part, output: projectedOutput(projection) };
       });
-      return { ...part, output: { type: 'content' as const, value } };
+      return changed ? { ...message, content: content.toReversed() } : message;
+    })
+    .toReversed();
+}
+
+function projectedOutput(projection: Projection): ToolResultPart['output'] {
+  if (projection.images.length === 0)
+    return { type: 'json', value: projection.value };
+  const value: ContentOutputItem[] = [
+    {
+      type: 'text',
+      text: `${JSON.stringify(projection.value)}\n\nImages referenced by "attachment" follow in order.`,
+    },
+  ];
+  projection.images.forEach((image, index) => {
+    value.push({ type: 'text', text: `Attachment ${index + 1}:` });
+    value.push({
+      type: 'file',
+      mediaType: image.mediaType,
+      data: { type: 'data', data: image.data },
     });
-    return changed ? { ...message, content } : message;
   });
+  return { type: 'content', value };
 }
 
 type JsonObject = { [key: string]: JSONValue | undefined };
@@ -104,30 +137,22 @@ function project(value: JSONValue, projection: Projection): JSONValue {
     return value.map((item: JSONValue) => project(item, projection));
   if (!isJsonObject(value)) return value;
   if (
-    projection.offset + projection.images.length <
+    projection.offset + projection.images.length + projection.dropped <
     MAX_PROJECTED_SANDBOX_IMAGES
   ) {
     const image = imageBlock(value);
     if (image) {
-      projection.images.push(image);
       const { data: _data, ...rest } = value;
-      return {
-        ...rest,
-        attachment: projection.offset + projection.images.length,
-      };
+      return { ...rest, attachment: attach(image, projection) };
     }
     const resource = value.type === 'resource' ? value.resource : undefined;
     if (isJsonObject(resource)) {
       const blob = imageData(resource.blob, resource.mimeType);
       if (blob) {
-        projection.images.push(blob);
         const { blob: _blob, ...rest } = resource;
         return {
           ...value,
-          resource: {
-            ...rest,
-            attachment: projection.offset + projection.images.length,
-          },
+          resource: { ...rest, attachment: attach(blob, projection) },
         };
       }
     }
@@ -138,6 +163,19 @@ function project(value: JSONValue, projection: Projection): JSONValue {
     if (item !== undefined) result[key] = project(item, projection);
   }
   return result;
+}
+
+/** Returns the attachment number, or a marker once the history budget is spent. */
+function attach(
+  image: { mediaType: string; data: string },
+  projection: Projection,
+): number | string {
+  if (projection.offset + projection.images.length >= projection.limit) {
+    projection.dropped += 1;
+    return OMITTED_ATTACHMENT;
+  }
+  projection.images.push(image);
+  return projection.offset + projection.images.length;
 }
 
 function imageBlock(

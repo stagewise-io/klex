@@ -49,22 +49,46 @@ describe('realtime canonical messages', () => {
   });
 
   it.each([
-    ['user-transcript' as const, 'user' as const],
-    ['assistant-transcript' as const, 'assistant' as const],
-  ])('projects %s as a spoken canonical turn', (type, role) => {
-    expect(
-      toCanonicalMessage({
-        type,
-        eventId: `${type}-1`,
-        timestamp,
-        text: 'spoken text',
-      }),
-    ).toEqual({
-      id: `${type}-1`,
-      role,
-      parts: [{ type: 'text', text: 'spoken text' }],
-    });
-  });
+    ['user-transcript' as const, 'user' as const, false],
+    ['assistant-transcript' as const, 'assistant' as const, false],
+    ['assistant-transcript' as const, 'assistant' as const, true],
+  ])(
+    'projects %s (%s, interrupted: %s) as transcript context',
+    (type, speaker, interrupted) => {
+      expect(
+        toCanonicalMessage({
+          type,
+          eventId: `${type}-1`,
+          timestamp,
+          text: 'spoken text',
+          ...(interrupted && { interrupted }),
+        }),
+      ).toEqual({
+        id: `${type}-1`,
+        role: 'user',
+        parts: [
+          {
+            type: 'data-context',
+            data: {
+              sourceEnv: 'realtime-voice',
+              metadata: {
+                kind: 'realtime-transcript',
+                timestamp,
+                speaker,
+                ...(interrupted && { interrupted }),
+              },
+              content: [
+                {
+                  type: 'text',
+                  text: `[Realtime ${speaker} transcript${interrupted ? ', interrupted' : ''}]\nspoken text`,
+                },
+              ],
+            },
+          },
+        ],
+      });
+    },
+  );
 
   it.each([
     {

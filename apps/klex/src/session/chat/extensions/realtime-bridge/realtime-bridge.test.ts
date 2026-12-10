@@ -266,6 +266,26 @@ describe('default-session realtime bridge extension', () => {
     await extension.onClose?.();
   });
 
+  it('reminds Chat when it idles after only a progress update', async () => {
+    const { deps, extension, request, execute, output } = await setup();
+    const reminders = () =>
+      vi
+        .mocked(deps.inbox.send)
+        .mock.calls.filter(
+          ([event]) => event.context.metadata.kind === 'unanswered-voice-work',
+        );
+    await execute({ ...output, kind: 'progress' });
+    extension.onIdle?.([]);
+    expect(reminders()).toHaveLength(1);
+    expect(JSON.stringify(reminders()[0]![0].context.content)).toContain(
+      `\\"requestId\\":\\"${request.requestId}\\",\\"revision\\":${request.revision},\\"state\\":\\"active\\"`,
+    );
+    await execute(output);
+    extension.onIdle?.([]);
+    expect(reminders()).toHaveLength(1);
+    await extension.onClose?.();
+  });
+
   it('keeps a freshly revised old request in voice work state', async () => {
     const { extension, call } = await setup();
     const submitted = Array.from({ length: 30 }, (_, index) =>

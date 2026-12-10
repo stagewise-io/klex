@@ -21,10 +21,30 @@ export class OutputBudget {
   private emissionBytes = 0;
   private imageBytes = 0;
   private images = 0;
+  // Guest code can catch the overflow thrown from console.log; the
+  // execution must still fail.
+  private overflow: SerializationError | undefined;
 
   constructor(private readonly limits: OutputLimits) {}
 
   append(value: unknown): void {
+    if (this.overflow) throw this.overflow;
+    try {
+      this.appendWithinLimits(value);
+    } catch (error) {
+      if (error instanceof SerializationError) this.overflow = error;
+      throw error;
+    }
+  }
+
+  result(): JsonValue {
+    if (this.overflow) throw this.overflow;
+    if (this.emissions.length === 0) return null;
+    if (this.emissions.length === 1) return this.emissions[0] ?? null;
+    return this.emissions;
+  }
+
+  private appendWithinLimits(value: unknown): void {
     assertJsonValue(value);
     const size = measureSandboxOutput(value, this.images);
     const count = this.emissions.length + 1;
@@ -38,12 +58,6 @@ export class OutputBudget {
     this.emissionBytes = emissionBytes;
     this.imageBytes = imageBytes;
     this.images = images;
-  }
-
-  result(): JsonValue {
-    if (this.emissions.length === 0) return null;
-    if (this.emissions.length === 1) return this.emissions[0] ?? null;
-    return this.emissions;
   }
 }
 

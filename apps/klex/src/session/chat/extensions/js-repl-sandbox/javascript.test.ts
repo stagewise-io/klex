@@ -992,6 +992,14 @@ describe('JavaScriptTool', () => {
       ).resolves.toBe(300_000);
     });
 
+    it('fails an output overflow even when guest code catches it', async () => {
+      await expect(
+        javaScriptTool.execute({
+          code: `try { console.log('x'.repeat(300_000)); } catch {} console.log('after'); return 'done'`,
+        }),
+      ).rejects.toThrow(/^Output exceeds 262144 bytes/);
+    });
+
     it('attaches returned MCP images outside the text limit', async () => {
       const result = await javaScriptTool.execute({
         code: `const data = 'A'.repeat(400_000); return { content: [{ type: 'image', mimeType: 'image/jpeg', data }, { type: 'text', text: 'shot' }] }`,

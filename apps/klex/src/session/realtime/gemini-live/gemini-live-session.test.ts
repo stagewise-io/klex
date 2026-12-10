@@ -219,12 +219,18 @@ it('holds silent and when-idle facts while the model speaks and sends them after
 
 it('treats output after a barge-in in the same message as cut off', async () => {
   const { socket, processor, controller } = await activate();
+  const eventsIterator = processor.events[Symbol.asyncIterator]();
   socket.message({ serverContent: { outputTranscription: { text: 'So' } } });
   socket.message({
     serverContent: {
       interrupted: true,
       outputTranscription: { text: ' anyway' },
     },
+  });
+  const event = await eventsIterator.next();
+  expect(event.value).toMatchObject({
+    type: 'assistant-transcript',
+    text: 'So',
   });
   await processor.sendDelivery!(delivery('After barge-in', 'silent'));
   expect(contentTexts(socket).join('\n')).toContain('After barge-in');

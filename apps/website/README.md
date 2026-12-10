@@ -30,6 +30,10 @@ The handler looks up an Attio Person by email and creates one only if none exist
 
 Run `MEETUP_SIGNUP_DRY_RUN=true pnpm --filter @klex/website preview` after a build to try the form locally. Validate the handler with `pnpm exec vitest run scripts/agent-site/meetup-signup.test.mjs`.
 
+## Support page
+
+`/support` names `support@klex.bot` and links the docs, Cloud status and legal pages. App Store Connect uses it as the Klex Bots iOS app's support URL, so keep the route and the address stable.
+
 ## Logo context menu
 
 The header and footer Klex logos on `/`, `/brand`, and `/press` open the shared UI context menu on right-click or long press. It offers the square logo SVG, logo + wordmark SVG, and a link to `/brand`. Downloads match the site theme when the menu opens. Normal clicks still navigate home. The menu uses the shared accessible context-menu component and cleans up its React roots on hot reload.

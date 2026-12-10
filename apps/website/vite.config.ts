@@ -39,6 +39,9 @@ async function renderMarketingLocale(locale = 'en'): Promise<MarketingRender> {
     const { meetupMarkup } = await server.ssrLoadModule(
       '/src/new/meetup/markup.ts',
     );
+    const { supportMarkup } = await server.ssrLoadModule(
+      '/src/new/support/markup.ts',
+    );
     return {
       locales,
       pages: {
@@ -46,6 +49,7 @@ async function renderMarketingLocale(locale = 'en'): Promise<MarketingRender> {
         '/brand/index.html': resourceMarkup(false),
         '/press/index.html': resourceMarkup(true),
         '/meetup/index.html': meetupMarkup,
+        '/support/index.html': supportMarkup,
       },
     };
   } finally {
@@ -218,7 +222,7 @@ const servePageRoutes: Connect.NextHandleFunction = (
     response.end();
     return;
   }
-  if (['/brand', '/press', '/meetup'].includes(route)) {
+  if (['/brand', '/press', '/meetup', '/support'].includes(route)) {
     request.url = `${route}/index.html${url.search}`;
   }
   next();
@@ -311,6 +315,9 @@ export default defineConfig({
         brand: fileURLToPath(new URL('./brand/index.html', import.meta.url)),
         press: fileURLToPath(new URL('./press/index.html', import.meta.url)),
         meetup: fileURLToPath(new URL('./meetup/index.html', import.meta.url)),
+        support: fileURLToPath(
+          new URL('./support/index.html', import.meta.url),
+        ),
       },
     },
   },

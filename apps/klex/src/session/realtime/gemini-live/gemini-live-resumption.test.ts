@@ -576,6 +576,34 @@ describe('Gemini live session durability', () => {
     expect(second.setup.sessionResumption).toEqual({ handle: 'handle-1' });
   });
 
+  it('keeps a non-blocking receipt silent when its call predates a reconnect', async () => {
+    const { sockets, processor } = await start();
+    processorUnderTest = processor;
+    const events = processor.events[Symbol.asyncIterator]();
+    const first = sockets[0] as FakeGeminiSocket;
+    first.message(handleUpdate('handle-1'));
+    first.message({
+      toolCall: {
+        functionCalls: [{ id: 'call-1', name: 'get_weather', args: {} }],
+      },
+    });
+    await events.next();
+    first.drop(1011, 'Internal error');
+    const second = await nextSocket(sockets, 1);
+    second.open();
+    second.message({ setupComplete: {} });
+    await processor.sendToolResult({
+      executionId: 'call-1',
+      status: 'success',
+      output: { temperature: 18 },
+    });
+    const receipt = second.sent.at(-1);
+    expect(texts([receipt ?? {}])).toEqual([
+      expect.stringContaining('# tool-result'),
+    ]);
+    expect(receipt?.clientContent?.turnComplete).toBe(false);
+  });
+
   it('keeps the receipt silent when a cancellation arrives after a reconnect', async () => {
     const { sockets, processor } = await start();
     processorUnderTest = processor;
@@ -744,13 +772,14 @@ describe('Gemini live session durability', () => {
     ]);
     // The call belongs to the lost connection, so no raw toolResponse.
     expect(replayed.some((message) => message.toolResponse)).toBe(false);
-    // One replay message completes the turn, and only after all gap audio.
+    // One replay message, after all gap audio. The non-blocking receipt
+    // stays silent, so it does not complete a turn.
     const contentIndexes = replayed.flatMap((message, index) =>
       message.clientContent ? [index] : [],
     );
     expect(contentIndexes).toHaveLength(1);
     const contentIndex = contentIndexes[0] ?? -1;
-    expect(replayed[contentIndex]?.clientContent?.turnComplete).toBe(true);
+    expect(replayed[contentIndex]?.clientContent?.turnComplete).toBe(false);
     expect(
       replayed.slice(contentIndex).some((message) => message.realtimeInput),
     ).toBe(false);

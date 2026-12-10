@@ -202,18 +202,27 @@ function contentTexts(socket: FakeSocket): string[] {
     );
 }
 
-it('holds silent and when-idle facts while the model speaks and sends them after a barge-in', async () => {
+it('holds facts while the model speaks and sends them together after a barge-in', async () => {
   const { socket, processor, controller } = await activate();
   socket.message({ serverContent: { outputTranscription: { text: 'So' } } });
-  await processor.sendDelivery!(delivery('Quiet fact', 'silent'));
   await processor.sendDelivery!(delivery('Idle fact', 'when-idle', 2));
+  await processor.sendDelivery!(delivery('Quiet fact', 'silent'));
   expect(contentTexts(socket).join('\n')).not.toContain('fact');
   socket.message({ serverContent: { interrupted: true } });
-  await vi.waitFor(() => {
-    const sent = contentTexts(socket).join('\n');
-    expect(sent).toContain('Quiet fact');
-    expect(sent).toContain('Idle fact');
-  });
+  await vi.waitFor(() =>
+    expect(contentTexts(socket).join('\n')).toContain('Quiet fact'),
+  );
+  // A second client message would interrupt the turn the idle fact starts.
+  const batches = socket.sent
+    .map((raw) => JSON.parse(raw))
+    .filter((event) =>
+      JSON.stringify(event.clientContent ?? {}).includes('fact'),
+    );
+  expect(batches).toHaveLength(1);
+  const batch = JSON.stringify(batches[0]);
+  expect(batch).toContain('Idle fact');
+  expect(batch).toContain('Quiet fact');
+  expect(batches[0]?.clientContent?.turnComplete).toBe(true);
   controller.abort();
 });
 

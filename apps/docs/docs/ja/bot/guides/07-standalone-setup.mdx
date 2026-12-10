@@ -55,3 +55,13 @@ klex --create-bot --no-cloud --bot-name Ada
 ```
 
 ターミナル UI なしで実行するには、`--headless` を追加します。Bot が作業できるようにするには、プロバイダー、チャットモデル、Soul を設定してください。新しい Bot を対話形式で設定する場合は `--headless` を省き、上記の設定を使用します。ヘッドレスでの設定には Admin API を使用します。[ローカルアクセスとセキュリティ上の制限](/bot/guides/observability#access-the-local-admin-api)も確認してください。作成時に `--data-dir` または `KLEX_DATA_DIR` は併用できません。これらは既存の Bot を選択するためのものです。ヘッドレス Bot の停止方法は、[Klex Bot の制御](/bot/guides/control-and-limits#stop-a-headless-bot)を参照してください。
+
+## 製品分析をオフにする
+
+Klex Cloud なしで実行しても、製品分析はオフになりません。リリースビルドはデフォルトで製品分析を送信します。オフにするには、`--no-analytics` を付けて Klex を起動するか、環境に `KLEX_NO_ANALYTICS=1` または `DO_NOT_TRACK=1` を設定します。
+
+```sh
+klex --no-cloud --no-analytics
+```
+
+運用テレメトリーは別のシステムで、テレメトリーのエンドポイントを設定しない限りオフのままです。分析をオフにしても、モデルプロバイダーや MCP サーバーなど、Bot のほかの接続には影響しません。[データのプライバシー](/ja/cloud/data-privacy#analytics-and-telemetry-for-a-self-hosted-bot)を参照してください。

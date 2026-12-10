@@ -51,3 +51,13 @@ klex --create-bot --no-cloud --bot-name Ada
 ```
 
 أضف `--headless` للتشغيل دون واجهة الطرفية. اضبط مزوداً ونموذج محادثة وروحاً قبل أن يتمكن البوت من العمل. لإعداد بوت جديد تفاعلياً، احذف `--headless` واستخدم الإعدادات أعلاه. للإعداد دون واجهة، استخدم Admin API؛ راجع [الوصول المحلي وحدود الأمان](/bot/guides/observability#access-the-local-admin-api). لا يمكن الجمع بين الإنشاء و`--data-dir` أو `KLEX_DATA_DIR`، فهما يحددان بوتاً موجوداً. لإيقاف بوت يعمل دون واجهة، راجع [التحكم في بوت Klex](/bot/guides/control-and-limits#stop-a-headless-bot).
+
+## إيقاف تحليلات المنتج
+
+التشغيل دون Klex Cloud لا يوقف تحليلات المنتج. ترسلها إصدارات النشر افتراضيًا. لإيقافها، شغّل Klex مع `--no-analytics`، أو اضبط `KLEX_NO_ANALYTICS=1` أو `DO_NOT_TRACK=1` في بيئته:
+
+```sh
+klex --no-cloud --no-analytics
+```
+
+القياس التشغيلي عن بُعد منفصل ويبقى متوقفاً ما لم تضبط نقطة نهاية للقياس. إيقاف التحليلات لا يؤثر في اتصالات البوت الأخرى، مثل موفري النماذج وخوادم MCP. راجع [خصوصية البيانات](/ar/cloud/data-privacy#analytics-and-telemetry-for-a-self-hosted-bot).

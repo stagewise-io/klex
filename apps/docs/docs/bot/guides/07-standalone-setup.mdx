@@ -49,3 +49,13 @@ klex --create-bot --no-cloud --bot-name Ada
 ```
 
 Add `--headless` to run without the terminal UI. Configure a provider, chat model, and soul before the Bot can work. To configure a new Bot interactively, omit `--headless` and use the settings above. For headless configuration, use the Admin API; see its [local access and security limits](/bot/guides/observability#access-the-local-admin-api). Creation cannot be combined with `--data-dir` or `KLEX_DATA_DIR`; those select an existing Bot. For stopping a headless Bot, see [Control your Klex Bot](/bot/guides/control-and-limits#stop-a-headless-bot).
+
+## Turn off product analytics
+
+Running without Klex Cloud does not turn off product analytics. Release builds send them by default. To turn them off, start Klex with `--no-analytics`, or set `KLEX_NO_ANALYTICS=1` or `DO_NOT_TRACK=1` in its environment:
+
+```sh
+klex --no-cloud --no-analytics
+```
+
+Operational telemetry is separate and stays off unless you set a telemetry endpoint. Turning off analytics does not affect the Bot's other connections, such as model providers and MCP servers. See [Data privacy](/cloud/data-privacy#analytics-and-telemetry-for-a-self-hosted-bot).

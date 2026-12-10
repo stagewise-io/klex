@@ -20,6 +20,7 @@ import {
   type ToolSnapshot,
 } from '@/tool-provider';
 
+import { assertOutputWithinLimits } from './output-budget';
 import {
   type ProviderRequest,
   parseWorkerMessage,
@@ -36,6 +37,7 @@ export const JAVASCRIPT_SANDBOX_LIMITS = Object.freeze({
   maximumConcurrentRequests: 8,
   maximumProviderResponseBytes: 1024 * 1024,
   maximumOutputBytes: 256 * 1024,
+  maximumImageBytes: 4 * 1024 * 1024,
   workerOldGenerationMb: 64,
   workerStackMb: 2,
 });
@@ -82,7 +84,8 @@ class JavaScriptToolModule implements JavaScriptTool {
   readonly tools = {
     runInSandbox: {
       description:
-        'Run JavaScript. Top-level await and return work. Discovery and MCP calls return Promises; await them. console.log captures text; return emits JSON. Awaiting a call alone does not expose its result to you: return the result or log the information you need. Top-level declarations are execution-local; persist state explicitly on globalThis between calls. Enumerate connected MCP namespaces and their tool names from the current runtime snapshot with tools.listNamespaces(options?: { limit?: number }), which resolves to [{ namespace, tools: [name, ...] }], or enumerate every available tool reference with tools.listTools(options?: { namespace?: string, limit?: number }), which resolves to [{ reference: { namespace, name } }]. Those exact namespace and name strings are the references used with tools.describe({ namespace, name }) and mcp[namespace][name](input). When you have a search term, discover with tools.search(query: string, options?: { limit?: number, includeInputSchema?: boolean }), e.g. globalThis.deploymentTools = await tools.search("deployment", { limit: 5, includeInputSchema: true }); return globalThis.deploymentTools; Search resolves to [{ reference: { namespace, name }, description?, inputSchema? }]; input schemas are omitted by default. Empty-query search defaults to 20 results (prefer tools.listNamespaces() or tools.listTools() for lightweight enumeration without descriptions); schema-inclusive search defaults to 5 results, maximum 20; limits must be positive integers. Inspect returned results. If none is relevant, refine the query or enumerate with tools.listNamespaces() / tools.listTools(). In a later execution select a relevant reference from globalThis.deploymentTools and assign its exact namespace and name in that execution. Inspect inputSchema to skip describe; use return await tools.describe({ namespace, name }) for missing schemas, full details or outputSchema. To invoke, assign the selected reference fields to namespace and name and construct input in that execution, then use return await mcp[namespace][name](input) with a JSON object matching the schema. Never guess names or arguments, pass schemas as inputs, or blindly invoke the first match. Narrow the query or reduce limit if results exceed byte limits.',
+        'Run JavaScript. Top-level await and return work. Discovery and MCP calls return Promises; await them. console.log captures text; return emits JSON. Awaiting a call alone does not expose its result to you: return the result or log the information you need. Top-level declarations are execution-local; persist state explicitly on globalThis between calls. Enumerate connected MCP namespaces and their tool names from the current runtime snapshot with tools.listNamespaces(options?: { limit?: number }), which resolves to [{ namespace, tools: [name, ...] }], or enumerate every available tool reference with tools.listTools(options?: { namespace?: string, limit?: number }), which resolves to [{ reference: { namespace, name } }]. Those exact namespace and name strings are the references used with tools.describe({ namespace, name }) and mcp[namespace][name](input). When you have a search term, discover with tools.search(query: string, options?: { limit?: number, includeInputSchema?: boolean }), e.g. globalThis.deploymentTools = await tools.search("deployment", { limit: 5, includeInputSchema: true }); return globalThis.deploymentTools; Search resolves to [{ reference: { namespace, name }, description?, inputSchema? }]; input schemas are omitted by default. Empty-query search defaults to 20 results (prefer tools.listNamespaces() or tools.listTools() for lightweight enumeration without descriptions); schema-inclusive search defaults to 5 results, maximum 20; limits must be positive integers. Inspect returned results. If none is relevant, refine the query or enumerate with tools.listNamespaces() / tools.listTools(). In a later execution select a relevant reference from globalThis.deploymentTools and assign its exact namespace and name in that execution. Inspect inputSchema to skip describe; use return await tools.describe({ namespace, name }) for missing schemas, full details or outputSchema. To invoke, assign the selected reference fields to namespace and name and construct input in that execution, then use return await mcp[namespace][name](input) with a JSON object matching the schema. Never guess names or arguments, pass schemas as inputs, or blindly invoke the first match. ' +
+        `Console text plus returned JSON is capped at ${JAVASCRIPT_SANDBOX_LIMITS.maximumOutputBytes / 1024} KiB per execution; returned MCP images are attached separately and do not count. Exceeding a cap fails the execution and discards all its output, so return only the fields, counts or slices you need.`,
       inputSchema: z.object({
         code: z
           .string()
@@ -337,11 +340,7 @@ class JavaScriptToolModule implements JavaScriptTool {
         }
         if (message.type === 'complete') {
           try {
-            assertSerializedSize(
-              message.result,
-              JAVASCRIPT_SANDBOX_LIMITS.maximumOutputBytes,
-              'Output',
-            );
+            assertOutputWithinLimits(message.result, JAVASCRIPT_SANDBOX_LIMITS);
             finish(undefined, message.result);
           } catch (error) {
             invalidate(error);

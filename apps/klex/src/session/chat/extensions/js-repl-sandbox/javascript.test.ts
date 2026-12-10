@@ -979,6 +979,36 @@ describe('JavaScriptTool', () => {
       ).rejects.toThrow(/Output exceeds/);
     });
 
+    it('reports the produced size and keeps globalThis after an output overflow', async () => {
+      await expect(
+        javaScriptTool.execute({
+          code: `globalThis.kept = 'x'.repeat(300_000); return globalThis.kept`,
+        }),
+      ).rejects.toThrow(
+        /^Output exceeds 262144 bytes: this execution produced at least 300002 bytes .* All of its output was discarded/,
+      );
+      await expect(
+        javaScriptTool.execute({ code: 'return globalThis.kept.length' }),
+      ).resolves.toBe(300_000);
+    });
+
+    it('attaches returned MCP images outside the text limit', async () => {
+      const result = await javaScriptTool.execute({
+        code: `const data = 'A'.repeat(400_000); return { content: [{ type: 'image', mimeType: 'image/jpeg', data }, { type: 'text', text: 'shot' }] }`,
+      });
+      expect(result).toMatchObject({
+        content: [{ type: 'image', mimeType: 'image/jpeg' }, { text: 'shot' }],
+      });
+    });
+
+    it('bounds attached image payloads', async () => {
+      await expect(
+        javaScriptTool.execute({
+          code: `const data = 'A'.repeat(1_048_576); return Array.from({ length: 5 }, () => ({ type: 'image', mimeType: 'image/png', data }))`,
+        }),
+      ).rejects.toThrow(/^Attached images exceed 4194304 bytes/);
+    });
+
     it('discards partial emissions when execution fails', async () => {
       await expect(
         javaScriptTool.execute({

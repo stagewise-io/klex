@@ -1,24 +1,24 @@
 import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
+
 import {
-  QuickJS,
   JSException,
-  MAX_STACK_SIZE,
-  type QuickJSOptions,
   type JSValueHandle,
+  MAX_STACK_SIZE,
+  QuickJS,
+  type QuickJSOptions,
 } from 'quickjs-wasi';
 
-import { assertJsonValue, type JsonValue } from '@/tool-provider';
+import type { JsonValue } from '@/tool-provider';
 
 import { createNamespaceController, type NamespaceBridge } from './namespace';
+import { OutputBudget, type OutputLimits } from './output-budget';
 import type { ProviderRequest, ToolSnapshotMessage } from './protocol';
-import { assertSerializedSize } from './serialization';
 
-export interface QuickJsExecutionOptions {
+export interface QuickJsExecutionOptions extends OutputLimits {
   source: string;
   snapshot: ToolSnapshotMessage;
   deadline: number;
-  maximumOutputBytes: number;
   isAborted?(): boolean;
   request(request: ProviderRequest): Promise<JsonValue>;
 }
@@ -46,7 +46,7 @@ let compiledModules:
     }>
   | undefined;
 function loadModules() {
-  return (compiledModules ??= (async () => {
+  compiledModules ??= (async () => {
     let wasm: Uint8Array;
     let encoding: Uint8Array;
     let url: Uint8Array;
@@ -89,7 +89,8 @@ function loadModules() {
         })),
       ),
     };
-  })());
+  })();
+  return compiledModules;
 }
 
 export async function createQuickJsRuntime(
@@ -133,7 +134,7 @@ class PersistentQuickJsRuntimeModule implements PersistentQuickJsRuntime {
     this.setInterruptHandler(
       () => options.isAborted?.() === true || Date.now() >= options.deadline,
     );
-    const emissions: JsonValue[] = [];
+    const output = new OutputBudget(options);
     let wake: (() => void) | undefined;
     const bridge: NamespaceBridge = {
       request: (request) => {
@@ -145,7 +146,7 @@ class PersistentQuickJsRuntimeModule implements PersistentQuickJsRuntime {
         return promise;
       },
       emit: (value) => {
-        appendEmission(emissions, value, options.maximumOutputBytes);
+        output.append(value);
       },
       notify: () => {
         wake?.();
@@ -176,11 +177,7 @@ class PersistentQuickJsRuntimeModule implements PersistentQuickJsRuntime {
               if (serializedReturn !== undefined) {
                 if (typeof serializedReturn !== 'string')
                   throw new Error('Invalid serialized return value');
-                appendEmission(
-                  emissions,
-                  JSON.parse(serializedReturn),
-                  options.maximumOutputBytes,
-                );
+                output.append(JSON.parse(serializedReturn));
               }
             } finally {
               state.value.dispose();
@@ -199,7 +196,7 @@ class PersistentQuickJsRuntimeModule implements PersistentQuickJsRuntime {
         promiseHandle.dispose();
       }
 
-      return normalizeEmissions(emissions);
+      return output.result();
     } catch (error) {
       if (error instanceof JSException) {
         const exception = error;
@@ -262,23 +259,6 @@ function createExecutionSource(source: string): string {
     validate(value, '$');
     return JSON.stringify(value);
   })()`;
-}
-
-function appendEmission(
-  emissions: JsonValue[],
-  value: unknown,
-  maximumOutputBytes: number,
-): void {
-  assertJsonValue(value);
-  const next = normalizeEmissions([...emissions, value]);
-  assertSerializedSize(next, maximumOutputBytes, 'Output');
-  emissions.push(value);
-}
-
-function normalizeEmissions(emissions: JsonValue[]): JsonValue {
-  if (emissions.length === 0) return null;
-  if (emissions.length === 1) return emissions[0] ?? null;
-  return emissions;
 }
 
 function executeJobs(vm: QuickJS): void {

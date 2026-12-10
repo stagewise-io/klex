@@ -264,11 +264,28 @@ class RealtimeSessionCoordinatorModule implements RealtimeSessionCoordinator {
     session: ActiveRealtimeSession,
     processor: RealtimeModelSession,
   ): Promise<void> {
+    let failures = 0;
     try {
       for await (const update of session.mcpEvents) {
         session.pendingMcpEvents--;
         if (session.finish || session.controller.signal.aborted) return;
-        await processor.sendUpdate(update);
+        // Passive context: a lost event is tolerable, a voice that keeps
+        // refusing input is not.
+        try {
+          await processor.sendUpdate(update);
+          failures = 0;
+        } catch (error) {
+          if (++failures >= MAX_CONSECUTIVE_DELIVERY_FAILURES) throw error;
+          this.deps.logger.warn(
+            {
+              error,
+              namespace: session.namespace,
+              externalMediaSessionId: session.sessionId,
+              eventId: update.eventId,
+            },
+            'Realtime MCP context delivery failed; call continues',
+          );
+        }
       }
     } catch (error) {
       if (!session.finish && !session.controller.signal.aborted)
@@ -548,29 +565,32 @@ class RealtimeSessionCoordinatorModule implements RealtimeSessionCoordinator {
         if (!processor.sendDelivery)
           throw new Error('Provider does not implement voice delivery');
         // A provider that is gone ends the call through monitorProcessor;
-        // one undelivered fact must not hang up a working call, but a voice
+        // one failed delivery must not hang up a working call, but a voice
         // that keeps refusing deliveries can no longer report Chat's work.
-        try {
-          await processor.sendDelivery(
-            update,
-            () =>
-              !session.finish &&
-              !session.controller.signal.aborted &&
-              lease.isCurrent(update),
-          );
-          failures = 0;
-        } catch (error) {
-          if (++failures >= MAX_CONSECUTIVE_DELIVERY_FAILURES) throw error;
-          this.deps.logger.warn(
-            {
-              error,
-              namespace: session.namespace,
-              externalMediaSessionId: session.sessionId,
-              updateSequence: update.sequence,
-              kind: update.kind,
-            },
-            'Realtime voice delivery failed; call continues',
-          );
+        // A failed update is retried rather than skipped: Chat has no other
+        // way to learn its result went unheard.
+        const isCurrent = () =>
+          !session.finish &&
+          !session.controller.signal.aborted &&
+          lease.isCurrent(update);
+        while (isCurrent()) {
+          try {
+            await processor.sendDelivery(update, isCurrent);
+            failures = 0;
+            break;
+          } catch (error) {
+            if (++failures >= MAX_CONSECUTIVE_DELIVERY_FAILURES) throw error;
+            this.deps.logger.warn(
+              {
+                error,
+                namespace: session.namespace,
+                externalMediaSessionId: session.sessionId,
+                updateSequence: update.sequence,
+                kind: update.kind,
+              },
+              'Realtime voice delivery failed; retrying',
+            );
+          }
         }
       }
     } catch (error) {

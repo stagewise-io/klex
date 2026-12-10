@@ -308,6 +308,8 @@ class InteractionModule implements Interaction {
       state: input.intent === 'cancel' ? 'cancellation-requested' : 'accepted',
     };
     // Install before inbox acceptance: an idle model may synchronously inspect it.
+    // Revisions move to the end so newest-first bounds keep current work.
+    this.pending.delete(request.requestId);
     this.pending.set(request.requestId, request);
     try {
       this.endpoint.accept({ ...request });

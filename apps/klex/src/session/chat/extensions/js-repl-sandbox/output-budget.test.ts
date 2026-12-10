@@ -25,6 +25,13 @@ describe('OutputBudget', () => {
     );
   });
 
+  it('keeps failing after a caught overflow', () => {
+    const budget = new OutputBudget(limits);
+    expect(() => budget.append('x'.repeat(1_000))).toThrow(/^Output exceeds/);
+    expect(() => budget.append('small')).toThrow(/^Output exceeds/);
+    expect(() => budget.result()).toThrow(/^Output exceeds/);
+  });
+
   it('normalizes zero, one and several emissions', () => {
     const budget = new OutputBudget(limits);
     expect(budget.result()).toBeNull();

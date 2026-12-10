@@ -205,10 +205,16 @@ impl ProxyDaemon {
         connection: ConnectionProvider,
         handler: ProxyHandler,
     ) -> Result<Self, String> {
-        let socket = connect(&connection)
-            .await
-            .map_err(|failure| failure.message)?;
-        let (resumes, watcher) = watch_resumes();
+        let (mut resumes, watcher) = watch_resumes();
+        let watcher = AbortOnDrop(watcher);
+        let socket = loop {
+            resumes.mark_unchanged();
+            tokio::select! {
+                result = connect(&connection) => break result.map_err(|failure| failure.message)?,
+                // An attempt begun before the pause hangs on a dead route.
+                Ok(()) = resumes.changed() => {}
+            }
+        };
         Ok(Self::spawn(
             connection,
             handler,
@@ -233,7 +239,7 @@ impl ProxyDaemon {
             None,
             Some(status),
             resumes,
-            Some(watcher),
+            Some(AbortOnDrop(watcher)),
         )
     }
 
@@ -243,7 +249,7 @@ impl ProxyDaemon {
         first: Option<Socket>,
         status: Option<LinkStatus>,
         mut resumes: watch::Receiver<u64>,
-        watcher: Option<tokio::task::JoinHandle<()>>,
+        watcher: Option<AbortOnDrop>,
     ) -> Self {
         let (shutdown, mut stopped) = watch::channel(false);
         let report = move |state: LinkState| {
@@ -252,7 +258,7 @@ impl ProxyDaemon {
             }
         };
         let task = tokio::spawn(async move {
-            let _watcher = watcher.map(AbortOnDrop);
+            let _watcher = watcher;
             resumes.mark_unchanged();
             let mut immediate = first.is_none();
             let mut socket = first;

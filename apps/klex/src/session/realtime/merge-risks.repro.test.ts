@@ -26,8 +26,8 @@ import {
 const logger = { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() };
 const logging = { child: () => logger } as unknown as RootLogger;
 
-describe('PR 474 merge-risk reproductions', () => {
-  it('R1: a second independent spoken task collapses into the first request and its answer is rejected as stale', () => {
+describe('PR 474 merge-risk regressions', () => {
+  it('R1: a second spoken task gets its own request and both answers are delivered', () => {
     const bridge = createInteraction();
     const endpoint = bridge.registerEndpoint(() => undefined);
     const call = bridge.attach('call');
@@ -42,47 +42,33 @@ describe('PR 474 merge-risk reproductions', () => {
       intent: 'task',
       text: 'Also email Anna that I am late.',
     });
-    expect(email.requestId).toBe(weather.requestId);
-    expect(email).toMatchObject({ revision: 2, intent: 'correction' });
-    // Chat answers the weather question with the current revision...
+    expect(email.requestId).not.toBe(weather.requestId);
+    expect(email).toMatchObject({ revision: 1, intent: 'task' });
     expect(
       endpoint.publish({
         callId: 'call',
-        requestId: email.requestId,
-        revision: 2,
+        requestId: weather.requestId,
+        revision: 1,
         eventId: 'weather-result',
         kind: 'result',
         text: 'It is 4 degrees and raining.',
         delivery: 'when-idle',
       }),
     ).toBe('accepted');
-    // ...and the second task's outcome can no longer be delivered.
     expect(
       endpoint.publish({
         callId: 'call',
         requestId: email.requestId,
-        revision: 2,
+        revision: 1,
         eventId: 'email-result',
         kind: 'result',
         text: 'Email to Anna sent.',
         delivery: 'when-idle',
       }),
-    ).toBe('stale');
-    // A result for the original revision is also stale.
-    expect(
-      endpoint.publish({
-        callId: 'call',
-        requestId: weather.requestId,
-        revision: 1,
-        eventId: 'weather-result-r1',
-        kind: 'result',
-        text: 'It is 4 degrees and raining.',
-        delivery: 'when-idle',
-      }),
-    ).toBe('stale');
+    ).toBe('accepted');
   });
 
-  it('R2: unfinished requests from ended calls accumulate until no call can delegate (default capacity)', () => {
+  it('R2: unfinished requests from ended calls do not block a new call (default capacity)', () => {
     const bridge = createInteraction();
     const endpoint = bridge.registerEndpoint(() => undefined);
     for (let index = 0; index < 256; index++) {
@@ -105,9 +91,9 @@ describe('PR 474 merge-risk reproductions', () => {
       call.detach('caller-hung-up');
     }
     const next = bridge.attach('fresh-call');
-    expect(() =>
+    expect(
       next.submit({ eventId: 'ask', intent: 'task', text: 'What time is it?' }),
-    ).toThrow('Request capacity reached');
+    ).toMatchObject({ callId: 'fresh-call', intent: 'task' });
     expect(
       bridge
         .requests()
@@ -183,7 +169,7 @@ describe('PR 474 merge-risk reproductions', () => {
     }
   });
 
-  it('R3: the coordinator turns any delivery rejection into a hangup', async () => {
+  it('R3: one failed delivery keeps the call; repeated failures end it', async () => {
     const h = coordinatorHarness();
     await h.coordinator.start();
     await h.offer('2026-08-01T19:00:00Z');
@@ -203,21 +189,31 @@ describe('PR 474 merge-risk reproductions', () => {
     });
     await vi.waitFor(() => expect(h.interaction.requests()).toHaveLength(1));
     const request = h.interaction.requests()[0]!;
-    h.endpoint.publish({
-      callId: request.callId,
-      requestId: request.requestId,
-      revision: 1,
-      eventId: 'progress',
-      kind: 'progress',
-      text: 'Still checking the timetable.',
-      delivery: 'silent',
-    });
+    const progress = (eventId: string) =>
+      h.endpoint.publish({
+        callId: request.callId,
+        requestId: request.requestId,
+        revision: 1,
+        eventId,
+        kind: 'progress',
+        text: 'Still checking the timetable.',
+        delivery: 'silent',
+      });
+    progress('progress-1');
+    await vi.waitFor(() =>
+      expect(processor.sendDelivery).toHaveBeenCalledOnce(),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(h.end).not.toHaveBeenCalled();
+    expect(h.coordinator.getActiveSessionCount()).toBe(1);
+    progress('progress-2');
+    progress('progress-3');
     await vi.waitFor(() => expect(h.end).toHaveBeenCalledOnce());
     expect(h.coordinator.getActiveSessionCount()).toBe(0);
     await h.coordinator.close();
   });
 
-  it('R4: a briefing that uses its full budget leaves 3 s for provider startup; a 3.5 s startup drops the call unanswered', async () => {
+  it('R4: a briefing that uses its full budget still leaves room for a 3.5 s provider startup', async () => {
     let now = Date.parse('2026-08-01T18:00:00Z');
     const h = coordinatorHarness({
       now: () => now,
@@ -246,8 +242,8 @@ describe('PR 474 merge-risk reproductions', () => {
     await h.coordinator.start();
     // Klex Cloud's default offer window is 15 s (CHAT_CALLS_OFFER_MS).
     await h.offer('2026-08-01T18:00:15Z');
-    await vi.waitFor(() => expect(h.reject).toHaveBeenCalledOnce());
-    expect(h.accept).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(h.accept).toHaveBeenCalledOnce());
+    expect(h.reject).not.toHaveBeenCalled();
     await h.coordinator.close();
   });
 });

@@ -393,7 +393,7 @@ describe('realtime attachment coordinator', () => {
     await h.stop();
   });
 
-  it('delegates without waiting for execution, revises in-flight work and rejects direct tools', async () => {
+  it('delegates without waiting for execution, keeps follow-up work separate and rejects direct tools', async () => {
     const h = setup();
     await h.coordinator.start();
     await h.notify('session-offered');
@@ -417,10 +417,7 @@ describe('realtime attachment coordinator', () => {
       expect(processor.receivedToolResults).toHaveLength(3),
     );
     expect(h.accepted).toHaveBeenCalledTimes(2);
-    expect(h.interaction.requests()[0]).toMatchObject({
-      revision: 2,
-      intent: 'correction',
-    });
+    expect(h.interaction.requests()).toHaveLength(2);
     expect(processor.receivedToolResults[2]?.status).toBe('error');
     expect(h.host.acquireInteractionLease).not.toHaveBeenCalled();
     await h.stop();
@@ -679,8 +676,8 @@ describe('realtime attachment coordinator', () => {
     await vi.waitFor(() => expect(h.bootstrap).toHaveBeenCalledOnce());
     const { deadline } = h.host.attachRealtime.mock.calls[0]![0];
     if (deadline === undefined) throw new Error('Missing briefing deadline');
-    expect(deadline).toBeGreaterThanOrEqual(before + 12_000);
-    expect(deadline).toBeLessThanOrEqual(Date.now() + 12_000);
+    expect(deadline).toBeGreaterThanOrEqual(before + 8_000);
+    expect(deadline).toBeLessThanOrEqual(Date.now() + 8_000);
     await h.stop();
   });
 

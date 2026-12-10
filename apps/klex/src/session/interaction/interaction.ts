@@ -247,16 +247,16 @@ class InteractionModule implements Interaction {
     if (!this.endpoint) throw new Error('Default session is unavailable');
     if (call.events.size >= MAX_EVENTS)
       throw new Error('Delegation event capacity reached');
-    // Task-bearing speech during ongoing work revises that work, rather than
-    // creating a second queued execution. Explicit references must still match.
+    // Task-bearing speech answers an open clarification rather than starting
+    // new work. Other speech starts its own request; Chat sees the call's
+    // other unfinished requests and decides whether it supersedes one.
     const previous = input.requestId
       ? this.pending.get(input.requestId)
       : input.intent === 'task'
         ? [...this.pending.values()].findLast(
             (request) =>
               request.callId === call.id &&
-              !TERMINAL.has(request.state) &&
-              request.state !== 'cancellation-requested',
+              request.state === 'waiting-for-clarification',
           )
         : undefined;
     if (
@@ -272,25 +272,30 @@ class InteractionModule implements Interaction {
       throw new Error('New tasks cannot reuse request identities');
     if (previous && TERMINAL.has(previous.state))
       throw new Error('Request is already finished');
+    // Work left unfinished by ended calls must not block later calls.
     if (
       !previous &&
       [...this.pending.values()].filter(
-        (request) => !TERMINAL.has(request.state),
+        (request) => request.callId === call.id && !TERMINAL.has(request.state),
       ).length >= this.capacity
     )
       throw new Error('Request capacity reached');
-    // Retain bounded terminal identities for queued results and stale-write fencing.
+    // Retain bounded identities for queued results and stale-write fencing,
+    // evicting terminal ones first, then the oldest from ended calls.
     // Evicted identities remain fail-closed: publish/isCurrent require a match.
     if (this.pending.size >= this.capacity + MAX_EVENTS) {
-      for (const [id, request] of this.pending) {
-        if (
-          TERMINAL.has(request.state) &&
-          !call.queue.some((item) => item.requestId === id)
-        ) {
-          this.pending.delete(id);
-          break;
-        }
-      }
+      const evictable = (terminalOnly: boolean) => {
+        for (const [id, request] of this.pending)
+          if (
+            (TERMINAL.has(request.state) ||
+              (!terminalOnly && request.callId !== call.id)) &&
+            !call.queue.some((item) => item.requestId === id)
+          )
+            return id;
+        return undefined;
+      };
+      const id = evictable(true) ?? evictable(false);
+      if (id) this.pending.delete(id);
     }
     const request: RealtimeRequest = {
       callId: call.id,

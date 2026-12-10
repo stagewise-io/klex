@@ -178,7 +178,7 @@ describe('default-session realtime bridge extension', () => {
         text: 'Cancel',
       });
     }
-    expect(interaction.requests()).toHaveLength(200);
+    expect(interaction.requests()).toHaveLength(201);
     const deps = makeDeps();
     const replacement = createRealtimeBridgeExt(interaction).create(deps);
     await replacement.onStart?.();

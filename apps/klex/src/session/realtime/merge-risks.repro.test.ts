@@ -183,7 +183,7 @@ describe('PR 474 merge-risk regressions', () => {
       eventId: 'ask',
       request: {
         executionId: 'ask',
-        name: 'think',
+        name: 'act',
         input: { intent: 'task', text: 'When does my train leave?' },
       },
     });

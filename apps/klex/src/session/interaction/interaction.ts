@@ -250,26 +250,33 @@ class InteractionModule implements Interaction {
     // Task-bearing speech answers an open clarification rather than starting
     // new work. Other speech starts its own request; Chat sees the call's
     // other unfinished requests and decides whether it supersedes one.
-    const previous = input.requestId
+    const named = input.requestId
       ? this.pending.get(input.requestId)
-      : input.intent === 'task'
-        ? [...this.pending.values()].findLast(
-            (request) =>
-              request.callId === call.id &&
-              request.state === 'waiting-for-clarification',
-          )
-        : undefined;
+      : undefined;
+    // Voice models name the live request a task extends; fold it like a
+    // correction. A finished or foreign one starts new work instead.
+    const previous =
+      input.intent !== 'task'
+        ? named
+        : named && named.callId === call.id && !TERMINAL.has(named.state)
+          ? named
+          : [...this.pending.values()].findLast(
+              (request) =>
+                request.callId === call.id &&
+                request.state === 'waiting-for-clarification',
+            );
+    // Voice models often send the revision they expect to create; only an
+    // older revision can be stale.
     if (
       input.intent !== 'task' &&
       (!previous ||
         previous.callId !== call.id ||
-        previous.revision !== input.revision)
+        (previous.revision !== input.revision &&
+          previous.revision + 1 !== input.revision))
     )
       throw new Error(
         'Correction or cancellation requires the current request revision',
       );
-    if (input.intent === 'task' && input.requestId)
-      throw new Error('New tasks cannot reuse request identities');
     if (previous && TERMINAL.has(previous.state))
       throw new Error('Request is already finished');
     // Work left unfinished by ended calls must not block later calls.

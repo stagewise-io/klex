@@ -33,7 +33,11 @@ import {
   setRealtimeSessionCount,
 } from '@/telemetry-metrics';
 
-import { DELEGATION_TOOL, delegationSchema } from './delegation';
+import {
+  DELEGATION_RECEIPT_NOTE,
+  DELEGATION_TOOL,
+  delegationSchema,
+} from './delegation';
 import type {
   RealtimeModelEvent,
   RealtimeModelSession,
@@ -696,6 +700,7 @@ class RealtimeSessionCoordinatorModule implements RealtimeSessionCoordinator {
           callId: request.callId,
           requestId: request.requestId,
           revision: request.revision,
+          note: DELEGATION_RECEIPT_NOTE,
         },
       };
     } catch {

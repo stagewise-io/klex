@@ -74,6 +74,62 @@ describe('interaction bridge', () => {
     });
   });
 
+  it('accepts the revision a voice model expects to create, but not an older one', () => {
+    const { call, request } = setup();
+    const ahead = call.submit({
+      eventId: 'ahead',
+      intent: 'correction',
+      requestId: request.requestId,
+      revision: 2,
+      text: 'Porto instead',
+    });
+    expect(ahead).toMatchObject({ requestId: request.requestId, revision: 2 });
+    expect(() =>
+      call.submit({
+        eventId: 'stale',
+        intent: 'correction',
+        requestId: request.requestId,
+        revision: 1,
+        text: 'Lisbon again',
+      }),
+    ).toThrow('current request revision');
+    expect(() =>
+      call.submit({
+        eventId: 'far',
+        intent: 'cancel',
+        requestId: request.requestId,
+        revision: 4,
+        text: 'Stop',
+      }),
+    ).toThrow('current request revision');
+  });
+
+  it('folds a task naming a live request into it and starts new work for a finished one', () => {
+    const { call, endpoint, request, output } = setup();
+    expect(
+      call.submit({
+        eventId: 'hotels',
+        intent: 'task',
+        requestId: request.requestId,
+        revision: 1,
+        text: 'Also look for hotels',
+      }),
+    ).toMatchObject({
+      requestId: request.requestId,
+      revision: 2,
+      intent: 'correction',
+    });
+    endpoint.publish({ ...output, revision: 2, kind: 'result' });
+    const fresh = call.submit({
+      eventId: 'car',
+      intent: 'task',
+      requestId: request.requestId,
+      text: 'And a rental car',
+    });
+    expect(fresh.requestId).not.toBe(request.requestId);
+    expect(fresh).toMatchObject({ revision: 1, intent: 'task' });
+  });
+
   it('does not let unfinished work from ended calls block later calls', () => {
     const bridge = createInteraction({ capacity: 1 });
     bridge.registerEndpoint(vi.fn());

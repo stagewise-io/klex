@@ -227,6 +227,45 @@ describe('default-session realtime bridge extension', () => {
     await extension.onClose?.();
   });
 
+  it('reminds Chat once per revision when it idles without answering the voice', async () => {
+    const { deps, extension, call, request, execute, output } = await setup();
+    const reminders = () =>
+      vi
+        .mocked(deps.inbox.send)
+        .mock.calls.filter(
+          ([event]) => event.context.metadata.kind === 'unanswered-voice-work',
+        );
+    extension.onIdle?.([]);
+    expect(reminders()).toHaveLength(1);
+    expect(JSON.stringify(reminders()[0]![0].context.content)).toContain(
+      request.requestId,
+    );
+    extension.onIdle?.([]);
+    expect(reminders()).toHaveLength(1);
+    const revised = call.submit({
+      eventId: 'correct',
+      intent: 'correction',
+      text: 'Find the hotel too',
+      requestId: request.requestId,
+      revision: 1,
+    });
+    extension.onIdle?.([]);
+    expect(reminders()).toHaveLength(2);
+    await execute({ ...output, revision: revised.revision, kind: 'progress' });
+    const next = call.submit({ eventId: 'other', intent: 'task', text: 'x' });
+    await execute({
+      ...output,
+      requestId: next.requestId,
+      revision: next.revision,
+    });
+    extension.onIdle?.([]);
+    expect(reminders()).toHaveLength(2);
+    call.detach();
+    extension.onIdle?.([]);
+    expect(reminders()).toHaveLength(2);
+    await extension.onClose?.();
+  });
+
   it('keeps a freshly revised old request in voice work state', async () => {
     const { extension, call } = await setup();
     const submitted = Array.from({ length: 30 }, (_, index) =>

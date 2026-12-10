@@ -4,6 +4,7 @@ import type { RootLogger } from '@stagewise/logger';
 
 import type { Config } from '@/config';
 import type { IntrospectionScope } from '@/introspection';
+import type { Mcp } from '@/mcp';
 import { SessionInboxUrgency } from '@/session/inbox';
 import type { SessionHistory, SessionHistoryRecorder } from '@/session-history';
 
@@ -169,6 +170,7 @@ describe('ChatSession mid-turn input', () => {
   function createWatermarkSession(
     sessionHistory?: SessionHistory,
     extensionFactories: ExtensionFactory[] = [],
+    mcp: Mcp | null = null,
   ) {
     const session = createChatSession({
       logging: { child: () => logger } as unknown as RootLogger,
@@ -180,7 +182,7 @@ describe('ChatSession mid-turn input', () => {
       } as unknown as Config,
       modelResolver: { resolveModelInfo: () => undefined } as never,
       dataDirectory: '/tmp/klex-chat-session-watermark-test',
-      mcp: null,
+      mcp,
       extensionFactories,
       introspectionScope: createScope(),
       sessionContext: { kind: 'default', name: 'main', sessionId: 'default' },
@@ -415,6 +417,54 @@ describe('ChatSession mid-turn input', () => {
       expect(evidence).toContain('Recent update 29');
       expect(evidence).toContain('inspect');
       expect(evidence).not.toMatch(/PRIVATE_REASONING|RAW_INPUT|RAW_OUTPUT/);
+    } finally {
+      await session.close();
+      createTurn.mockReset();
+    }
+  });
+
+  it('tells the voice what the default agent can reach right now', async () => {
+    const snapshot = vi.fn(async () => ({
+      namespaces: [
+        {
+          name: 'machine',
+          capabilities: [{ name: 'desktop_screenshot' }, { name: 'read' }],
+        },
+        { name: 'idle', capabilities: [] },
+      ],
+    }));
+    const { session } = createWatermarkSession(
+      undefined,
+      [
+        {
+          identifier: 'test/briefing',
+          create: () => ({
+            getSystemPromptPart: () => '<soul>Test identity</soul>',
+          }),
+        },
+      ],
+      { snapshot } as unknown as Mcp,
+    );
+    vi.spyOn(
+      session as unknown as {
+        generateTextForExtension(args: GenerateTextArgs): Promise<unknown>;
+      },
+      'generateTextForExtension',
+    ).mockResolvedValue({
+      success: true,
+      output: { briefing: 'Current situation', startupUserGreeting: 'Hi' },
+      usage: {},
+    });
+    await session.start();
+    try {
+      const prepared = await session.prepareRealtimeContext(leaseRequest());
+      expect(prepared.context.instructions).toContain(
+        '## Capabilities\nConnected now: machine (desktop_screenshot, read); plus JavaScript, memory.',
+      );
+      snapshot.mockRejectedValueOnce(new Error('registry unavailable'));
+      const fallback = await session.prepareRealtimeContext(leaseRequest());
+      expect(fallback.context.instructions).not.toContain('## Capabilities');
+      expect(fallback.context.instructions).toContain('Current situation');
     } finally {
       await session.close();
       createTurn.mockReset();

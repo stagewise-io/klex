@@ -52,11 +52,48 @@ const updateSchema = z
 
 class RealtimeBridgeExtension implements Extension {
   private endpoint: ReturnType<Interaction['registerEndpoint']> | undefined;
+  private reminded = { callId: '', keys: new Set<string>() };
 
   constructor(
     private readonly deps: ExtensionDeps,
     private readonly interaction: Interaction,
   ) {}
+
+  // Chat can finish a turn without telling the voice anything, which leaves
+  // the caller waiting until they speak again. Remind once per revision.
+  onIdle(): undefined {
+    const callId = this.interaction.activeCallId;
+    if (!callId || !this.endpoint) return;
+    if (this.reminded.callId !== callId)
+      this.reminded = { callId, keys: new Set() };
+    const silent = this.interaction
+      .requests()
+      .filter(
+        (request) =>
+          request.callId === callId &&
+          (request.state === 'accepted' ||
+            request.state === 'cancellation-requested') &&
+          !this.reminded.keys.has(`${request.requestId}:${request.revision}`),
+      );
+    if (silent.length === 0) return;
+    for (const { requestId, revision } of silent)
+      this.reminded.keys.add(`${requestId}:${revision}`);
+    this.deps.inbox.send({
+      eventId: `voice:${callId}:unanswered:${randomUUID()}`,
+      sourceEnv: SOURCE,
+      urgency: SessionInboxUrgency.Default,
+      context: {
+        sourceEnv: SOURCE,
+        metadata: { kind: 'unanswered-voice-work', callId },
+        content: [
+          {
+            type: 'text',
+            text: `The caller has heard nothing back on these requests. Check history and tool evidence, then sendRealtimeUpdate: result or failure if finished, progress if still running. Do not repeat actions.\n${JSON.stringify(silent.map(({ requestId, revision, state, text }) => ({ requestId, revision, state, text: text.slice(0, 300) })))}`,
+          },
+        ],
+      },
+    });
+  }
 
   async onStart(): Promise<void> {
     if (this.endpoint) return;

@@ -321,7 +321,7 @@ class GPTLiveSession implements RealtimeModelSession {
         delegation_id: result.executionId,
         content:
           result.status === 'success'
-            ? 'The default agent accepted the request. Work is not complete.'
+            ? 'The default agent accepted the request. Work is not complete; status checks and changes go through delegation.'
             : 'The default agent could not accept the request. Ask for clarification.',
       });
       return;

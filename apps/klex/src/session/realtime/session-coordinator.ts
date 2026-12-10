@@ -69,8 +69,13 @@ export interface RealtimeSessionCoordinatorDependencies {
 }
 
 const TEARDOWN_PHASE_TIMEOUT_MS = 5_000;
-/** Reserved before offer expiry for voice-provider startup and accept. */
-const PICKUP_MARGIN_MS = 3_000;
+/**
+ * Reserved before offer expiry for voice-provider startup and accept. A
+ * briefing that runs to its deadline still leaves this much for the provider
+ * handshake, which can take several seconds.
+ */
+const PICKUP_MARGIN_MS = 7_000;
+const MAX_CONSECUTIVE_DELIVERY_FAILURES = 3;
 
 interface ActiveRealtimeSession {
   key: string;
@@ -535,19 +540,38 @@ class RealtimeSessionCoordinatorModule implements RealtimeSessionCoordinator {
     lease: RealtimeConversationAttachment,
     processor: RealtimeModelSession,
   ): Promise<void> {
+    let failures = 0;
     try {
       for await (const update of lease.updates) {
         if (session.finish || session.controller.signal.aborted) return;
         if (!lease.isCurrent(update)) continue;
         if (!processor.sendDelivery)
           throw new Error('Provider does not implement voice delivery');
-        await processor.sendDelivery(
-          update,
-          () =>
-            !session.finish &&
-            !session.controller.signal.aborted &&
-            lease.isCurrent(update),
-        );
+        // A provider that is gone ends the call through monitorProcessor;
+        // one undelivered fact must not hang up a working call, but a voice
+        // that keeps refusing deliveries can no longer report Chat's work.
+        try {
+          await processor.sendDelivery(
+            update,
+            () =>
+              !session.finish &&
+              !session.controller.signal.aborted &&
+              lease.isCurrent(update),
+          );
+          failures = 0;
+        } catch (error) {
+          if (++failures >= MAX_CONSECUTIVE_DELIVERY_FAILURES) throw error;
+          this.deps.logger.warn(
+            {
+              error,
+              namespace: session.namespace,
+              externalMediaSessionId: session.sessionId,
+              updateSequence: update.sequence,
+              kind: update.kind,
+            },
+            'Realtime voice delivery failed; call continues',
+          );
+        }
       }
     } catch (error) {
       if (!session.controller.signal.aborted)

@@ -175,7 +175,7 @@ describe('ChatSession mid-turn input', () => {
       config: {
         get: () => ({
           officialName: '  Knuth  ',
-          modelSelection: { chat: ['test:model'] },
+          modelSelection: { chat: ['test:model'], compaction: [] },
         }),
       } as unknown as Config,
       modelResolver: { resolveModelInfo: () => undefined } as never,
@@ -525,7 +525,8 @@ describe('ChatSession mid-turn input', () => {
         get: () => ({
           officialName: 'Knuth',
           modelSelection: {
-            chat: [
+            chat: [{ providerId: 'test', modelId: 'test:chat' }],
+            compaction: [
               { providerId: 'test', modelId: 'test:first' },
               { providerId: 'test', modelId: 'test:second' },
             ],

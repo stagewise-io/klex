@@ -145,7 +145,7 @@ it('acknowledges blocking-only delegation once and delivers later facts as conte
       functionCalls: [
         {
           id: 'compat',
-          name: 'think',
+          name: 'act',
           args: { intent: 'task', text: 'Work' },
         },
       ],
@@ -250,7 +250,7 @@ it('keeps the receipt of a cancelled delegation silent', async () => {
   socket.message({
     toolCall: {
       functionCalls: [
-        { id: 'cancelled', name: 'think', args: { intent: 'task', text: 'X' } },
+        { id: 'cancelled', name: 'act', args: { intent: 'task', text: 'X' } },
       ],
     },
   });
@@ -270,7 +270,7 @@ it('closes non-blocking delegation immediately and delivers eventual facts separ
   const { setupMsg, socket, processor, controller } = await activate();
   expect(setupMsg.setup.tools[0].functionDeclarations).toHaveLength(1);
   expect(setupMsg.setup.tools[0].functionDeclarations[0]).toMatchObject({
-    name: 'think',
+    name: 'act',
     behavior: 'NON_BLOCKING',
   });
   socket.message({
@@ -278,7 +278,7 @@ it('closes non-blocking delegation immediately and delivers eventual facts separ
       functionCalls: [
         {
           id: 'delegate',
-          name: 'think',
+          name: 'act',
           args: { intent: 'task', text: 'Look up a train' },
         },
       ],
@@ -391,7 +391,7 @@ describe('Gemini live processor', () => {
       'You are Klex Gemini.',
     );
     const declaration = setupMsg.setup.tools[0].functionDeclarations[0];
-    expect(declaration.name).toBe('think');
+    expect(declaration.name).toBe('act');
     expect(declaration.parameters).toBeUndefined();
     expect(declaration.parametersJsonSchema.properties).toHaveProperty(
       'intent',
@@ -426,7 +426,7 @@ describe('Gemini live processor', () => {
       tools: [{ name: 'useSlackApi', inputSchema }],
     });
     const declaration = setupMsg.setup.tools[0].functionDeclarations[0];
-    expect(declaration.name).toBe('think');
+    expect(declaration.name).toBe('act');
     expect(declaration.parametersJsonSchema).not.toHaveProperty('$defs');
     expect(JSON.stringify(declaration.parametersJsonSchema)).not.toContain(
       '"additionalProperties":{"$ref"',

@@ -206,7 +206,7 @@ describe('GPT-Live client delegation', () => {
     expect((await events.next()).value).toMatchObject({
       type: 'tool-call',
       request: {
-        name: 'think',
+        name: 'act',
         input: { text: 'Find a train' },
       },
     });

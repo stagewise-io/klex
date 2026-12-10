@@ -368,9 +368,7 @@ describe('Gemini live session durability', () => {
     await input.push(frame());
     second.open();
     expect(second.setup.sessionResumption).toEqual({ handle: 'handle-2' });
-    expect(second.setup.tools?.[0]?.functionDeclarations[0]?.name).toBe(
-      'think',
-    );
+    expect(second.setup.tools?.[0]?.functionDeclarations[0]?.name).toBe('act');
     expect(second.setup.contextWindowCompression).toBeDefined();
     // Let the mixer emit the frame while the setup is still pending.
     await new Promise((resolve) => setTimeout(resolve, 80));

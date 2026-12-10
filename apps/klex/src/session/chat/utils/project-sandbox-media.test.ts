@@ -5,6 +5,7 @@ import type { ExtendedUIMessage } from '../message-types';
 import { convertToModelMessagesExtended } from './convert-to-model-messages';
 import {
   MAX_PROJECTED_SANDBOX_IMAGES,
+  measureSandboxOutput,
   projectSandboxToolMedia,
 } from './project-sandbox-media';
 
@@ -142,6 +143,46 @@ describe('projectSandboxToolMedia', () => {
     expect(result.value[0]).toMatchObject({
       text: expect.stringContaining(PIXEL),
     });
+  });
+
+  it('measures results as projected, excluding attached image payloads', () => {
+    const value = {
+      content: [
+        { type: 'text', text: 'Clicked.' },
+        { type: 'image', mimeType: 'image/jpeg', data: PIXEL },
+      ],
+    };
+    const [message] = projectSandboxToolMedia([
+      toolMessage('runInSandbox', value),
+    ]);
+    const result = output(message);
+    if (result.type !== 'content') throw new Error('Expected content output');
+    const first = result.value[0];
+    if (first?.type !== 'text') throw new Error('Expected text item');
+    const projectedJson = first.text.split('\n\n')[0] ?? '';
+    expect(measureSandboxOutput(value)).toEqual({
+      textBytes: Buffer.byteLength(projectedJson),
+      imageBytes: PIXEL.length,
+      images: 1,
+    });
+    expect(measureSandboxOutput('plain')).toEqual({
+      textBytes: 7,
+      imageBytes: 0,
+      images: 0,
+    });
+  });
+
+  it('measures images beyond the projection bound as text', () => {
+    const image = { type: 'image', mimeType: 'image/png', data: PIXEL };
+    const full = measureSandboxOutput(image, MAX_PROJECTED_SANDBOX_IMAGES);
+    expect(full).toEqual({
+      textBytes: Buffer.byteLength(JSON.stringify(image)),
+      imageBytes: 0,
+      images: 0,
+    });
+    expect(
+      measureSandboxOutput(image, MAX_PROJECTED_SANDBOX_IMAGES - 1).images,
+    ).toBe(1);
   });
 
   it('applies during model message conversion', async () => {

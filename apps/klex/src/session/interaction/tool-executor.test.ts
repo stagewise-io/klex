@@ -187,6 +187,99 @@ describe('ToolExecutor', () => {
     ]);
   });
 
+  it('names the MCP calls a failed execution already started', async () => {
+    const executor = createExecutor(async (_input, options) => {
+      const context = options.context as ToolRequestContext;
+      for (const [id, name] of [
+        ['1', 'send'],
+        ['2', 'send'],
+        ['3', 'react'],
+      ] as const)
+        context.onMcpInvocation?.({
+          id,
+          executionId: context.executionId,
+          namespace: 'slack',
+          name,
+          input: {},
+        });
+      throw new Error('Output exceeds 262144 bytes');
+    });
+    const result = await executor.execute({
+      executionId: 'execution-1',
+      name: 'example',
+      input: {},
+    });
+    expect(result).toMatchObject({
+      status: 'error',
+      error:
+        'Output exceeds 262144 bytes\nMCP calls already started before this failure: slack/send ×2, slack/react. They may have taken effect; check before repeating side-effecting calls.',
+    });
+  });
+
+  it('bounds the started MCP call note and counts unrecorded calls', async () => {
+    const executor = createExecutor(async (_input, options) => {
+      const context = options.context as ToolRequestContext;
+      // Invocation evidence keeps 50 entries and counts the rest.
+      for (let index = 0; index < 55; index++)
+        context.onMcpInvocation?.({
+          id: String(index),
+          executionId: context.executionId,
+          namespace: 'ns',
+          name: `tool-${index}`,
+          input: {},
+        });
+      throw new Error('failed');
+    });
+    const result = await executor.execute({
+      executionId: 'execution-1',
+      name: 'example',
+      input: {},
+    });
+    if (result.status !== 'error') throw new Error('Expected an error');
+    expect(result.error).toContain('ns/tool-9, 40 more, 5 unrecorded.');
+    expect(result.error).not.toContain('ns/tool-10');
+  });
+
+  it('keeps errors without started MCP calls unchanged', async () => {
+    const executor = createExecutor(async () => {
+      throw new Error('failed');
+    });
+    await expect(
+      executor.execute({ executionId: 'e', name: 'example', input: {} }),
+    ).resolves.toMatchObject({ status: 'error', error: 'failed' });
+  });
+
+  it('excludes attached sandbox images from the result limit', async () => {
+    const image = {
+      type: 'image',
+      mimeType: 'image/png',
+      data: 'A'.repeat(32),
+    };
+    const executor = new ToolExecutor({
+      logger,
+      tools: {
+        runInSandbox: {
+          inputSchema: jsonSchema({ type: 'object' }),
+          execute: async () => ({ content: [image] }),
+        },
+        example: {
+          inputSchema: jsonSchema({ type: 'object' }),
+          execute: async () => ({ content: [image] }),
+        },
+      },
+      modelMessages: [],
+      sessionId: 'session-1',
+      // 68 bytes once the image is attached, 95 bytes as plain JSON.
+      maxResultBytes: 80,
+    });
+    await expect(
+      executor.execute({ executionId: 'a', name: 'runInSandbox', input: {} }),
+    ).resolves.toMatchObject({ status: 'success' });
+    await expect(
+      executor.execute({ executionId: 'b', name: 'example', input: {} }),
+    ).resolves.toMatchObject({ status: 'error', code: 'result-too-large' });
+  });
+
   it('retains invocation evidence on cancellation and isolates concurrent runtime instances', async () => {
     const started = Promise.withResolvers<void>();
     const cancelled = createExecutor(async (_input, options) => {

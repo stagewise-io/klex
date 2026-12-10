@@ -14,6 +14,40 @@ type ContentOutputItem = Extract<
 interface Projection {
   value: JSONValue;
   images: Array<{ mediaType: string; data: string }>;
+  /** Images already attached by earlier values of the same result. */
+  offset: number;
+}
+
+export interface SandboxOutputSize {
+  /** UTF-8 bytes of the JSON text sent to the model, without image payloads. */
+  textBytes: number;
+  /** Base64 characters of the payloads attached as native images. */
+  imageBytes: number;
+  images: number;
+}
+
+/**
+ * Measures `value` as {@link projectSandboxToolMedia} sends it. Pass the
+ * number of images earlier emissions of the same result already attach.
+ */
+export function measureSandboxOutput(
+  value: JSONValue,
+  projectedImages = 0,
+): SandboxOutputSize {
+  const projection: Projection = {
+    value: null,
+    images: [],
+    offset: projectedImages,
+  };
+  projection.value = project(value, projection);
+  return {
+    textBytes: Buffer.byteLength(JSON.stringify(projection.value), 'utf8'),
+    imageBytes: projection.images.reduce(
+      (total, image) => total + image.data.length,
+      0,
+    ),
+    images: projection.images.length,
+  };
 }
 
 /**
@@ -35,7 +69,7 @@ export function projectSandboxToolMedia(
         part.output.type !== 'json'
       )
         return part;
-      const projection: Projection = { value: null, images: [] };
+      const projection: Projection = { value: null, images: [], offset: 0 };
       projection.value = project(part.output.value, projection);
       if (projection.images.length === 0) return part;
       changed = true;
@@ -69,12 +103,18 @@ function project(value: JSONValue, projection: Projection): JSONValue {
   if (Array.isArray(value))
     return value.map((item: JSONValue) => project(item, projection));
   if (!isJsonObject(value)) return value;
-  if (projection.images.length < MAX_PROJECTED_SANDBOX_IMAGES) {
+  if (
+    projection.offset + projection.images.length <
+    MAX_PROJECTED_SANDBOX_IMAGES
+  ) {
     const image = imageBlock(value);
     if (image) {
       projection.images.push(image);
       const { data: _data, ...rest } = value;
-      return { ...rest, attachment: projection.images.length };
+      return {
+        ...rest,
+        attachment: projection.offset + projection.images.length,
+      };
     }
     const resource = value.type === 'resource' ? value.resource : undefined;
     if (isJsonObject(resource)) {
@@ -84,7 +124,10 @@ function project(value: JSONValue, projection: Projection): JSONValue {
         const { blob: _blob, ...rest } = resource;
         return {
           ...value,
-          resource: { ...rest, attachment: projection.images.length },
+          resource: {
+            ...rest,
+            attachment: projection.offset + projection.images.length,
+          },
         };
       }
     }

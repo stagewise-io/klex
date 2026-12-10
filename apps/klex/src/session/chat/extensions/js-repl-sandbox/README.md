@@ -129,7 +129,8 @@ Fixed limits are exported as `JAVASCRIPT_SANDBOX_LIMITS`:
 - 50 provider requests per execution.
 - 8 concurrent provider requests.
 - 1 MiB serialized provider response.
-- 256 KiB normalized execution result.
+- 256 KiB normalized execution result, excluding attached image payloads.
+- 4 MiB of base64 image payloads attached as native images.
 - 64 MiB Worker old-generation V8 heap and constrained Worker stack.
 
-The result limit applies to the normalized aggregate so repeated small `console.log()` calls cannot bypass it. JSON validation and byte limits are enforced at Worker and parent boundaries. Worker resource limits are defense in depth; QuickJS and the tool-provider boundary provide the primary guest isolation and authority control.
+The result limit applies to the normalized aggregate so repeated small `console.log()` calls cannot bypass it. MCP image blocks and image resource blobs that the chat attaches as native image parts (at most 8 per result) count toward the image limit instead; further images stay JSON text and count as text. Exceeding either limit rejects the execution with an error naming the bytes produced, and discards all of its output. JSON validation and byte limits are enforced at Worker and parent boundaries. Worker resource limits are defense in depth; QuickJS and the tool-provider boundary provide the primary guest isolation and authority control.

@@ -8,6 +8,7 @@ import type { ModuleLogger } from '@stagewise/logger';
 import { isAlwaysForbiddenTelemetryAttribute } from '@/telemetry-policy';
 import {
   createInvocationEvidence,
+  type McpInvocation,
   type ToolRequestContext,
 } from '@/tool-provider';
 
@@ -104,6 +105,43 @@ async function validateToolInput(
   return result.success
     ? { success: true, value: result.data }
     : { success: false, error: result.error.message };
+}
+
+const MAX_NOTED_MCP_CALLS = 10;
+const MAX_NOTED_MCP_NAME_LENGTH = 80;
+
+/**
+ * Names the MCP calls a failed tool call had already started. They ran even
+ * though the tool failed, so repeating the tool call repeats their effects.
+ */
+function startedMcpCallsNote(
+  invocations: readonly McpInvocation[],
+): string | undefined {
+  const counts = new Map<string, number>();
+  let omitted = 0;
+  for (const invocation of invocations) {
+    if (invocation.id === 'omitted-invocation-evidence') {
+      const count = invocation.input.omittedInvocations;
+      omitted += typeof count === 'number' ? count : 1;
+      continue;
+    }
+    const name = `${invocation.namespace}/${invocation.name}`.slice(
+      0,
+      MAX_NOTED_MCP_NAME_LENGTH,
+    );
+    counts.set(name, (counts.get(name) ?? 0) + 1);
+  }
+  if (counts.size === 0 && omitted === 0) return undefined;
+  const names = [...counts].map(([name, count]) =>
+    count === 1 ? name : `${name} ×${count}`,
+  );
+  const listed = names.slice(0, MAX_NOTED_MCP_CALLS);
+  const unlisted = names.length - listed.length;
+  const more = [
+    ...(unlisted > 0 ? [`${unlisted} more`] : []),
+    ...(omitted > 0 ? [`${omitted} unrecorded`] : []),
+  ];
+  return `MCP calls already started before this failure: ${[...listed, ...more].join(', ')}. They may have taken effect; check before repeating side-effecting calls.`;
 }
 
 function errorResult(
@@ -233,8 +271,16 @@ export class ToolExecutor implements SessionToolRuntime {
         'Tool call completed',
       );
       toolSpan.end();
+      const startedCalls =
+        result.status === 'error'
+          ? startedMcpCallsNote(invocations.values())
+          : undefined;
       return {
         ...result,
+        ...(startedCalls !== undefined &&
+          result.status === 'error' && {
+            error: `${result.error}\n${startedCalls}`,
+          }),
         ...(request.name === 'readMemorySection' ||
         request.name === 'recallFromMemory'
           ? { toolName: request.name }
@@ -391,7 +437,7 @@ export class ToolExecutor implements SessionToolRuntime {
         }
         const maxResultBytes =
           this.deps.maxResultBytes ?? DEFAULT_TOOL_RESULT_MAX_BYTES;
-        if (exceedsToolResultLimit(jsonOutput, maxResultBytes)) {
+        if (exceedsToolResultLimit(jsonOutput, maxResultBytes, request.name)) {
           this.deps.logger.warn(
             {
               executionId: request.executionId,

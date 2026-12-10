@@ -55,3 +55,13 @@ klex --create-bot --no-cloud --bot-name Ada
 ```
 
 터미널 UI 없이 실행하려면 `--headless`를 추가합니다. Bot이 작업하려면 제공자, 채팅 모델, Soul을 설정해야 합니다. 새 Bot을 대화형으로 설정하려면 `--headless`를 생략하고 위 설정을 사용합니다. 헤드리스 설정에는 Admin API를 사용합니다. [로컬 접근 및 보안 제한](/bot/guides/observability#access-the-local-admin-api)을 확인하세요. 생성 시 `--data-dir` 또는 `KLEX_DATA_DIR`을 함께 사용할 수 없습니다. 이 옵션들은 기존 Bot을 선택합니다. 헤드리스 Bot을 중지하는 방법은 [Klex Bot 제어하기](/bot/guides/control-and-limits#stop-a-headless-bot)를 참고하세요.
+
+## 제품 분석 끄기
+
+Klex Cloud 없이 실행해도 제품 분석은 꺼지지 않습니다. 릴리스 빌드는 기본적으로 제품 분석을 전송합니다. 끄려면 Klex를 `--no-analytics`와 함께 시작하거나 환경에서 `KLEX_NO_ANALYTICS=1` 또는 `DO_NOT_TRACK=1`을 설정하세요.
+
+```sh
+klex --no-cloud --no-analytics
+```
+
+운영 텔레메트리는 별도이며, 텔레메트리 엔드포인트를 설정하지 않는 한 꺼진 상태로 유지됩니다. 분석을 꺼도 모델 제공자와 MCP 서버 등 Bot의 다른 연결에는 영향이 없습니다. [데이터 개인정보 보호](/ko/cloud/data-privacy#analytics-and-telemetry-for-a-self-hosted-bot)를 참고하세요.

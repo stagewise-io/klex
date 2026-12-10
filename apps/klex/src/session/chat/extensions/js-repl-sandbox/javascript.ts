@@ -11,6 +11,7 @@ import z from 'zod';
 
 import type { ModuleLogger, RootLogger } from '@stagewise/logger';
 
+import { MAX_PROJECTED_SANDBOX_IMAGES } from '@/session/chat/utils/project-sandbox-media';
 import { isAlwaysForbiddenTelemetryAttribute } from '@/telemetry-policy';
 import {
   assertJsonValue,
@@ -19,8 +20,6 @@ import {
   type ToolRequestContext,
   type ToolSnapshot,
 } from '@/tool-provider';
-
-import { MAX_PROJECTED_SANDBOX_IMAGES } from '@/session/chat/utils/project-sandbox-media';
 
 import { assertOutputWithinLimits } from './output-budget';
 import {
@@ -31,7 +30,9 @@ import {
 import { assertSerializedSize, toSerializedError } from './serialization';
 
 export const JAVASCRIPT_SANDBOX_LIMITS = Object.freeze({
-  wallTimeMs: 30_000,
+  cpuTimeMs: 10_000,
+  providerRequestTimeoutMs: 45_000,
+  wallTimeMs: 180_000,
   memoryBytes: 64 * 1024 * 1024,
   stackBytes: 256 * 1024,
   sourceBytes: 64 * 1024,
@@ -43,6 +44,10 @@ export const JAVASCRIPT_SANDBOX_LIMITS = Object.freeze({
   workerOldGenerationMb: 64,
   workerStackMb: 2,
 });
+
+export type JavaScriptSandboxLimits = {
+  [Key in keyof typeof JAVASCRIPT_SANDBOX_LIMITS]: number;
+};
 
 export interface JavaScriptExecution {
   code: string;
@@ -72,6 +77,7 @@ export interface JavaScriptToolDependencies {
   logging: RootLogger;
   provider: ToolProvider;
   workerUrl?: URL;
+  limits?: Partial<JavaScriptSandboxLimits>;
 }
 
 class JavaScriptToolModule implements JavaScriptTool {
@@ -83,36 +89,40 @@ class JavaScriptToolModule implements JavaScriptTool {
   private closed = false;
   sessionId: string | undefined;
 
-  readonly tools = {
-    runInSandbox: {
-      description:
-        'Run JavaScript. Top-level await and return work. Discovery and MCP calls return Promises; await them. console.log captures text; return emits JSON. Awaiting a call alone does not expose its result to you: return the result or log the information you need. Top-level declarations are execution-local; persist state explicitly on globalThis between calls. Enumerate connected MCP namespaces and their tool names from the current runtime snapshot with tools.listNamespaces(options?: { limit?: number }), which resolves to [{ namespace, tools: [name, ...] }], or enumerate every available tool reference with tools.listTools(options?: { namespace?: string, limit?: number }), which resolves to [{ reference: { namespace, name } }]. Those exact namespace and name strings are the references used with tools.describe({ namespace, name }) and mcp[namespace][name](input). When you have a search term, discover with tools.search(query: string, options?: { limit?: number, includeInputSchema?: boolean }), e.g. globalThis.deploymentTools = await tools.search("deployment", { limit: 5, includeInputSchema: true }); return globalThis.deploymentTools; Search resolves to [{ reference: { namespace, name }, description?, inputSchema? }]; input schemas are omitted by default. Empty-query search defaults to 20 results (prefer tools.listNamespaces() or tools.listTools() for lightweight enumeration without descriptions); schema-inclusive search defaults to 5 results, maximum 20; limits must be positive integers. Inspect returned results. If none is relevant, refine the query or enumerate with tools.listNamespaces() / tools.listTools(). In a later execution select a relevant reference from globalThis.deploymentTools and assign its exact namespace and name in that execution. Inspect inputSchema to skip describe; use return await tools.describe({ namespace, name }) for missing schemas, full details or outputSchema. To invoke, assign the selected reference fields to namespace and name and construct input in that execution, then use return await mcp[namespace][name](input) with a JSON object matching the schema. Never guess names or arguments, pass schemas as inputs, or blindly invoke the first match. ' +
-        `Console text plus returned JSON is capped at ${JAVASCRIPT_SANDBOX_LIMITS.maximumOutputBytes / 1024} KiB per execution; up to ${MAX_PROJECTED_SANDBOX_IMAGES} returned MCP images (${JAVASCRIPT_SANDBOX_LIMITS.maximumImageBytes / 1024 / 1024} MiB of base64 in total) are attached outside that cap, and further images count as text. Exceeding a cap fails the execution and discards all its output, so return only the fields, counts or slices you need.`,
-      inputSchema: z.object({
-        code: z
-          .string()
-          .max(JAVASCRIPT_SANDBOX_LIMITS.sourceBytes)
-          .refine(
-            (code) =>
-              Buffer.byteLength(code, 'utf8') <=
-              JAVASCRIPT_SANDBOX_LIMITS.sourceBytes,
-            `Source exceeds ${JAVASCRIPT_SANDBOX_LIMITS.sourceBytes} bytes`,
-          )
-          .describe(
-            `JavaScript to execute, at most ${JAVASCRIPT_SANDBOX_LIMITS.sourceBytes} bytes.`,
-          ),
-      }),
-      outputSchema: z
-        .json()
-        .describe('Console lines and returned JSON, in execution order.'),
-      execute: async ({ code }, options) =>
-        this.execute({
-          code,
-          signal: options.abortSignal,
-          context: options.context as ToolRequestContext | undefined,
+  readonly tools: ReturnType<JavaScriptToolModule['createTools']>;
+
+  private createTools() {
+    return {
+      runInSandbox: {
+        description:
+          'Run JavaScript. Top-level await and return work. Discovery and MCP calls return Promises; await them. console.log captures text; return emits JSON. Awaiting a call alone does not expose its result to you: return the result or log the information you need. Top-level declarations are execution-local; persist state explicitly on globalThis between calls. Enumerate connected MCP namespaces and their tool names from the current runtime snapshot with tools.listNamespaces(options?: { limit?: number }), which resolves to [{ namespace, tools: [name, ...] }], or enumerate every available tool reference with tools.listTools(options?: { namespace?: string, limit?: number }), which resolves to [{ reference: { namespace, name } }]. Those exact namespace and name strings are the references used with tools.describe({ namespace, name }) and mcp[namespace][name](input). When you have a search term, discover with tools.search(query: string, options?: { limit?: number, includeInputSchema?: boolean }), e.g. globalThis.deploymentTools = await tools.search("deployment", { limit: 5, includeInputSchema: true }); return globalThis.deploymentTools; Search resolves to [{ reference: { namespace, name }, description?, inputSchema? }]; input schemas are omitted by default. Empty-query search defaults to 20 results (prefer tools.listNamespaces() or tools.listTools() for lightweight enumeration without descriptions); schema-inclusive search defaults to 5 results, maximum 20; limits must be positive integers. Inspect returned results. If none is relevant, refine the query or enumerate with tools.listNamespaces() / tools.listTools(). In a later execution select a relevant reference from globalThis.deploymentTools and assign its exact namespace and name in that execution. Inspect inputSchema to skip describe; use return await tools.describe({ namespace, name }) for missing schemas, full details or outputSchema. To invoke, assign the selected reference fields to namespace and name and construct input in that execution, then use return await mcp[namespace][name](input) with a JSON object matching the schema. Never guess names or arguments, pass schemas as inputs, or blindly invoke the first match. ' +
+          `Console text plus returned JSON is capped at ${this.limits.maximumOutputBytes / 1024} KiB per execution; up to ${MAX_PROJECTED_SANDBOX_IMAGES} returned MCP images (${this.limits.maximumImageBytes / 1024 / 1024} MiB of base64 in total) are attached outside that cap, and further images count as text. Exceeding a cap fails the execution and discards all its output, so return only the fields, counts or slices you need. ` +
+          `Limits: ${this.limits.cpuTimeMs / 1000}s cumulative synchronous JavaScript CPU time (MCP I/O waits excluded), ${this.limits.providerRequestTimeoutMs / 1000}s per MCP call, and ${this.limits.wallTimeMs / 1000}s overall wall time. MCP responses over ${this.limits.maximumProviderResponseBytes / 1024 / 1024} MiB reject that call. Normal errors and recoverable limits, including output overflows and per-call timeouts, preserve globalThis. Output overflows fail the execution even if caught. Fatal worker resets clear globalThis and explicitly warn in the error message.`,
+        inputSchema: z.object({
+          code: z
+            .string()
+            .max(this.limits.sourceBytes)
+            .refine(
+              (code) =>
+                Buffer.byteLength(code, 'utf8') <= this.limits.sourceBytes,
+              `Source exceeds ${this.limits.sourceBytes} bytes`,
+            )
+            .describe(
+              `JavaScript to execute, at most ${this.limits.sourceBytes} bytes.`,
+            ),
         }),
-    },
-  } satisfies ToolSet;
+        outputSchema: z
+          .json()
+          .describe('Console lines and returned JSON, in execution order.'),
+        execute: async ({ code }, options) =>
+          this.execute({
+            code,
+            signal: options.abortSignal,
+            context: options.context as ToolRequestContext | undefined,
+          }),
+      },
+    } satisfies ToolSet;
+  }
 
   constructor(
     private readonly deps: {
@@ -120,7 +130,10 @@ class JavaScriptToolModule implements JavaScriptTool {
       provider: ToolProvider;
       workerUrl?: URL;
     },
-  ) {}
+    private readonly limits: JavaScriptSandboxLimits,
+  ) {
+    this.tools = this.createTools();
+  }
 
   async start(): Promise<void> {
     if (this.started) return;
@@ -139,14 +152,9 @@ class JavaScriptToolModule implements JavaScriptTool {
   execute(input: JavaScriptExecution): Promise<JsonValue> {
     if (!this.started || this.closed)
       return Promise.reject(new Error('JavaScript tool is not started'));
-    if (
-      Buffer.byteLength(input.code, 'utf8') >
-      JAVASCRIPT_SANDBOX_LIMITS.sourceBytes
-    ) {
+    if (Buffer.byteLength(input.code, 'utf8') > this.limits.sourceBytes) {
       return Promise.reject(
-        new Error(
-          `Source exceeds ${JAVASCRIPT_SANDBOX_LIMITS.sourceBytes} bytes`,
-        ),
+        new Error(`Source exceeds ${this.limits.sourceBytes} bytes`),
       );
     }
     return this.enqueue(() => this.executeNow(input));
@@ -189,8 +197,8 @@ class JavaScriptToolModule implements JavaScriptTool {
     this.workerTempDir = tempDir;
     const worker = new Worker(url, {
       resourceLimits: {
-        maxOldGenerationSizeMb: JAVASCRIPT_SANDBOX_LIMITS.workerOldGenerationMb,
-        stackSizeMb: JAVASCRIPT_SANDBOX_LIMITS.workerStackMb,
+        maxOldGenerationSizeMb: this.limits.workerOldGenerationMb,
+        stackSizeMb: this.limits.workerStackMb,
       },
     });
     this.worker = worker;
@@ -211,6 +219,14 @@ class JavaScriptToolModule implements JavaScriptTool {
         const onMessage = (value: unknown) => {
           try {
             const message = parseWorkerMessage(value);
+            if (message.type === 'failure') {
+              fail(
+                Object.assign(new Error(message.error.message), {
+                  name: message.error.name,
+                }),
+              );
+              return;
+            }
             if (message.type !== 'ready') return;
             cleanup();
             resolve();
@@ -221,7 +237,11 @@ class JavaScriptToolModule implements JavaScriptTool {
         worker.on('message', onMessage);
         worker.once('error', onError);
         worker.once('exit', onExit);
-        worker.postMessage({ type: 'initialize' });
+        worker.postMessage({
+          type: 'initialize',
+          memoryBytes: this.limits.memoryBytes,
+          stackBytes: this.limits.stackBytes,
+        });
       });
       return worker;
     } catch (error) {
@@ -263,6 +283,7 @@ class JavaScriptToolModule implements JavaScriptTool {
       assertJsonValue(snapshot);
       if (abort.signal.aborted) throw abort.signal.reason;
       const worker = await this.ensureWorker();
+      if (abort.signal.aborted) throw abort.signal.reason;
       return await this.runExecution(
         worker,
         executionId,
@@ -290,9 +311,12 @@ class JavaScriptToolModule implements JavaScriptTool {
       let settled = false;
       let requests = 0;
       let concurrent = 0;
-      const deadline = Date.now() + JAVASCRIPT_SANDBOX_LIMITS.wallTimeMs;
+      const deadline = Date.now() + this.limits.wallTimeMs;
+      const pendingCleanups = new Set<() => void>();
       const cleanup = () => {
         clearTimeout(timer);
+        for (const cancel of pendingCleanups) cancel();
+        pendingCleanups.clear();
         worker.off('message', onMessage);
         worker.off('error', onError);
         worker.off('exit', onExit);
@@ -306,14 +330,26 @@ class JavaScriptToolModule implements JavaScriptTool {
         if (settled) return;
         settled = true;
         cleanup();
-        if (invalidate) void this.invalidateWorker();
+        if (invalidate) {
+          const original =
+            error instanceof Error ? error : new Error(String(error));
+          error = Object.assign(
+            new Error(
+              original.message +
+                ' (Sandbox worker was reset and globalThis state was cleared.)',
+              { cause: original },
+            ),
+            { name: original.name },
+          );
+          void this.invalidateWorker();
+        }
         error === undefined ? resolve(result ?? null) : reject(error);
       };
       const invalidate = (error: unknown) => finish(error, undefined, true);
       const timer = setTimeout(() => {
-        abort.abort(new Error('JavaScript execution timed out'));
-        invalidate(new Error('JavaScript execution timed out'));
-      }, JAVASCRIPT_SANDBOX_LIMITS.wallTimeMs);
+        abort.abort(new Error('JavaScript execution wall-time limit exceeded'));
+        invalidate(new Error('JavaScript execution wall-time limit exceeded'));
+      }, this.limits.wallTimeMs);
       const onAbort = () => invalidate(abort.signal.reason);
       const onError = (error: Error) => invalidate(error);
       const onExit = (code: number) =>
@@ -342,34 +378,89 @@ class JavaScriptToolModule implements JavaScriptTool {
         }
         if (message.type === 'complete') {
           try {
-            assertOutputWithinLimits(message.result, JAVASCRIPT_SANDBOX_LIMITS);
+            assertOutputWithinLimits(message.result, this.limits);
             finish(undefined, message.result);
           } catch (error) {
-            invalidate(error);
+            finish(error);
           }
+          return;
+        }
+        const sendError = (error: unknown, code = 'PROVIDER_ERROR') => {
+          if (settled) return;
+          worker.postMessage({
+            type: 'provider-error',
+            executionId,
+            requestId: message.requestId,
+            error: toSerializedError(error, code),
+          });
+        };
+        if (requests >= this.limits.maximumRequests) {
+          sendError(
+            new Error(
+              `Provider request limit exceeded (maximum ${this.limits.maximumRequests} requests per execution)`,
+            ),
+            'SANDBOX_LIMIT_EXCEEDED',
+          );
+          return;
+        }
+        if (concurrent >= this.limits.maximumConcurrentRequests) {
+          sendError(
+            new Error(
+              `Concurrent provider request limit exceeded (maximum ${this.limits.maximumConcurrentRequests} concurrent requests)`,
+            ),
+            'SANDBOX_LIMIT_EXCEEDED',
+          );
           return;
         }
         requests += 1;
         concurrent += 1;
-        if (
-          requests > JAVASCRIPT_SANDBOX_LIMITS.maximumRequests ||
-          concurrent > JAVASCRIPT_SANDBOX_LIMITS.maximumConcurrentRequests
-        ) {
-          invalidate(new Error('Provider request limit exceeded'));
-          return;
-        }
-        void this.dispatch(message.request, {
-          ...contextFrom(executionId, abort, this.sessionId),
-          executionId: outerContext?.executionId ?? executionId,
-          onMcpInvocation: outerContext?.onMcpInvocation,
-          onMcpCall: outerContext?.onMcpCall,
-        })
+        const requestAbort = new AbortController();
+        const interrupted = Promise.withResolvers<never>();
+        const cancelRequest = () => {
+          requestAbort.abort(
+            abort.signal.reason ?? new Error('Execution finished'),
+          );
+          interrupted.reject(requestAbort.signal.reason);
+          release();
+        };
+        const requestTimer = setTimeout(() => {
+          const error = Object.assign(
+            new Error(
+              `Provider request timed out after ${this.limits.providerRequestTimeoutMs}ms`,
+            ),
+            { code: 'PROVIDER_TIMEOUT' },
+          );
+          // Reject the race before notifying a cooperative provider.
+          interrupted.reject(error);
+          requestAbort.abort(error);
+        }, this.limits.providerRequestTimeoutMs);
+        let released = false;
+        const release = () => {
+          if (released) return;
+          released = true;
+          clearTimeout(requestTimer);
+          abort.signal.removeEventListener('abort', cancelRequest);
+          pendingCleanups.delete(cancelRequest);
+          concurrent -= 1;
+        };
+        pendingCleanups.add(cancelRequest);
+        abort.signal.addEventListener('abort', cancelRequest, { once: true });
+        void Promise.race([
+          this.dispatch(message.request, {
+            ...contextFrom(executionId, requestAbort, this.sessionId),
+            executionId: outerContext?.executionId ?? executionId,
+            onMcpInvocation: outerContext?.onMcpInvocation,
+            onMcpCall: outerContext?.onMcpCall,
+          }),
+          interrupted.promise,
+        ])
           .then((result) => {
+            release();
             if (settled) return;
             assertJsonValue(result);
             assertSerializedSize(
               result,
-              JAVASCRIPT_SANDBOX_LIMITS.maximumProviderResponseBytes,
+              this.limits.maximumProviderResponseBytes,
               'Provider response',
             );
             worker.postMessage({
@@ -380,16 +471,8 @@ class JavaScriptToolModule implements JavaScriptTool {
             });
           })
           .catch((error: unknown) => {
-            if (settled) return;
-            worker.postMessage({
-              type: 'provider-error',
-              executionId,
-              requestId: message.requestId,
-              error: toSerializedError(error, 'PROVIDER_ERROR'),
-            });
-          })
-          .finally(() => {
-            concurrent -= 1;
+            release();
+            sendError(error);
           });
       };
 
@@ -403,6 +486,9 @@ class JavaScriptToolModule implements JavaScriptTool {
         source,
         snapshot,
         deadline,
+        cpuTimeMs: this.limits.cpuTimeMs,
+        maximumOutputBytes: this.limits.maximumOutputBytes,
+        maximumImageBytes: this.limits.maximumImageBytes,
       });
     });
   }
@@ -432,7 +518,7 @@ class JavaScriptToolModule implements JavaScriptTool {
         assertJsonValue(request.input);
         assertSerializedSize(
           request.input,
-          JAVASCRIPT_SANDBOX_LIMITS.maximumProviderResponseBytes,
+          this.limits.maximumProviderResponseBytes,
           'Provider invocation input',
         );
         context.signal.throwIfAborted();
@@ -501,12 +587,20 @@ function resolveWorkerUrl(): { url: URL; tempDir?: string } {
 export function createJavaScriptTool(
   deps: JavaScriptToolDependencies,
 ): JavaScriptTool {
-  return new JavaScriptToolModule({
-    logger: deps.logging.child({
-      name: 'javascript-tool',
-      bindings: { module: 'javascript-tool' },
-    }),
-    provider: deps.provider,
-    workerUrl: deps.workerUrl,
-  });
+  const limits = { ...JAVASCRIPT_SANDBOX_LIMITS, ...deps.limits };
+  for (const [name, value] of Object.entries(limits)) {
+    if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0)
+      throw new TypeError(`${name} must be a positive finite number`);
+  }
+  return new JavaScriptToolModule(
+    {
+      logger: deps.logging.child({
+        name: 'javascript-tool',
+        bindings: { module: 'javascript-tool' },
+      }),
+      provider: deps.provider,
+      workerUrl: deps.workerUrl,
+    },
+    limits,
+  );
 }

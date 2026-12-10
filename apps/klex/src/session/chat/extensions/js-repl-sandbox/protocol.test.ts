@@ -13,9 +13,63 @@ describe('JavaScript sandbox protocol', () => {
         executionId: 'execution-2',
         source: 'console.log(null)',
         deadline: 1,
+        cpuTimeMs: 80,
         snapshot: { namespaces: [] },
       }).type,
     ).toBe('execute');
+  });
+
+  it.each([0, -1, NaN, Infinity, '80', null])(
+    'rejects invalid budgets %s',
+    (value) => {
+      for (const field of [
+        'cpuTimeMs',
+        'maximumOutputBytes',
+        'maximumImageBytes',
+      ]) {
+        expect(() =>
+          parseParentMessage({
+            type: 'execute',
+            executionId: 'e',
+            source: 'return 1',
+            snapshot: { namespaces: [] },
+            deadline: 1,
+            cpuTimeMs: 80,
+            [field]: value,
+          }),
+        ).toThrow();
+      }
+      for (const field of ['memoryBytes', 'stackBytes']) {
+        expect(() =>
+          parseParentMessage({ type: 'initialize', [field]: value }),
+        ).toThrow();
+      }
+    },
+  );
+
+  it('requires a CPU budget and preserves optional overrides', () => {
+    const message = {
+      type: 'execute',
+      executionId: 'e',
+      source: 'return 1',
+      snapshot: { namespaces: [] },
+      deadline: 1,
+    };
+    expect(() => parseParentMessage(message)).toThrow(/cpuTimeMs/);
+    expect(
+      parseParentMessage({
+        ...message,
+        cpuTimeMs: 80,
+        maximumOutputBytes: 128,
+      }),
+    ).toEqual({ ...message, cpuTimeMs: 80, maximumOutputBytes: 128 });
+    expect(
+      parseParentMessage({
+        type: 'initialize',
+        memoryBytes: 1024,
+        stackBytes: 512,
+      }),
+    ).toEqual({ type: 'initialize', memoryBytes: 1024, stackBytes: 512 });
   });
 
   it('parses correlated provider requests', () => {

@@ -19,6 +19,7 @@ export interface QuickJsExecutionOptions extends OutputLimits {
   source: string;
   snapshot: ToolSnapshotMessage;
   deadline: number;
+  cpuTimeMs: number;
   isAborted?(): boolean;
   request(request: ProviderRequest): Promise<JsonValue>;
 }
@@ -131,12 +132,42 @@ class PersistentQuickJsRuntimeModule implements PersistentQuickJsRuntime {
       throw new FatalQuickJsError('QuickJS runtime is disposed');
     if (this.active) throw new FatalQuickJsError('QuickJS runtime is busy');
     this.active = true;
-    this.setInterruptHandler(
-      () => options.isAborted?.() === true || Date.now() >= options.deadline,
-    );
+    let cpuElapsedMs = 0;
+    let cpuSliceStart: number | undefined;
+    const limitError = (): FatalQuickJsError | undefined => {
+      if (options.isAborted?.() === true)
+        return new FatalQuickJsError('JavaScript execution cancelled');
+      if (Date.now() >= options.deadline)
+        return new FatalQuickJsError(
+          'JavaScript execution wall-time limit exceeded',
+        );
+      if (
+        cpuElapsedMs +
+          (cpuSliceStart === undefined
+            ? 0
+            : performance.now() - cpuSliceStart) >=
+        options.cpuTimeMs
+      )
+        return new FatalQuickJsError(
+          `JavaScript CPU time limit exceeded (${options.cpuTimeMs}ms)`,
+        );
+      return undefined;
+    };
+    const runSync = <T>(operation: () => T): T => {
+      if (cpuSliceStart !== undefined) return operation();
+      cpuSliceStart = performance.now();
+      try {
+        return operation();
+      } finally {
+        cpuElapsedMs += performance.now() - cpuSliceStart;
+        cpuSliceStart = undefined;
+      }
+    };
+    this.setInterruptHandler(() => limitError() !== undefined);
     const output = new OutputBudget(options);
     let wake: (() => void) | undefined;
     const bridge: NamespaceBridge = {
+      runSync,
       request: (request) => {
         const promise = options.request(request);
         void promise.then(
@@ -154,41 +185,50 @@ class PersistentQuickJsRuntimeModule implements PersistentQuickJsRuntime {
     };
 
     try {
-      this.namespace.activate(options.snapshot, bridge);
+      runSync(() => this.namespace.activate(options.snapshot, bridge));
       const source = createExecutionSource(options.source);
-      const promiseHandle = this.context.evalCode(source, 'sandbox.js');
+      const promiseHandle = runSync(() =>
+        this.context.evalCode(source, 'sandbox.js'),
+      );
       try {
         while (true) {
           if (this.disposed)
             throw new FatalQuickJsError('QuickJS runtime is disposed');
-          executeJobs(this.context);
-          const status = promiseHandle.promiseState;
+          const exceeded = limitError();
+          if (exceeded) throw exceeded;
+          runSync(() => executeJobs(this.context));
+          const status = runSync(() => promiseHandle.promiseState);
           if (status !== 0) {
-            const state = await this.context.resolvePromise(promiseHandle);
+            const state = await runSync(() =>
+              this.context.resolvePromise(promiseHandle),
+            );
             if ('error' in state) {
               try {
-                throw extractError(this.context, state.error);
+                throw runSync(() => extractError(this.context, state.error));
               } finally {
                 state.error.dispose();
               }
             }
             try {
-              const serializedReturn = this.context.dump(state.value);
-              if (serializedReturn !== undefined) {
-                if (typeof serializedReturn !== 'string')
-                  throw new Error('Invalid serialized return value');
-                output.append(JSON.parse(serializedReturn));
-              }
+              runSync(() => {
+                const serializedReturn = this.context.dump(state.value);
+                if (serializedReturn !== undefined) {
+                  if (typeof serializedReturn !== 'string')
+                    throw new Error('Invalid serialized return value');
+                  output.append(JSON.parse(serializedReturn));
+                }
+              });
             } finally {
               state.value.dispose();
             }
             break;
           }
-          if (Date.now() >= options.deadline)
-            throw new FatalQuickJsError('JavaScript execution timed out');
           await new Promise<void>((resolve) => {
-            wake = resolve;
-            setTimeout(resolve, 5);
+            const timer = setTimeout(resolve, 5);
+            wake = () => {
+              clearTimeout(timer);
+              resolve();
+            };
           });
           wake = undefined;
         }
@@ -196,8 +236,11 @@ class PersistentQuickJsRuntimeModule implements PersistentQuickJsRuntime {
         promiseHandle.dispose();
       }
 
+      const exceeded = limitError();
+      if (exceeded) throw exceeded;
       return output.result();
-    } catch (error) {
+    } catch (caught) {
+      let error = caught;
       if (error instanceof JSException) {
         const exception = error;
         try {
@@ -206,6 +249,8 @@ class PersistentQuickJsRuntimeModule implements PersistentQuickJsRuntime {
           exception.dispose();
         }
       }
+      const exceeded = limitError();
+      if (exceeded) throw exceeded;
       if (error instanceof FatalQuickJsError) throw error;
       if (
         (error instanceof Error &&
@@ -213,7 +258,7 @@ class PersistentQuickJsRuntimeModule implements PersistentQuickJsRuntime {
           error.message === 'interrupted') ||
         Date.now() >= options.deadline
       )
-        throw new FatalQuickJsError('JavaScript execution timed out');
+        throw new FatalQuickJsError('JavaScript execution interrupted');
       throw error;
     } finally {
       this.namespace.deactivate();

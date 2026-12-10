@@ -56,6 +56,7 @@ async function handleMessage(message: ParentMessage): Promise<void> {
       request.reject(
         Object.assign(new Error(message.error.message), {
           name: message.error.name,
+          code: message.error.code,
         }),
       );
     return;
@@ -68,8 +69,9 @@ async function handleMessage(message: ParentMessage): Promise<void> {
     }
     try {
       runtime = await createQuickJsRuntime({
-        memoryBytes: JAVASCRIPT_SANDBOX_LIMITS.memoryBytes,
-        stackBytes: JAVASCRIPT_SANDBOX_LIMITS.stackBytes,
+        memoryBytes:
+          message.memoryBytes ?? JAVASCRIPT_SANDBOX_LIMITS.memoryBytes,
+        stackBytes: message.stackBytes ?? JAVASCRIPT_SANDBOX_LIMITS.stackBytes,
       });
       post({ type: 'ready' });
     } catch (error) {
@@ -97,8 +99,13 @@ async function handleMessage(message: ParentMessage): Promise<void> {
       source: message.source,
       snapshot: message.snapshot,
       deadline: message.deadline,
-      maximumOutputBytes: JAVASCRIPT_SANDBOX_LIMITS.maximumOutputBytes,
-      maximumImageBytes: JAVASCRIPT_SANDBOX_LIMITS.maximumImageBytes,
+      cpuTimeMs: message.cpuTimeMs,
+      maximumOutputBytes:
+        message.maximumOutputBytes ??
+        JAVASCRIPT_SANDBOX_LIMITS.maximumOutputBytes,
+      maximumImageBytes:
+        message.maximumImageBytes ??
+        JAVASCRIPT_SANDBOX_LIMITS.maximumImageBytes,
       request: (request) => requestProvider(message.executionId, request),
     });
     post({ type: 'complete', executionId: message.executionId, result });

@@ -35,13 +35,16 @@ export type ProviderRequest =
     };
 
 export type ParentMessage =
-  | { type: 'initialize' }
+  | { type: 'initialize'; memoryBytes?: number; stackBytes?: number }
   | {
       type: 'execute';
       executionId: string;
       source: string;
       snapshot: ToolSnapshotMessage;
       deadline: number;
+      cpuTimeMs: number;
+      maximumOutputBytes?: number;
+      maximumImageBytes?: number;
     }
   | {
       type: 'provider-response';
@@ -78,11 +81,20 @@ export function parseParentMessage(value: unknown): ParentMessage {
     throw new Error('Invalid parent message');
   switch (value.type) {
     case 'initialize':
-      return { type: 'initialize' };
+      if (value.memoryBytes !== undefined)
+        assertPositive(value.memoryBytes, 'memoryBytes');
+      if (value.stackBytes !== undefined)
+        assertPositive(value.stackBytes, 'stackBytes');
+      return value as unknown as ParentMessage;
     case 'execute':
       assertString(value.executionId, 'executionId');
       assertString(value.source, 'source');
       assertNumber(value.deadline, 'deadline');
+      assertPositive(value.cpuTimeMs, 'cpuTimeMs');
+      if (value.maximumOutputBytes !== undefined)
+        assertPositive(value.maximumOutputBytes, 'maximumOutputBytes');
+      if (value.maximumImageBytes !== undefined)
+        assertPositive(value.maximumImageBytes, 'maximumImageBytes');
       assertSnapshot(value.snapshot);
       return value as unknown as ParentMessage;
     case 'provider-response':
@@ -191,4 +203,9 @@ function assertNumber(value: unknown, name: string): asserts value is number {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function assertPositive(value: unknown, name: string): asserts value is number {
+  assertNumber(value, name);
+  if (value <= 0) throw new Error(`${name} must be positive`);
 }

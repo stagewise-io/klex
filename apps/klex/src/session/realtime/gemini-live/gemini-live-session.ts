@@ -640,6 +640,8 @@ export class GeminiLiveSession implements RealtimeModelSession {
     }
     // Deferred so a switch cannot drop the rest of this message.
     let interactionIdled = false;
+    // Output after `interrupted` in one message belongs to the cut-off turn.
+    let interrupted = false;
     for (const event of events) {
       if (token !== this.connectionToken || this.settled) return;
       switch (event.type) {
@@ -669,6 +671,7 @@ export class GeminiLiveSession implements RealtimeModelSession {
           return;
         }
         case 'interrupted':
+          interrupted = true;
           this.modelTurnActive = false;
           this.interactionInProgress = false;
           this.interrupt();
@@ -685,15 +688,17 @@ export class GeminiLiveSession implements RealtimeModelSession {
           });
           break;
         case 'model-thought':
-          this.markModelOutput();
+          if (!interrupted) this.markModelOutput();
           break;
         case 'output-transcript':
+          if (interrupted) break;
           this.markModelOutput();
           this.activeTranscript =
             (this.activeTranscript ?? '') + event.transcript;
           break;
         case 'output-audio-delta': {
           if (!this.connectionReady) this.handleSetupComplete(token, true);
+          if (interrupted) break;
           this.markModelOutput();
           const generation = this.generation;
           let decoded: Uint8Array;
@@ -891,6 +896,8 @@ export class GeminiLiveSession implements RealtimeModelSession {
     this.armDebugTimers(token);
     // After gap audio and replay, so the frame lands in the current turn.
     this.videoInput?.connectionReady({ flushDescriptions: !modelSpeaking });
+    // Held facts are revalidated now rather than replayed as of the drop.
+    if (!modelSpeaking) this.flushScheduled();
     outage.ready.resolve();
   }
 
@@ -1094,8 +1101,6 @@ export class GeminiLiveSession implements RealtimeModelSession {
       this.interactionInProgress = false;
       this.liveCallIds = new Set();
       this.finishAssistantTranscript(true);
-      // Tracked as unconfirmed, so the replacement connection replays them.
-      this.flushScheduled();
       this.span.addEvent('gemini_live.reconnect_started', {
         'gemini_live.reconnect.reason': reason,
         'gemini_live.connection': this.connectionCount,

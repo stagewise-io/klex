@@ -49,7 +49,7 @@ Das Hosting bestimmt, wo der Bot läuft und seine Daten speichert. Ein selbst ge
 - **Modelle:** Prüfen Sie, welche Modellanbieter und Endpunkte der Bot verwendet, und lesen Sie deren Datenschutzrichtlinien. Modellanfragen können Informationen aus der Arbeit des Bots enthalten. Siehe [Modelle](/de/bot/concepts/models).
 - **Verbundene Dienste:** MCP-Server und ihre verbundenen Apps können Daten mit dem Bot austauschen. Prüfen Sie jede Verbindung, die Berechtigungen des Kontos und die Richtlinien des Dienstes. Siehe [MCP und Klex Bots](/de/bot/concepts/mcp) und [Klex Bots sicher verwenden](/de/guides/secure-bot-usage).
 - **Analytik und Telemetrie:** Das sind getrennte Systeme. Prüfen Sie bei einem selbst gehosteten Bot die Prozessoptionen und die Umgebung, einschließlich eines eventuell konfigurierten Telemetrie-Endpunkts. Siehe [Datenschutz](/de/cloud/data-privacy) für die Einstellungen und die Verarbeitung durch Cloud.
-- **Updates:** Eine vom Installer verwaltete Installation prüft bei GitHub auf neue Releases, während die interaktive Anwendung läuft, und häufiger, wenn automatische Updates aktiviert sind. Siehe [Updates](/de/bot/reliability/updates).
+- **Updates:** Eine vom Installer verwaltete Installation prüft beim Start der interaktiven Anwendung und danach alle vier Stunden bei GitHub auf neue Releases. Mit aktivierten automatischen Updates prüft sie alle fünf Minuten. Siehe [Updates](/de/bot/reliability/updates).
 
 <a id="manage-access-and-stop-a-bot"></a>
 

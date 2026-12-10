@@ -149,7 +149,7 @@ it('exposes only delegation and waits for idle before speaking supplied results'
   const { update, socket, processor, controller } =
     await activate(preparedContext);
   expect(update.session.tools).toHaveLength(1);
-  expect(update.session.tools[0].name).toBe('think');
+  expect(update.session.tools[0].name).toBe('act');
   socket.message({ type: 'response.created', response: { id: 'speaking' } });
   const delivery = {
     callId: 'call',
@@ -915,7 +915,7 @@ describe('OpenAI realtime processor', () => {
     });
     expect(update.session.tool_choice).toBe('auto');
     expect(update.session.tools).toHaveLength(1);
-    expect(update.session.tools[0].name).toBe('think');
+    expect(update.session.tools[0].name).toBe('act');
   });
 
   it('includes voice visibility rules without a prepared context', async () => {

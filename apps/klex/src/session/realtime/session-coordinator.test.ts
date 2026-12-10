@@ -189,7 +189,7 @@ describe('realtime attachment coordinator', () => {
       eventId: 'long',
       request: {
         executionId: 'long',
-        name: 'think',
+        name: 'act',
         input: { intent: 'task', text: 'x'.repeat(16_000) },
       },
     });
@@ -399,8 +399,8 @@ describe('realtime attachment coordinator', () => {
     await h.notify('session-offered');
     const processor = await h.processors.nextProcessor();
     for (const [id, name, text] of [
-      ['one', 'think', 'Find a train'],
-      ['two', 'think', 'Thursday instead'],
+      ['one', 'act', 'Find a train'],
+      ['two', 'act', 'Thursday instead'],
       ['forbidden', 'deleteFiles', 'Delete files'],
     ]) {
       await processor.emit({
@@ -437,7 +437,7 @@ describe('realtime attachment coordinator', () => {
       eventId: 'task',
       request: {
         executionId: 'task',
-        name: 'think',
+        name: 'act',
         input: { intent: 'task', text: 'Look up time' },
       },
     };
@@ -520,7 +520,7 @@ describe('realtime attachment coordinator', () => {
       eventId: 'late-hangup',
       request: {
         executionId: 'late-hangup',
-        name: 'think',
+        name: 'act',
         input: { intent: 'task', text: 'Say goodbye and hang up' },
       },
     });

@@ -28,6 +28,7 @@ import {
 import { headText } from '@/shared-utilities/text';
 
 import { monitorRealtimeAudio } from '../audio-telemetry';
+import { DELEGATION_TOOL } from '../delegation';
 import type {
   RealtimeModelEvent,
   RealtimeModelSession,
@@ -511,7 +512,7 @@ class GPTLiveSession implements RealtimeModelSession {
               eventId: event.eventId,
               request: {
                 executionId: event.delegationId,
-                name: 'think',
+                name: DELEGATION_TOOL.name,
                 input: { intent: 'task', text },
               },
             });

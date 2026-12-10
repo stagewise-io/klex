@@ -14,9 +14,9 @@ export const delegationSchema = z.object({
 });
 
 export const DELEGATION_TOOL: InteractionToolDescriptor = {
-  name: 'think',
+  name: 'act',
   description:
-    'Submit a specific question or caller intent to your internal thinking/action engine. Include relevant caller context, not execution-tool names. For correction/cancel supply current requestId and revision. Returns acceptance and request identity; answer arrives separately.',
+    'Your only way to do anything beyond talking: send messages, use tools, look things up, recall or store memory, judge, end the call. Pass the specific request and relevant caller context, not execution-tool names. For correction/cancel supply current requestId and revision. Returns acceptance and request identity; the result arrives separately.',
   inputSchema: z.toJSONSchema(delegationSchema),
 };
 

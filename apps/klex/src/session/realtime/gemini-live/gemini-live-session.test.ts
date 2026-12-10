@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import type { RootLogger } from '@stagewise/logger';
 
+import type { ResolvedGeminiLiveConfig } from '@/config';
 import type { AudioFrame, AudioSource } from '@/media-transport';
 import { BoundedAsyncQueue } from '@/media-transport/async-queue';
 import type { SessionInboxEvent } from '@/session/inbox';
@@ -81,11 +82,16 @@ async function setup(
   startupTimeoutMs = 1_000,
   contextOverride?: Partial<PreparedInferenceContext>,
   voiceId?: string,
+  configOverride?: Partial<ResolvedGeminiLiveConfig>,
 ) {
   const socket = new FakeSocket();
   const factory = createGeminiLiveProcessorFactory({
     logging,
-    config: { ...config, ...(voiceId !== undefined && { voiceId }) },
+    config: {
+      ...config,
+      ...(voiceId !== undefined && { voiceId }),
+      ...configOverride,
+    },
     startupTimeoutMs,
     connect: () => socket,
   });
@@ -121,8 +127,16 @@ async function setup(
   return { socket, promise, controller };
 }
 
-async function activate(contextOverride?: Partial<PreparedInferenceContext>) {
-  const harness = await setup(1_000, contextOverride);
+async function activate(
+  contextOverride?: Partial<PreparedInferenceContext>,
+  configOverride?: Partial<ResolvedGeminiLiveConfig>,
+) {
+  const harness = await setup(
+    1_000,
+    contextOverride,
+    undefined,
+    configOverride,
+  );
   harness.socket.open();
   const setupMsg = JSON.parse(harness.socket.sent[0] ?? '{}');
   harness.socket.message({ setupComplete: {} });
@@ -462,6 +476,87 @@ describe('Gemini live processor', () => {
       await processor.close();
     }
     expect(await eventsIterator.next()).toMatchObject({ done: true });
+  });
+
+  it('omits thinkingConfig and tool behavior for gemini-3.8-live', async () => {
+    const { setupMsg, processor } = await activate(undefined, {
+      thinkingLevel: 'high',
+    });
+    expect(setupMsg.setup.generationConfig).not.toHaveProperty(
+      'thinkingConfig',
+    );
+    expect(setupMsg.setup.tools[0].functionDeclarations[0]).not.toHaveProperty(
+      'behavior',
+    );
+    expect(warn).toHaveBeenCalledWith(
+      expect.objectContaining({ modelId: 'gemini-3.8-live' }),
+      expect.stringContaining('does not accept thinkingLevel'),
+    );
+    await processor.close();
+  });
+
+  it('sends the required thinking level and non-blocking tools for extended thinking', async () => {
+    for (const [thinkingLevel, expected] of [
+      [undefined, 'LOW'],
+      ['high', 'HIGH'],
+    ] as const) {
+      const { setupMsg, processor } = await activate(undefined, {
+        modelId: 'gemini-3.8-live-extended-thinking',
+        ...(thinkingLevel !== undefined && { thinkingLevel }),
+      });
+      expect(setupMsg.setup.model).toBe(
+        'models/gemini-3.8-live-extended-thinking',
+      );
+      expect(setupMsg.setup.generationConfig.thinkingConfig).toEqual({
+        thinkingLevel: expected,
+      });
+      expect(setupMsg.setup.tools[0].functionDeclarations[0].behavior).toBe(
+        'NON_BLOCKING',
+      );
+      await processor.close();
+    }
+  });
+
+  it('keeps the turn open while background reasoning is in progress', async () => {
+    const { socket, processor } = await activate(undefined, {
+      modelId: 'gemini-3.8-live-extended-thinking',
+    });
+    const eventsIterator = processor.events[Symbol.asyncIterator]();
+    const handleUpdate = {
+      sessionResumptionUpdate: { resumable: true, newHandle: 'handle-1' },
+    };
+    try {
+      socket.message({
+        serverContent: {
+          outputTranscription: { text: 'Checking now.' },
+          turnComplete: true,
+          interactionStatus: 'IN_PROGRESS',
+        },
+      });
+      expect(await eventsIterator.next()).toMatchObject({
+        value: { type: 'assistant-transcript', text: 'Checking now.' },
+      });
+
+      socket.message({ goAway: { timeLeft: '30s' } });
+      socket.message(handleUpdate);
+      expect(socket.close).not.toHaveBeenCalled();
+
+      socket.message({
+        serverContent: {
+          outputTranscription: { text: 'It is sunny.' },
+        },
+      });
+      socket.message(handleUpdate);
+      socket.message({
+        serverContent: { turnComplete: true, interactionStatus: 'IDLE' },
+      });
+      expect(await eventsIterator.next()).toMatchObject({
+        value: { type: 'assistant-transcript', text: 'It is sunny.' },
+      });
+      expect(socket.close).toHaveBeenCalledOnce();
+    } finally {
+      await processor.close();
+    }
   });
 
   it('handles turn completion with full assistant transcript', async () => {

@@ -46,6 +46,7 @@ import {
   type GeminiContentTurn,
   toGeminiContentTurns,
 } from './conversation-items';
+import { type GeminiLiveThinking, geminiLiveThinking } from './thinking';
 import { GeminiLiveVideoInput } from './video-input';
 import {
   type GeminiLiveServerEvent,
@@ -256,6 +257,8 @@ export class GeminiLiveSession implements RealtimeModelSession {
   private audioSinceHandle: string[] = [];
   private droppedAudioChunks = 0;
   private modelTurnActive = false;
+  /** Background reasoning continues past `turnComplete` until the server reports idle. */
+  private interactionInProgress = false;
   private awaitingResponse = false;
   private outputBuffer = new Uint8Array(0);
   private outputWork = Promise.resolve();
@@ -267,6 +270,7 @@ export class GeminiLiveSession implements RealtimeModelSession {
   private settled = false;
   private readySettled = false;
   private readonly startupTimer: ReturnType<typeof setTimeout>;
+  private readonly thinking: GeminiLiveThinking;
 
   readonly audioInputs = {
     attach: (source: AudioSource) => this.attachSource(source),
@@ -288,6 +292,17 @@ export class GeminiLiveSession implements RealtimeModelSession {
     private readonly debug: GeminiLiveDebugOptions = {},
     video = false,
   ) {
+    this.thinking = geminiLiveThinking(config.modelId, config.thinkingLevel);
+    if (this.thinking.adjustment !== undefined)
+      logger.warn(
+        { modelId: config.modelId, thinkingLevel: config.thinkingLevel },
+        `Gemini live thinkingLevel adjusted: ${this.thinking.adjustment}`,
+      );
+    if (this.thinking.thinkingLevel !== undefined)
+      span.setAttribute(
+        'gemini_live.thinking_level',
+        this.thinking.thinkingLevel,
+      );
     this.videoInput = video
       ? new GeminiLiveVideoInput({
           sendFrame: (message) => this.sendLive(message),
@@ -501,6 +516,9 @@ export class GeminiLiveSession implements RealtimeModelSession {
               },
             },
           }),
+          ...(this.thinking.thinkingLevel !== undefined && {
+            thinkingConfig: { thinkingLevel: this.thinking.thinkingLevel },
+          }),
         },
         inputAudioTranscription: {},
         outputAudioTranscription: {},
@@ -525,6 +543,9 @@ export class GeminiLiveSession implements RealtimeModelSession {
                 name: tool.name,
                 ...(tool.description !== undefined && {
                   description: tool.description,
+                }),
+                ...(this.thinking.backgroundReasoning && {
+                  behavior: 'NON_BLOCKING',
                 }),
                 // Gemini Live rejects the same required ref loops as
                 // generateContent, so declare tools the same safe way.
@@ -645,11 +666,19 @@ export class GeminiLiveSession implements RealtimeModelSession {
             .catch((error: unknown) => this.fail(error));
           break;
         }
+        case 'interaction-status': {
+          const wasInProgress = this.interactionInProgress;
+          this.interactionInProgress = event.inProgress;
+          if (wasInProgress && !event.inProgress) {
+            this.finishAssistantTranscript(false);
+            this.finishInteraction();
+            this.maybeReconnectForGoAway();
+          }
+          break;
+        }
         case 'turn-complete':
-          this.modelTurnActive = false;
-          this.awaitingResponse = false;
           this.finishAssistantTranscript(false);
-          this.videoInput?.modelIdle();
+          if (!this.interactionInProgress) this.finishInteraction();
           break;
         case 'tool-call':
           this.markModelOutput();
@@ -700,6 +729,12 @@ export class GeminiLiveSession implements RealtimeModelSession {
           break;
       }
     }
+  }
+
+  private finishInteraction(): void {
+    this.modelTurnActive = false;
+    this.awaitingResponse = false;
+    this.videoInput?.modelIdle();
   }
 
   private markModelOutput(): void {
@@ -889,6 +924,7 @@ export class GeminiLiveSession implements RealtimeModelSession {
       this.goAwayPending &&
       !this.outage &&
       !this.modelTurnActive &&
+      !this.interactionInProgress &&
       this.pendingToolCalls.size === 0 &&
       this.handleCurrent
     )
@@ -985,6 +1021,7 @@ export class GeminiLiveSession implements RealtimeModelSession {
       // Audio already received keeps playing; only the turn bookkeeping of
       // the lost connection is closed out.
       this.modelTurnActive = false;
+      this.interactionInProgress = false;
       this.liveCallIds = new Set();
       this.finishAssistantTranscript(true);
       this.span.addEvent('gemini_live.reconnect_started', {

@@ -50,11 +50,23 @@ export interface ResolvedOpenAIRealtimeConfig {
   websocketUrl: string;
 }
 
+export const GEMINI_LIVE_THINKING_LEVELS = [
+  'minimal',
+  'low',
+  'medium',
+  'high',
+] as const;
+
+export type GeminiLiveThinkingLevel =
+  (typeof GEMINI_LIVE_THINKING_LEVELS)[number];
+
 export interface ResolvedGeminiLiveConfig {
   voiceId?: string;
   modelId: string;
   apiKey: string;
   websocketUrl: string;
+  /** From `providerOptions.google.live.thinkingLevel`; the session applies model limits. */
+  thinkingLevel?: GeminiLiveThinkingLevel;
 }
 
 export interface ResolvedOpenAILiveConfig {
@@ -395,6 +407,9 @@ class ConfigModule implements Config {
       const baseUrl =
         stringSetting(resolved.settings, 'baseUrl') ??
         'https://generativelanguage.googleapis.com';
+      const thinkingLevel = resolveGeminiLiveThinkingLevel(
+        resolved.providerOptions,
+      );
       return {
         kind: 'gemini-live',
         model,
@@ -405,6 +420,7 @@ class ConfigModule implements Config {
           modelId: resolved.modelId,
           apiKey,
           websocketUrl: geminiLiveWebSocketUrl(baseUrl, apiKey),
+          ...(thinkingLevel !== undefined && { thinkingLevel }),
         },
       };
     }
@@ -747,6 +763,30 @@ function resolveOpenAILiveResponsesModel(
     );
   }
   return responsesModelId;
+}
+
+function resolveGeminiLiveThinkingLevel(
+  providerOptions:
+    | Readonly<Record<string, Record<string, unknown>>>
+    | undefined,
+): GeminiLiveThinkingLevel | undefined {
+  const live = providerOptions?.google?.live;
+  if (live === undefined) return undefined;
+  if (typeof live !== 'object' || live === null || Array.isArray(live)) {
+    throw new ConfigValidationError(
+      'Gemini Live provider option must be an object',
+    );
+  }
+  const thinkingLevel = (live as Record<string, unknown>).thinkingLevel;
+  if (thinkingLevel === undefined) return undefined;
+  const normalized =
+    typeof thinkingLevel === 'string' ? thinkingLevel.toLowerCase() : '';
+  if (!GEMINI_LIVE_THINKING_LEVELS.some((level) => level === normalized)) {
+    throw new ConfigValidationError(
+      `Gemini Live thinkingLevel must be one of ${GEMINI_LIVE_THINKING_LEVELS.join(', ')}`,
+    );
+  }
+  return normalized as GeminiLiveThinkingLevel;
 }
 
 /**

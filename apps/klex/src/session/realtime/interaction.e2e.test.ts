@@ -128,7 +128,10 @@ describe('voice work through the configured default model', () => {
           config: {
             get: () => ({
               officialName: 'Knuth',
-              modelSelection: { chat: ['default-provider:configured-chat'] },
+              modelSelection: {
+                chat: ['default-provider:configured-chat'],
+                compaction: [],
+              },
             }),
           } as unknown as Config,
           modelResolver,

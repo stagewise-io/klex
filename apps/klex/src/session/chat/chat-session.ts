@@ -1500,7 +1500,9 @@ class ChatSessionModule implements AgentSession {
           !message.id.endsWith('/memory-context'),
       ),
     ).text;
-    const modelIds = [...this.deps.config.get().modelSelection.chat];
+    // The caller waits on the briefing, so it uses the faster compaction role.
+    const { compaction, chat } = this.deps.config.get().modelSelection;
+    const modelIds = [...(compaction.length > 0 ? compaction : chat)];
     const briefingStartedAt = performance.now();
     const budgetMs = Math.min(
       VOICE_BRIEFING_MAX_DURATION_MS,

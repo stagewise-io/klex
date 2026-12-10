@@ -36,26 +36,29 @@ function contextMessage(
 /**
  * Projects a realtime commit event onto canonical chat history.
  *
- * Transcripts become real user/assistant turns so a later chat generation
- * reads the call as ordinary conversation. Lifecycle and tool activity
- * become context entries — they are call machinery, not spoken turns.
+ * Everything said or done on the call becomes a context entry. Chat acts on
+ * delegations, not on speech, and a spoken assistant turn saved as an
+ * assistant message would end Chat's turn mid-tool-loop: the step loop treats
+ * a trailing text-only assistant message as a finished answer.
  */
 export function toCanonicalMessage(
   event: RealtimeCommitEvent,
 ): ExtendedUIMessage {
   switch (event.type) {
     case 'user-transcript':
-      return {
-        id: event.eventId,
-        role: 'user',
-        parts: [{ type: 'text', text: event.text }],
-      };
-    case 'assistant-transcript':
-      return {
-        id: event.eventId,
-        role: 'assistant',
-        parts: [{ type: 'text', text: event.text }],
-      };
+    case 'assistant-transcript': {
+      const speaker = event.type === 'user-transcript' ? 'user' : 'assistant';
+      return contextMessage(
+        event.eventId,
+        {
+          kind: 'realtime-transcript',
+          timestamp: event.timestamp,
+          speaker,
+          ...(event.interrupted && { interrupted: true }),
+        },
+        `[Realtime ${speaker} transcript${event.interrupted ? ', interrupted' : ''}]\n${event.text}`,
+      );
+    }
     case 'session-started':
       return contextMessage(
         event.eventId,

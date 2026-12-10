@@ -59,8 +59,9 @@ class RealtimeBridgeExtension implements Extension {
     private readonly interaction: Interaction,
   ) {}
 
-  // Chat can finish a turn without telling the voice anything, which leaves
-  // the caller waiting until they speak again. Remind once per revision.
+  // Chat can finish a turn without telling the voice the outcome, which
+  // leaves the caller waiting until they speak again, even after a progress
+  // update. Remind once per revision.
   onIdle(): undefined {
     const callId = this.interaction.activeCallId;
     if (!callId || !this.endpoint) return;
@@ -72,6 +73,7 @@ class RealtimeBridgeExtension implements Extension {
         (request) =>
           request.callId === callId &&
           (request.state === 'accepted' ||
+            request.state === 'active' ||
             request.state === 'cancellation-requested') &&
           !this.reminded.keys.has(`${request.requestId}:${request.revision}`),
       );
@@ -88,7 +90,7 @@ class RealtimeBridgeExtension implements Extension {
         content: [
           {
             type: 'text',
-            text: `The caller has heard nothing back on these requests. Check history and tool evidence, then sendRealtimeUpdate: result or failure if finished, progress if still running. Do not repeat actions.\n${JSON.stringify(silent.map(({ requestId, revision, state, text }) => ({ requestId, revision, state, text: text.slice(0, 300) })))}`,
+            text: `The caller has no outcome yet for these requests (state active means only progress was sent). Check history and tool evidence, then sendRealtimeUpdate: result or failure if finished, progress only if still running. Do not repeat actions.\n${JSON.stringify(silent.map(({ requestId, revision, state, text }) => ({ requestId, revision, state, text: text.slice(0, 300) })))}`,
           },
         ],
       },

@@ -786,8 +786,8 @@ export class GeminiLiveSession implements RealtimeModelSession {
     this.videoInput?.modelIdle();
     for (const { update, isCurrent } of this.scheduled.splice(0))
       if (isCurrent())
-        void this.sendUpdate(deliveryEnvelope(update)).catch(
-          (error: unknown) => this.fail(error),
+        void this.sendUpdate(deliveryEnvelope(update)).catch((error: unknown) =>
+          this.fail(error),
         );
   }
 

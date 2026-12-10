@@ -588,15 +588,16 @@ describe('Gemini live processor', () => {
     expect(await eventsIterator.next()).toMatchObject({ done: true });
   });
 
-  it('omits thinkingConfig and tool behavior for gemini-3.8-live', async () => {
+  it('omits thinkingConfig but keeps non-blocking delegation for gemini-3.8-live', async () => {
     const { setupMsg, processor } = await activate(undefined, {
       thinkingLevel: 'high',
     });
     expect(setupMsg.setup.generationConfig).not.toHaveProperty(
       'thinkingConfig',
     );
-    expect(setupMsg.setup.tools[0].functionDeclarations[0]).not.toHaveProperty(
+    expect(setupMsg.setup.tools[0].functionDeclarations[0]).toHaveProperty(
       'behavior',
+      'NON_BLOCKING',
     );
     expect(warn).toHaveBeenCalledWith(
       expect.objectContaining({ modelId: 'gemini-3.8-live' }),

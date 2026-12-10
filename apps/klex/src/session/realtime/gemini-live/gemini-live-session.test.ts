@@ -217,6 +217,20 @@ it('holds silent and when-idle facts while the model speaks and sends them after
   controller.abort();
 });
 
+it('treats output after a barge-in in the same message as cut off', async () => {
+  const { socket, processor, controller } = await activate();
+  socket.message({ serverContent: { outputTranscription: { text: 'So' } } });
+  socket.message({
+    serverContent: {
+      interrupted: true,
+      outputTranscription: { text: ' anyway' },
+    },
+  });
+  await processor.sendDelivery!(delivery('After barge-in', 'silent'));
+  expect(contentTexts(socket).join('\n')).toContain('After barge-in');
+  controller.abort();
+});
+
 it('sends interrupt facts while the model speaks', async () => {
   const { socket, processor, controller } = await activate();
   socket.message({ serverContent: { outputTranscription: { text: 'So' } } });

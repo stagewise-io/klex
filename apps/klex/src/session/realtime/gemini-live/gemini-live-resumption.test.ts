@@ -662,6 +662,44 @@ describe('Gemini live session durability', () => {
     );
   });
 
+  it('folds held facts into the replay so they cannot interrupt the resumed turn', async () => {
+    const { sockets, processor } = await start();
+    processorUnderTest = processor;
+    const first = sockets[0] as FakeGeminiSocket;
+    first.message(handleUpdate('handle-1'));
+    const fact = {
+      callId: 'call',
+      requestId: 'r1',
+      revision: 1,
+      kind: 'result',
+    } as const;
+    await processor.sendDelivery!({
+      ...fact,
+      eventId: 'asked',
+      sequence: 1,
+      text: 'Answer this',
+      delivery: 'when-idle',
+    });
+    first.message({ serverContent: { outputTranscription: { text: 'So' } } });
+    await processor.sendDelivery!({
+      ...fact,
+      eventId: 'held',
+      sequence: 2,
+      text: 'Held silent fact',
+      delivery: 'silent',
+    });
+    first.drop(1011, 'Internal error');
+    const second = await nextSocket(sockets, 1);
+    second.open();
+    second.message({ setupComplete: {} });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    const content = second.after(1).filter((message) => message.clientContent);
+    expect(content).toHaveLength(1);
+    expect(texts(content).join('\n')).toContain('Answer this');
+    expect(texts(content).join('\n')).toContain('Held silent fact');
+    expect(content[0]?.clientContent?.turnComplete).toBe(true);
+  });
+
   it('survives a mid-call drop and replays input the resumed state may lack', async () => {
     const { sockets, processor, input } = await start();
     processorUnderTest = processor;

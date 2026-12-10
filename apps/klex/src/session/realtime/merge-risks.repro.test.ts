@@ -169,7 +169,50 @@ describe('PR 474 merge-risk regressions', () => {
     }
   });
 
-  it('R3: one failed delivery keeps the call; repeated failures end it', async () => {
+  it('R3: a failed delivery is retried and keeps the call; repeated failures end it', async () => {
+    const h = coordinatorHarness();
+    await h.coordinator.start();
+    await h.offer('2026-08-01T19:00:00Z');
+    const processor = await h.processors.nextProcessor();
+    const send = vi
+      .spyOn(processor, 'sendDelivery')
+      .mockRejectedValueOnce(new Error('Live append acknowledgement timeout'));
+    await vi.waitFor(() => expect(h.accept).toHaveBeenCalledOnce());
+    await processor.emit({
+      type: 'tool-call',
+      eventId: 'ask',
+      request: {
+        executionId: 'ask',
+        name: 'act',
+        input: { intent: 'task', text: 'When does my train leave?' },
+      },
+    });
+    await vi.waitFor(() => expect(h.interaction.requests()).toHaveLength(1));
+    const request = h.interaction.requests()[0]!;
+    const publish = (eventId: string, kind: 'progress' | 'result') =>
+      h.endpoint.publish({
+        callId: request.callId,
+        requestId: request.requestId,
+        revision: 1,
+        eventId,
+        kind,
+        text:
+          kind === 'result' ? 'The train leaves at 9:12.' : 'Still checking.',
+        delivery: kind === 'result' ? 'when-idle' : 'silent',
+      });
+    publish('result-1', 'result');
+    await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(2));
+    expect(send.mock.calls.map(([update]) => update.eventId)).toEqual([
+      'result-1',
+      'result-1',
+    ]);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(h.end).not.toHaveBeenCalled();
+    expect(h.coordinator.getActiveSessionCount()).toBe(1);
+    await h.coordinator.close();
+  });
+
+  it('R3: a delivery the voice keeps refusing ends the call', async () => {
     const h = coordinatorHarness();
     await h.coordinator.start();
     await h.offer('2026-08-01T19:00:00Z');
@@ -189,26 +232,17 @@ describe('PR 474 merge-risk regressions', () => {
     });
     await vi.waitFor(() => expect(h.interaction.requests()).toHaveLength(1));
     const request = h.interaction.requests()[0]!;
-    const progress = (eventId: string) =>
-      h.endpoint.publish({
-        callId: request.callId,
-        requestId: request.requestId,
-        revision: 1,
-        eventId,
-        kind: 'progress',
-        text: 'Still checking the timetable.',
-        delivery: 'silent',
-      });
-    progress('progress-1');
-    await vi.waitFor(() =>
-      expect(processor.sendDelivery).toHaveBeenCalledOnce(),
-    );
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    expect(h.end).not.toHaveBeenCalled();
-    expect(h.coordinator.getActiveSessionCount()).toBe(1);
-    progress('progress-2');
-    progress('progress-3');
+    h.endpoint.publish({
+      callId: request.callId,
+      requestId: request.requestId,
+      revision: 1,
+      eventId: 'progress-1',
+      kind: 'progress',
+      text: 'Still checking the timetable.',
+      delivery: 'silent',
+    });
     await vi.waitFor(() => expect(h.end).toHaveBeenCalledOnce());
+    expect(processor.sendDelivery).toHaveBeenCalledTimes(3);
     expect(h.coordinator.getActiveSessionCount()).toBe(0);
     await h.coordinator.close();
   });

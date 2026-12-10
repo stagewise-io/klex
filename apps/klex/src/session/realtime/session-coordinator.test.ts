@@ -311,8 +311,14 @@ describe('realtime attachment coordinator', () => {
       new Error('Provider unavailable'),
     );
     expect(() =>
-      h.push({ ...event, event: { ...event.event, eventId: 'fail' } }),
+      h.push({ ...event, event: { ...event.event, eventId: 'fail-1' } }),
     ).not.toThrow();
+    await vi.waitFor(() => expect(processor.sendUpdate).toHaveBeenCalledOnce());
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    // One failed passive event keeps the call; repeated failures end it.
+    expect(h.coordinator.getActiveSessionCount()).toBe(1);
+    h.push({ ...event, event: { ...event.event, eventId: 'fail-2' } });
+    h.push({ ...event, event: { ...event.event, eventId: 'fail-3' } });
     await vi.waitFor(() =>
       expect(h.coordinator.getActiveSessionCount()).toBe(0),
     );

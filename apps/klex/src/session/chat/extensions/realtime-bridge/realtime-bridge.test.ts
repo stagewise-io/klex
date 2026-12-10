@@ -202,6 +202,31 @@ describe('default-session realtime bridge extension', () => {
     await replacement.onClose?.();
   });
 
+  it('lists only the newest unfinished requests in voice work state', async () => {
+    const { extension, call } = await setup();
+    const submitted = Array.from({ length: 30 }, (_, index) =>
+      call.submit({
+        eventId: `task-${index}`,
+        intent: 'task',
+        text: `Task ${index}`,
+      }),
+    );
+    const context = await extension.getProvisionalStepContext?.(
+      [],
+      {} as never,
+    );
+    const part = context?.parts[0];
+    const state =
+      part?.type === 'data-context' && part.data.content[0]?.type === 'text'
+        ? (JSON.parse(part.data.content[0].text) as {
+            requests: { requestId: string }[];
+          })
+        : undefined;
+    expect(state?.requests).toHaveLength(20);
+    expect(state?.requests.at(-1)?.requestId).toBe(submitted.at(-1)?.requestId);
+    await extension.onClose?.();
+  });
+
   it('carries voice state in existing context envelopes without inventing restart work', async () => {
     const { extension } = await setup();
     const context = await extension.getProvisionalStepContext?.(

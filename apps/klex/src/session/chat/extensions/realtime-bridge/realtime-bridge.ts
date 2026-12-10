@@ -20,6 +20,7 @@ import type {
 import systemPrompt from './system-prompt.md';
 
 const SOURCE = 'realtime-bridge';
+const MAX_WORK_STATE_REQUESTS = 20;
 const updateSchema = z
   .object({
     callId: z.string().min(1).max(512),
@@ -178,6 +179,8 @@ class RealtimeBridgeExtension implements Extension {
         (request) =>
           !['completed', 'failed', 'cancelled'].includes(request.state),
       )
+      // Ended calls can leave unfinished requests behind; keep the newest.
+      .slice(-MAX_WORK_STATE_REQUESTS)
       .map(({ image: _image, ...request }) => ({
         ...request,
         text: request.text.slice(0, 1_000),

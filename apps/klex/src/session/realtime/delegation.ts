@@ -16,9 +16,13 @@ export const delegationSchema = z.object({
 export const DELEGATION_TOOL: InteractionToolDescriptor = {
   name: 'act',
   description:
-    'Your only way to do anything beyond talking: send messages, use tools, look things up, recall or store memory, judge, end the call. Pass the specific request and relevant caller context, not execution-tool names. For correction/cancel supply current requestId and revision. Returns acceptance and request identity; the result arrives separately.',
+    "Hands work to your full agent, which can use every tool and integration this session has. Your only way to do anything beyond talking; never claim you can't without calling it. Pass the specific request and relevant caller context, not execution-tool names. For correction/cancel supply current requestId and revision. Returns acceptance and request identity; the result arrives separately.",
   inputSchema: z.toJSONSchema(delegationSchema),
 };
+
+// Without it, voice models answer status questions from the receipt alone.
+export const DELEGATION_RECEIPT_NOTE =
+  'Not done yet. Status checks and changes go through act.';
 
 export function deliveryEnvelope(
   update: RealtimeDelivery,

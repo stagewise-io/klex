@@ -324,7 +324,7 @@ describe('ChatSession mid-turn input', () => {
       expect(briefing).toHaveBeenCalledWith(
         expect.objectContaining({
           modelIds: ['test:model'],
-          maxOutputTokens: 1_400,
+          maxOutputTokens: 8_000,
         }),
       );
       expect(JSON.stringify(briefing.mock.calls[0]?.[0].messages)).toContain(
@@ -517,31 +517,247 @@ describe('ChatSession mid-turn input', () => {
     }
   });
 
-  it.each(['empty', 'failure', 'abort'] as const)(
-    'fails voice startup on %s briefing, without waking execution',
-    async (outcome) => {
-      const { session } = createWatermarkSession(undefined, [
+  function createBriefingSession() {
+    const issues = { report: vi.fn(), resolve: vi.fn() };
+    const session = createChatSession({
+      logging: { child: () => logger } as unknown as RootLogger,
+      config: {
+        get: () => ({
+          officialName: 'Knuth',
+          modelSelection: {
+            chat: [
+              { providerId: 'test', modelId: 'test:first' },
+              { providerId: 'test', modelId: 'test:second' },
+            ],
+          },
+        }),
+      } as unknown as Config,
+      modelResolver: { resolveModelInfo: () => undefined } as never,
+      dataDirectory: '/tmp/klex-chat-session-watermark-test',
+      mcp: null,
+      extensionFactories: [
         {
           identifier: 'test/briefing',
           create: () => ({
             getSystemPromptPart: () => '<soul>Test identity</soul>',
           }),
         },
-      ]);
+      ],
+      introspectionScope: createScope(),
+      sessionContext: { kind: 'default', name: 'main', sessionId: 'default' },
+      basePrompt: 'You are Klex.',
+      issues,
+    });
+    session.recordRealtimeObservation({
+      id: 'previous-work',
+      role: 'user',
+      parts: [{ type: 'text', text: 'Please book the train to Lyon' }],
+    });
+    const generate = vi.spyOn(
+      session as unknown as {
+        generateTextForExtension(args: GenerateTextArgs): Promise<unknown>;
+      },
+      'generateTextForExtension',
+    );
+    return { session, issues, generate };
+  }
+
+  const attempts = [
+    { modelId: 'test:first', outcome: 'failed', durationMs: 12_344 },
+    { modelId: 'test:second', outcome: 'failed', durationMs: 9_040 },
+  ] as const;
+
+  it.each([
+    {
+      outcome: 'empty output',
+      reason: 'all-models-failed',
+      result: {
+        success: false,
+        failureReason: 'all-models-failed',
+        failureDetails: 'test:first: No output generated.',
+        attempts,
+        lastError: new Error('No output generated.'),
+      },
+    },
+    {
+      outcome: 'invalid output',
+      reason: 'invalid-output',
+      result: { success: true, text: '', usage: {}, attempts: [] },
+    },
+    {
+      outcome: 'thrown error',
+      reason: 'error',
+      result: new Error('Model resolver exploded'),
+    },
+  ])(
+    'starts the call with a fallback briefing on $outcome and reports it',
+    async ({ reason, result }) => {
+      const { session, issues, generate } = createBriefingSession();
+      generate.mockImplementation(async () => {
+        if (result instanceof Error) throw result;
+        return result;
+      });
+      await session.start();
+      const turnsBefore = createTurn.mock.calls.length;
+      logger.error.mockClear();
+      try {
+        const prepared = await session.prepareRealtimeContext(leaseRequest());
+        expect(prepared.context.instructions).toContain(
+          '## Your name\n\nKnuth',
+        );
+        expect(prepared.context.instructions).toContain(
+          '<soul>Test identity</soul>',
+        );
+        expect(prepared.context.instructions).toContain(
+          '¦ Automatic briefing unavailable.',
+        );
+        expect(prepared.context.instructions).toContain(
+          'Please book the train to Lyon',
+        );
+        expect(prepared.context.startupUserGreeting).toBeUndefined();
+        expect(createTurn.mock.calls.length).toBe(turnsBefore);
+        expect(issues.report).toHaveBeenCalledWith(
+          expect.objectContaining({
+            kind: 'realtime_briefing_fallback',
+            severity: 'degraded',
+            category: reason,
+            scope: 'session:default:main:realtime-briefing',
+            context: expect.objectContaining({
+              callId: 'test-call',
+              namespace: 'test',
+              reason,
+              modelsConfigured: 'test:first,test:second',
+            }),
+          }),
+        );
+        expect(logger.error).toHaveBeenCalledWith(
+          expect.objectContaining({ callId: 'test-call', reason }),
+          'Voice briefing failed; starting the call with the fallback briefing',
+        );
+        expect(issues.resolve).not.toHaveBeenCalledWith(
+          'session:default:main:realtime-briefing',
+        );
+      } finally {
+        await session.close();
+        createTurn.mockReset();
+      }
+    },
+  );
+
+  it('reports the models tried and their durations', async () => {
+    const { session, issues, generate } = createBriefingSession();
+    generate.mockResolvedValue({
+      success: false,
+      failureReason: 'all-models-failed',
+      attempts,
+    });
+    await session.start();
+    try {
+      await session.prepareRealtimeContext(leaseRequest());
+      expect(issues.report.mock.calls[0]?.[0].context).toMatchObject({
+        modelsTried: 'test:first,test:second',
+        attemptDurationsMs:
+          'test:first=12344ms:failed,test:second=9040ms:failed',
+      });
+    } finally {
+      await session.close();
+    }
+  });
+
+  it('bounds the briefing by the pickup deadline and falls back on timeout', async () => {
+    const { session, issues, generate } = createBriefingSession();
+    generate.mockImplementation(
+      async (args: GenerateTextArgs) =>
+        new Promise((resolve) => {
+          args.abortSignal?.addEventListener('abort', () =>
+            resolve({
+              success: false,
+              failureReason: 'aborted',
+              attempts: [
+                {
+                  modelId: 'test:first',
+                  outcome: 'aborted',
+                  durationMs: 1_200,
+                },
+              ],
+            }),
+          );
+        }),
+    );
+    await session.start();
+    try {
+      const startedAt = Date.now();
+      const prepared = await session.prepareRealtimeContext({
+        ...leaseRequest(),
+        deadline: Date.now() + 1_200,
+      });
+      expect(Date.now() - startedAt).toBeLessThan(5_000);
+      expect(prepared.context.instructions).toContain(
+        'Automatic briefing unavailable',
+      );
+      expect(issues.report).toHaveBeenCalledWith(
+        expect.objectContaining({
+          kind: 'realtime_briefing_fallback',
+          category: 'timeout',
+          context: expect.objectContaining({ modelsTried: 'test:first' }),
+        }),
+      );
+    } finally {
+      await session.close();
+    }
+  });
+
+  it('skips the LLM briefing when the deadline leaves no time', async () => {
+    const { session, issues, generate } = createBriefingSession();
+    await session.start();
+    try {
+      const prepared = await session.prepareRealtimeContext({
+        ...leaseRequest(),
+        deadline: Date.now() + 200,
+      });
+      expect(generate).not.toHaveBeenCalled();
+      expect(prepared.context.instructions).toContain(
+        'Please book the train to Lyon',
+      );
+      expect(issues.report).toHaveBeenCalledWith(
+        expect.objectContaining({ category: 'timeout' }),
+      );
+    } finally {
+      await session.close();
+    }
+  });
+
+  it('resolves the fallback issue once a briefing succeeds', async () => {
+    const { session, issues, generate } = createBriefingSession();
+    generate.mockResolvedValue({
+      success: true,
+      output: { briefing: 'Current situation', startupUserGreeting: 'Hi' },
+      usage: {},
+    });
+    await session.start();
+    try {
+      await session.prepareRealtimeContext(leaseRequest());
+      expect(issues.report).not.toHaveBeenCalledWith(
+        expect.objectContaining({ kind: 'realtime_briefing_fallback' }),
+      );
+      expect(issues.resolve).toHaveBeenCalledWith(
+        'session:default:main:realtime-briefing',
+      );
+    } finally {
+      await session.close();
+    }
+  });
+
+  it.each(['returned', 'thrown'] as const)(
+    'fails voice startup without a fallback when the call ends (%s)',
+    async (shape) => {
+      const { session, issues, generate } = createBriefingSession();
       const controller = new AbortController();
-      const generate = vi
-        .spyOn(
-          session as unknown as {
-            generateTextForExtension(args: GenerateTextArgs): Promise<unknown>;
-          },
-          'generateTextForExtension',
-        )
-        .mockImplementation(async () => {
-          if (outcome === 'abort') controller.abort(new Error('Call ended'));
-          return outcome === 'failure'
-            ? { success: false, failureReason: 'all-models-failed' }
-            : { success: true, text: '', usage: {} };
-        });
+      generate.mockImplementation(async () => {
+        controller.abort(new Error('Call ended'));
+        if (shape === 'thrown') throw new Error('Aborted');
+        return { success: false, failureReason: 'aborted' };
+      });
       await session.start();
       const turnsBefore = createTurn.mock.calls.length;
       try {
@@ -550,12 +766,11 @@ describe('ChatSession mid-turn input', () => {
             ...leaseRequest(),
             signal: controller.signal,
           }),
-        ).rejects.toThrow(
-          outcome === 'abort'
-            ? 'Call ended'
-            : 'Could not prepare voice briefing',
-        );
+        ).rejects.toThrow('Call ended');
         expect(generate).toHaveBeenCalledOnce();
+        expect(issues.report).not.toHaveBeenCalledWith(
+          expect.objectContaining({ kind: 'realtime_briefing_fallback' }),
+        );
         expect(createTurn.mock.calls.length).toBe(turnsBefore);
       } finally {
         await session.close();

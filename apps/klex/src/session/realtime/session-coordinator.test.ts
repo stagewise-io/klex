@@ -12,6 +12,7 @@ import type {
 } from '@/mcp';
 import {
   createInteraction,
+  type InteractionLeaseRequest,
   type RealtimeCommitEvent,
   type RealtimeConversationAttachment,
 } from '@/session/interaction';
@@ -104,7 +105,7 @@ function setup(
     acquireInteractionLease: vi.fn(async () => {
       throw new Error('Exclusive execution forbidden');
     }),
-    attachRealtime: vi.fn(async () => ({
+    attachRealtime: vi.fn(async (_request: InteractionLeaseRequest) => ({
       ...interaction.attach('call'),
       bootstrap,
       record: (event: RealtimeCommitEvent) => {
@@ -641,6 +642,46 @@ describe('realtime attachment coordinator', () => {
     expect(h.accept).not.toHaveBeenCalled();
     expect(h.interaction.activeCallId).toBeUndefined();
     await h.coordinator.close();
+  });
+
+  it('cancels a briefing still running when the call ends', async () => {
+    const h = setup({
+      bootstrap: () =>
+        new Promise((_, reject) => {
+          const { signal } = h.host.attachRealtime.mock.calls[0]![0];
+          signal.addEventListener('abort', () => reject(signal.reason), {
+            once: true,
+          });
+        }),
+    });
+    await h.coordinator.start();
+    await h.notify('session-offered');
+    await vi.waitFor(() => expect(h.bootstrap).toHaveBeenCalledOnce());
+    const { signal } = h.host.attachRealtime.mock.calls[0]![0];
+    expect(signal.aborted).toBe(false);
+    await h.notify('session-ended');
+    expect(signal.aborted).toBe(true);
+    // Well inside the 5 s setup teardown timeout.
+    await vi.waitFor(
+      () => expect(h.coordinator.getActiveSessionCount()).toBe(0),
+      { timeout: 1_000 },
+    );
+    expect(h.accept).not.toHaveBeenCalled();
+    expect(h.interaction.activeCallId).toBeUndefined();
+    await h.coordinator.close();
+  });
+
+  it('gives the briefing a deadline ahead of the offer expiry', async () => {
+    const h = setup();
+    await h.coordinator.start();
+    const before = Date.now();
+    await h.notify('session-offered', undefined, '2026-08-01T18:00:15Z');
+    await vi.waitFor(() => expect(h.bootstrap).toHaveBeenCalledOnce());
+    const { deadline } = h.host.attachRealtime.mock.calls[0]![0];
+    if (deadline === undefined) throw new Error('Missing briefing deadline');
+    expect(deadline).toBeGreaterThanOrEqual(before + 12_000);
+    expect(deadline).toBeLessThanOrEqual(Date.now() + 12_000);
+    await h.stop();
   });
 
   it('rejects an offer that expires during preparation and rolls context back', async () => {

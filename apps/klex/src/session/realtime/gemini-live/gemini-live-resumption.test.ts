@@ -578,6 +578,32 @@ describe('Gemini live session durability', () => {
     expect(second.setup.sessionResumption).toEqual({ handle: 'handle-1' });
   });
 
+  it('replays facts held for a model turn that a drop cut off', async () => {
+    const { sockets, processor } = await start();
+    processorUnderTest = processor;
+    const first = sockets[0] as FakeGeminiSocket;
+    first.message(handleUpdate('handle-1'));
+    first.message({ serverContent: { outputTranscription: { text: 'So' } } });
+    await processor.sendDelivery!({
+      eventId: 'held',
+      callId: 'call',
+      requestId: 'r1',
+      revision: 1,
+      sequence: 1,
+      kind: 'result',
+      text: 'Held fact',
+      delivery: 'when-idle',
+    });
+    expect(texts(first.sent).join('\n')).not.toContain('Held fact');
+    first.drop(1011, 'Internal error');
+    const second = await nextSocket(sockets, 1);
+    second.open();
+    second.message({ setupComplete: {} });
+    await vi.waitFor(() =>
+      expect(texts(second.after(1)).join('\n')).toContain('Held fact'),
+    );
+  });
+
   it('survives a mid-call drop and replays input the resumed state may lack', async () => {
     const { sockets, processor, input } = await start();
     processorUnderTest = processor;

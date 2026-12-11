@@ -33,6 +33,15 @@ export type ToolActivityEvent =
 
 export type ToolActivityListener = (event: ToolActivityEvent) => void;
 
+/** Matches an `mcp-ended` event to its `mcp-started` event. */
+export function mcpCallKey(event: {
+  toolCallId: string;
+  namespace: string;
+  name: string;
+}): string {
+  return JSON.stringify([event.toolCallId, event.namespace, event.name]);
+}
+
 interface Entry {
   call: Omit<ActiveToolCall, 'mcpCalls'>;
   mcpCalls: Map<number, ActiveMcpCall>;

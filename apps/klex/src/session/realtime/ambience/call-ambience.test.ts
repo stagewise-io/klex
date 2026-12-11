@@ -95,6 +95,22 @@ describe('CallAmbience', () => {
     expect(h.write).not.toHaveBeenCalled();
   });
 
+  it('ignores the end of an MCP call it never saw start', async () => {
+    const h = setup();
+    h.ambience.handleToolActivity(mcp('mcp-started'));
+    h.ambience.handleToolActivity({
+      type: 'mcp-ended',
+      toolCallId: 'older',
+      namespace: 'linear',
+      name: 'search',
+    });
+    await vi.advanceTimersByTimeAsync(1_000);
+
+    expect(h.write).toHaveBeenCalled();
+    expect(peak(h.frames().at(-1)!)).toBe(2_000);
+    h.ambience.close();
+  });
+
   it('mixes into a continuous provider stream without adding frames', async () => {
     const h = setup();
     h.ambience.handleToolActivity(mcp('mcp-started'));

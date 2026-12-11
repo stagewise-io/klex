@@ -89,9 +89,9 @@ export class AmbientMixer {
   setMuted(muted: boolean): void {
     this.muted = muted;
     if (!muted) return;
-    // Nothing is playing yet, so there is nothing to fade out.
-    if (this.bedLevel === 0 && this.cues.length === 0) this.muteLevel = 0;
     this.cues = [];
+    // Without a bed there is nothing left to fade out.
+    if (this.bedLevel === 0) this.muteLevel = 0;
   }
 
   /**

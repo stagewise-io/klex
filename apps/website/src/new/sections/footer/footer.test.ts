@@ -32,6 +32,9 @@ describe('shared website footer', () => {
     expect(footerMarkup).toContain('aria-label="Resources"');
     expect(footerMarkup).toContain('aria-label="Company"');
     expect(footerMarkup).toContain('href="/legal">Legal Center</a>');
+    expect(footerMarkup).toContain(
+      'href="https://trust.stagewise.io">Trust Center</a>',
+    );
     expect(footerMarkup).toContain('href="/legal/privacy">Privacy Policy</a>');
     expect(footerMarkup).toContain('href="/legal/terms">Terms of Service</a>');
     expect(footerMarkup.match(/href="\/legal(?:\/[^" ]*)?"/g)).toEqual([

@@ -26,6 +26,7 @@ import type {
   InteractionUpdateEnvelope,
   PreparedInferenceContextHandle,
   RealtimeConversationAttachment,
+  ToolActivityListener,
 } from '@/session/interaction';
 import { REALTIME_SOURCE_ENV } from '@/session/interaction/commit-messages';
 import {
@@ -33,6 +34,7 @@ import {
   setRealtimeSessionCount,
 } from '@/telemetry-metrics';
 
+import { CallAmbience, isCallAmbienceEnabled } from './ambience';
 import {
   DELEGATION_RECEIPT_NOTE,
   DELEGATION_TOOL,
@@ -70,6 +72,10 @@ export interface RealtimeSessionCoordinatorDependencies {
   now?: () => number;
   /** Builds the per-call video lane; undefined disables video for that call. */
   createVision?: typeof createRealtimeVisionForCall;
+  /** Default-session tool activity, rendered as call ambience. */
+  onToolActivity?: (listener: ToolActivityListener) => () => void;
+  /** Defaults to the `KLEX_VOICE_AMBIENCE` kill switch. */
+  ambienceEnabled?: boolean;
 }
 
 const TEARDOWN_PHASE_TIMEOUT_MS = 5_000;
@@ -95,6 +101,8 @@ interface ActiveRealtimeSession {
   transport?: MediaTransport;
   processor?: RealtimeModelSession;
   vision?: RealtimeVision;
+  ambience?: CallAmbience;
+  stopToolActivity?: () => void;
   lease?: RealtimeConversationAttachment;
   contextHandle?: PreparedInferenceContextHandle;
   callConfiguration?: {
@@ -137,6 +145,8 @@ class RealtimeSessionCoordinatorModule implements RealtimeSessionCoordinator {
       };
       now: () => number;
       createVision: typeof createRealtimeVisionForCall;
+      onToolActivity?: (listener: ToolActivityListener) => () => void;
+      ambienceEnabled: boolean;
     },
   ) {}
 
@@ -453,6 +463,7 @@ class RealtimeSessionCoordinatorModule implements RealtimeSessionCoordinator {
     });
     session.startRecorded = true;
 
+    const ambience = this.startAmbience(session, transport);
     const modelEventTask = this.consumeModelEvents(session, lease, processor);
     session.modelEventTask = modelEventTask;
     session.tasks.push(
@@ -461,7 +472,9 @@ class RealtimeSessionCoordinatorModule implements RealtimeSessionCoordinator {
       this.pipeAudio(
         session,
         processor.audioOutput,
-        (frame) => transport.audioOutput.write(frame),
+        ambience
+          ? (frame) => ambience.write(frame)
+          : (frame) => transport.audioOutput.write(frame),
         'Realtime audio output failed',
       ),
       this.monitorTransport(session, transport),
@@ -770,6 +783,27 @@ class RealtimeSessionCoordinatorModule implements RealtimeSessionCoordinator {
     return new Date(this.deps.now()).toISOString();
   }
 
+  private startAmbience(
+    session: ActiveRealtimeSession,
+    transport: MediaTransport,
+  ): CallAmbience | undefined {
+    if (!this.deps.ambienceEnabled) return undefined;
+    const ambience = new CallAmbience({
+      write: (frame) => transport.audioOutput.write(frame),
+    });
+    session.ambience = ambience;
+    session.stopToolActivity = this.deps.onToolActivity?.((event) =>
+      ambience.handleToolActivity(event),
+    );
+    return ambience;
+  }
+
+  private stopAmbience(session: ActiveRealtimeSession): void {
+    session.stopToolActivity?.();
+    session.stopToolActivity = undefined;
+    session.ambience?.close();
+  }
+
   private async discoverAudioSources(
     session: ActiveRealtimeSession,
     transport: MediaTransport,
@@ -778,6 +812,10 @@ class RealtimeSessionCoordinatorModule implements RealtimeSessionCoordinator {
     try {
       for await (const source of transport.audioSources) {
         if (session.finish || session.controller.signal.aborted) return;
+        if (source.metadata.klexAgent && session.ambience) {
+          const release = session.ambience.addPeerAgent();
+          void source.closed.then(release, release);
+        }
         await processor.audioInputs.attach(source);
       }
     } catch (error) {
@@ -882,6 +920,7 @@ class RealtimeSessionCoordinatorModule implements RealtimeSessionCoordinator {
     session.mcpEvents.clear({ discardPendingWriters: true });
     session.mcpEvents.close();
     session.finish = (async () => {
+      this.stopAmbience(session);
       // Also cancels a briefing still running for a call that is already gone.
       session.acquisitionController.abort('realtime-session-ended');
       if (!session.processor || !session.accepted)
@@ -1008,6 +1047,8 @@ export function createRealtimeSessionCoordinator(
       }),
     now: deps.now ?? Date.now,
     createVision: deps.createVision ?? createRealtimeVisionForCall,
+    ...(deps.onToolActivity && { onToolActivity: deps.onToolActivity }),
+    ambienceEnabled: deps.ambienceEnabled ?? isCallAmbienceEnabled(),
   });
 }
 

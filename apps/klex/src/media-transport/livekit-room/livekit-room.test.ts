@@ -45,6 +45,7 @@ class FakeTrack implements LiveKitSdkRemoteAudioTrack {
   constructor(
     readonly id: string,
     readonly participantId = `participant-${id}`,
+    readonly klexAgent?: boolean,
   ) {}
 }
 
@@ -168,7 +169,7 @@ describe('LiveKitRoomMediaTransportConnector', () => {
     });
 
     const firstTrack = new FakeTrack('first');
-    const secondTrack = new FakeTrack('second');
+    const secondTrack = new FakeTrack('second', 'other-bot', true);
     room.emitSubscribed(firstTrack);
     room.emitSubscribed(secondTrack);
     const firstSource = await nextSource(transport);
@@ -177,7 +178,11 @@ describe('LiveKitRoomMediaTransportConnector', () => {
       participantId: 'participant-first',
       trackId: 'first',
     });
-    expect(secondSource.metadata.trackId).toBe('second');
+    expect(secondSource.metadata).toEqual({
+      participantId: 'other-bot',
+      trackId: 'second',
+      klexAgent: true,
+    });
     const source = rtcFrame(7);
     await firstTrack.stream.push(source);
     const incoming = await nextFrame(firstSource);

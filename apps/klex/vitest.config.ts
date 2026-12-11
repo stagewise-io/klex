@@ -16,6 +16,17 @@ export default defineConfig({
         return (await transform(text, { loader: 'text', format: 'esm' })).code;
       },
     },
+    {
+      // Use the same esbuild binary loader as the production bundle.
+      name: 'klex-pcm-binary',
+      async load(id) {
+        const path = id.split('?')[0]!;
+        if (!path.endsWith('.pcm')) return null;
+        const data = await readFile(path);
+        return (await transform(data, { loader: 'binary', format: 'esm' }))
+          .code;
+      },
+    },
   ],
   resolve: {
     alias: {

@@ -2,7 +2,10 @@ import { EventEmitter } from 'node:events';
 
 import { describe, expect, it, vi } from 'vitest';
 
-import type { LiveKitSdkRemoteVideoPublication } from './livekit-room';
+import type {
+  LiveKitSdkRemoteAudioTrack,
+  LiveKitSdkRemoteVideoPublication,
+} from './livekit-room';
 import { RtcRoomAdapter } from './sdk-loader';
 
 const TrackKind = { KIND_AUDIO: 1, KIND_VIDEO: 2 };
@@ -50,8 +53,13 @@ class FakeRoom extends EventEmitter {
   async connect(): Promise<void> {}
 }
 
+class FakeRemoteAudioTrack {
+  constructor(readonly sid: string) {}
+}
+
 const rtc = {
   Room: FakeRoom,
+  RemoteAudioTrack: FakeRemoteAudioTrack,
   RoomEvent,
   TrackKind,
   TrackSource,
@@ -146,5 +154,33 @@ describe('RtcRoomAdapter video mute', () => {
     room.emit(RoomEvent.TrackUnmuted, microphone, participant);
     expect(microphone.subscribed).toBe(true);
     expect([published, unpublished]).toEqual([[], []]);
+  });
+});
+
+describe('RtcRoomAdapter audio', () => {
+  it('marks microphones published under the Klex track name as another agent', () => {
+    const { adapter, room } = setup();
+    const tracks: LiveKitSdkRemoteAudioTrack[] = [];
+    adapter.onAudioTrackSubscribed((track) => tracks.push(track));
+    const participant = new FakeRemoteParticipant();
+    const microphone = { source: TrackSource.SOURCE_MICROPHONE };
+
+    room.emit(
+      RoomEvent.TrackSubscribed,
+      new FakeRemoteAudioTrack('human'),
+      { ...microphone, name: 'microphone' },
+      participant,
+    );
+    room.emit(
+      RoomEvent.TrackSubscribed,
+      new FakeRemoteAudioTrack('bot'),
+      { ...microphone, name: 'klex-loopback' },
+      participant,
+    );
+
+    expect(tracks.map(({ id, klexAgent }) => [id, klexAgent])).toEqual([
+      ['human', false],
+      ['bot', true],
+    ]);
   });
 });

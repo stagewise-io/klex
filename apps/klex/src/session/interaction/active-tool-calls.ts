@@ -17,6 +17,22 @@ export interface ActiveToolCall {
   mcpCalls: ActiveMcpCall[];
 }
 
+/** A start or end of a tool call or of an MCP call it runs. Names only. */
+export type ToolActivityEvent =
+  | {
+      readonly type: 'tool-started' | 'tool-ended';
+      readonly toolCallId: string;
+      readonly name: string;
+    }
+  | {
+      readonly type: 'mcp-started' | 'mcp-ended';
+      readonly toolCallId: string;
+      readonly namespace: string;
+      readonly name: string;
+    };
+
+export type ToolActivityListener = (event: ToolActivityEvent) => void;
+
 interface Entry {
   call: Omit<ActiveToolCall, 'mcpCalls'>;
   mcpCalls: Map<number, ActiveMcpCall>;
@@ -24,10 +40,12 @@ interface Entry {
 
 /**
  * The session's tool calls in flight, for live observers such as the admin
- * UI. Holds only names and start times, never inputs or results.
+ * UI and voice-call ambience. Holds only names and start times, never inputs
+ * or results.
  */
 export class ActiveToolCalls {
   private readonly entries = new Map<number, Entry>();
+  private readonly listeners = new Set<ToolActivityListener>();
   private nextKey = 0;
 
   /** Records a started tool call until its handle ends it. */
@@ -38,6 +56,7 @@ export class ActiveToolCalls {
       mcpCalls: new Map(),
     };
     this.entries.set(key, entry);
+    this.emit({ type: 'tool-started', toolCallId, name });
     return {
       startMcp: (reference) => {
         const mcpKey = this.nextKey++;
@@ -46,12 +65,28 @@ export class ActiveToolCalls {
           name: reference.name,
           startedAt: new Date().toISOString(),
         });
+        const event = {
+          toolCallId,
+          namespace: reference.namespace,
+          name: reference.name,
+        };
+        this.emit({ type: 'mcp-started', ...event });
         return () => {
-          entry.mcpCalls.delete(mcpKey);
+          if (entry.mcpCalls.delete(mcpKey))
+            this.emit({ type: 'mcp-ended', ...event });
         };
       },
       end: () => {
-        this.entries.delete(key);
+        if (!this.entries.delete(key)) return;
+        for (const call of entry.mcpCalls.values())
+          this.emit({
+            type: 'mcp-ended',
+            toolCallId,
+            namespace: call.namespace,
+            name: call.name,
+          });
+        entry.mcpCalls.clear();
+        this.emit({ type: 'tool-ended', toolCallId, name });
       },
     };
   }
@@ -62,6 +97,24 @@ export class ActiveToolCalls {
       ...call,
       mcpCalls: [...mcpCalls.values()],
     }));
+  }
+
+  /** Observes starts and ends until the returned callback is called. */
+  subscribe(listener: ToolActivityListener): () => void {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  }
+
+  private emit(event: ToolActivityEvent): void {
+    for (const listener of this.listeners) {
+      try {
+        listener(event);
+      } catch {
+        // Observers must never change tool execution.
+      }
+    }
   }
 }
 

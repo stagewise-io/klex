@@ -251,6 +251,68 @@
             "sha256": "f0570e962e96f35ed67ba30588ff47ef3e10bdc47e3815c0812db4cf6ec150ae"
           }
         },
+        "gemini-4-live": {
+          "achernar": {
+            "file": "de/gemini-4-live/achernar.mp3",
+            "bytes": 28560,
+            "durationMs": 4728,
+            "sha256": "667333dd12596ca2211a26999dea7e1d7ac7672a926895e475f9557e0515fe30"
+          },
+          "achird": {
+            "file": "de/gemini-4-live/achird.mp3",
+            "bytes": 26976,
+            "durationMs": 4464,
+            "sha256": "150fb1de182b2fa707ddfc38752999420a80f7bad3404e48df96681cba2b3c66"
+          },
+          "aoede": {
+            "file": "de/gemini-4-live/aoede.mp3",
+            "bytes": 30864,
+            "durationMs": 5112,
+            "sha256": "fcd60055a47cff23a80fc873fbc2a35fbd040c9acf0c7e817120557369c50bd4"
+          },
+          "charon": {
+            "file": "de/gemini-4-live/charon.mp3",
+            "bytes": 28128,
+            "durationMs": 4656,
+            "sha256": "b536a049333206af7f257b2e288d504680bbacf2e2ec02cedacf922eb594fecb"
+          },
+          "kore": {
+            "file": "de/gemini-4-live/kore.mp3",
+            "bytes": 30288,
+            "durationMs": 5016,
+            "sha256": "09e5c4f0b7b5d3d44c0cdb7673d734834583c2b72e24b0069e89304fd9d23e0e"
+          },
+          "leda": {
+            "file": "de/gemini-4-live/leda.mp3",
+            "bytes": 31152,
+            "durationMs": 5160,
+            "sha256": "d1586ec4a20d3e4b39addaf1920fc0394a69be50dd16bdc0ff3bf4a5760e56a1"
+          },
+          "puck": {
+            "file": "de/gemini-4-live/puck.mp3",
+            "bytes": 28992,
+            "durationMs": 4800,
+            "sha256": "d0e1ef0d81b682de454047e761bdeb724e8695b75da08fb6e6be20e7a735d02b"
+          },
+          "schedar": {
+            "file": "de/gemini-4-live/schedar.mp3",
+            "bytes": 27840,
+            "durationMs": 4608,
+            "sha256": "3be57505ec30eac10de840f4185cb26dc41251a9787fce2e14ff3d3979e34540"
+          },
+          "sulafat": {
+            "file": "de/gemini-4-live/sulafat.mp3",
+            "bytes": 36192,
+            "durationMs": 6000,
+            "sha256": "0c3684a5751b7a2f4bd17d610c0c09610ebfdea8ad8b15148e159efe9e3191b7"
+          },
+          "zephyr": {
+            "file": "de/gemini-4-live/zephyr.mp3",
+            "bytes": 29712,
+            "durationMs": 4920,
+            "sha256": "694753d5e41ac71921dfe5273647f8da339395947d7da7f5f4af241322a4a9f4"
+          }
+        },
         "gpt-live-1": {
           "brise": {
             "file": "de/gpt-live-1/brise.mp3",
@@ -938,6 +1000,68 @@
             "bytes": 25536,
             "durationMs": 4224,
             "sha256": "4b922e490b38c201777c939ee3f3b184e70be0fa383a28dad80666efd1bcc7d0"
+          }
+        },
+        "gemini-4-live": {
+          "achernar": {
+            "file": "en/gemini-4-live/achernar.mp3",
+            "bytes": 24816,
+            "durationMs": 4104,
+            "sha256": "062fc45d3aee1426081f3fc02d40ac537fab7eb1851079fcced9d5d3e5e47963"
+          },
+          "achird": {
+            "file": "en/gemini-4-live/achird.mp3",
+            "bytes": 25968,
+            "durationMs": 4296,
+            "sha256": "de51f946b86d8ae69aa66853e38e751cf6259f307140510c099b78a1dd513fd3"
+          },
+          "aoede": {
+            "file": "en/gemini-4-live/aoede.mp3",
+            "bytes": 24816,
+            "durationMs": 4104,
+            "sha256": "87f52b0b4d5f7e24678ee30afb4ffbee4ddb74b5b0a424091b1f0ff7807d82e4"
+          },
+          "charon": {
+            "file": "en/gemini-4-live/charon.mp3",
+            "bytes": 22224,
+            "durationMs": 3672,
+            "sha256": "61a09f698ee6c9ddba864117ef1535b4f4c9f659ca6cdf3c18de2557c3651fdd"
+          },
+          "kore": {
+            "file": "en/gemini-4-live/kore.mp3",
+            "bytes": 25680,
+            "durationMs": 4248,
+            "sha256": "174e820aacacb40fd3be0d5a9edb78693655257420d8ca612ee804aca162a17e"
+          },
+          "leda": {
+            "file": "en/gemini-4-live/leda.mp3",
+            "bytes": 24672,
+            "durationMs": 4080,
+            "sha256": "fc63406f10979e74f5495ef9f9859d1d290bcf768d4904531a7b5731af97f50f"
+          },
+          "puck": {
+            "file": "en/gemini-4-live/puck.mp3",
+            "bytes": 24672,
+            "durationMs": 4080,
+            "sha256": "5cbe7c3de0055a144ed250cd5e3aeacb3492ac5fabbe92989f697a76d523db9c"
+          },
+          "schedar": {
+            "file": "en/gemini-4-live/schedar.mp3",
+            "bytes": 23520,
+            "durationMs": 3888,
+            "sha256": "09472cd308d7714200ca1564f08337c055062eb2ab3553da028ab94114f84f2d"
+          },
+          "sulafat": {
+            "file": "en/gemini-4-live/sulafat.mp3",
+            "bytes": 26400,
+            "durationMs": 4368,
+            "sha256": "60d307ee3778991fabf4f6b92c91e5af8cf4b259f848477ae77edd2f5140c52b"
+          },
+          "zephyr": {
+            "file": "en/gemini-4-live/zephyr.mp3",
+            "bytes": 26400,
+            "durationMs": 4368,
+            "sha256": "5ccbc514c066569b424891ef0f508efdd8f0eaf54394a38686d6eb478d739f86"
           }
         },
         "gpt-live-1": {

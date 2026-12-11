@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { Worker } from 'node:worker_threads';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -7,7 +8,12 @@ import type { ModuleLogger, RootLogger } from '@stagewise/logger';
 import type { ExtensionDeps, ResolvedModel } from '../extension-api';
 import { encodingCases, encodingErrors } from './encoding.fixture';
 import { InMemoryToolProvider } from './in-memory-tool-provider.fixture';
-import { createJavaScriptTool, type JavaScriptTool } from './javascript';
+import {
+  createJavaScriptTool,
+  JAVASCRIPT_SANDBOX_LIMITS,
+  type JavaScriptSandboxLimits,
+  type JavaScriptTool,
+} from './javascript';
 import { createJsReplSandboxExt } from './js-repl-sandbox';
 
 vi.mock('./system-prompt-part.md', () => ({
@@ -37,6 +43,382 @@ describe('JavaScriptTool', () => {
 
   afterEach(async () => {
     await javaScriptTool.close();
+  });
+
+  async function configure(limits: Partial<JavaScriptSandboxLimits>) {
+    await javaScriptTool.close();
+    javaScriptTool = createJavaScriptTool({
+      logging,
+      provider,
+      workerUrl,
+      limits,
+    });
+    await javaScriptTool.start();
+    await javaScriptTool.execute({ code: 'globalThis.saved = 42' });
+  }
+
+  async function expectSaved() {
+    await expect(
+      javaScriptTool.execute({ code: 'return globalThis.saved' }),
+    ).resolves.toBe(42);
+  }
+
+  it.each(Object.keys(JAVASCRIPT_SANDBOX_LIMITS))(
+    'validates override %s',
+    (key) => {
+      for (const value of [0, -1, NaN, Infinity, undefined]) {
+        expect(() =>
+          createJavaScriptTool({
+            logging,
+            provider,
+            workerUrl,
+            limits: { [key]: value },
+          }),
+        ).toThrow(/positive finite/);
+      }
+    },
+  );
+
+  it('excludes async provider I/O from the CPU budget', async () => {
+    await configure({
+      cpuTimeMs: 80,
+      wallTimeMs: 2000,
+      providerRequestTimeoutMs: 1000,
+    });
+    vi.spyOn(provider, 'search').mockImplementation(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 180));
+      return [];
+    });
+    await expect(
+      javaScriptTool.execute({
+        code: 'await tools.search("slow"); return globalThis.saved',
+      }),
+    ).resolves.toBe(42);
+    await expectSaved();
+  });
+
+  it.each(['cpu', 'wall'])(
+    'resets state with an explicit warning on %s timeout',
+    async (kind) => {
+      await configure({
+        cpuTimeMs: 80,
+        wallTimeMs: kind === 'wall' ? 120 : 2000,
+        providerRequestTimeoutMs: 1000,
+      });
+      vi.spyOn(provider, 'search').mockImplementation(
+        () => new Promise(() => {}),
+      );
+      const started = performance.now();
+      await expect(
+        javaScriptTool.execute({
+          code:
+            kind === 'cpu' ? 'while (true) {}' : 'await tools.search("slow")',
+        }),
+      ).rejects.toThrow(
+        new RegExp(
+          (kind === 'cpu'
+            ? 'CPU time limit exceeded'
+            : 'wall-time limit exceeded') +
+            '.*Sandbox worker was reset and globalThis state was cleared',
+        ),
+      );
+      expect(performance.now() - started).toBeLessThan(1500);
+      await expect(
+        javaScriptTool.execute({ code: 'return typeof globalThis.saved' }),
+      ).resolves.toBe('undefined');
+    },
+  );
+
+  it.each([
+    {
+      name: 'repeatedly caught interrupts',
+      code: 'while (true) { try { for (let i = 0; i < 1e5; i++) {} } catch {} }',
+      pendingCall: false,
+    },
+    {
+      name: 'a caught interrupt followed by a return',
+      code: "try { while (true) {} } catch {} return 'survived'",
+      pendingCall: false,
+    },
+    {
+      name: 'a synchronous spin with an MCP call in flight',
+      code: `mcp['git.hub'].wait({}); while (true) { try {} catch {} }`,
+      pendingCall: true,
+    },
+  ])('enforces the CPU budget for $name', async ({ code, pendingCall }) => {
+    await configure({
+      cpuTimeMs: 50,
+      wallTimeMs: 5000,
+      providerRequestTimeoutMs: 5000,
+    });
+    let requestSignal: AbortSignal | undefined;
+    const invoke = vi
+      .spyOn(provider, 'invoke')
+      .mockImplementation((_reference, _input, context) => {
+        requestSignal = context.signal;
+        return new Promise(() => {});
+      });
+    const started = performance.now();
+    await expect(javaScriptTool.execute({ code })).rejects.toThrow(
+      /JavaScript CPU time limit exceeded \(50ms\).*Sandbox worker was reset and globalThis state was cleared/,
+    );
+    expect(performance.now() - started).toBeLessThan(1500);
+    if (pendingCall) {
+      expect(invoke).toHaveBeenCalledTimes(1);
+      expect(requestSignal?.aborted).toBe(true);
+    }
+    await expect(
+      javaScriptTool.execute({ code: 'return typeof globalThis.saved' }),
+    ).resolves.toBe('undefined');
+  });
+
+  it.each([true, false])(
+    'preserves state on provider timeout (caught=%s)',
+    async (caught) => {
+      await configure({
+        providerRequestTimeoutMs: 40,
+        maximumConcurrentRequests: 1,
+      });
+      const pending = Promise.withResolvers<[]>();
+      let requestSignal: AbortSignal | undefined;
+      const spy = vi
+        .spyOn(provider, 'search')
+        .mockImplementationOnce((_query, _options, context) => {
+          requestSignal = context.signal;
+          return pending.promise;
+        })
+        .mockResolvedValue([]);
+      const code = 'await tools.search("slow")';
+      if (caught) {
+        await expect(
+          javaScriptTool.execute({
+            code: `try { ${code}; } catch (error) { return { code: error.code, message: error.message }; }`,
+          }),
+        ).resolves.toEqual({
+          code: 'PROVIDER_TIMEOUT',
+          message: 'Provider request timed out after 40ms',
+        });
+      } else {
+        await expect(javaScriptTool.execute({ code })).rejects.toThrow(
+          'Provider request timed out after 40ms',
+        );
+      }
+      expect(requestSignal?.aborted).toBe(true);
+      pending.resolve([]);
+      await expect(
+        javaScriptTool.execute({
+          code: 'await tools.search("next"); return globalThis.saved',
+        }),
+      ).resolves.toBe(42);
+      expect(spy).toHaveBeenCalledTimes(2);
+      await expectSaved();
+    },
+  );
+
+  it.each(['resolve', 'reject'])(
+    'ignores late timed-out provider %s while the next request is active',
+    async (settlement) => {
+      await configure({
+        providerRequestTimeoutMs: 80,
+        maximumConcurrentRequests: 1,
+      });
+      const first = Promise.withResolvers<[]>();
+      const second = Promise.withResolvers<[]>();
+      const secondStarted = Promise.withResolvers<void>();
+      vi.spyOn(provider, 'search')
+        .mockImplementationOnce(() => first.promise)
+        .mockImplementationOnce(() => {
+          secondStarted.resolve();
+          return second.promise;
+        })
+        .mockResolvedValue([]);
+      const execution = javaScriptTool.execute({
+        code: `
+      try { await tools.search("first"); } catch {}
+      const second = tools.search("second");
+      try { await tools.search("third"); } catch (error) { globalThis.limit = error.code; }
+      return globalThis.limit;
+    `,
+      });
+      await secondStarted.promise;
+      if (settlement === 'resolve') first.resolve([]);
+      else first.reject(new Error('late failure'));
+      await expect(execution).resolves.toBe('SANDBOX_LIMIT_EXCEEDED');
+      second.resolve([]);
+      await expectSaved();
+    },
+  );
+
+  it('does not count concurrency rejections or leak slots within an execution', async () => {
+    await configure({ maximumRequests: 2, maximumConcurrentRequests: 1 });
+    const search = vi.spyOn(provider, 'search').mockImplementation(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      return [];
+    });
+    await expect(
+      javaScriptTool.execute({
+        code: `
+      const first = tools.search("first");
+      const errors = [];
+      for (let i = 0; i < 3; i++) {
+        try { await tools.search("rejected"); } catch (error) { errors.push(error.code); }
+      }
+      await first;
+      await tools.search("second");
+      return errors;
+    `,
+      }),
+    ).resolves.toEqual(Array(3).fill('SANDBOX_LIMIT_EXCEEDED'));
+    expect(search).toHaveBeenCalledTimes(2);
+    await expectSaved();
+  });
+
+  it.each([
+    { limit: 'maximumRequests', caught: true },
+    { limit: 'maximumRequests', caught: false },
+    { limit: 'maximumConcurrentRequests', caught: true },
+    { limit: 'maximumConcurrentRequests', caught: false },
+  ] as const)(
+    'preserves state for $limit (caught=$caught)',
+    async ({ limit, caught }) => {
+      await configure({ [limit]: 1 });
+      vi.spyOn(provider, 'search').mockImplementation(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        return [];
+      });
+      const calls =
+        limit === 'maximumRequests'
+          ? 'await tools.search("one"); await tools.search("two");'
+          : 'await Promise.all([tools.search("one"), tools.search("two")]);';
+      const message =
+        limit === 'maximumRequests'
+          ? 'Provider request limit exceeded (maximum 1 requests per execution)'
+          : 'Concurrent provider request limit exceeded (maximum 1 concurrent requests)';
+      if (caught) {
+        await expect(
+          javaScriptTool.execute({
+            code: `try { ${calls} } catch (error) { return { code: error.code, message: error.message }; }`,
+          }),
+        ).resolves.toEqual({ code: 'SANDBOX_LIMIT_EXCEEDED', message });
+      } else {
+        await expect(javaScriptTool.execute({ code: calls })).rejects.toThrow(
+          message,
+        );
+      }
+      await expect(
+        javaScriptTool.execute({
+          code: 'await tools.search("next"); return globalThis.saved',
+        }),
+      ).resolves.toBe(42);
+      await expectSaved();
+    },
+  );
+
+  it.each([
+    {
+      limits: { maximumOutputBytes: 64 },
+      code: 'return "x".repeat(100)',
+      error: 'Output exceeds 64 bytes',
+    },
+    {
+      limits: { maximumOutputBytes: 64 },
+      code: 'console.log("x".repeat(100))',
+      error: 'Output exceeds 64 bytes',
+    },
+    {
+      limits: { maximumProviderResponseBytes: 64 },
+      code: 'return await tools.search("echo")',
+      error: 'Provider response exceeds 64 bytes',
+    },
+    {
+      limits: { maximumImageBytes: 64 },
+      code: 'return { type: "image", mimeType: "image/png", data: "A".repeat(100) }',
+      error: 'Attached images exceed 64 bytes',
+    },
+    {
+      limits: { maximumProviderResponseBytes: 64 },
+      code: 'return await mcp["git.hub"]["echo-value"]({ value: "x".repeat(100) })',
+      error: 'Provider invocation input exceeds 64 bytes',
+    },
+  ])('preserves state after $error', async ({ limits, code, error }) => {
+    await configure(limits);
+    await expect(javaScriptTool.execute({ code })).rejects.toThrow(error);
+    await expectSaved();
+  });
+
+  it('uses configured source bytes and worker memory', async () => {
+    await configure({ sourceBytes: 128, memoryBytes: 2 * 1024 * 1024 });
+    await expect(
+      javaScriptTool.execute({ code: `// ${'é'.repeat(64)}` }),
+    ).rejects.toThrow('Source exceeds 128 bytes');
+    await expect(
+      javaScriptTool.execute({ code: 'return "x".repeat(10 * 1024 * 1024)' }),
+    ).rejects.toThrow(/out of memory/);
+    await expectSaved();
+  });
+
+  it('preserves state when the parent rejects oversized completed output', async () => {
+    await configure({ maximumOutputBytes: 64 });
+    const postMessage = Worker.prototype.postMessage;
+    const spy = vi
+      .spyOn(Worker.prototype, 'postMessage')
+      .mockImplementation(function (this: Worker, message, ...transfer) {
+        // Let the worker complete so this exercises the parent boundary check.
+        return postMessage.call(
+          this,
+          message.type === 'execute'
+            ? { ...message, maximumOutputBytes: 1024 }
+            : message,
+          ...transfer,
+        );
+      });
+    try {
+      await expect(
+        javaScriptTool.execute({ code: 'return "x".repeat(100)' }),
+      ).rejects.toThrow('Output exceeds 64 bytes');
+      await expectSaved();
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('rejects worker initialization failure with a small memory override', async () => {
+    await javaScriptTool.close();
+    javaScriptTool = createJavaScriptTool({
+      logging,
+      provider,
+      workerUrl,
+      limits: { memoryBytes: 1 },
+    });
+    await expect(javaScriptTool.start()).rejects.toThrow();
+  });
+
+  it('warns on active cancellation and preserves the original error name', async () => {
+    await configure({});
+    const started = Promise.withResolvers<void>();
+    vi.spyOn(provider, 'search').mockImplementation(() => {
+      started.resolve();
+      return new Promise(() => {});
+    });
+    const controller = new AbortController();
+    const execution = javaScriptTool.execute({
+      code: 'await tools.search("slow")',
+      signal: controller.signal,
+    });
+    const rejected = expect(execution).rejects.toMatchObject({
+      name: 'AbortError',
+      message: expect.stringMatching(
+        /cancelled.*Sandbox worker was reset and globalThis state was cleared/,
+      ),
+    });
+    await started.promise;
+    controller.abort(
+      Object.assign(new Error('cancelled'), { name: 'AbortError' }),
+    );
+    await rejected;
+    await expect(
+      javaScriptTool.execute({ code: 'return typeof globalThis.saved' }),
+    ).resolves.toBe('undefined');
   });
 
   it.each(encodingCases)('supports $name', async ({ code, expected }) => {
@@ -993,11 +1375,13 @@ describe('JavaScriptTool', () => {
     });
 
     it('fails an output overflow even when guest code catches it', async () => {
+      await javaScriptTool.execute({ code: 'globalThis.saved = 42' });
       await expect(
         javaScriptTool.execute({
           code: `try { console.log('x'.repeat(300_000)); } catch {} console.log('after'); return 'done'`,
         }),
       ).rejects.toThrow(/^Output exceeds 262144 bytes/);
+      await expectSaved();
     });
 
     it('attaches returned MCP images outside the text limit', async () => {

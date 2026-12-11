@@ -93,6 +93,7 @@ const sharedOptions: BuildOptions = {
     '.md': 'text',
     '.wasm': 'binary',
     '.so': 'binary',
+    '.pcm': 'binary',
   },
 };
 

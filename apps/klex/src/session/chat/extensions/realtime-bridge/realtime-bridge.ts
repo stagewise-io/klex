@@ -52,6 +52,7 @@ const updateSchema = z
 
 class RealtimeBridgeExtension implements Extension {
   private endpoint: ReturnType<Interaction['registerEndpoint']> | undefined;
+  private stopToolActivity: (() => void) | undefined;
   private reminded = { callId: '', keys: new Set<string>() };
 
   constructor(
@@ -102,6 +103,9 @@ class RealtimeBridgeExtension implements Extension {
     this.endpoint = this.interaction.registerEndpoint((request) =>
       this.accept(request),
     );
+    this.stopToolActivity = this.deps.onToolActivity?.((event) =>
+      this.interaction.reportToolActivity(event),
+    );
     const pending = this.interaction
       .requests()
       .filter(
@@ -132,6 +136,8 @@ class RealtimeBridgeExtension implements Extension {
   }
 
   async onClose(): Promise<void> {
+    this.stopToolActivity?.();
+    this.stopToolActivity = undefined;
     this.endpoint?.close();
     this.endpoint = undefined;
   }

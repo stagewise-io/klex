@@ -15,6 +15,8 @@ import {
   type InteractionLeaseRequest,
   type RealtimeCommitEvent,
   type RealtimeConversationAttachment,
+  type ToolActivityEvent,
+  type ToolActivityListener,
 } from '@/session/interaction';
 
 import { createRealtimeSessionCoordinator } from './session-coordinator';
@@ -38,6 +40,7 @@ function setup(
     accept?: () => Promise<unknown>;
     now?: () => number;
     video?: boolean;
+    ambienceEnabled?: boolean;
   } = {},
 ) {
   const interaction = createInteraction();
@@ -120,8 +123,14 @@ function setup(
     close: vi.fn(async () => undefined),
   };
   const createVision = vi.fn(() => vision);
+  const toolActivityListeners = new Set<ToolActivityListener>();
   const coordinator = createRealtimeSessionCoordinator({
     createVision,
+    ambienceEnabled: options.ambienceEnabled ?? false,
+    onToolActivity: (listener) => {
+      toolActivityListeners.add(listener);
+      return () => toolActivityListeners.delete(listener);
+    },
     logging,
     mcp,
     mediaTransportConnector: connector,
@@ -156,6 +165,10 @@ function setup(
     coordinator,
     vision,
     createVision,
+    toolActivityListeners,
+    reportToolActivity: (event: ToolActivityEvent) => {
+      for (const listener of toolActivityListeners) listener(event);
+    },
     push: (event: McpPushNotification) => push!(event),
     unsubscribePush,
     connector,
@@ -177,6 +190,32 @@ function setup(
 afterEach(() => vi.useRealTimers());
 
 describe('realtime attachment coordinator', () => {
+  it('types into the outgoing audio while an MCP call runs and stops listening when the call ends', async () => {
+    const h = setup({ ambienceEnabled: true });
+    await h.coordinator.start();
+    await h.notify('session-offered');
+    await h.processors.nextProcessor();
+    const transport = await h.connector.nextTransport();
+    await vi.waitFor(() => expect(h.toolActivityListeners.size).toBe(1));
+
+    h.reportToolActivity({
+      type: 'mcp-started',
+      toolCallId: 'tool',
+      namespace: 'linear',
+      name: 'list_issues',
+    });
+    const frame = await transport.receiveSent();
+
+    expect(frame).toMatchObject({ sampleRateHz: 48_000, channels: 1 });
+    const view = new DataView(frame.data.buffer, frame.data.byteOffset);
+    const samples = Array.from({ length: frame.data.byteLength / 2 }, (_, i) =>
+      view.getInt16(i * 2, true),
+    );
+    expect(samples.some((sample) => sample !== 0)).toBe(true);
+    await h.stop();
+    expect(h.toolActivityListeners.size).toBe(0);
+  });
+
   it('creates and closes negotiated video and accepts maximum-length delegation without a frame', async () => {
     const h = setup({ video: true });
     await h.coordinator.start();

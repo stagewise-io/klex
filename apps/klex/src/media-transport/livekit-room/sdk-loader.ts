@@ -41,6 +41,9 @@ import type {
 type RtcModule = typeof import('@livekit/rtc-node');
 
 const LIVEKIT_NATIVE_ASSET = 'livekit-rtc.node';
+// Every Klex release publishes its voice under this track name, so peers can
+// tell another Klex bot's microphone from a human's.
+const KLEX_AUDIO_TRACK_NAME = 'klex-loopback';
 const LIVEKIT_NATIVE_VERSION = '0.12.68';
 
 export interface LiveKitNativeRuntimeOptions {
@@ -142,15 +145,18 @@ function isLockedStreamError(error: unknown): boolean {
 class RtcRemoteTrackAdapter implements LiveKitSdkRemoteAudioTrack {
   readonly id: string;
   readonly participantId: string;
+  readonly klexAgent: boolean;
 
   constructor(
     private readonly rtc: RtcModule,
     private readonly track: RemoteAudioTrack,
     participant: RemoteParticipant,
     fallbackId: string,
+    trackName: string | undefined,
   ) {
     this.id = track.sid ?? fallbackId;
     this.participantId = participant.identity;
+    this.klexAgent = trackName === KLEX_AUDIO_TRACK_NAME;
   }
 
   openStream(options: {
@@ -508,7 +514,7 @@ export class RtcRoomAdapter implements LiveKitSdkRoom {
       options.queueSizeMs,
     );
     const track = this.rtc.LocalAudioTrack.createAudioTrack(
-      'klex-loopback',
+      KLEX_AUDIO_TRACK_NAME,
       source,
     );
     const localParticipant = this.room.localParticipant;
@@ -538,7 +544,7 @@ export class RtcRoomAdapter implements LiveKitSdkRoom {
   ): () => void {
     const handler = (
       track: unknown,
-      publication: { source?: unknown },
+      publication: { source?: unknown; name?: string },
       participant: RemoteParticipant,
     ) => {
       if (
@@ -551,6 +557,7 @@ export class RtcRoomAdapter implements LiveKitSdkRoom {
         track,
         participant,
         `remote-audio-${this.trackSequence++}`,
+        publication.name,
       );
       this.tracks.set(track, adapter);
       listener(adapter);

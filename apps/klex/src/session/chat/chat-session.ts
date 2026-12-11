@@ -672,6 +672,7 @@ class ChatSessionModule implements AgentSession {
       logging: this.deps.logging,
       mcp: this.deps.mcp,
       issues: this.deps.issues,
+      onToolActivity: (listener) => this.activeToolCalls.subscribe(listener),
       sessionId: this.sessionId,
       sessionContext: this.deps.sessionContext,
       createChildSession: (options) => this.createChildSession(options),

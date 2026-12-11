@@ -1,5 +1,10 @@
 import { randomUUID } from 'node:crypto';
 
+import type {
+  ToolActivityEvent,
+  ToolActivityListener,
+} from './active-tool-calls';
+
 export type RealtimeDeliveryPolicy = 'silent' | 'when-idle' | 'interrupt';
 export type RealtimeRequestState =
   | 'accepted'
@@ -82,6 +87,9 @@ export interface Interaction {
   requests(): readonly RealtimeRequest[];
   readonly activeCallId: string | undefined;
   beginDrain(): void;
+  /** Relays the default session's tool activity to voice-call observers. */
+  reportToolActivity(event: ToolActivityEvent): void;
+  onToolActivity(listener: ToolActivityListener): () => void;
 }
 
 interface Call {
@@ -108,12 +116,30 @@ class InteractionModule implements Interaction {
     | { token: symbol; accept(request: RealtimeRequest): void }
     | undefined;
   private readonly pending = new Map<string, RealtimeRequest>();
+  private readonly toolActivityListeners = new Set<ToolActivityListener>();
   private draining = false;
 
   constructor(private readonly capacity: number) {}
 
   get activeCallId(): string | undefined {
     return this.call?.id;
+  }
+
+  reportToolActivity(event: ToolActivityEvent): void {
+    for (const listener of this.toolActivityListeners) {
+      try {
+        listener(event);
+      } catch {
+        // Observers must never change tool execution.
+      }
+    }
+  }
+
+  onToolActivity(listener: ToolActivityListener): () => void {
+    this.toolActivityListeners.add(listener);
+    return () => {
+      this.toolActivityListeners.delete(listener);
+    };
   }
 
   beginDrain(): void {

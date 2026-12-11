@@ -1,8 +1,9 @@
 import { randomUUID } from 'node:crypto';
 
-import type {
-  ToolActivityEvent,
-  ToolActivityListener,
+import {
+  mcpCallKey,
+  type ToolActivityEvent,
+  type ToolActivityListener,
 } from './active-tool-calls';
 
 export type RealtimeDeliveryPolicy = 'silent' | 'when-idle' | 'interrupt';
@@ -89,7 +90,10 @@ export interface Interaction {
   beginDrain(): void;
   /** Relays the default session's tool activity to voice-call observers. */
   reportToolActivity(event: ToolActivityEvent): void;
+  /** Also replays the MCP calls already running to the new listener. */
   onToolActivity(listener: ToolActivityListener): () => void;
+  /** Ends every relayed MCP call, for a session that closes mid-call. */
+  resetToolActivity(): void;
 }
 
 interface Call {
@@ -117,6 +121,10 @@ class InteractionModule implements Interaction {
     | undefined;
   private readonly pending = new Map<string, RealtimeRequest>();
   private readonly toolActivityListeners = new Set<ToolActivityListener>();
+  private readonly runningMcpCalls = new Map<
+    string,
+    { event: Extract<ToolActivityEvent, { namespace: string }>; count: number }
+  >();
   private draining = false;
 
   constructor(private readonly capacity: number) {}
@@ -126,20 +134,37 @@ class InteractionModule implements Interaction {
   }
 
   reportToolActivity(event: ToolActivityEvent): void {
-    for (const listener of this.toolActivityListeners) {
-      try {
-        listener(event);
-      } catch {
-        // Observers must never change tool execution.
-      }
+    if (event.type === 'mcp-started' || event.type === 'mcp-ended') {
+      const key = mcpCallKey(event);
+      const running = this.runningMcpCalls.get(key);
+      if (event.type === 'mcp-started')
+        this.runningMcpCalls.set(key, {
+          event,
+          count: (running?.count ?? 0) + 1,
+        });
+      else if (!running) return;
+      else if (running.count > 1) running.count -= 1;
+      else this.runningMcpCalls.delete(key);
     }
+    for (const listener of this.toolActivityListeners)
+      notifyToolActivity(listener, event);
   }
 
   onToolActivity(listener: ToolActivityListener): () => void {
     this.toolActivityListeners.add(listener);
+    for (const { event, count } of this.runningMcpCalls.values())
+      for (let index = 0; index < count; index += 1)
+        notifyToolActivity(listener, event);
     return () => {
       this.toolActivityListeners.delete(listener);
     };
+  }
+
+  resetToolActivity(): void {
+    const running = [...this.runningMcpCalls.values()];
+    for (const { event, count } of running)
+      for (let index = 0; index < count; index += 1)
+        this.reportToolActivity({ ...event, type: 'mcp-ended' });
   }
 
   beginDrain(): void {
@@ -439,4 +464,15 @@ export function createInteraction(
   if (!Number.isSafeInteger(capacity) || capacity < 1)
     throw new Error('Invalid bridge capacity');
   return new InteractionModule(capacity);
+}
+
+function notifyToolActivity(
+  listener: ToolActivityListener,
+  event: ToolActivityEvent,
+): void {
+  try {
+    listener(event);
+  } catch {
+    // Observers must never change tool execution.
+  }
 }

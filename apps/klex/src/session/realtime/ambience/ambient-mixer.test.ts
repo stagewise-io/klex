@@ -95,4 +95,14 @@ describe('AmbientMixer', () => {
     expect(mixer.audible).toBe(true);
     expect(settle(mixer, 10).at(-1)).toBe(2_000);
   });
+
+  it('keeps the keyboard silent when typing starts while another agent is present', () => {
+    const mixer = new AmbientMixer(sounds, () => 0);
+    mixer.cue('pen-strike');
+    mixer.setMuted(true);
+    mixer.setTyping(true);
+
+    expect(mixer.audible).toBe(false);
+    expect(rms(mixer.render())).toBe(0);
+  });
 });

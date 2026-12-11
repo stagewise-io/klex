@@ -136,8 +136,11 @@ class RealtimeBridgeExtension implements Extension {
   }
 
   async onClose(): Promise<void> {
-    this.stopToolActivity?.();
-    this.stopToolActivity = undefined;
+    if (this.stopToolActivity) {
+      this.stopToolActivity();
+      this.stopToolActivity = undefined;
+      this.interaction.resetToolActivity();
+    }
     this.endpoint?.close();
     this.endpoint = undefined;
   }

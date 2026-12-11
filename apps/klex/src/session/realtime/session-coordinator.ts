@@ -778,7 +778,8 @@ class RealtimeSessionCoordinatorModule implements RealtimeSessionCoordinator {
     session: ActiveRealtimeSession,
     transport: MediaTransport,
   ): CallAmbience | undefined {
-    if (!this.deps.ambienceEnabled) return undefined;
+    // Teardown may have started while setup was still connecting.
+    if (!this.deps.ambienceEnabled || session.finish) return undefined;
     const ambience = new CallAmbience({
       write: (frame) => transport.audioOutput.write(frame),
     });
@@ -920,6 +921,7 @@ class RealtimeSessionCoordinatorModule implements RealtimeSessionCoordinator {
         [session.setup],
         TEARDOWN_PHASE_TIMEOUT_MS,
       );
+      this.stopAmbience(session);
       const lease = session.lease;
       if (!setupSettled) {
         this.logTeardownTimeout(session, lease, 'setup');

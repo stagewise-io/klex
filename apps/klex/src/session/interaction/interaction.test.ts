@@ -233,3 +233,42 @@ describe('interaction bridge', () => {
     ).toBe('accepted');
   });
 });
+
+describe('interaction tool activity', () => {
+  const mcp = (type: 'mcp-started' | 'mcp-ended', toolCallId = 'call') =>
+    ({ type, toolCallId, namespace: 'linear', name: 'search' }) as const;
+
+  it('replays MCP calls already running to a call that subscribes late', () => {
+    const interaction = createInteraction();
+    interaction.reportToolActivity(mcp('mcp-started'));
+    interaction.reportToolActivity(mcp('mcp-started'));
+    interaction.reportToolActivity(mcp('mcp-started', 'finished'));
+    interaction.reportToolActivity(mcp('mcp-ended', 'finished'));
+    interaction.reportToolActivity(mcp('mcp-ended', 'never-started'));
+    interaction.reportToolActivity({
+      type: 'tool-started',
+      toolCallId: 'todo',
+      name: 'createTodo',
+    });
+
+    const events: unknown[] = [];
+    interaction.onToolActivity((event) => events.push(event));
+
+    expect(events).toEqual([mcp('mcp-started'), mcp('mcp-started')]);
+  });
+
+  it('ends relayed MCP calls when the session resets, so later calls do not type forever', () => {
+    const interaction = createInteraction();
+    const events: unknown[] = [];
+    interaction.onToolActivity((event) => events.push(event));
+    interaction.reportToolActivity(mcp('mcp-started'));
+
+    interaction.resetToolActivity();
+    interaction.resetToolActivity();
+    const late: unknown[] = [];
+    interaction.onToolActivity((event) => late.push(event));
+
+    expect(events).toEqual([mcp('mcp-started'), mcp('mcp-ended')]);
+    expect(late).toEqual([]);
+  });
+});

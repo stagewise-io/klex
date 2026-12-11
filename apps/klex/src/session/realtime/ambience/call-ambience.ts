@@ -1,5 +1,5 @@
 import type { AudioFrame } from '@/media-transport';
-import type { ToolActivityEvent } from '@/session/interaction';
+import { mcpCallKey, type ToolActivityEvent } from '@/session/interaction';
 
 import { AmbientMixer } from './ambient-mixer';
 import {
@@ -55,7 +55,8 @@ export class CallAmbience {
   private idleFramesPending = 0;
   private idleSequence = 0;
   private clock: NodeJS.Timeout | undefined;
-  private activeMcpCalls = 0;
+  /** Running MCP calls by `mcpCallKey`, so ends without a start are ignored. */
+  private readonly runningMcpCalls = new Map<string, number>();
   private typingStart: NodeJS.Timeout | undefined;
   private typingRelease: NodeJS.Timeout | undefined;
   private peerAgents = 0;
@@ -87,8 +88,9 @@ export class CallAmbience {
   handleToolActivity(event: ToolActivityEvent): void {
     if (this.closed) return;
     switch (event.type) {
-      case 'mcp-started':
-        this.activeMcpCalls += 1;
+      case 'mcp-started': {
+        const key = mcpCallKey(event);
+        this.runningMcpCalls.set(key, (this.runningMcpCalls.get(key) ?? 0) + 1);
         clearTimeout(this.typingRelease);
         this.typingRelease = undefined;
         this.typingStart ??= setTimeout(() => {
@@ -96,9 +98,14 @@ export class CallAmbience {
           this.setTyping(true);
         }, TYPING_START_DELAY_MS);
         return;
-      case 'mcp-ended':
-        this.activeMcpCalls = Math.max(0, this.activeMcpCalls - 1);
-        if (this.activeMcpCalls > 0) return;
+      }
+      case 'mcp-ended': {
+        const key = mcpCallKey(event);
+        const count = this.runningMcpCalls.get(key);
+        if (count === undefined) return;
+        if (count > 1) this.runningMcpCalls.set(key, count - 1);
+        else this.runningMcpCalls.delete(key);
+        if (this.runningMcpCalls.size > 0) return;
         clearTimeout(this.typingStart);
         this.typingStart = undefined;
         clearTimeout(this.typingRelease);
@@ -107,6 +114,7 @@ export class CallAmbience {
           this.setTyping(false);
         }, TYPING_RELEASE_MS);
         return;
+      }
       case 'tool-started':
         if (PEN_WRITING_TOOLS.has(event.name)) this.cue('pen-writing');
         else if (PEN_STRIKE_TOOLS.has(event.name)) this.cue('pen-strike');

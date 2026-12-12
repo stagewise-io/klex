@@ -3,7 +3,7 @@ declare module '*.md' {
   export default content;
 }
 
-declare module '*.pcm' {
+declare module '*.opus' {
   const content: Uint8Array;
   export default content;
 }

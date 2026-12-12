@@ -1,55 +1,82 @@
 import {
   AMBIENCE_SAMPLE_RATE_HZ,
-  type AmbienceSoundName,
+  AMBIENCE_STORED_LEVEL_DB,
   type AmbienceSounds,
 } from './sounds';
 
-export type AmbienceCue = Extract<
-  AmbienceSoundName,
-  'pen-writing' | 'pen-strike'
->;
+export type AmbienceCue = 'writing' | 'strike';
+type Layer = 'roomTone' | 'typing' | 'click' | AmbienceCue;
 
 const SAMPLES_PER_MS = AMBIENCE_SAMPLE_RATE_HZ / 1_000;
 export const AMBIENCE_FRAME_SAMPLES = 20 * SAMPLES_PER_MS;
 
-// Clips are peak-normalized; these gains put each one roughly 20 dB under
-// typical model speech so it reads as background, not content.
-const GAIN: Readonly<Record<AmbienceSoundName, number>> = {
-  keyboard: 0.2,
-  'mouse-click': 0.25,
-  'pen-writing': 0.13,
-  'pen-strike': 0.22,
+/**
+ * Active RMS of each layer relative to the bot's speech RMS. The room tone sits
+ * near the edge of audibility so activity sounds rise out of a room instead of
+ * out of digital silence.
+ */
+export const AMBIENCE_LEVEL_DB: Readonly<Record<Layer, number>> = {
+  roomTone: -42,
+  typing: -27,
+  click: -30,
+  writing: -28,
+  strike: -27,
 };
+/** Speech RMS assumed until the call has produced enough speech to measure. */
+const DEFAULT_VOICE_DB = -20;
+const MIN_VOICE_DB = -32;
+const MAX_VOICE_DB = -12;
+/** Per speech frame; about one second of speech to settle. */
+const VOICE_TRACKING_RATE = 0.02;
+/** Each phrase or cue varies by up to this much, in dB either way. */
+const GAIN_JITTER_DB = 1.5;
 
-const BED_FADE_STEP = 1 / (150 * SAMPLES_PER_MS);
+const ROOM_TONE_FADE_IN_STEP = 1 / (2_000 * SAMPLES_PER_MS);
+const TYPING_FADE_OUT_STEP = 1 / (250 * SAMPLES_PER_MS);
 const MUTE_FADE_STEP = 1 / (100 * SAMPLES_PER_MS);
-/** About -10 dB while the agent speaks. */
+/** About -10 dB while the agent speaks. The room tone is never ducked. */
 const DUCK_LEVEL = 0.3;
 const DUCK_ATTACK_STEP = (1 - DUCK_LEVEL) / (30 * SAMPLES_PER_MS);
 const DUCK_RELEASE_STEP = (1 - DUCK_LEVEL) / (300 * SAMPLES_PER_MS);
 const DUCK_HOLD_SAMPLES = 250 * SAMPLES_PER_MS;
 /** Frame RMS above which voice output counts as speech (about -40 dBFS). */
 const SPEECH_RMS = 300;
-const CLICK_INTERVAL_MIN_SAMPLES = 1_500 * SAMPLES_PER_MS;
-const CLICK_INTERVAL_SPAN_SAMPLES = 3_500 * SAMPLES_PER_MS;
+
+const FIRST_PHRASE_DELAY_MAX = 120 * SAMPLES_PER_MS;
+const PHRASE_GAP_MIN = 250 * SAMPLES_PER_MS;
+const PHRASE_GAP_SPAN = 650 * SAMPLES_PER_MS;
+/** Share of gaps that read like the agent pausing to look at results. */
+const LONG_GAP_CHANCE = 0.15;
+const LONG_GAP_MIN = 1_200 * SAMPLES_PER_MS;
+const LONG_GAP_SPAN = 1_000 * SAMPLES_PER_MS;
+const CLICK_CHANCE = 0.4;
+const CLICK_GAP_MARGIN = 80 * SAMPLES_PER_MS;
 const MAX_QUEUED_CUES = 3;
 
-interface PlayingCue {
+interface Voice {
   readonly samples: Int16Array;
-  readonly gain: number;
+  readonly layer: Layer;
+  readonly jitter: number;
   position: number;
 }
 
 /**
- * Renders the ambience bed and one-shot cues into 48 kHz mono PCM16, ducked
- * under speech and fully faded out while muted.
+ * Renders call ambience into 48 kHz mono PCM16: a room-tone bed for the whole
+ * call, typing phrases while MCP calls run, and one-shot cues. Activity sounds
+ * duck under speech, and everything fades out while muted.
  */
 export class AmbientMixer {
+  private voiceDb = DEFAULT_VOICE_DB;
+  private voicePower = 10 ** (DEFAULT_VOICE_DB / 10);
+  private roomTonePosition: number;
+  private roomToneLevel = 0;
   private typing = false;
-  private bedLevel = 0;
-  private bedPosition = 0;
-  private untilClick = 0;
-  private cues: PlayingCue[] = [];
+  private typingLevel = 0;
+  private phrase: Voice | undefined;
+  private untilPhrase = 0;
+  private untilClick = Number.POSITIVE_INFINITY;
+  private cues: Voice[] = [];
+  private readonly lastVariant = new Map<Layer, number>();
   private duck = 1;
   private duckHold = 0;
   private muted = false;
@@ -58,40 +85,38 @@ export class AmbientMixer {
   constructor(
     private readonly sounds: AmbienceSounds,
     private readonly random: () => number = Math.random,
-  ) {}
+  ) {
+    this.roomTonePosition = Math.floor(
+      this.random() * this.sounds.roomTone.length,
+    );
+  }
 
-  /** True while the mixer would add anything to a frame. */
+  /** False only once a mute has fully faded out. */
   get audible(): boolean {
-    if (this.muted && this.muteLevel === 0) return false;
-    return this.typing || this.bedLevel > 0 || this.cues.length > 0;
+    return !(this.muted && this.muteLevel === 0);
+  }
+
+  /** Measured speech RMS of the bot's voice, in dBFS. */
+  get voiceLevelDb(): number {
+    return this.voiceDb;
   }
 
   setTyping(typing: boolean): void {
     if (typing === this.typing) return;
     this.typing = typing;
-    if (!typing) return;
-    if (this.bedLevel === 0)
-      this.bedPosition = Math.floor(
-        this.random() * this.sounds.keyboard.length,
-      );
-    this.untilClick = this.nextClickInterval();
+    if (typing && !this.phrase)
+      this.untilPhrase = Math.floor(this.random() * FIRST_PHRASE_DELAY_MAX);
+    if (!typing) this.untilClick = Number.POSITIVE_INFINITY;
   }
 
   cue(name: AmbienceCue): void {
     if (this.muted || this.cues.length >= MAX_QUEUED_CUES) return;
-    this.cues.push({
-      samples: this.sounds[name],
-      gain: GAIN[name],
-      position: 0,
-    });
+    this.cues.push(this.voice(name, this.sounds[name]));
   }
 
   setMuted(muted: boolean): void {
     this.muted = muted;
-    if (!muted) return;
-    this.cues = [];
-    // Without a bed there is nothing left to fade out.
-    if (this.bedLevel === 0) this.muteLevel = 0;
+    if (muted) this.cues = [];
   }
 
   /**
@@ -102,15 +127,23 @@ export class AmbientMixer {
     const length = voice?.length ?? AMBIENCE_FRAME_SAMPLES;
     const output = voice ? Int16Array.from(voice) : new Int16Array(length);
     if (!this.audible) return output;
-    if (voice && rms(voice) > SPEECH_RMS) this.duckHold = DUCK_HOLD_SAMPLES;
-    this.scheduleClicks(length);
+    if (voice) this.trackVoice(voice);
 
-    const keyboard = this.sounds.keyboard;
-    const keyboardGain = GAIN.keyboard;
-    const bedTarget = this.typing ? 1 : 0;
+    const roomTone = this.sounds.roomTone;
+    const roomToneGain = this.gain('roomTone');
+    const gains: Record<Layer, number> = {
+      roomTone: roomToneGain,
+      typing: this.gain('typing'),
+      click: this.gain('click'),
+      writing: this.gain('writing'),
+      strike: this.gain('strike'),
+    };
     const muteTarget = this.muted ? 0 : 1;
     for (let index = 0; index < length; index += 1) {
-      this.bedLevel = approach(this.bedLevel, bedTarget, BED_FADE_STEP);
+      this.roomToneLevel = Math.min(
+        1,
+        this.roomToneLevel + ROOM_TONE_FADE_IN_STEP,
+      );
       this.muteLevel = approach(this.muteLevel, muteTarget, MUTE_FADE_STEP);
       if (this.duckHold > 0) {
         this.duckHold -= 1;
@@ -119,39 +152,105 @@ export class AmbientMixer {
         this.duck = Math.min(1, this.duck + DUCK_RELEASE_STEP);
       }
 
-      let ambience = 0;
-      if (this.bedLevel > 0) {
-        ambience += keyboard[this.bedPosition]! * keyboardGain * this.bedLevel;
-        this.bedPosition = (this.bedPosition + 1) % keyboard.length;
-      }
+      const bed =
+        roomTone[this.roomTonePosition]! * roomToneGain * this.roomToneLevel;
+      this.roomTonePosition = (this.roomTonePosition + 1) % roomTone.length;
+
+      let activity = this.nextTypingSample(gains.typing);
       for (const cue of this.cues) {
         if (cue.position < cue.samples.length)
-          ambience += cue.samples[cue.position++]! * cue.gain;
+          activity +=
+            cue.samples[cue.position++]! * gains[cue.layer] * cue.jitter;
       }
       output[index] = clampPcm16(
-        output[index]! + ambience * this.duck * this.muteLevel,
+        output[index]! + (bed + activity * this.duck) * this.muteLevel,
       );
     }
     this.cues = this.cues.filter((cue) => cue.position < cue.samples.length);
+    if (this.muted && this.muteLevel === 0) {
+      this.phrase = undefined;
+      this.cues = [];
+    }
     return output;
   }
 
-  private scheduleClicks(length: number): void {
-    if (!this.typing) return;
-    this.untilClick -= length;
-    if (this.untilClick > 0) return;
-    this.untilClick = this.nextClickInterval();
-    if (this.muted || this.cues.length >= MAX_QUEUED_CUES) return;
-    this.cues.push({
-      samples: this.sounds['mouse-click'],
-      gain: GAIN['mouse-click'],
-      position: 0,
-    });
+  private nextTypingSample(gain: number): number {
+    this.typingLevel = this.typing
+      ? 1
+      : Math.max(0, this.typingLevel - TYPING_FADE_OUT_STEP);
+    if (this.typingLevel === 0) {
+      this.phrase = undefined;
+      return 0;
+    }
+    if (this.typing && !this.phrase) {
+      this.untilClick -= 1;
+      if (this.untilClick <= 0) {
+        this.untilClick = Number.POSITIVE_INFINITY;
+        if (!this.muted && this.cues.length < MAX_QUEUED_CUES)
+          this.cues.push(this.voice('click', this.sounds.click));
+      }
+      this.untilPhrase -= 1;
+      if (this.untilPhrase <= 0)
+        this.phrase = this.voice('typing', this.sounds.typing);
+    }
+    const phrase = this.phrase;
+    if (!phrase) return 0;
+    const sample = phrase.samples[phrase.position++]!;
+    if (phrase.position >= phrase.samples.length) {
+      this.phrase = undefined;
+      this.scheduleGap();
+    }
+    return sample * gain * phrase.jitter * this.typingLevel;
   }
 
-  private nextClickInterval(): number {
+  private scheduleGap(): void {
+    const gap =
+      this.random() < LONG_GAP_CHANCE
+        ? LONG_GAP_MIN + this.random() * LONG_GAP_SPAN
+        : PHRASE_GAP_MIN + this.random() * PHRASE_GAP_SPAN;
+    this.untilPhrase = Math.floor(gap);
+    this.untilClick =
+      this.random() < CLICK_CHANCE
+        ? Math.floor(
+            CLICK_GAP_MARGIN +
+              this.random() * Math.max(0, gap - 2 * CLICK_GAP_MARGIN),
+          )
+        : Number.POSITIVE_INFINITY;
+  }
+
+  /** Picks a random variant, never the same one twice in a row. */
+  private voice(layer: Layer, variants: readonly Int16Array[]): Voice {
+    const last = this.lastVariant.get(layer);
+    let choice = Math.floor(this.random() * variants.length);
+    if (variants.length > 1 && choice === last)
+      choice = (choice + 1) % variants.length;
+    this.lastVariant.set(layer, choice);
+    const jitterDb = (this.random() * 2 - 1) * GAIN_JITTER_DB;
+    return {
+      samples: variants[choice]!,
+      layer,
+      jitter: 10 ** (jitterDb / 20),
+      position: 0,
+    };
+  }
+
+  private trackVoice(voice: Int16Array): void {
+    const frameRms = rms(voice);
+    if (frameRms <= SPEECH_RMS) return;
+    this.duckHold = DUCK_HOLD_SAMPLES;
+    const power = (frameRms / 32_768) ** 2;
+    this.voicePower += (power - this.voicePower) * VOICE_TRACKING_RATE;
+    this.voiceDb = Math.min(
+      MAX_VOICE_DB,
+      Math.max(MIN_VOICE_DB, 10 * Math.log10(this.voicePower)),
+    );
+  }
+
+  private gain(layer: Layer): number {
     return (
-      CLICK_INTERVAL_MIN_SAMPLES + this.random() * CLICK_INTERVAL_SPAN_SAMPLES
+      10 **
+      ((this.voiceDb + AMBIENCE_LEVEL_DB[layer] - AMBIENCE_STORED_LEVEL_DB) /
+        20)
     );
   }
 }

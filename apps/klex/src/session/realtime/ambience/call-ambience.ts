@@ -1,12 +1,8 @@
 import type { AudioFrame } from '@/media-transport';
 import { mcpCallKey, type ToolActivityEvent } from '@/session/interaction';
 
-import { AmbientMixer } from './ambient-mixer';
-import {
-  AMBIENCE_SAMPLE_RATE_HZ,
-  type AmbienceSounds,
-  loadAmbienceSounds,
-} from './sounds';
+import { type AmbienceCue, AmbientMixer } from './ambient-mixer';
+import { AMBIENCE_SAMPLE_RATE_HZ, type AmbienceSounds } from './sounds';
 
 const FRAME_MS = 20;
 /**
@@ -35,15 +31,15 @@ export function isCallAmbienceEnabled(
 export interface CallAmbienceOptions {
   /** Downstream transport writer. Calls are serialized. */
   write(frame: AudioFrame): Promise<void>;
-  sounds?: AmbienceSounds;
+  sounds: AmbienceSounds;
   random?: () => number;
   now?: () => number;
 }
 
 /**
- * Mixes activity ambience into one call's outgoing voice. Wraps the transport
- * writer: voice frames are mixed in place, and while the provider is silent a
- * 20 ms clock emits ambience-only frames.
+ * Mixes a room-tone bed and activity sounds into one call's outgoing voice.
+ * Wraps the transport writer: voice frames are mixed in place, and while the
+ * provider is silent a 20 ms clock emits ambience-only frames.
  */
 export class CallAmbience {
   private readonly mixer: AmbientMixer;
@@ -63,11 +59,9 @@ export class CallAmbience {
   private closed = false;
 
   constructor(private readonly options: CallAmbienceOptions) {
-    this.mixer = new AmbientMixer(
-      options.sounds ?? loadAmbienceSounds(),
-      options.random,
-    );
+    this.mixer = new AmbientMixer(options.sounds, options.random);
     this.now = options.now ?? (() => performance.now());
+    this.startClock();
   }
 
   async write(frame: AudioFrame): Promise<void> {
@@ -116,8 +110,8 @@ export class CallAmbience {
         return;
       }
       case 'tool-started':
-        if (PEN_WRITING_TOOLS.has(event.name)) this.cue('pen-writing');
-        else if (PEN_STRIKE_TOOLS.has(event.name)) this.cue('pen-strike');
+        if (PEN_WRITING_TOOLS.has(event.name)) this.cue('writing');
+        else if (PEN_STRIKE_TOOLS.has(event.name)) this.cue('strike');
         return;
       case 'tool-ended':
         return;
@@ -156,12 +150,10 @@ export class CallAmbience {
   private setTyping(typing: boolean): void {
     if (this.closed) return;
     this.mixer.setTyping(typing);
-    this.startClock();
   }
 
-  private cue(name: 'pen-writing' | 'pen-strike'): void {
+  private cue(name: AmbienceCue): void {
     this.mixer.cue(name);
-    this.startClock();
   }
 
   private enqueue(frame: AudioFrame): Promise<void> {

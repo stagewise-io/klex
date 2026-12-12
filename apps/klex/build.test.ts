@@ -55,7 +55,7 @@ describe('markdown loader parity', () => {
         expect(createBuildOptions(isSea)[target].loader?.['.so']).toBe(
           'binary',
         );
-        expect(createBuildOptions(isSea)[target].loader?.['.pcm']).toBe(
+        expect(createBuildOptions(isSea)[target].loader?.['.opus']).toBe(
           'binary',
         );
       }
@@ -65,7 +65,7 @@ describe('markdown loader parity', () => {
   it('matches the production binary loader for call ambience sounds', async () => {
     const path = resolve(
       import.meta.dirname,
-      'src/session/realtime/ambience/sounds/pen-strike.pcm',
+      'src/session/realtime/ambience/sounds/ambience.opus',
     );
     const result = await build({
       stdin: {
@@ -89,7 +89,7 @@ describe('markdown loader parity', () => {
       Buffer,
     });
     const { default: vitestLoaded } = await import(
-      './src/session/realtime/ambience/sounds/pen-strike.pcm'
+      './src/session/realtime/ambience/sounds/ambience.opus'
     );
 
     expect(Array.from(module.exports.default)).toEqual(

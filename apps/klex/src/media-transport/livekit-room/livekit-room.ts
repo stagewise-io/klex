@@ -58,6 +58,8 @@ export interface LiveKitSdkAudioStream
 export interface LiveKitSdkRemoteAudioTrack {
   readonly id: string;
   readonly participantId: string;
+  /** Published by another Klex agent rather than a human or bridge. */
+  readonly klexAgent?: boolean;
   openStream(options: {
     sampleRate: number;
     channels: number;
@@ -142,10 +144,15 @@ class LiveKitAudioSourceModule implements AudioSource {
   constructor(
     readonly id: string,
     participantId: string,
+    klexAgent: boolean,
     private readonly stream: LiveKitSdkAudioStream,
     private readonly onFailure: (error: unknown) => void,
   ) {
-    this.metadata = Object.freeze({ participantId, trackId: id });
+    this.metadata = Object.freeze({
+      participantId,
+      trackId: id,
+      ...(klexAgent && { klexAgent: true as const }),
+    });
     this.queue = new BoundedAsyncQueue<AudioFrame>(INCOMING_QUEUE_CAPACITY, {
       overflow: 'drop-oldest',
       onDrop: (frame) =>
@@ -445,6 +452,7 @@ class LiveKitRoomMediaTransportModule implements MediaTransport {
     const source = new LiveKitAudioSourceModule(
       track.id,
       track.participantId,
+      track.klexAgent === true,
       track.openStream({
         sampleRate: SAMPLE_RATE_HZ,
         channels: CHANNELS,

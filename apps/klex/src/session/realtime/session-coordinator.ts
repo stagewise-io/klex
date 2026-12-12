@@ -26,6 +26,7 @@ import type {
   InteractionUpdateEnvelope,
   PreparedInferenceContextHandle,
   RealtimeConversationAttachment,
+  ToolActivityListener,
 } from '@/session/interaction';
 import { REALTIME_SOURCE_ENV } from '@/session/interaction/commit-messages';
 import {
@@ -33,6 +34,12 @@ import {
   setRealtimeSessionCount,
 } from '@/telemetry-metrics';
 
+import {
+  type AmbienceSounds,
+  CallAmbience,
+  isCallAmbienceEnabled,
+  loadAmbienceSounds,
+} from './ambience';
 import {
   DELEGATION_RECEIPT_NOTE,
   DELEGATION_TOOL,
@@ -70,6 +77,12 @@ export interface RealtimeSessionCoordinatorDependencies {
   now?: () => number;
   /** Builds the per-call video lane; undefined disables video for that call. */
   createVision?: typeof createRealtimeVisionForCall;
+  /** Default-session tool activity, rendered as call ambience. */
+  onToolActivity?: (listener: ToolActivityListener) => () => void;
+  /** Defaults to the `KLEX_VOICE_AMBIENCE` kill switch. */
+  ambienceEnabled?: boolean;
+  /** Decodes the call ambience clips; cached after the first call. */
+  loadAmbienceSounds?: () => Promise<AmbienceSounds>;
 }
 
 const TEARDOWN_PHASE_TIMEOUT_MS = 5_000;
@@ -94,6 +107,10 @@ interface ActiveRealtimeSession {
   transport?: MediaTransport;
   processor?: RealtimeModelSession;
   vision?: RealtimeVision;
+  ambience?: CallAmbience;
+  /** `closed` of every other Klex agent's audio source still in the call. */
+  peerAgents: Set<Promise<unknown>>;
+  stopToolActivity?: () => void;
   lease?: RealtimeConversationAttachment;
   contextHandle?: PreparedInferenceContextHandle;
   callConfiguration?: {
@@ -135,6 +152,9 @@ class RealtimeSessionCoordinatorModule implements RealtimeSessionCoordinator {
       };
       now: () => number;
       createVision: typeof createRealtimeVisionForCall;
+      onToolActivity?: (listener: ToolActivityListener) => () => void;
+      ambienceEnabled: boolean;
+      loadAmbienceSounds: () => Promise<AmbienceSounds>;
     },
   ) {}
 
@@ -332,6 +352,7 @@ class RealtimeSessionCoordinatorModule implements RealtimeSessionCoordinator {
       controller: new AbortController(),
       acquisitionController: new AbortController(),
       accepted: false,
+      peerAgents: new Set(),
       endSent: false,
       contextSettled: false,
       ...(parsedContext?.success && { externalContext: parsedContext.data }),
@@ -384,6 +405,8 @@ class RealtimeSessionCoordinatorModule implements RealtimeSessionCoordinator {
     }
 
     session.callConfiguration = this.deps.resolveCallConfiguration();
+    // Decoding runs alongside briefing and provider startup.
+    const ambienceSounds = this.loadAmbienceSounds();
 
     // The session reads the deadline against the wall clock, not `deps.now`.
     const lease = await this.acquireLease(
@@ -449,6 +472,11 @@ class RealtimeSessionCoordinatorModule implements RealtimeSessionCoordinator {
       timestamp: startedTimestamp,
     });
 
+    // Voice never waits for ambience; it attaches once its clips are decoded.
+    let lastDirectWrite: Promise<unknown> = Promise.resolve();
+    void ambienceSounds.then((sounds) =>
+      this.startAmbience(session, transport, sounds, lastDirectWrite),
+    );
     const modelEventTask = this.consumeModelEvents(session, lease, processor);
     session.modelEventTask = modelEventTask;
     session.tasks.push(
@@ -457,7 +485,12 @@ class RealtimeSessionCoordinatorModule implements RealtimeSessionCoordinator {
       this.pipeAudio(
         session,
         processor.audioOutput,
-        (frame) => transport.audioOutput.write(frame),
+        (frame) => {
+          if (session.ambience) return session.ambience.write(frame);
+          const write = transport.audioOutput.write(frame);
+          lastDirectWrite = write.catch(() => undefined);
+          return write;
+        },
         'Realtime audio output failed',
       ),
       this.monitorTransport(session, transport),
@@ -761,6 +794,45 @@ class RealtimeSessionCoordinatorModule implements RealtimeSessionCoordinator {
     return new Date(this.deps.now()).toISOString();
   }
 
+  private async loadAmbienceSounds(): Promise<AmbienceSounds | undefined> {
+    if (!this.deps.ambienceEnabled) return undefined;
+    try {
+      return await this.deps.loadAmbienceSounds();
+    } catch (error) {
+      this.deps.logger.warn({ error }, 'Call ambience unavailable');
+      return undefined;
+    }
+  }
+
+  private startAmbience(
+    session: ActiveRealtimeSession,
+    transport: MediaTransport,
+    sounds: AmbienceSounds | undefined,
+    pendingVoice: Promise<unknown>,
+  ): void {
+    // Teardown may have started while the clips were decoding.
+    if (!sounds || session.finish || session.controller.signal.aborted) return;
+    const ambience = new CallAmbience({
+      write: (frame) => transport.audioOutput.write(frame),
+      sounds,
+      after: pendingVoice,
+    });
+    session.ambience = ambience;
+    for (const closed of session.peerAgents) {
+      const release = ambience.addPeerAgent();
+      void closed.then(release, release);
+    }
+    session.stopToolActivity = this.deps.onToolActivity?.((event) =>
+      ambience.handleToolActivity(event),
+    );
+  }
+
+  private stopAmbience(session: ActiveRealtimeSession): void {
+    session.stopToolActivity?.();
+    session.stopToolActivity = undefined;
+    session.ambience?.close();
+  }
+
   private async discoverAudioSources(
     session: ActiveRealtimeSession,
     transport: MediaTransport,
@@ -769,6 +841,16 @@ class RealtimeSessionCoordinatorModule implements RealtimeSessionCoordinator {
     try {
       for await (const source of transport.audioSources) {
         if (session.finish || session.controller.signal.aborted) return;
+        if (source.metadata.klexAgent) {
+          const closed = source.closed;
+          session.peerAgents.add(closed);
+          const forget = () => session.peerAgents.delete(closed);
+          void closed.then(forget, forget);
+          if (session.ambience) {
+            const release = session.ambience.addPeerAgent();
+            void closed.then(release, release);
+          }
+        }
         await processor.audioInputs.attach(source);
       }
     } catch (error) {
@@ -873,6 +955,7 @@ class RealtimeSessionCoordinatorModule implements RealtimeSessionCoordinator {
     session.mcpEvents.clear({ discardPendingWriters: true });
     session.mcpEvents.close();
     session.finish = (async () => {
+      this.stopAmbience(session);
       // Also cancels a briefing still running for a call that is already gone.
       session.acquisitionController.abort('realtime-session-ended');
       if (!session.processor || !session.accepted)
@@ -881,6 +964,7 @@ class RealtimeSessionCoordinatorModule implements RealtimeSessionCoordinator {
         [session.setup],
         TEARDOWN_PHASE_TIMEOUT_MS,
       );
+      this.stopAmbience(session);
       const lease = session.lease;
       if (!setupSettled) {
         this.logTeardownTimeout(session, lease, 'setup');
@@ -999,6 +1083,9 @@ export function createRealtimeSessionCoordinator(
       }),
     now: deps.now ?? Date.now,
     createVision: deps.createVision ?? createRealtimeVisionForCall,
+    ...(deps.onToolActivity && { onToolActivity: deps.onToolActivity }),
+    ambienceEnabled: deps.ambienceEnabled ?? isCallAmbienceEnabled(),
+    loadAmbienceSounds: deps.loadAmbienceSounds ?? loadAmbienceSounds,
   });
 }
 

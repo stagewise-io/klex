@@ -15,6 +15,7 @@ import {
 import type {
   ConversationHost,
   InteractionModelMetadata,
+  ToolActivityListener,
 } from '@/session/interaction';
 
 import { createGeminiLiveProcessorFactory } from './gemini-live';
@@ -40,6 +41,8 @@ export interface RealtimeDependencies {
   provider?: ResolvedRealtimeProvider;
   /** Owner of canonical history, tools, and the generation lane. */
   conversationHost: ConversationHost;
+  /** Default-session tool activity, rendered as call ambience. */
+  onToolActivity?: (listener: ToolActivityListener) => () => void;
   /**
    * Transfers lifecycle ownership to the realtime module. The caller must not
    * close or reuse the connector after passing it to `createRealtime`.
@@ -79,6 +82,9 @@ class RealtimeModule implements Realtime {
           mediaTransportConnector: connector,
           processorFactory,
           conversationHost: this.deps.conversationHost,
+          ...(this.deps.onToolActivity && {
+            onToolActivity: this.deps.onToolActivity,
+          }),
           resolveCallConfiguration: () => {
             const provider = this.resolveProvider();
             if (!provider)

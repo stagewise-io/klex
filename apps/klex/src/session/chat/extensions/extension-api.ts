@@ -22,6 +22,7 @@ import type {
   DataPartTransformer,
   HistoryBudget,
 } from '@/session/chat/utils/history-view';
+import type { ToolActivityListener } from '@/session/interaction/active-tool-calls';
 import type {
   ChildSessionHandle,
   ChildSessionOptions,
@@ -1027,6 +1028,12 @@ export interface ExtensionDeps {
 
   /** Receives failures that must reach alerting with their root cause. */
   issues?: BotIssueReporter;
+
+  /**
+   * Observes this session's tool calls and the MCP calls they run, as they
+   * start and end. Names only. Returns the unsubscribe callback.
+   */
+  onToolActivity?: (listener: ToolActivityListener) => () => void;
 
   /**
    * Stable identifier of the session that owns this extension. Used for

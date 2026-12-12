@@ -15,8 +15,11 @@ import {
   type InteractionLeaseRequest,
   type RealtimeCommitEvent,
   type RealtimeConversationAttachment,
+  type ToolActivityEvent,
+  type ToolActivityListener,
 } from '@/session/interaction';
 
+import type { AmbienceSounds } from './ambience';
 import { createRealtimeSessionCoordinator } from './session-coordinator';
 import {
   createDeterministicEchoProcessorFactory,
@@ -24,6 +27,13 @@ import {
   DETERMINISTIC_REALTIME_MODEL,
 } from './test-support';
 
+const sounds: AmbienceSounds = {
+  roomTone: new Int16Array(4_800).fill(1_000),
+  typing: [new Int16Array(48_000).fill(10_000)],
+  writing: [new Int16Array(480)],
+  strike: [new Int16Array(480)],
+  click: [new Int16Array(480)],
+};
 const logging = {
   child: () => ({
     debug: vi.fn(),
@@ -38,6 +48,8 @@ function setup(
     accept?: () => Promise<unknown>;
     now?: () => number;
     video?: boolean;
+    ambienceEnabled?: boolean;
+    loadAmbienceSounds?: () => Promise<AmbienceSounds>;
   } = {},
 ) {
   const interaction = createInteraction();
@@ -120,8 +132,15 @@ function setup(
     close: vi.fn(async () => undefined),
   };
   const createVision = vi.fn(() => vision);
+  const toolActivityListeners = new Set<ToolActivityListener>();
   const coordinator = createRealtimeSessionCoordinator({
     createVision,
+    ambienceEnabled: options.ambienceEnabled ?? false,
+    loadAmbienceSounds: options.loadAmbienceSounds ?? (async () => sounds),
+    onToolActivity: (listener) => {
+      toolActivityListeners.add(listener);
+      return () => toolActivityListeners.delete(listener);
+    },
     logging,
     mcp,
     mediaTransportConnector: connector,
@@ -156,6 +175,10 @@ function setup(
     coordinator,
     vision,
     createVision,
+    toolActivityListeners,
+    reportToolActivity: (event: ToolActivityEvent) => {
+      for (const listener of toolActivityListeners) listener(event);
+    },
     push: (event: McpPushNotification) => push!(event),
     unsubscribePush,
     connector,
@@ -177,6 +200,134 @@ function setup(
 afterEach(() => vi.useRealTimers());
 
 describe('realtime attachment coordinator', () => {
+  it('types into the outgoing audio while an MCP call runs and stops listening when the call ends', async () => {
+    const h = setup({ ambienceEnabled: true });
+    await h.coordinator.start();
+    await h.notify('session-offered');
+    await h.processors.nextProcessor();
+    const transport = await h.connector.nextTransport();
+    await vi.waitFor(() => expect(h.toolActivityListeners.size).toBe(1));
+
+    h.reportToolActivity({
+      type: 'mcp-started',
+      toolCallId: 'tool',
+      namespace: 'linear',
+      name: 'list_issues',
+    });
+    const frame = await transport.receiveSent();
+
+    expect(frame).toMatchObject({ sampleRateHz: 48_000, channels: 1 });
+    const view = new DataView(frame.data.buffer, frame.data.byteOffset);
+    const samples = Array.from({ length: frame.data.byteLength / 2 }, (_, i) =>
+      view.getInt16(i * 2, true),
+    );
+    expect(samples.some((sample) => sample !== 0)).toBe(true);
+    await h.stop();
+    expect(h.toolActivityListeners.size).toBe(0);
+  });
+
+  it('never holds call audio back while ambience clips are still decoding', async () => {
+    const h = setup({
+      ambienceEnabled: true,
+      loadAmbienceSounds: () => new Promise<AmbienceSounds>(() => undefined),
+    });
+    await h.coordinator.start();
+    await h.notify('session-offered');
+    const transport = await h.connector.nextTransport();
+    await h.processors.nextProcessor();
+    const frame = {
+      encoding: 'pcm-s16le' as const,
+      sampleRateHz: 16000,
+      channels: 1 as const,
+      sequence: 1,
+      timestampUs: 20000,
+      data: new Uint8Array([1, 0]),
+    };
+    await transport.inject(frame);
+
+    await expect(transport.receiveSent()).resolves.toEqual(frame);
+    expect(h.toolActivityListeners.size).toBe(0);
+    await h.stop();
+  });
+
+  it('keeps late-attached ambience muted for an agent that joined while clips decoded', async () => {
+    let resolveSounds!: (value: AmbienceSounds) => void;
+    const h = setup({
+      ambienceEnabled: true,
+      loadAmbienceSounds: () =>
+        new Promise<AmbienceSounds>((resolve) => {
+          resolveSounds = resolve;
+        }),
+    });
+    await h.coordinator.start();
+    await h.notify('session-offered');
+    const transport = await h.connector.nextTransport();
+    const processor = await h.processors.nextProcessor();
+    await transport.addSource('peer', {
+      participantId: 'other-bot',
+      trackId: 'peer',
+      klexAgent: true,
+    });
+    await vi.waitFor(() =>
+      expect(processor.attachedSources.map((source) => source.id)).toContain(
+        'peer',
+      ),
+    );
+
+    resolveSounds(sounds);
+    await vi.waitFor(() => expect(h.toolActivityListeners.size).toBe(1));
+    h.reportToolActivity({
+      type: 'mcp-started',
+      toolCallId: 'tool',
+      namespace: 'linear',
+      name: 'list_issues',
+    });
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    const marker = {
+      encoding: 'pcm-s16le' as const,
+      sampleRateHz: 16000,
+      channels: 1 as const,
+      sequence: 7,
+      timestampUs: 0,
+      data: new Uint8Array([7, 0]),
+    };
+    await transport.inject(marker);
+
+    let loudest = 0;
+    for (;;) {
+      const sent = await transport.receiveSent();
+      if (sent.sequence === 7 && sent.sampleRateHz === 16000) break;
+      const view = new DataView(sent.data.buffer, sent.data.byteOffset);
+      for (let index = 0; index < sent.data.byteLength / 2; index += 1)
+        loudest = Math.max(loudest, Math.abs(view.getInt16(index * 2, true)));
+    }
+    expect(loudest).toBeLessThan(100);
+    await h.stop();
+  }, 10_000);
+
+  it('keeps the call working without ambience when its sounds cannot load', async () => {
+    const h = setup({
+      ambienceEnabled: true,
+      loadAmbienceSounds: async () => {
+        throw new Error('ffmpeg missing');
+      },
+    });
+    await h.coordinator.start();
+    await h.notify('session-offered');
+    const processor = await h.processors.nextProcessor();
+    await vi.waitFor(() =>
+      expect(
+        processor.receivedUpdates.some(
+          (update) =>
+            update.event.context.metadata.kind === 'realtime-session-started',
+        ),
+      ).toBe(true),
+    );
+
+    expect(h.toolActivityListeners.size).toBe(0);
+    await h.stop();
+  });
+
   it('creates and closes negotiated video and accepts maximum-length delegation without a frame', async () => {
     const h = setup({ video: true });
     await h.coordinator.start();

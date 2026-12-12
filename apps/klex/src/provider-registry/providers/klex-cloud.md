@@ -27,7 +27,7 @@ managed bot needs no second provider.
 | Setting | Required | Notes |
 | --- | --- | --- |
 | `baseUrl` | Yes | Literal URL including `/v1`. Environment references are rejected, so an environment change cannot send the token to another endpoint. |
-| `apiKey` | Yes | Gateway token, sent as `Authorization: Bearer`. Secret. |
+| `apiKey` | Yes | Gateway token, sent as `Authorization: Bearer` (as `x-goog-api-key` on `google-generative`). Secret. |
 | `protocols` | No | Map from exact model ID to `responses`, `chat-completions`, `anthropic-messages`, `openai-live` or `google-generative`. |
 | `catalogType` | No | Provider type whose model catalog and reviewed effort controls apply, such as `google-gemini`; see [Catalog types](#catalog-types). Read-only in setup forms. |
 | `realtimeBaseUrl` | No | Literal API root URL for realtime voice (`https://`, `wss://`, `http://` or `ws://`), for example `https://gateway.example/v1`. Defaults to `baseUrl`. Read-only in setup forms. |
@@ -77,12 +77,14 @@ format in the middle of a session. Model IDs are sent unchanged
 (`openai/gpt-6-luna`). The name rules assume OpenRouter-style IDs; use
 `protocols` for any other naming.
 
-All adapters use the `klex-cloud` provider-options namespace, so
-`providerOptions['klex-cloud']` applies to every protocol. Anthropic Messages
+Every adapter except `google-generative` uses the `klex-cloud`
+provider-options namespace, so `providerOptions['klex-cloud']` applies to
+those protocols. Anthropic Messages
 merges call-level `providerOptions.anthropic` and `providerOptions['klex-cloud']`
 (including `thinking` and `cacheControl`); the SDK reads message- and
 part-level cache breakpoints only from `providerOptions.anthropic`. Effort
-control stays `unknown`, as for the `responses` type.
+control stays `unknown`, as for the `responses` type, unless a catalog type
+supplies it (see Catalog types).
 
 ## Discovery and metadata
 

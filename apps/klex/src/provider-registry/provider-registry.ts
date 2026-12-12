@@ -294,8 +294,10 @@ export interface ProviderDefinition {
     modelId: string,
     signal: AbortSignal,
   ): Promise<ProviderOperationResult<ProviderVoiceList>>;
+  /** `settings` are the provider entry's, for types whose catalog depends on them. */
   resolveModelMetadata?(
     modelId: string,
+    settings?: Readonly<Record<string, unknown>>,
   ): Omit<ProviderModel, 'modelId'> | undefined;
   /**
    * Metadata that outranks `knownModels`, for providers whose config is
@@ -304,7 +306,16 @@ export interface ProviderDefinition {
    */
   resolveAuthoritativeModelMetadata?(
     modelId: string,
+    settings?: Readonly<Record<string, unknown>>,
   ): Omit<ProviderModel, 'modelId'> | undefined;
+  /**
+   * Reviewed reasoning controls for a model on an endpoint with a custom
+   * `baseUrl`, which otherwise needs its own capability evidence.
+   */
+  resolveEffortCapability?(
+    instance: ProviderInstance,
+    modelId: string,
+  ): EffortCapability | undefined;
   testConnection(
     instance: ProviderInstance,
     signal: AbortSignal,
@@ -1112,6 +1123,7 @@ class ProviderRegistryModule implements ProviderRegistry {
         const definition = this.requireDefinition(provider.type);
         const maintainedMetadata = definition.resolveModelMetadata?.(
           entry.modelId,
+          instance.value.settings,
         );
         const cached = this.modelCache.get(entry.providerId);
         const discovered =
@@ -1278,10 +1290,13 @@ class ProviderRegistryModule implements ProviderRegistry {
       mergeProviderModels(
         {
           modelId: model.modelId,
-          ...definition.resolveModelMetadata?.(model.modelId),
+          ...definition.resolveModelMetadata?.(
+            model.modelId,
+            instance.value.settings,
+          ),
         },
         model,
-        authoritativeModel(definition, model.modelId),
+        authoritativeModel(definition, model.modelId, instance.value.settings),
       ) ?? model;
     if (!definition.discoverModels) {
       return success(
@@ -1531,6 +1546,10 @@ class ProviderRegistryModule implements ProviderRegistry {
       maxOutputTokens: options?.maxOutputTokens,
       capability:
         discovered ??
+        this.requireDefinition(instance.value.type).resolveEffortCapability?.(
+          instance.value,
+          reference.modelId,
+        ) ??
         (instance.value.settings.baseUrl
           ? {
               kind: 'unknown',
@@ -1574,10 +1593,13 @@ class ProviderRegistryModule implements ProviderRegistry {
         : undefined;
     const user = instance.knownModels?.[modelId];
     return mergeProviderModels(
-      { modelId, ...definition.resolveModelMetadata?.(modelId) },
+      {
+        modelId,
+        ...definition.resolveModelMetadata?.(modelId, instance.settings),
+      },
       discovered,
       user ? { modelId, ...user } : undefined,
-      authoritativeModel(definition, modelId),
+      authoritativeModel(definition, modelId, instance.settings),
     );
   }
 
@@ -1856,8 +1878,12 @@ function settingsErrorMessage(error: unknown): string {
 function authoritativeModel(
   definition: ProviderDefinition,
   modelId: string,
+  settings: Readonly<Record<string, unknown>>,
 ): ProviderModel | undefined {
-  const metadata = definition.resolveAuthoritativeModelMetadata?.(modelId);
+  const metadata = definition.resolveAuthoritativeModelMetadata?.(
+    modelId,
+    settings,
+  );
   return metadata && { modelId, ...metadata };
 }
 

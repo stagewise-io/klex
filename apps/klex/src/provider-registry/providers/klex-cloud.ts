@@ -1,4 +1,5 @@
 import { createAnthropic } from '@ai-sdk/anthropic';
+import { createGoogle } from '@ai-sdk/google';
 import { createOpenResponses } from '@ai-sdk/open-responses';
 import type { LanguageModelV4 } from '@ai-sdk/provider';
 
@@ -8,15 +9,33 @@ import {
   resolveKlexCloudProtocol,
 } from '@/config';
 
+import { type EffortCapability, reviewedEffortCapability } from '../effort';
 import type {
   ProviderDefinition,
   ProviderInstance,
   ProviderModelDiscoveryResult,
 } from '../provider-registry';
-import { resolveAnthropicModelMetadata } from './anthropic';
-import { resolveGoogleModelMetadata } from './google-gemini';
+import { withRemoteInputMapping } from '../remote-input';
+import { alibabaQwenProviderDefinition } from './alibaba-qwen';
+import { amazonBedrockProviderDefinition } from './amazon-bedrock';
+import {
+  anthropicProviderDefinition,
+  resolveAnthropicModelMetadata,
+} from './anthropic';
+import { azureOpenAiProviderDefinition } from './azure-openai';
+import { deepSeekProviderDefinition } from './deepseek';
+import {
+  googleGeminiProviderDefinition,
+  resolveGoogleModelMetadata,
+} from './google-gemini';
+import { googleVertexProviderDefinition } from './google-vertex';
+import { langdockProviderDefinition } from './langdock';
+import { minimaxProviderDefinition } from './minimax';
+import { mistralProviderDefinition } from './mistral';
 import { resolveCatalogMetadata } from './model-catalog-helpers';
-import { resolveOpenAiModelMetadata } from './openai';
+import { moonshotProviderDefinition } from './moonshot';
+import { openAiProviderDefinition, resolveOpenAiModelMetadata } from './openai';
+import { openRouterProviderDefinition } from './openrouter';
 import { withPromptCaching } from './prompt-caching';
 import { withNonStrictFunctionTools } from './responses-tools';
 import {
@@ -36,6 +55,9 @@ import {
   unavailable,
 } from './shared';
 import { discoverOpenAiVoices, openAiVoiceProfile } from './voice-catalogs';
+import { xaiProviderDefinition } from './xai';
+import { xiaomiMimoProviderDefinition } from './xiaomi-mimo';
+import { zaiProviderDefinition } from './zai';
 
 // Every adapter uses this name, so `providerOptions['klex-cloud']` applies to
 // all protocols. The Anthropic adapter also reads `providerOptions.anthropic`.
@@ -58,7 +80,46 @@ const REALTIME_ONLY_PROTOCOLS = new Set<KlexCloudModelProtocol>([
 // accepts them for `gpt-live-1` and `gpt-live-1.1`.
 const DATED_GPT_LIVE = /^(gpt-live-1(?:\.1)?)-\d{4}-\d{2}-\d{2}$/i;
 
-function resolveModelMetadata(modelId: string) {
+// Provider types whose catalogs an entry may borrow through `catalogType`.
+// Other values are ignored, so Cloud can name a type this release lacks.
+const CATALOG_TYPES: Readonly<Record<string, ProviderDefinition>> = {
+  openai: openAiProviderDefinition,
+  anthropic: anthropicProviderDefinition,
+  'google-gemini': googleGeminiProviderDefinition,
+  'google-vertex': googleVertexProviderDefinition,
+  'azure-openai': azureOpenAiProviderDefinition,
+  'amazon-bedrock': amazonBedrockProviderDefinition,
+  langdock: langdockProviderDefinition,
+  openrouter: openRouterProviderDefinition,
+  xai: xaiProviderDefinition,
+  mistral: mistralProviderDefinition,
+  deepseek: deepSeekProviderDefinition,
+  moonshot: moonshotProviderDefinition,
+  'alibaba-qwen': alibabaQwenProviderDefinition,
+  zai: zaiProviderDefinition,
+  minimax: minimaxProviderDefinition,
+  'xiaomi-mimo': xiaomiMimoProviderDefinition,
+};
+
+function catalogType(settings: Readonly<Record<string, unknown>> | undefined) {
+  const type = settings?.catalogType;
+  return typeof type === 'string' && Object.hasOwn(CATALOG_TYPES, type)
+    ? type
+    : undefined;
+}
+
+function resolveModelMetadata(
+  modelId: string,
+  settings?: Readonly<Record<string, unknown>>,
+) {
+  const type = catalogType(settings);
+  return (
+    (type ? CATALOG_TYPES[type]?.resolveModelMetadata?.(modelId) : undefined) ??
+    resolveGatewayModelMetadata(modelId)
+  );
+}
+
+function resolveGatewayModelMetadata(modelId: string) {
   if (isKlexCloudGeminiLiveModel(modelId))
     return resolveGoogleModelMetadata(modelId.replace(/^google\//i, ''));
   const [, vendor, id = modelId] =
@@ -77,13 +138,42 @@ function resolveModelMetadata(modelId: string) {
 }
 
 // Family fallbacks are guesses, so only exact entries outrank knownModels.
-function resolveExactModelMetadata(modelId: string) {
-  const metadata = resolveModelMetadata(modelId);
+function resolveExactModelMetadata(
+  modelId: string,
+  settings?: Readonly<Record<string, unknown>>,
+) {
+  const metadata = resolveModelMetadata(modelId, settings);
   return metadata?.provenance?.some(
     ({ source }) => source === 'provider-exact' || source === 'shared-catalog',
   )
     ? metadata
     : undefined;
+}
+
+// Only where the protocol's adapter reads the catalog's provider options.
+function resolveEffortCapability(
+  instance: ProviderInstance,
+  modelId: string,
+): EffortCapability | undefined {
+  const type = catalogType(instance.settings);
+  if (!type) return undefined;
+  const capability = reviewedEffortCapability({
+    providerId: instance.id,
+    providerType: type,
+    modelId,
+  });
+  if (capability.kind !== 'controlled') return undefined;
+  switch (klexCloudProtocol(instance, modelId)) {
+    case 'google-generative':
+      return capability.namespace === 'google' ||
+        capability.namespace === 'vertex'
+        ? { ...capability, namespace: 'google' }
+        : undefined;
+    case 'anthropic-messages':
+      return capability.namespace === 'anthropic' ? capability : undefined;
+    default:
+      return undefined;
+  }
 }
 
 function createLanguageModel(
@@ -121,6 +211,16 @@ function createLanguageModel(
         'anthropic',
         [NAMESPACE],
       );
+    case 'google-generative':
+      // Sends `x-goog-api-key`, which the gateway accepts as the token.
+      return withRemoteInputMapping(
+        createGoogle({
+          baseURL: baseUrl,
+          apiKey,
+          headers: gatewayAttributionHeaders(),
+        }).languageModel(modelId),
+        'google-generative',
+      );
     case 'openai-live':
     case 'gemini-live':
       throw new Error(
@@ -152,7 +252,7 @@ async function discoverModels(
       body.data.flatMap((item) => {
         if (!isRecord(item) || typeof item.id !== 'string' || !item.id)
           return [];
-        const kind = resolveModelMetadata(item.id)?.kind;
+        const kind = resolveModelMetadata(item.id, instance.settings)?.kind;
         const listed = REALTIME_ONLY_PROTOCOLS.has(
           klexCloudProtocol(instance, item.id),
         )
@@ -172,13 +272,14 @@ async function discoverModels(
 export const klexCloudProviderDefinition = {
   type: 'klex-cloud',
   usageGuidance:
-    'Use for the Klex Cloud AI gateway with a per-bot sk_sw_ gateway token. One provider serves Responses (default), Chat Completions (gpt-audio-* models), Anthropic Messages (anthropic/* and claude-* models), GPT-Live realtime voice (gpt-live-* models) and Gemini Live realtime voice (gemini-*live* models); the protocols setting overrides the protocol per model. Connectivity checks list models without inference.',
+    'Use for the Klex Cloud AI gateway with a per-bot sk_sw_ gateway token. One provider serves Responses (default), Chat Completions (gpt-audio-* models), Anthropic Messages (anthropic/* and claude-* models), the native Google Generative Language API (only when protocols says so), GPT-Live realtime voice (gpt-live-* models) and Gemini Live realtime voice (gemini-*live* models); the protocols setting overrides the protocol per model. Connectivity checks list models without inference.',
   metadata: {
     displayName: 'Klex Cloud',
     description: 'Managed models routed through the Klex Cloud AI gateway.',
   },
   resolveModelMetadata,
   resolveAuthoritativeModelMetadata: resolveExactModelMetadata,
+  resolveEffortCapability,
   createLanguageModel,
   listVoices: (instance, modelId, signal) => {
     // Klex Cloud model IDs may carry an `openai/` prefix.

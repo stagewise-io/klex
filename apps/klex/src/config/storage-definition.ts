@@ -6,7 +6,7 @@ export const CONFIG_STORE_DEFINITION: JsonStoreDefinition = {
   id: 'config',
   relativePath: 'config.json',
   required: true,
-  schemaVersion: 16,
+  schemaVersion: 17,
   // Schema 7 blocks older writers that still persist TTS/STT selections.
   // Schema 8 adds Codex `authMode`; the schema bump itself blocks older readers.
   // Schema 9 adds provider `displayName`, likewise blocked by the schema bump.
@@ -19,7 +19,9 @@ export const CONFIG_STORE_DEFINITION: JsonStoreDefinition = {
   // Schema 15 guards pending MCP servers against older readers.
   // Schema 16 adds the local diagnostics-access override, which an older
   // writer would drop, silently re-enabling access.
-  minimumKlexVersion: '0.47.0',
+  // Schema 17 adds the Klex Cloud `google-generative` protocol and
+  // `catalogType`, which older strict readers reject.
+  minimumKlexVersion: '0.50.0',
   legacySchemaVersion: 1,
   versions: LOCAL_DATA_MIGRATIONS.config.versions,
   migrations: LOCAL_DATA_MIGRATIONS.config.migrations,

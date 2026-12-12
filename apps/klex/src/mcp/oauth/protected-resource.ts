@@ -1,3 +1,5 @@
+import { TokenRequestRejectedError } from '../../cloud-connectivity/token-client';
+
 export interface DiscoveryCloudAuthProvider {
   getAccessToken(resource: string, scopes: string[]): Promise<string>;
   invalidate(resource: string): void;
@@ -136,12 +138,41 @@ async function discoverTrustedResource(
   return { resource, scopes };
 }
 
+/**
+ * OAuth errors with which Cloud refuses the agent's own credentials for a
+ * resource. Such a resource shares the Cloud issuer but expects a user grant,
+ * like the staff Admin MCP, so it must be treated as a foreign server.
+ */
+const FOREIGN_RESOURCE_TOKEN_ERRORS = new Set([
+  'invalid_scope',
+  'invalid_target',
+]);
+
+function isForeignResourceRejection(error: unknown): boolean {
+  for (
+    let current: unknown = error;
+    current instanceof Error;
+    current = current.cause
+  ) {
+    if (
+      current instanceof TokenRequestRejectedError &&
+      FOREIGN_RESOURCE_TOKEN_ERRORS.has(current.code)
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export function createDiscoveryAuthenticatedFetch(
   cloudAuth: DiscoveryCloudAuthProvider,
   configuredResource: string,
   fetchImpl: typeof fetch = globalThis.fetch,
 ): typeof fetch {
   let trustedResource: TrustedProtectedResource | null = null;
+  // Once Cloud refuses agent credentials for this resource, the MCP SDK's
+  // interactive OAuth flow owns its authorization.
+  let foreignResource = false;
   let discovery: Promise<TrustedProtectedResource | null> | null = null;
 
   const discover = (response: Response) => {
@@ -189,10 +220,17 @@ export function createDiscoveryAuthenticatedFetch(
     }
 
     const response = await fetchImpl(request.clone());
-    if (response.status !== 401) return response;
+    if (response.status !== 401 || foreignResource) return response;
     const discovered = await discover(response);
     if (!discovered) return response;
-    trustedResource = discovered;
-    return performAuthenticated(discovered, false);
+    try {
+      const authenticated = await performAuthenticated(discovered, false);
+      trustedResource = discovered;
+      return authenticated;
+    } catch (error) {
+      if (!isForeignResourceRejection(error)) throw error;
+      foreignResource = true;
+      return response;
+    }
   };
 }

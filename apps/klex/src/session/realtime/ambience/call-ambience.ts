@@ -32,6 +32,11 @@ export interface CallAmbienceOptions {
   /** Downstream transport writer. Calls are serialized. */
   write(frame: AudioFrame): Promise<void>;
   sounds: AmbienceSounds;
+  /**
+   * Voice already written past this wrapper. Frames queue behind it, and
+   * ambience-only frames wait until it has drained.
+   */
+  after?: Promise<unknown>;
   random?: () => number;
   now?: () => number;
 }
@@ -61,6 +66,13 @@ export class CallAmbience {
   constructor(private readonly options: CallAmbienceOptions) {
     this.mixer = new AmbientMixer(options.sounds, options.random);
     this.now = options.now ?? (() => performance.now());
+    if (options.after) {
+      this.tail = options.after.then(
+        () => undefined,
+        () => undefined,
+      );
+      this.lastVoiceAt = this.now();
+    }
     this.startClock();
   }
 

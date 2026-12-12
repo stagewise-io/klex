@@ -182,7 +182,7 @@ export class AmbientMixer {
       this.phrase = undefined;
       return 0;
     }
-    if (this.typing && !this.phrase) {
+    if (this.typing && !this.phrase && !this.muted) {
       this.untilClick -= 1;
       if (this.untilClick <= 0) {
         this.untilClick = Number.POSITIVE_INFINITY;

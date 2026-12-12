@@ -13,10 +13,12 @@ const FRAME_MS = 20;
 const IDLE_AFTER_VOICE_MS = 250;
 /** Ambience-only audio kept ahead of the wall clock. */
 const IDLE_LEAD_MS = 40;
-/** Short MCP calls finish before the keyboard becomes audible. */
-const TYPING_START_DELAY_MS = 200;
-/** Back-to-back MCP calls keep one continuous typing bed. */
-const TYPING_RELEASE_MS = 500;
+/**
+ * Agent work is short MCP calls, often 100-200 ms, separated by a few seconds
+ * of model generation. Typing holds across those gaps so a task sounds like
+ * one stretch of work instead of going silent between steps.
+ */
+const TYPING_HOLD_MS = 4_000;
 
 const PEN_WRITING_TOOLS = new Set(['createTodo', 'changeTodoReminder']);
 const PEN_STRIKE_TOOLS = new Set(['clearTodo']);
@@ -58,7 +60,6 @@ export class CallAmbience {
   private clock: NodeJS.Timeout | undefined;
   /** Running MCP calls by `mcpCallKey`, so ends without a start are ignored. */
   private readonly runningMcpCalls = new Map<string, number>();
-  private typingStart: NodeJS.Timeout | undefined;
   private typingRelease: NodeJS.Timeout | undefined;
   private peerAgents = 0;
   private closed = false;
@@ -99,10 +100,7 @@ export class CallAmbience {
         this.runningMcpCalls.set(key, (this.runningMcpCalls.get(key) ?? 0) + 1);
         clearTimeout(this.typingRelease);
         this.typingRelease = undefined;
-        this.typingStart ??= setTimeout(() => {
-          this.typingStart = undefined;
-          this.setTyping(true);
-        }, TYPING_START_DELAY_MS);
+        this.setTyping(true);
         return;
       }
       case 'mcp-ended': {
@@ -112,16 +110,12 @@ export class CallAmbience {
         if (count > 1) this.runningMcpCalls.set(key, count - 1);
         else this.runningMcpCalls.delete(key);
         if (this.runningMcpCalls.size > 0) return;
-        clearTimeout(this.typingStart);
-        this.typingStart = undefined;
-        clearTimeout(this.typingRelease);
-        this.typingRelease = setTimeout(() => {
-          this.typingRelease = undefined;
-          this.setTyping(false);
-        }, TYPING_RELEASE_MS);
+        this.holdTyping();
         return;
       }
       case 'tool-started':
+        // The next step of the same task keeps the keyboard going.
+        if (this.typingRelease) this.holdTyping();
         if (PEN_WRITING_TOOLS.has(event.name)) this.cue('writing');
         else if (PEN_STRIKE_TOOLS.has(event.name)) this.cue('strike');
         return;
@@ -151,12 +145,18 @@ export class CallAmbience {
 
   close(): void {
     this.closed = true;
-    clearTimeout(this.typingStart);
     clearTimeout(this.typingRelease);
     clearTimeout(this.clock);
-    this.typingStart = undefined;
     this.typingRelease = undefined;
     this.clock = undefined;
+  }
+
+  private holdTyping(): void {
+    clearTimeout(this.typingRelease);
+    this.typingRelease = setTimeout(() => {
+      this.typingRelease = undefined;
+      this.setTyping(false);
+    }, TYPING_HOLD_MS);
   }
 
   private setTyping(typing: boolean): void {

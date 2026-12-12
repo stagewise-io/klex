@@ -827,6 +827,10 @@ class RealtimeSessionCoordinatorModule implements RealtimeSessionCoordinator {
       after: pendingVoice,
     });
     session.ambience = ambience;
+    this.deps.logger.info(
+      { peerAgents: session.peerAgents.size },
+      'Call ambience started',
+    );
     for (const closed of session.peerAgents) {
       const release = ambience.addPeerAgent();
       void closed.then(release, release);

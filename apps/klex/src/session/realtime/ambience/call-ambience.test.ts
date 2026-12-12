@@ -129,32 +129,46 @@ describe('CallAmbience', () => {
     ambience.close();
   });
 
-  it('types over the room tone while an MCP call runs', async () => {
+  it('types as soon as an MCP call starts and holds briefly after it ends', async () => {
     const h = setup();
     await vi.advanceTimersByTimeAsync(2_500);
     h.ambience.handleToolActivity(mcp('mcp-started'));
 
-    await vi.advanceTimersByTimeAsync(180);
-    expect(h.lastPeak()).toBe(BED);
-    await vi.advanceTimersByTimeAsync(500);
+    await vi.advanceTimersByTimeAsync(100);
     expect(h.lastPeak()).toBe(TYPING);
 
     h.ambience.handleToolActivity(mcp('mcp-ended'));
+    await vi.advanceTimersByTimeAsync(3_500);
+    expect(h.lastPeak()).toBe(TYPING);
     await vi.advanceTimersByTimeAsync(1_000);
     expect(h.lastPeak()).toBe(BED);
     h.ambience.close();
   });
 
-  it('stays at the room tone for MCP calls shorter than the typing delay', async () => {
+  it('keeps typing through the model pauses between quick MCP calls', async () => {
     const h = setup();
     await vi.advanceTimersByTimeAsync(2_500);
     const count = h.write.mock.calls.length;
-    h.ambience.handleToolActivity(mcp('mcp-started'));
-    await vi.advanceTimersByTimeAsync(100);
-    h.ambience.handleToolActivity(mcp('mcp-ended'));
-    await vi.advanceTimersByTimeAsync(2_000);
+    for (let step = 0; step < 3; step += 1) {
+      h.ambience.handleToolActivity(mcp('mcp-started', `step-${step}`));
+      await vi.advanceTimersByTimeAsync(130);
+      h.ambience.handleToolActivity(mcp('mcp-ended', `step-${step}`));
+      await vi.advanceTimersByTimeAsync(2_000);
+      h.ambience.handleToolActivity({
+        type: 'tool-started',
+        toolCallId: `context-${step}`,
+        name: 'sendRealtimeContext',
+      });
+      await vi.advanceTimersByTimeAsync(1_000);
+    }
 
-    expect(h.maxPeakSince(count)).toBe(BED);
+    const levels = h
+      .frames()
+      .slice(count + 10)
+      .map(peak);
+    expect(Math.min(...levels)).toBe(TYPING);
+    await vi.advanceTimersByTimeAsync(4_500);
+    expect(h.lastPeak()).toBe(BED);
     h.ambience.close();
   });
 

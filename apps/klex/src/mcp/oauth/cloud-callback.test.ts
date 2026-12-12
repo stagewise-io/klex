@@ -95,6 +95,29 @@ describe('createCloudOAuthAuthorizationSessionFactory', () => {
     expect((await pending).get('code')).toBe('auth-code');
   });
 
+  it('parks nothing for an attempt nobody asked to sign in to', async () => {
+    const registry = new McpPendingAuthorizationRegistry();
+    const factory = createCloudOAuthAuthorizationSessionFactory({
+      registry,
+      getCloudBaseUrl: () => 'https://cloud.example.com',
+    });
+    const session = await factory.start({ ...context, interactive: false });
+    // Same redirect URL, so stored client registrations still match.
+    expect(session.redirectUrl.toString()).toBe(
+      'https://cloud.example.com/v1/mcp-oauth/callback',
+    );
+    await expect(
+      session.authorize({
+        authorizationUrl: new URL(
+          'https://auth.example.com/authorize?state=idle',
+        ),
+        signal: new AbortController().signal,
+        state: 'idle',
+      }),
+    ).rejects.toThrow('not requested');
+    expect(registry.findByServer('qonto')).toBeUndefined();
+  });
+
   it('honors a custom timeout', async () => {
     const registry = new McpPendingAuthorizationRegistry();
     const factory = createCloudOAuthAuthorizationSessionFactory({

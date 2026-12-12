@@ -55,6 +55,8 @@ function makeServerInfo(overrides: Partial<McpServerInfo> = {}): McpServerInfo {
     authorization: null,
     lastError: null,
     nextRetryAt: null,
+    connectedAt: null,
+    addedAt: null,
     ...overrides,
   };
 }
@@ -573,6 +575,142 @@ describe('POST /v1/mcp-servers — create MCP server', () => {
     expect(response.status).toBe(400);
   });
 
+  it('holds a draft HTTP server in memory instead of the config', async () => {
+    const addMcpServerFn = vi.fn(async () => klexConfigStub);
+    const addDraftServer = vi.fn(async () => undefined);
+    const app = createApp(
+      makeDeps({ addMcpServer: addMcpServerFn }, { addDraftServer }),
+    );
+    const post = (body: unknown) =>
+      app.request('/v1/mcp-servers', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+
+    const draft = await post({
+      name: 'notion-1',
+      url: 'https://example.com/mcp',
+      draft: true,
+    });
+    expect(draft.status).toBe(201);
+    expect(await draft.json()).toEqual({ servers: [] });
+    expect(addDraftServer).toHaveBeenCalledWith('notion-1', {
+      url: 'https://example.com/mcp',
+    });
+    expect(addMcpServerFn).not.toHaveBeenCalled();
+
+    const saved = await post({
+      name: 'plain',
+      url: 'https://example.com/mcp',
+      draft: false,
+    });
+    expect(saved.status).toBe(201);
+    expect(addMcpServerFn).toHaveBeenCalledWith('plain', {
+      url: 'https://example.com/mcp',
+    });
+    expect(addDraftServer).toHaveBeenCalledTimes(1);
+  });
+
+  it('accepts draft only for HTTP servers', async () => {
+    const addDraftServer = vi.fn(async () => undefined);
+    const app = createApp(makeDeps({}, { addDraftServer }));
+    for (const body of [
+      { name: 'local', command: 'node', draft: true },
+      { name: 'remote', url: 'https://example.com/mcp', draft: 'yes' },
+    ]) {
+      const response = await app.request('/v1/mcp-servers', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      expect(response.status).toBe(400);
+    }
+    expect(addDraftServer).not.toHaveBeenCalled();
+  });
+
+  it('answers 409 for a draft that collides with a configured server', async () => {
+    const app = createApp(
+      makeDeps(
+        {},
+        {
+          addDraftServer: vi.fn(async () => {
+            throw new ConfigValidationError(
+              "MCP server 'existing' already exists",
+              { code: 'already_exists' },
+            );
+          }),
+        },
+      ),
+    );
+    const response = await app.request('/v1/mcp-servers', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        name: 'existing',
+        url: 'https://example.com/mcp',
+        draft: true,
+      }),
+    });
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({ code: 'server_exists' });
+  });
+
+  it('answers 400 for a draft that cannot sign in by OAuth', async () => {
+    const app = createApp(
+      makeDeps(
+        {},
+        {
+          addDraftServer: vi.fn(async () => {
+            throw new ConfigValidationError(
+              'A draft MCP server must use automatic OAuth and need no approval',
+            );
+          }),
+        },
+      ),
+    );
+    const response = await app.request('/v1/mcp-servers', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        name: 'manual',
+        url: 'https://example.com/mcp',
+        headers: { Authorization: 'Bearer x' },
+        draft: true,
+      }),
+    });
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({ code: 'invalid_draft' });
+  });
+
+  it('answers 400 for a draft whose environment value is missing', async () => {
+    const app = createApp(
+      makeDeps(
+        {},
+        {
+          addDraftServer: vi.fn(async () => {
+            throw new ConfigValidationError(
+              'Environment variable MISSING_TOKEN is not set',
+              { code: 'environment_missing' },
+            );
+          }),
+        },
+      ),
+    );
+    const response = await app.request('/v1/mcp-servers', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        name: 'env',
+        // biome-ignore lint/suspicious/noTemplateCurlyInString: Klex's own environment placeholder, not a template.
+        url: 'https://example.com/mcp?key=${env:MISSING_TOKEN}',
+        draft: true,
+      }),
+    });
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({ code: 'invalid_draft' });
+  });
+
   it('maps ConfigValidationError to 409', async () => {
     const app = createApp(
       makeDeps({
@@ -669,6 +807,37 @@ describe('PATCH /v1/mcp-servers/:name — update MCP server', () => {
     });
     const body = (await response.json()) as { servers: McpServerInfo[] };
     expect(body.servers).toEqual(statuses);
+  });
+
+  it('keeps addedAt through URL and transport changes', async () => {
+    const addedAt = '2026-12-01T00:00:00.000Z';
+    for (const patch of [
+      { url: 'https://updated.com/mcp' },
+      { command: 'node' },
+    ]) {
+      const updateMcpServerFn = vi.fn(async () => klexConfigStub);
+      const app = createApp(
+        makeDeps({
+          updateMcpServer: updateMcpServerFn,
+          get: () =>
+            ({
+              mcpServers: {
+                existing: { url: 'https://existing.example.com/mcp', addedAt },
+              },
+            }) as unknown as Readonly<KlexConfig>,
+        }),
+      );
+      const response = await app.request('/v1/mcp-servers/existing', {
+        method: 'PATCH',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(patch),
+      });
+      expect(response.status).toBe(200);
+      expect(updateMcpServerFn).toHaveBeenCalledWith('existing', {
+        ...patch,
+        addedAt,
+      });
+    }
   });
 
   it('updates one header without replacing other stored headers', async () => {

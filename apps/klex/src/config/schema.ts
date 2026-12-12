@@ -572,6 +572,8 @@ const stdioServerConfigSchema = z
     env: z.record(z.string(), z.string()).optional(),
     versionNegotiation: mcpVersionNegotiationSchema.optional(),
     events: z.array(mcpEventSubscriptionSchema).optional(),
+    /** When the entry was added to the config (ISO). Absent on older entries. */
+    addedAt: z.iso.datetime().optional(),
   })
   .strict();
 
@@ -585,6 +587,8 @@ const httpServerConfigSchema = z
     headers: z.record(z.string(), z.string()).optional(),
     versionNegotiation: mcpVersionNegotiationSchema.optional(),
     events: z.array(mcpEventSubscriptionSchema).optional(),
+    /** When the entry was added to the config (ISO). Absent on older entries. */
+    addedAt: z.iso.datetime().optional(),
   })
   .strict();
 

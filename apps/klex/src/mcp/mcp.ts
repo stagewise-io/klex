@@ -1,10 +1,14 @@
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 
-import type {
-  ReadResourceResult,
-  Resource,
-  ResourceTemplateType,
+import {
+  OAuthClientFlowError,
+  OAuthError,
+  type ReadResourceResult,
+  type Resource,
+  type ResourceTemplateType,
+  SdkHttpError,
+  UnauthorizedError,
 } from '@modelcontextprotocol/client';
 import { z } from 'zod';
 
@@ -29,6 +33,7 @@ import type { CloudConnectivity } from '@/cloud-connectivity';
 import {
   type Config,
   ConfigValidationError,
+  type HttpServerConfig,
   type McpEventSubscription,
   type McpServerConfig,
 } from '@/config';
@@ -86,7 +91,7 @@ import {
   saveRegisteredOAuthClient,
 } from './oauth/register-client';
 import { revokeOAuthCredentials } from './oauth/revocation';
-import { McpOAuthStore } from './oauth/store';
+import { McpDraftOAuthStore, McpOAuthStore } from './oauth/store';
 import {
   buildMcpRegistry,
   canonicalConfigSignature,
@@ -110,6 +115,12 @@ const EVENT_PAGE_SIZE = 100;
  * authorization step and publish a pending entry.
  */
 const AUTHORIZATION_MATERIALIZE_TIMEOUT_MS = 15_000;
+/**
+ * Upper bound on a draft's life. Its first attempt ends sooner on its own
+ * (a parked authorization expires after 15 minutes); this also ends drafts
+ * nobody started or retried.
+ */
+const DRAFT_TTL_MS = 20 * 60_000;
 
 export interface McpPushNotification {
   namespace: string;
@@ -211,6 +222,14 @@ export interface McpServerInfo extends McpServerMetadata {
   lastError: McpServerErrorInfo | null;
   /** ISO timestamp of the next scheduled reconnect attempt, if one is armed. */
   nextRetryAt: string | null;
+  /**
+   * First successful connect to this name and URL (ISO), persisted with the
+   * server's OAuth state. Survives revocation; a URL change or removal resets
+   * it. Always null for stdio servers.
+   */
+  connectedAt: string | null;
+  /** When the server was added to the config (ISO). Null for older entries. */
+  addedAt: string | null;
 }
 
 /** Authorization state embedded in an MCP server status. */
@@ -269,6 +288,14 @@ export interface Mcp extends ToolProvider {
   unwatchMcpEvents(watchId: string): Promise<{ removed: boolean }>;
   getEventWatches(): McpEventWatch[];
   start(): Promise<void>;
+  /**
+   * Holds an HTTP server in memory until its first connect, driven by
+   * `requestAuthorization`, succeeds; then it is written to the config. Any
+   * other end of that first attempt discards it with its OAuth state. A draft
+   * is not listed, has no tools, and does not survive a restart. Re-adding a
+   * draft's name replaces it.
+   */
+  addDraftServer(name: string, server: HttpServerConfig): Promise<void>;
   /** Removes configuration, cancels authorization, and forgets/revokes OAuth credentials. */
   removeServer(namespace: string): Promise<void>;
   onPushNotification(listener: McpPushNotificationListener): () => void;
@@ -383,7 +410,12 @@ export type RequestAuthorizationResult =
   /** The cloud authorization channel is not usable right now. */
   | { outcome: 'unavailable' }
   /** The connection attempt did not reach the authorization step in time. */
-  | { outcome: 'timeout' };
+  | { outcome: 'timeout' }
+  /**
+   * The attempt failed before it produced an authorization. `message` is a
+   * fixed public sentence, never upstream text.
+   */
+  | { outcome: 'connect_failed'; message: string };
 
 export interface McpDependencies {
   logging: RootLogger;
@@ -397,6 +429,8 @@ export interface McpDependencies {
    * fake connection factory park authorizations the way the real one does.
    */
   pendingAuthorizations?: McpPendingAuthorizationRegistry;
+  /** Injection seam for tests that replace `connect`: the persistent OAuth store. */
+  oauthStore?: McpOAuthStore;
   issues?: BotIssueReporter;
 }
 
@@ -423,6 +457,30 @@ interface RealtimeMediaWorker {
 
 interface McpConnectionAttempt {
   controller: AbortController;
+  /**
+   * Resolves when the attempt ends: `connected`, `superseded`, or the error
+   * it failed with.
+   */
+  settled?: Promise<unknown>;
+  /** Connected, not yet published: a draft is being saved. */
+  connection?: McpConnection;
+  /** `connection` closed before it was published. */
+  disconnected?: boolean;
+}
+
+interface McpDraftServer {
+  /** As submitted, environment placeholders kept, for the config write. */
+  raw: HttpServerConfig;
+  /** Environment-resolved, for the runtime. */
+  config: HttpServerConfig;
+  /** Memory-only OAuth state until the draft is saved. */
+  oauthStore: McpDraftOAuthStore;
+  expiry: ReturnType<typeof setTimeout>;
+  /**
+   * Its config write was accepted: it ends with its attempt, saved or (when
+   * the write fails) dropped, not with a cancel, expiry or deadline.
+   */
+  saving?: boolean;
 }
 
 interface ResourceCatalogBudget {
@@ -455,6 +513,8 @@ interface McpServerRuntime {
   nextRetryAt?: string;
   /** Cached combined count of resources + resource templates, refreshed after connect. */
   resourceCount: number;
+  /** Set while this runtime drives a draft's first attempt. */
+  draft?: McpDraftServer;
 }
 
 class McpModule implements Mcp {
@@ -492,6 +552,11 @@ class McpModule implements Mcp {
   private readonly realtimeAvailableNamespaces = new Set<string>();
   private registry: McpRegistry = new Map();
   private started = false;
+  private readonly drafts = new Map<string, McpDraftServer>();
+  /** First-connect times by OAuth store key (`namespace\0url`). */
+  private readonly connectedAt = new Map<string, string>();
+  /** In-flight first-connect writes and draft saves; `close()` waits for them. */
+  private readonly stamping = new Set<Promise<unknown>>();
   private readonly authorizationRequests = new Map<
     string,
     Promise<RequestAuthorizationResult>
@@ -518,11 +583,20 @@ class McpModule implements Mcp {
       issues?: BotIssueReporter;
       removeOAuth: (namespace: string) => Promise<number>;
       closeOAuth: () => Promise<void>;
+      loadConnectedAt: (
+        at: string,
+        legacyKeys: ReadonlySet<string>,
+      ) => Promise<Map<string, string>>;
+      markConnected: (storeKey: string, at: string) => Promise<string>;
+      clearConnectedAt: (namespace: string) => Promise<void>;
+      createDraftOAuthStore: () => McpDraftOAuthStore;
+      discardDraftOAuth: (namespace: string, store: McpDraftOAuthStore) => void;
       configureOAuthClient: (
         serverName: string,
         serverUrl: string,
         client: RegisteredOAuthClient,
         signal: AbortSignal,
+        store?: McpOAuthStore,
       ) => Promise<void>;
     },
   ) {
@@ -537,6 +611,30 @@ class McpModule implements Mcp {
   async start(): Promise<void> {
     if (this.started) return;
     this.started = true;
+    try {
+      // Servers saved without `addedAt` predate the stamp; only their token
+      // entries may count as connected without a connect.
+      const legacyKeys = new Set(
+        Object.entries(this.deps.config.getMcpServers()).flatMap(
+          ([name, server]) =>
+            'url' in server && !server.addedAt
+              ? [oauthStoreKey(name, server.url)]
+              : [],
+        ),
+      );
+      const loaded = await this.deps.loadConnectedAt(
+        new Date().toISOString(),
+        legacyKeys,
+      );
+      for (const [key, at] of loaded)
+        if (!this.connectedAt.has(key)) this.connectedAt.set(key, at);
+    } catch (error) {
+      this.deps.logger.warn(
+        { error: safeDiagnosticError(error) },
+        'MCP connect history could not be read',
+      );
+    }
+    if (!this.started) return;
     this.unsubscribe = this.deps.config.subscribe(() => {
       this.scheduleReconcile(this.deps.config.getMcpServers());
     });
@@ -550,7 +648,42 @@ class McpModule implements Mcp {
     );
   }
 
+  async addDraftServer(name: string, server: HttpServerConfig): Promise<void> {
+    if (!shouldUseAutomaticOAuth(server) || server.approvalRequired === true)
+      throw new ConfigValidationError(
+        'A draft MCP server must use automatic OAuth and need no approval',
+      );
+    await this.removals.get(name)?.catch(() => undefined);
+    const persisted = this.deps.config.get?.()?.mcpServers ?? {};
+    if (
+      Object.hasOwn(persisted, name) ||
+      Object.hasOwn(this.deps.config.getMcpServers(), name)
+    )
+      throw new ConfigValidationError(`MCP server '${name}' already exists`, {
+        code: 'already_exists',
+      });
+    const previous = this.drafts.get(name);
+    if (previous) this.dropDraft(name, previous);
+    const raw = structuredClone(server);
+    const draft: McpDraftServer = {
+      raw,
+      config: this.deps.config.resolveEnvironment(raw),
+      oauthStore: this.deps.createDraftOAuthStore(),
+      expiry: setTimeout(() => {
+        this.dropDraft(name, draft);
+        this.deps.logger.info({ namespace: name }, 'MCP server draft expired');
+      }, DRAFT_TTL_MS),
+    };
+    draft.expiry.unref?.();
+    this.drafts.set(name, draft);
+  }
+
   removeServer(namespace: string): Promise<void> {
+    const draft = this.drafts.get(namespace);
+    if (draft && !this.deps.config.getMcpServers()[namespace]) {
+      this.dropDraft(namespace, draft);
+      return Promise.resolve();
+    }
     const pending = this.removals.get(namespace);
     if (pending) return pending;
     const removal = Promise.resolve()
@@ -566,7 +699,7 @@ class McpModule implements Mcp {
             throw error;
           notFound = error;
         }
-        this.cancelAuthorization(namespace);
+        this.cancelPendingAuthorization(namespace);
         const runtime = this.servers.get(namespace);
         if (runtime) {
           const connection = this.invalidateRuntime(runtime);
@@ -574,6 +707,7 @@ class McpModule implements Mcp {
         }
         this.publishRegistry();
         const removed = await this.deps.removeOAuth(namespace);
+        this.forgetConnectedAt(namespace);
         // A failed credential write can be retried after configuration removal.
         if (notFound && removed === 0) throw notFound;
       })
@@ -584,6 +718,47 @@ class McpModule implements Mcp {
       });
     this.removals.set(namespace, removal);
     return removal;
+  }
+
+  /**
+   * Ends a draft at once: its attempt, client setup and parked authorization
+   * stop, and its memory-only OAuth state is dropped (tokens are revoked in
+   * the background). Nothing of a draft is on disk, so nothing can fail. A
+   * draft whose config entry is already being written is no longer listed in
+   * `drafts`; only its own failed save drops it then.
+   */
+  private dropDraft(name: string, draft: McpDraftServer): void {
+    if (this.drafts.get(name) === draft) this.drafts.delete(name);
+    clearTimeout(draft.expiry);
+    const runtime = this.servers.get(name);
+    if (runtime?.draft === draft) {
+      this.cancelPendingAuthorization(name);
+      const connection = this.invalidateRuntime(runtime);
+      if (connection) this.closeConnection(connection, name);
+    }
+    this.deps.discardDraftOAuth(name, draft.oauthStore);
+    this.publishRegistry();
+  }
+
+  /** Forgets every first-connect time of a namespace, in memory and on disk. */
+  private forgetConnectedAt(namespace: string): void {
+    let known = false;
+    for (const key of [...this.connectedAt.keys()])
+      if (key.startsWith(`${namespace}\u0000`)) {
+        this.connectedAt.delete(key);
+        known = true;
+      }
+    if (!known) return;
+    const clearing = this.deps
+      .clearConnectedAt(namespace)
+      .catch((error: unknown) =>
+        this.deps.logger.warn(
+          { error: safeDiagnosticError(error), namespace },
+          'MCP connect history could not be cleared',
+        ),
+      )
+      .finally(() => this.stamping.delete(clearing));
+    this.stamping.add(clearing);
   }
 
   onPushNotification(listener: McpPushNotificationListener): () => void {
@@ -857,6 +1032,9 @@ class McpModule implements Mcp {
     this.started = false;
     this.unsubscribe?.();
     this.unsubscribe = undefined;
+    // Drafts do not survive a restart. Their OAuth state was never on disk; a
+    // draft already being saved finishes below, config and credentials both.
+    for (const [name, draft] of [...this.drafts]) this.dropDraft(name, draft);
     await this.deps.closeOAuth();
     await Promise.allSettled(this.removals.values());
     const connections = [...this.servers.values()].flatMap((runtime) => {
@@ -867,6 +1045,7 @@ class McpModule implements Mcp {
     await Promise.allSettled(
       connections.map((connection) => connection.close()),
     );
+    await Promise.allSettled([...this.stamping]);
     for (const subscriptions of this.resourceSubscriptions.values()) {
       for (const entry of subscriptions.values()) {
         if (entry.retryTimer) clearTimeout(entry.retryTimer);
@@ -1173,9 +1352,24 @@ class McpModule implements Mcp {
       'MCP reconciliation started',
     );
 
+    // A configured server supersedes a same-name draft before it starts, so
+    // it never shares the draft's runtime, authorization or credentials.
+    for (const [name, draft] of [...this.drafts])
+      if (Object.hasOwn(servers, name)) this.dropDraft(name, draft);
+
     for (const runtime of [...this.servers.values()]) {
       if (this.removals.has(runtime.namespace)) continue;
-      const next = servers[runtime.namespace];
+      const draft = runtime.draft;
+      const next =
+        servers[runtime.namespace] ??
+        (draft && this.drafts.get(runtime.namespace) === draft
+          ? draft.config
+          : undefined);
+      // Each URL edit starts a new connect history.
+      const previousUrl =
+        'url' in runtime.config ? runtime.config.url : undefined;
+      if (next && previousUrl && (!('url' in next) || next.url !== previousUrl))
+        this.forgetConnectedAt(runtime.namespace);
       if (next && runtime.signature === signature(next)) {
         if (
           canonicalConfigSignature(runtime.config.events ?? []) !==
@@ -1202,22 +1396,29 @@ class McpModule implements Mcp {
 
     for (const [namespace, config] of Object.entries(servers)) {
       if (this.servers.has(namespace) || this.removals.has(namespace)) continue;
-      const runtime: McpServerRuntime = {
-        namespace,
-        config,
-        signature: signature(config),
-        status: 'connecting',
-        retryAttempt: 0,
-        resourceCount: 0,
-      };
-      this.servers.set(namespace, runtime);
-      this.activateRuntime(runtime);
+      this.activateRuntime(this.createRuntime(namespace, config));
     }
 
     this.deps.logger.debug(
       { configuredServerCount: this.servers.size },
       'MCP reconciliation completed',
     );
+  }
+
+  private createRuntime(
+    namespace: string,
+    config: McpServerConfig,
+  ): McpServerRuntime {
+    const runtime: McpServerRuntime = {
+      namespace,
+      config,
+      signature: signature(config),
+      status: 'connecting',
+      retryAttempt: 0,
+      resourceCount: 0,
+    };
+    this.servers.set(namespace, runtime);
+    return runtime;
   }
 
   private activateRuntime(runtime: McpServerRuntime): void {
@@ -1231,7 +1432,11 @@ class McpModule implements Mcp {
     this.connectRuntime(runtime);
   }
 
-  private connectRuntime(runtime: McpServerRuntime): void {
+  /**
+   * `interactive` attempts were asked for by `requestAuthorization` and may
+   * park a cloud authorization; others fail into `authorization_required`.
+   */
+  private connectRuntime(runtime: McpServerRuntime, interactive = false): void {
     if (
       !('command' in runtime.config) &&
       runtime.config.approvalRequired === true
@@ -1251,11 +1456,13 @@ class McpModule implements Mcp {
     runtime.attempt = attempt;
     runtime.status = 'connecting';
     const cloudConnectivity = this.deps.cloudConnectivity;
-    void this.deps
+    attempt.settled = this.deps
       .connect({
         namespace: runtime.namespace,
         config: runtime.config,
         signal: attempt.controller.signal,
+        interactiveAuthorization: interactive,
+        ...(runtime.draft ? { oauthStore: runtime.draft.oauthStore } : {}),
         realtimeMediaCapability: this.deps.realtimeMediaCapability,
         ...(cloudConnectivity
           ? {
@@ -1298,6 +1505,7 @@ class McpModule implements Mcp {
           this.publishRegistry();
         },
         onDisconnect: (disconnected, reason) => {
+          if (attempt.connection === disconnected) attempt.disconnected = true;
           if (!this.isCurrentConnection(runtime, disconnected)) return;
           runtime.connection = undefined;
           if (reason === 'unauthorized' && this.exhaustUnauthorized(runtime))
@@ -1319,10 +1527,61 @@ class McpModule implements Mcp {
           this.scheduleReconnect(runtime);
         },
       })
-      .then((connection) => {
+      .then(async (connection) => {
         if (!this.isCurrentAttempt(runtime, attempt)) {
           this.closeConnection(connection, runtime.namespace);
-          return;
+          return 'superseded';
+        }
+        const draft = runtime.draft;
+        if (draft) {
+          attempt.connection = connection;
+          try {
+            await this.saveDraft(runtime.namespace, draft);
+          } catch (error) {
+            this.closeConnection(connection, runtime.namespace);
+            const dropped = !this.isCurrentAttempt(runtime, attempt);
+            this.dropDraft(runtime.namespace, draft);
+            if (dropped) return 'superseded';
+            this.deps.logger.warn(
+              {
+                error: safeDiagnosticError(error),
+                namespace: runtime.namespace,
+              },
+              'MCP server draft could not be saved after connecting',
+            );
+            return error;
+          }
+          runtime.draft = undefined;
+          attempt.connection = undefined;
+          if (!this.isCurrentAttempt(runtime, attempt)) {
+            this.closeConnection(connection, runtime.namespace);
+            return 'superseded';
+          }
+          if (attempt.disconnected) {
+            // Saved, but closed before it was published: reconnect as any
+            // configured server would after a disconnect.
+            runtime.attempt = undefined;
+            runtime.status = 'error';
+            runtime.lastError = {
+              name: 'McpDisconnectedError',
+              message: 'MCP server closed the connection unexpectedly',
+              at: new Date().toISOString(),
+            };
+            this.publishRegistry();
+            this.scheduleReconnect(runtime);
+            return 'connected';
+          }
+        } else if (!('command' in runtime.config)) {
+          void this.markConnected(runtime.namespace, runtime.config.url).catch(
+            (error: unknown) =>
+              this.deps.logger.warn(
+                {
+                  error: safeDiagnosticError(error),
+                  namespace: runtime.namespace,
+                },
+                'MCP connect time could not be saved',
+              ),
+          );
         }
         runtime.attempt = undefined;
         runtime.connection = connection;
@@ -1394,10 +1653,21 @@ class McpModule implements Mcp {
         this.resubscribeResources(runtime, connection);
         // Fetch resource count in the background — don't block connection.
         void this.refreshResourceCount(runtime, connection);
+        return 'connected';
       })
       .catch((error: unknown) => {
-        if (!this.isCurrentAttempt(runtime, attempt)) return;
+        if (!this.isCurrentAttempt(runtime, attempt)) return 'superseded';
         runtime.attempt = undefined;
+        if (runtime.draft) {
+          // A draft exists only while its first attempt runs: a cancelled,
+          // denied, expired or failed sign-in leaves nothing behind.
+          this.dropDraft(runtime.namespace, runtime.draft);
+          this.deps.logger.info(
+            { namespace: runtime.namespace, error: safeDiagnosticError(error) },
+            'MCP server draft discarded after its first attempt failed',
+          );
+          return error;
+        }
         const authorizationRequired =
           error instanceof McpAuthorizationRequiredError;
         runtime.status = authorizationRequired
@@ -1410,7 +1680,7 @@ class McpModule implements Mcp {
             { namespace: runtime.namespace },
             'MCP server requires authorization',
           );
-          return;
+          return error;
         }
         const diagnostic = safeDiagnosticError(error);
         runtime.lastError = { ...diagnostic, at: new Date().toISOString() };
@@ -1436,7 +1706,75 @@ class McpModule implements Mcp {
           );
         }
         this.scheduleReconnect(runtime);
+        return error;
       });
+  }
+
+  /**
+   * Writes the draft's config entry, then hands its OAuth state, stamped
+   * `connectedAt`, to the persistent store. The in-memory stamp comes first,
+   * so the server is never listed without it. Once the config mutator has
+   * accepted the draft it is out of `drafts`: cancel, expiry, supersession
+   * and shutdown no longer reach it, and `close()` waits for the save.
+   */
+  private saveDraft(namespace: string, draft: McpDraftServer): Promise<void> {
+    const key = oauthStoreKey(namespace, draft.config.url);
+    const at = new Date().toISOString();
+    const save = (async () => {
+      if (!this.started) throw new Error('MCP is stopping');
+      this.connectedAt.set(key, at);
+      try {
+        await this.deps.config.mutate((current) => {
+          if (this.drafts.get(namespace) !== draft)
+            throw new Error('MCP server draft was discarded');
+          if (Object.hasOwn(current.mcpServers, namespace))
+            throw new ConfigValidationError(
+              `MCP server '${namespace}' already exists`,
+              { code: 'already_exists' },
+            );
+          this.drafts.delete(namespace);
+          draft.saving = true;
+          clearTimeout(draft.expiry);
+          return {
+            ...current,
+            mcpServers: {
+              ...current.mcpServers,
+              [namespace]: { ...draft.raw, addedAt: at },
+            },
+          };
+        });
+      } catch (error) {
+        if (this.connectedAt.get(key) === at) this.connectedAt.delete(key);
+        throw error;
+      }
+      try {
+        await draft.oauthStore.promote(key, at);
+      } catch (error) {
+        // The server is saved and connected; its credentials stay in memory
+        // and a restart asks for sign-in again.
+        this.deps.logger.warn(
+          { error: safeDiagnosticError(error), namespace },
+          'MCP server credentials could not be saved',
+        );
+      }
+      this.publishRegistry();
+    })();
+    this.stamping.add(save);
+    void save.catch(() => undefined).finally(() => this.stamping.delete(save));
+    return save;
+  }
+
+  private markConnected(namespace: string, url: string): Promise<void> {
+    const key = oauthStoreKey(namespace, url);
+    if (this.connectedAt.has(key)) return Promise.resolve();
+    const stamp = this.deps
+      .markConnected(key, new Date().toISOString())
+      .then((at) => {
+        this.connectedAt.set(key, at);
+      })
+      .finally(() => this.stamping.delete(stamp));
+    this.stamping.add(stamp);
+    return stamp;
   }
 
   private invalidateRuntime(
@@ -2005,7 +2343,7 @@ class McpModule implements Mcp {
   private publishRegistry(): void {
     const connections = new Map<string, McpConnection>();
     for (const runtime of this.servers.values()) {
-      if (runtime.connection)
+      if (runtime.connection && !runtime.draft)
         connections.set(runtime.namespace, runtime.connection);
     }
     this.registry = buildMcpRegistry(connections);
@@ -2020,6 +2358,8 @@ class McpModule implements Mcp {
     ]);
     const statuses: McpServerInfo[] = [];
     for (const name of [...allNames].sort()) {
+      if (this.servers.get(name)?.draft && !Object.hasOwn(configured, name))
+        continue;
       const runtime = this.servers.get(name);
       const config = configured[name] ?? runtime?.config;
       const persistedConfig = persisted[name];
@@ -2073,6 +2413,11 @@ class McpModule implements Mcp {
           : null,
         lastError: runtime?.lastError ?? null,
         nextRetryAt: runtime?.nextRetryAt ?? null,
+        connectedAt:
+          config && !('command' in config)
+            ? (this.connectedAt.get(oauthStoreKey(name, config.url)) ?? null)
+            : null,
+        addedAt: persistedConfig?.addedAt ?? null,
       });
     }
     return statuses;
@@ -2104,8 +2449,12 @@ class McpModule implements Mcp {
     serverName: string,
     client?: RegisteredOAuthClient,
   ): Promise<RequestAuthorizationResult> {
+    // One deadline for client setup and the attempt alike.
+    const deadline = Date.now() + AUTHORIZATION_MATERIALIZE_TIMEOUT_MS;
     if (this.removals.has(serverName)) return { outcome: 'unavailable' };
-    const config = this.deps.config.getMcpServers()[serverName];
+    const configured = this.deps.config.getMcpServers()[serverName];
+    const draft = configured ? undefined : this.drafts.get(serverName);
+    const config = configured ?? draft?.config;
     if (!config) return { outcome: 'not_found' };
     if ('command' in config) return { outcome: 'unsupported_transport' };
     if (config.approvalRequired === true)
@@ -2124,6 +2473,11 @@ class McpModule implements Mcp {
     }
 
     let runtime = this.servers.get(serverName);
+    if (!runtime && draft) {
+      if (!this.started) return { outcome: 'not_running' };
+      runtime = this.createRuntime(serverName, draft.config);
+      runtime.draft = draft;
+    }
     if (!runtime) {
       this.scheduleReconcile(this.deps.config.getMcpServers());
       runtime = this.servers.get(serverName);
@@ -2157,37 +2511,77 @@ class McpModule implements Mcp {
       const setup = new AbortController();
       runtime.clientSetup?.abort();
       runtime.clientSetup = setup;
+      const expired = new AbortController();
+      const timer = setTimeout(
+        () => expired.abort(new Error('MCP OAuth client setup timed out')),
+        Math.max(0, deadline - Date.now()),
+      );
       try {
         await this.deps.configureOAuthClient(
           serverName,
           config.url,
           client,
-          setup.signal,
+          AbortSignal.any([setup.signal, expired.signal]),
+          runtime.draft?.oauthStore,
         );
       } catch (error) {
         if (setup.signal.aborted) return { outcome: 'not_found' };
+        // A draft ends with its failed setup, relayed client included.
+        if (runtime.draft) this.dropDraft(serverName, runtime.draft);
         // A failed setup must not leave the server down without a retry;
         // reconnect with whatever credentials are still stored.
-        if (this.isCurrentRuntime(runtime)) this.connectRuntime(runtime);
+        else if (this.isCurrentRuntime(runtime)) this.connectRuntime(runtime);
+        if (expired.signal.aborted) return { outcome: 'timeout' };
         throw error;
       } finally {
+        clearTimeout(timer);
         if (runtime.clientSetup === setup) runtime.clientSetup = undefined;
       }
       if (!this.isCurrentRuntime(runtime)) return { outcome: 'not_found' };
     }
-    this.connectRuntime(runtime);
+    this.connectRuntime(runtime, true);
 
-    const authorization = await this.deps.pendingAuthorizations.waitForServer(
-      serverName,
-      AUTHORIZATION_MATERIALIZE_TIMEOUT_MS,
-    );
-    if (!authorization) {
-      // The re-driven attempt may have succeeded outright (cached or refreshed
-      // token), in which case no authorization was ever needed.
+    // Whichever comes first: a parked authorization, or the attempt ending.
+    // Re-read: `connectRuntime` replaced the attempt cleared above.
+    const attempt = runtime.attempt as McpConnectionAttempt | undefined;
+    const settled: Promise<unknown> =
+      attempt?.settled ?? Promise.resolve(undefined);
+    let outcome:
+      | { authorization: PendingAuthorization | undefined }
+      | {
+          result: unknown;
+        } = await Promise.race([
+      this.deps.pendingAuthorizations
+        .waitForServer(serverName, Math.max(0, deadline - Date.now()))
+        .then((authorization) => ({ authorization })),
+      settled.then((result: unknown) => ({ result })),
+    ]);
+    if ('authorization' in outcome) {
+      if (outcome.authorization)
+        return { outcome: 'pending', authorization: outcome.authorization };
       if (runtime.connection) return { outcome: 'already_connected' };
-      return { outcome: 'timeout' };
+      const draft = runtime.draft;
+      // A draft whose config write was accepted ends with its attempt, saved
+      // or dropped; answer with that instead of discarding a saved server.
+      if (!draft?.saving) {
+        // Nobody will learn this draft's authorization URL any more.
+        if (draft) this.dropDraft(serverName, draft);
+        return { outcome: 'timeout' };
+      }
+      outcome = { result: await settled };
     }
-    return { outcome: 'pending', authorization };
+    // The attempt may also have parked just before failing or connecting.
+    const parked = this.deps.pendingAuthorizations.findByServer(serverName);
+    if (parked) return { outcome: 'pending', authorization: parked };
+    // Connected outright (cached or refreshed token, or no OAuth at all). A
+    // draft is in the config by now.
+    if (outcome.result === 'connected') return { outcome: 'already_connected' };
+    if (outcome.result === 'superseded' || outcome.result === undefined)
+      return { outcome: 'not_found' };
+    return {
+      outcome: 'connect_failed',
+      message: connectFailureMessage(outcome.result),
+    };
   }
 
   completeAuthorization(
@@ -2197,7 +2591,21 @@ class McpModule implements Mcp {
     return this.deps.pendingAuthorizations.complete(state, params);
   }
 
+  /**
+   * A draft ends with its sign-in at any stage, also before its authorization
+   * is parked or while its code is exchanged; a draft whose save has begun is
+   * saved and answers false.
+   */
   cancelAuthorization(serverName: string): boolean {
+    const draft = this.drafts.get(serverName);
+    if (draft && !this.deps.config.getMcpServers()[serverName]) {
+      this.dropDraft(serverName, draft);
+      return true;
+    }
+    return this.cancelPendingAuthorization(serverName);
+  }
+
+  private cancelPendingAuthorization(serverName: string): boolean {
     const pending = this.deps.pendingAuthorizations.findByServer(serverName);
     if (!pending) return false;
     return this.deps.pendingAuthorizations.cancel(pending.id);
@@ -2530,9 +2938,11 @@ export function createMcp(deps: McpDependencies): Mcp {
   const coordinator = new LocalOAuthAuthorizationCoordinator((url) =>
     localPresenter.present(url),
   );
-  const store = new McpOAuthStore(
-    join(deps.dataDirectory, 'credentials', 'mcp-oauth.json'),
-  );
+  const store =
+    deps.oauthStore ??
+    new McpOAuthStore(
+      join(deps.dataDirectory, 'credentials', 'mcp-oauth.json'),
+    );
   const localSessionFactory: OAuthAuthorizationSessionFactory = {
     // The local receiver is per-authorization: it binds an ephemeral loopback
     // port, so the server context is irrelevant here.
@@ -2583,7 +2993,7 @@ export function createMcp(deps: McpDependencies): Mcp {
             clientName: () => deps.config.get?.()?.officialName,
             logger,
             sessionFactory,
-            store,
+            store: options.oauthStore ?? store,
           },
         });
   return new McpModule({
@@ -2600,11 +3010,11 @@ export function createMcp(deps: McpDependencies): Mcp {
       await revokeOAuthCredentials(credentials, namespace, logger);
       return credentials.length;
     },
-    configureOAuthClient: (serverName, serverUrl, client, signal) => {
+    configureOAuthClient: (serverName, serverUrl, client, signal, target) => {
       const cloud = deps.cloudConnectivity;
       if (!cloud) throw new Error('Cloud authorization unavailable');
       return saveRegisteredOAuthClient(
-        store,
+        target ?? store,
         serverName,
         serverUrl,
         cloudCallbackUrl(cloud.getCloudBaseUrl()),
@@ -2616,11 +3026,46 @@ export function createMcp(deps: McpDependencies): Mcp {
       pendingAuthorizations.closeAll();
       await coordinator.close();
     },
+    loadConnectedAt: (at, legacyKeys) =>
+      store.connectedAtByServer(at, legacyKeys),
+    markConnected: (storeKey, at) => store.markConnected(storeKey, at),
+    clearConnectedAt: (namespace) => store.clearConnectedAt(namespace),
+    createDraftOAuthStore: () => new McpDraftOAuthStore(store),
+    discardDraftOAuth: (namespace, draftStore) => {
+      const credentials = draftStore.discard();
+      if (credentials.length === 0) return;
+      void revokeOAuthCredentials(credentials, namespace, logger).catch(
+        () => undefined,
+      );
+    },
   });
 }
 
+function oauthStoreKey(namespace: string, url: string): string {
+  return `${namespace}\u0000${url}`;
+}
+
+/**
+ * A fixed public sentence per failure class. Upstream exception text can
+ * carry secrets or signed URLs and goes only to the local log.
+ */
+export function connectFailureMessage(error: unknown): string {
+  if (
+    error instanceof McpAuthorizationRequiredError ||
+    error instanceof UnauthorizedError ||
+    error instanceof OAuthError ||
+    error instanceof OAuthClientFlowError
+  )
+    return 'The server’s sign-in could not be started.';
+  if (error instanceof SdkHttpError)
+    return 'The server rejected the connection.';
+  // Undici reports network, DNS and TLS failures as `TypeError: fetch failed`.
+  if (error instanceof TypeError) return 'The server could not be reached.';
+  return 'The connection attempt failed.';
+}
+
 function signature(config: McpServerConfig): string {
-  const { events: _events, ...transport } = config;
+  const { events: _events, addedAt: _addedAt, ...transport } = config;
   return canonicalConfigSignature(transport);
 }
 

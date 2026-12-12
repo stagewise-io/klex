@@ -456,13 +456,17 @@ class ConfigModule implements Config {
   ): Promise<Readonly<KlexConfig>> {
     return this.mutate((current) => {
       assertMissing(current.mcpServers, name, 'MCP server');
+      const added = {
+        ...server,
+        addedAt: server.addedAt ?? new Date().toISOString(),
+      };
       const nextServer =
         options?.requireApprovalForAutonomousHttp &&
-        !('command' in server) &&
+        !('command' in added) &&
         current.allowAutonomousMcpServers === false &&
-        server.approvalRequired !== true
-          ? { ...server, approvalRequired: true }
-          : server;
+        added.approvalRequired !== true
+          ? { ...added, approvalRequired: true }
+          : added;
       return {
         ...current,
         mcpServers: { ...current.mcpServers, [name]: nextServer },

@@ -4,7 +4,7 @@ import { join } from 'node:path';
 
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { McpOAuthStore } from './store';
+import { McpDraftOAuthStore, McpOAuthStore } from './store';
 
 const temporaryDirectories: string[] = [];
 
@@ -244,5 +244,87 @@ describe('McpOAuthStore', () => {
     await expect(
       store.clientInformation('qonto', 'http://127.0.0.1:12345/oauth/callback'),
     ).resolves.toMatchObject({ client_id: 'dynamic-client' });
+  });
+
+  it('records the first connect once and keeps it through invalidation', async () => {
+    const { filePath, store } = await createStore();
+    const key = 'clay\u0000https://mcp.example/mcp';
+    await expect(
+      store.markConnected(key, '2026-12-01T10:00:00.000Z'),
+    ).resolves.toBe('2026-12-01T10:00:00.000Z');
+    const written = await stat(filePath);
+    await expect(
+      store.markConnected(key, '2026-12-02T10:00:00.000Z'),
+    ).resolves.toBe('2026-12-01T10:00:00.000Z');
+    // A repeated connect does not rewrite the file.
+    expect((await stat(filePath)).mtimeMs).toBe(written.mtimeMs);
+    await store.saveTokens(key, { access_token: 'a', token_type: 'Bearer' });
+    await store.invalidate(key, 'all');
+    expect(
+      JSON.parse(await readFile(filePath, 'utf8')).servers[key],
+    ).toMatchObject({
+      connectedAt: '2026-12-01T10:00:00.000Z',
+      tokensByIssuer: {},
+    });
+    await expect(
+      new McpOAuthStore(filePath).connectedAtByServer('2026-12-03T00:00:00Z'),
+    ).resolves.toEqual(new Map([[key, '2026-12-01T10:00:00.000Z']]));
+    await store.removeServer('clay');
+    await expect(
+      store.connectedAtByServer('2026-12-03T00:00:00Z'),
+    ).resolves.toEqual(new Map());
+  });
+
+  it('keeps a draft in memory until promotion and drops late writes after discard', async () => {
+    const { filePath, store } = await createStore();
+    const key = 'draft\u0000https://mcp.example/mcp';
+    const orphan = 'draft\u0000https://old.example/mcp';
+    await store.saveCodeVerifier(key, 'left-over');
+    await store.saveCodeVerifier(orphan, 'other-url');
+    const draft = new McpDraftOAuthStore(store);
+    await draft.saveClientInformation(
+      key,
+      'https://cloud.example/cb',
+      { client_id: 'c', client_secret: 'secret' },
+      'https://auth.example',
+    );
+    await draft.saveTokens(key, { access_token: 'a', token_type: 'Bearer' });
+    expect(await readFile(filePath, 'utf8')).not.toContain('secret');
+    await expect(draft.tokens(key)).resolves.toMatchObject({
+      access_token: 'a',
+    });
+
+    await draft.promote(key, '2026-12-08T10:00:00.000Z');
+    const saved = JSON.parse(await readFile(filePath, 'utf8')).servers;
+    // Replaces what an earlier owner left under the key; other URLs untouched.
+    expect(saved[key]).toMatchObject({
+      connectedAt: '2026-12-08T10:00:00.000Z',
+      tokensByIssuer: { __default__: { access_token: 'a' } },
+    });
+    expect(saved[key].codeVerifier).toBeUndefined();
+    expect(saved[orphan].codeVerifier).toBe('other-url');
+    // After promotion the draft store forwards to the persistent one.
+    await draft.saveTokens(key, { access_token: 'b', token_type: 'Bearer' });
+    await expect(store.tokens(key)).resolves.toMatchObject({
+      access_token: 'b',
+    });
+    expect(draft.discard()).toEqual([]);
+
+    const dropped = new McpDraftOAuthStore(store);
+    const other = 'gone\u0000https://mcp.example/mcp';
+    await dropped.saveTokens(other, {
+      access_token: 'x',
+      token_type: 'Bearer',
+    });
+    expect(dropped.discard()).toHaveLength(1);
+    await dropped.saveTokens(other, {
+      access_token: 'y',
+      token_type: 'Bearer',
+    });
+    await expect(dropped.tokens(other)).resolves.toBeUndefined();
+    await expect(dropped.promote(other, 'now')).rejects.toThrow('discarded');
+    expect(
+      JSON.parse(await readFile(filePath, 'utf8')).servers[other],
+    ).toBeUndefined();
   });
 });

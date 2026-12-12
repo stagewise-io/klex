@@ -60,6 +60,8 @@ const authorizingServer: McpServerInfo = {
   },
   lastError: null,
   nextRetryAt: null,
+  connectedAt: null,
+  addedAt: null,
 };
 
 /** Control frames (WELCOME, PING/PONG) use stream id 0. */

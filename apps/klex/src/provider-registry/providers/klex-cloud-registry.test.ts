@@ -485,7 +485,7 @@ it('describes and controls an organization Gemini entry through its catalog type
       expect(registry.resolveModel(reference).contextSize).toBe(
         resolveGoogleModelMetadata('gemini-4-carbon')?.contextSize,
       );
-      expect(registry.resolveEffort(reference, 'low')).toMatchObject({
+      expect(registry.resolveEffort?.(reference, 'low')).toMatchObject({
         status: 'exact',
         effective: 'low',
       });

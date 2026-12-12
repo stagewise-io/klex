@@ -28,7 +28,8 @@ managed bot needs no second provider.
 | --- | --- | --- |
 | `baseUrl` | Yes | Literal URL including `/v1`. Environment references are rejected, so an environment change cannot send the token to another endpoint. |
 | `apiKey` | Yes | Gateway token, sent as `Authorization: Bearer`. Secret. |
-| `protocols` | No | Map from exact model ID to `responses`, `chat-completions`, `anthropic-messages` or `openai-live`. |
+| `protocols` | No | Map from exact model ID to `responses`, `chat-completions`, `anthropic-messages`, `openai-live` or `google-generative`. |
+| `catalogType` | No | Provider type whose model catalog and reviewed effort controls apply, such as `google-gemini`; see [Catalog types](#catalog-types). Read-only in setup forms. |
 | `realtimeBaseUrl` | No | Literal API root URL for realtime voice (`https://`, `wss://`, `http://` or `ws://`), for example `https://gateway.example/v1`. Defaults to `baseUrl`. Read-only in setup forms. |
 
 There is no `headers` setting.
@@ -48,11 +49,17 @@ Each model uses exactly one protocol, chosen in this order:
    `anthropic/*` and `claude-*` use Anthropic Messages.
 3. Everything else uses Responses.
 
+`google-generative` has no name rule. Cloud sets it per model for organization
+Gemini keys whose models the gateway serves only over Google's native API,
+which reads provider options from `providerOptions.google`, not the
+`klex-cloud` namespace.
+
 | Protocol | Adapter | Request |
 | --- | --- | --- |
 | `responses` | `createOpenResponses` with non-strict function tools | `POST {baseUrl}/responses` |
 | `chat-completions` | `createOpenAICompatible` | `POST {baseUrl}/chat/completions` |
 | `anthropic-messages` | `createAnthropic({ authToken })` with prompt caching | `POST {baseUrl}/messages` |
+| `google-generative` | `createGoogle` with remote-input mapping, as the `google-generative` type | `POST {baseUrl}/models/{modelId}:generateContent` (or `:streamGenerateContent`) with the token as `x-goog-api-key` |
 | `openai-live` | GPT-Live realtime session (voice only) | WebSocket `{realtimeBaseUrl ?? baseUrl}/live/sessions` |
 | `gemini-live` | Gemini Live session (voice only) | WebSocket `{realtimeBaseUrl ?? baseUrl}/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent` |
 
@@ -129,6 +136,22 @@ Whisper, `realtime`, moderation and image models) and IDs the catalogs classify
 as another kind, such as speech-to-text models, are left out. Uncatalogued IDs
 stay listed.
 
+## Catalog types
+
+Cloud writes one `klex-cloud` entry per organization key, pointed at
+`{gateway}/byok/{keyId}/v1`. Those models use bare upstream IDs (`gpt-5`,
+`gemini-4-carbon`), so `catalogType` names the provider type whose catalog
+describes them. Klex then resolves metadata from that type's catalog instead of
+the gateway rules above, at every layer that uses them, including the exact
+entries that outrank `knownModels`. A `catalogType` this release does not know
+is ignored, so Cloud can name a newer type without breaking older bots.
+
+Reviewed effort controls come from the same type, but only where the protocol's
+adapter reads that type's provider options: Google controls (from
+`google-gemini` or `google-vertex`) on `google-generative`, and Anthropic
+controls on `anthropic-messages`. Responses and Chat Completions read the
+`klex-cloud` namespace, so their effort stays `unknown`.
+
 ## Realtime voice
 
 `modelSelection.voice.sts` accepts a `klex-cloud` model on the `openai-live`
@@ -190,6 +213,13 @@ by the first chat model in client delegation mode (`delegation.type:
 "client"`), which the gateway accepts alongside `responses` delegation.
 
 ## Config storage
+
+Config storage advances from schema 16 to 17 for the `google-generative`
+protocol and `catalogType`, compatibility 8 (unchanged), minimum Klex 0.50.0.
+The released v16 baseline is `v0.49.0`; its migration files are unchanged. The
+transition validates both versions and preserves the valid v16 payload, so
+existing configs need no manual recovery. Older binaries reject v17 during
+local-data preflight, so they never strip the new settings.
 
 Realtime voice needs no schema change: schema 14 already accepted
 `openai-live` and `realtimeBaseUrl`.

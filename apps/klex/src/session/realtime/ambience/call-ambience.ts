@@ -53,6 +53,8 @@ export class CallAmbience {
   private readonly now: () => number;
   private tail: Promise<void> = Promise.resolve();
   private voiceWriting = false;
+  /** Voice written before this wrapper attached has not drained yet. */
+  private priorVoicePending = false;
   private lastVoiceAt = Number.NEGATIVE_INFINITY;
   private idleAudioUntil = 0;
   private idleFramesPending = 0;
@@ -68,11 +70,11 @@ export class CallAmbience {
     this.mixer = new AmbientMixer(options.sounds, options.random);
     this.now = options.now ?? (() => performance.now());
     if (options.after) {
+      this.priorVoicePending = true;
       this.tail = options.after.then(
-        () => undefined,
-        () => undefined,
+        () => this.priorVoiceDrained(),
+        () => this.priorVoiceDrained(),
       );
-      this.lastVoiceAt = this.now();
     }
     this.startClock();
   }
@@ -151,6 +153,11 @@ export class CallAmbience {
     this.clock = undefined;
   }
 
+  private priorVoiceDrained(): void {
+    this.priorVoicePending = false;
+    this.lastVoiceAt = this.now();
+  }
+
   private holdTyping(): void {
     clearTimeout(this.typingRelease);
     this.typingRelease = setTimeout(() => {
@@ -184,7 +191,11 @@ export class CallAmbience {
     this.clock = undefined;
     if (this.closed || !this.mixer.audible) return;
     const now = this.now();
-    if (this.voiceWriting || now - this.lastVoiceAt < IDLE_AFTER_VOICE_MS) {
+    if (
+      this.voiceWriting ||
+      this.priorVoicePending ||
+      now - this.lastVoiceAt < IDLE_AFTER_VOICE_MS
+    ) {
       this.idleAudioUntil = 0;
     } else {
       if (this.idleAudioUntil < now - IDLE_LEAD_MS) this.idleAudioUntil = now;

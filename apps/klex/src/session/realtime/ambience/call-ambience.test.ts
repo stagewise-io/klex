@@ -120,9 +120,11 @@ describe('CallAmbience', () => {
       after: pendingVoice,
     });
 
-    await vi.advanceTimersByTimeAsync(200);
+    await vi.advanceTimersByTimeAsync(1_000);
     expect(write).not.toHaveBeenCalled();
     finishVoice();
+    await vi.advanceTimersByTimeAsync(200);
+    expect(write).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(200);
     expect(order[0]).toBe('voice');
     expect(write).toHaveBeenCalled();

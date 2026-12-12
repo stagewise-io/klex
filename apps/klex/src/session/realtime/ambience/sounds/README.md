@@ -13,7 +13,7 @@
 
 ## Processing
 
-Every clip was converted to 48 kHz mono, high-passed twice with a 2-pole filter (100 Hz for typing, 120 Hz for room tone and pen, 150 Hz for clicks), trimmed to 45 dB below its peak, and faded at both ends. Clips are normalized to -36 dBFS RMS over their active parts (frames within 30 dB of the loudest), with peaks capped at -3 dBFS. Playback levels relative to the bot's voice live in `AMBIENCE_LEVEL_DB` in `../ambient-mixer.ts`.
+Every clip was converted to 48 kHz mono, high-passed twice with a 2-pole filter (100 Hz for typing, 120 Hz for room tone and pen, 150 Hz for clicks), trimmed to 45 dB below its peak, and faded at both ends. Clips are normalized to -36 dBFS RMS over their active parts (frames within 30 dB of the loudest). A limiter with 2 ms lookahead and 40 ms release holds peaks at -18 dBFS, so sharp keystrokes never stick out of the bed. Playback levels relative to the bot's voice live in `AMBIENCE_LEVEL_DB` in `../ambient-mixer.ts`.
 
 - Room tone: the steadiest 21 s of the source, with its last second crossfaded into the start at equal power so the 20 s loop has no seam.
 - Typing: `keyboard-1` to `keyboard-3` whole, and `keyboard-4` cut into four phrases at its three quietest pauses.

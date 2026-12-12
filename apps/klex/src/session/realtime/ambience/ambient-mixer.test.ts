@@ -98,6 +98,23 @@ describe('AmbientMixer', () => {
     expect(rms(last(mixer, 2 * FRAMES_PER_SECOND))).toBe(0);
   });
 
+  it('ramps a phrase back up when typing resumes during its fade-out', () => {
+    const mixer = new AmbientMixer(makeSounds(), () => 0.5);
+    const typing = Math.round(10_000 * gain('typing'));
+    mixer.setTyping(true);
+    expect(last(mixer, 10).at(-1)).toBe(typing);
+
+    mixer.setTyping(false);
+    const faded = last(mixer, 5).at(-1)!;
+    expect(faded).toBeLessThan(typing * 0.7);
+
+    mixer.setTyping(true);
+    const resumed = mixer.render();
+    expect(Math.abs(resumed[0]! - faded)).toBeLessThanOrEqual(2);
+    expect(resumed.at(-1)).toBeLessThan(typing);
+    expect(last(mixer, 10).at(-1)).toBe(typing);
+  });
+
   it('never repeats the same variant back to back', () => {
     const mixer = new AmbientMixer(
       makeSounds({

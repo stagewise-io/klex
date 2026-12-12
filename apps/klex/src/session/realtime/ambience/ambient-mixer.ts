@@ -104,9 +104,9 @@ export class AmbientMixer {
   setTyping(typing: boolean): void {
     if (typing === this.typing) return;
     this.typing = typing;
+    this.untilClick = Number.POSITIVE_INFINITY;
     if (typing && !this.phrase)
       this.untilPhrase = Math.floor(this.random() * FIRST_PHRASE_DELAY_MAX);
-    if (!typing) this.untilClick = Number.POSITIVE_INFINITY;
   }
 
   cue(name: AmbienceCue): void {
@@ -175,9 +175,14 @@ export class AmbientMixer {
   }
 
   private nextTypingSample(gain: number): number {
-    this.typingLevel = this.typing
-      ? 1
-      : Math.max(0, this.typingLevel - TYPING_FADE_OUT_STEP);
+    if (!this.typing) {
+      this.typingLevel = Math.max(0, this.typingLevel - TYPING_FADE_OUT_STEP);
+    } else if (this.phrase) {
+      // A phrase resumed mid-fade ramps back up instead of jumping.
+      this.typingLevel = Math.min(1, this.typingLevel + TYPING_FADE_OUT_STEP);
+    } else {
+      this.typingLevel = 1;
+    }
     if (this.typingLevel === 0) {
       this.phrase = undefined;
       return 0;
@@ -198,7 +203,7 @@ export class AmbientMixer {
     const sample = phrase.samples[phrase.position++]!;
     if (phrase.position >= phrase.samples.length) {
       this.phrase = undefined;
-      this.scheduleGap();
+      if (this.typing) this.scheduleGap();
     }
     return sample * gain * phrase.jitter * this.typingLevel;
   }

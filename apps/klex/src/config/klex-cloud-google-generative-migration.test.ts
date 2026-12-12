@@ -23,7 +23,7 @@ const logging = {
   child: () => ({ error() {}, info() {}, warn() {} }),
 } as unknown as RootLogger;
 const GEMINI_ENTRY = {
-  type: 'klex-cloud',
+  type: 'klex-cloud' as const,
   displayName: 'Google Gemini (organization)',
   settings: {
     baseUrl: 'https://gateway.example/byok/key-1/v1',

@@ -1,57 +1,128 @@
-import keyboardPcm from './sounds/keyboard.pcm';
-import mouseClickPcm from './sounds/mouse-click.pcm';
-import penStrikePcm from './sounds/pen-strike.pcm';
-import penWritingPcm from './sounds/pen-writing.pcm';
+import { spawn } from 'node:child_process';
+import { existsSync } from 'node:fs';
 
-/** Clips are stored as 24 kHz mono PCM16 to halve their bundle size. */
-const STORED_SAMPLE_RATE_HZ = 24_000;
+import ffmpegStaticPath from 'ffmpeg-static';
+
+import packOpus from './sounds/ambience.opus';
+
 export const AMBIENCE_SAMPLE_RATE_HZ = 48_000;
+/** Active-speech RMS every stored clip is normalized to, in dBFS. */
+export const AMBIENCE_STORED_LEVEL_DB = -36;
 
-export type AmbienceSoundName =
-  | 'keyboard'
-  | 'mouse-click'
-  | 'pen-writing'
-  | 'pen-strike';
+export interface AmbienceSounds {
+  /** Seamless loop, played for the whole call. */
+  readonly roomTone: Int16Array;
+  /** Typing phrases, chained with pauses while MCP calls run. */
+  readonly typing: readonly Int16Array[];
+  readonly writing: readonly Int16Array[];
+  readonly strike: readonly Int16Array[];
+  readonly click: readonly Int16Array[];
+}
 
-export type AmbienceSounds = Readonly<Record<AmbienceSoundName, Int16Array>>;
+type Span = readonly [start: number, length: number];
 
-const STORED: Readonly<Record<AmbienceSoundName, Uint8Array>> = {
-  keyboard: keyboardPcm,
-  'mouse-click': mouseClickPcm,
-  'pen-writing': penWritingPcm,
-  'pen-strike': penStrikePcm,
+/** Sample spans of each clip inside `ambience.opus`, decoded at 48 kHz. */
+const PACK_INDEX: Readonly<Record<keyof AmbienceSounds, readonly Span[]>> = {
+  roomTone: [[5_760, 960_000]],
+  typing: [
+    [971_520, 75_840],
+    [1_053_120, 95_280],
+    [1_154_160, 36_960],
+    [1_196_880, 65_040],
+    [1_267_680, 31_440],
+    [1_304_880, 116_160],
+    [1_426_800, 42_480],
+  ],
+  writing: [
+    [1_475_040, 124_800],
+    [1_605_600, 162_240],
+    [1_773_600, 151_719],
+    [1_931_079, 68_880],
+    [2_005_719, 61_920],
+  ],
+  strike: [
+    [2_073_399, 31_108],
+    [2_110_267, 47_369],
+    [2_163_396, 73_004],
+    [2_242_160, 43_212],
+  ],
+  click: [
+    [2_291_132, 11_041],
+    [2_307_933, 3_841],
+    [2_317_534, 1_296],
+  ],
 };
 
-let decoded: AmbienceSounds | undefined;
+const DECODE_TIMEOUT_MS = 15_000;
 
-export function loadAmbienceSounds(): AmbienceSounds {
-  decoded ??= Object.freeze(
-    Object.fromEntries(
-      Object.entries(STORED).map(([name, data]) => [
-        name,
-        upsample24To48(decodePcm16(data)),
-      ]),
-    ) as Record<AmbienceSoundName, Int16Array>,
-  );
-  return decoded;
+let loading: Promise<AmbienceSounds> | undefined;
+
+/** Decodes the embedded clips once per process with the bundled ffmpeg. */
+export function loadAmbienceSounds(): Promise<AmbienceSounds> {
+  loading ??= decodePack().then(slicePack);
+  loading.catch(() => {
+    loading = undefined;
+  });
+  return loading;
 }
 
-function decodePcm16(data: Uint8Array): Int16Array {
-  const result = new Int16Array(Math.floor(data.byteLength / 2));
-  const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
-  for (let index = 0; index < result.length; index += 1)
-    result[index] = view.getInt16(index * 2, true);
-  return result;
+export function slicePack(pack: Int16Array): AmbienceSounds {
+  const clips = (spans: readonly Span[]) =>
+    spans.map(([start, length]) => {
+      if (start + length > pack.length)
+        throw new Error('Ambience sound pack is shorter than its index');
+      return pack.slice(start, start + length);
+    });
+  return Object.freeze({
+    roomTone: clips(PACK_INDEX.roomTone)[0]!,
+    typing: clips(PACK_INDEX.typing),
+    writing: clips(PACK_INDEX.writing),
+    strike: clips(PACK_INDEX.strike),
+    click: clips(PACK_INDEX.click),
+  });
 }
 
-function upsample24To48(input: Int16Array): Int16Array {
-  const ratio = AMBIENCE_SAMPLE_RATE_HZ / STORED_SAMPLE_RATE_HZ;
-  const output = new Int16Array(input.length * ratio);
-  for (let index = 0; index < input.length; index += 1) {
-    const sample = input[index]!;
-    const next = input[index + 1] ?? sample;
-    output[index * 2] = sample;
-    output[index * 2 + 1] = Math.round((sample + next) / 2);
-  }
-  return output;
+function decodePack(): Promise<Int16Array> {
+  const ffmpeg = ffmpegStaticPath;
+  if (ffmpeg === null || !existsSync(ffmpeg))
+    return Promise.reject(
+      new Error(`ffmpeg binary not found at ${ffmpeg ?? '<none>'}`),
+    );
+  return new Promise((resolve, reject) => {
+    const child = spawn(
+      ffmpeg,
+      [
+        ...['-v', 'error', '-f', 'ogg', '-i', 'pipe:0'],
+        ...['-f', 's16le', '-acodec', 'pcm_s16le'],
+        ...['-ar', String(AMBIENCE_SAMPLE_RATE_HZ), '-ac', '1', 'pipe:1'],
+      ],
+      { stdio: ['pipe', 'pipe', 'pipe'], timeout: DECODE_TIMEOUT_MS },
+    );
+    const chunks: Buffer[] = [];
+    let stderr = '';
+    child.stdout.on('data', (chunk: Buffer) => chunks.push(chunk));
+    child.stderr.on('data', (chunk: Buffer) => {
+      stderr = (stderr + chunk.toString()).slice(-2_000);
+    });
+    child.stdin.on('error', () => {
+      // A failed decode reports through the exit code below.
+    });
+    child.on('error', reject);
+    child.on('close', (code, signal) => {
+      if (code !== 0) {
+        reject(
+          new Error(
+            `ffmpeg could not decode ambience sounds (${signal ?? `exit ${code}`}): ${stderr.trim()}`,
+          ),
+        );
+        return;
+      }
+      const data = Buffer.concat(chunks);
+      const samples = new Int16Array(Math.floor(data.byteLength / 2));
+      for (let index = 0; index < samples.length; index += 1)
+        samples[index] = data.readInt16LE(index * 2);
+      resolve(samples);
+    });
+    child.stdin.end(packOpus);
+  });
 }

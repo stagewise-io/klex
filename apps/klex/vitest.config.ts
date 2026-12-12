@@ -18,10 +18,12 @@ export default defineConfig({
     },
     {
       // Use the same esbuild binary loader as the production bundle.
-      name: 'klex-pcm-binary',
+      name: 'klex-opus-binary',
+      // Runs before Vite's asset plugin, which would turn audio into a URL.
+      enforce: 'pre',
       async load(id) {
         const path = id.split('?')[0]!;
-        if (!path.endsWith('.pcm')) return null;
+        if (!path.endsWith('.opus')) return null;
         const data = await readFile(path);
         return (await transform(data, { loader: 'binary', format: 'esm' }))
           .code;

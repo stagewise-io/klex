@@ -2,18 +2,29 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { AudioFrame } from '@/media-transport';
 
+import { AMBIENCE_LEVEL_DB } from './ambient-mixer';
 import { CallAmbience, isCallAmbienceEnabled } from './call-ambience';
-import type { AmbienceSounds } from './sounds';
+import { AMBIENCE_STORED_LEVEL_DB, type AmbienceSounds } from './sounds';
 
 const constant = (value: number, length: number) =>
   new Int16Array(length).fill(value);
 
 const sounds: AmbienceSounds = {
-  keyboard: constant(10_000, 48_000),
-  'mouse-click': constant(0, 480),
-  'pen-writing': constant(10_000, 4_800),
-  'pen-strike': constant(10_000, 960),
+  roomTone: constant(1_000, 48_000),
+  typing: [constant(10_000, 480_000)],
+  writing: [constant(10_000, 4_800)],
+  strike: [constant(10_000, 960)],
+  click: [constant(0, 480)],
 };
+
+/** Mixed levels at the default -20 dBFS speech level. */
+const level = (layer: keyof typeof AMBIENCE_LEVEL_DB, value: number) =>
+  value *
+  10 ** ((-20 + AMBIENCE_LEVEL_DB[layer] - AMBIENCE_STORED_LEVEL_DB) / 20);
+const BED = Math.round(level('roomTone', 1_000));
+const TYPING = Math.round(level('typing', 10_000) + level('roomTone', 1_000));
+const WRITING = Math.round(level('writing', 10_000) + level('roomTone', 1_000));
+const STRIKE = Math.round(level('strike', 10_000) + level('roomTone', 1_000));
 
 function frameOf(value: number, sequence = 0): AudioFrame {
   const data = new Uint8Array(1_920);
@@ -38,17 +49,25 @@ const peak = (frame: AudioFrame) => {
   return max;
 };
 
-const mcp = (type: 'mcp-started' | 'mcp-ended') =>
-  ({ type, toolCallId: 'call', namespace: 'linear', name: 'search' }) as const;
+const mcp = (type: 'mcp-started' | 'mcp-ended', toolCallId = 'call') =>
+  ({ type, toolCallId, namespace: 'linear', name: 'search' }) as const;
 
 function setup(write = vi.fn(async (_frame: AudioFrame) => undefined)) {
   const ambience = new CallAmbience({
     write,
     sounds,
-    random: () => 0,
+    random: () => 0.5,
     now: () => Date.now(),
   });
-  return { ambience, write, frames: () => write.mock.calls.map(([f]) => f) };
+  const frames = () => write.mock.calls.map(([f]) => f);
+  return {
+    ambience,
+    write,
+    frames,
+    lastPeak: () => peak(frames().at(-1)!),
+    maxPeakSince: (count: number) =>
+      Math.max(...frames().slice(count).map(peak)),
+  };
 }
 
 beforeEach(() => {
@@ -59,12 +78,8 @@ afterEach(() => {
 });
 
 describe('CallAmbience', () => {
-  it('keeps a bursty provider call audible with paced keyboard-only frames during an MCP call', async () => {
+  it('fills a bursty provider call with paced room-tone frames from the start', async () => {
     const h = setup();
-    h.ambience.handleToolActivity(mcp('mcp-started'));
-
-    await vi.advanceTimersByTimeAsync(180);
-    expect(h.write).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(1_000);
 
     const frames = h.frames();
@@ -75,39 +90,53 @@ describe('CallAmbience', () => {
       sampleRateHz: 48_000,
       channels: 1,
     });
-    expect(peak(frames.at(-1)!)).toBe(2_000);
+    expect(h.lastPeak()).toBeLessThan(BED);
+    await vi.advanceTimersByTimeAsync(1_500);
+    expect(h.lastPeak()).toBe(BED);
 
-    h.ambience.handleToolActivity(mcp('mcp-ended'));
-    await vi.advanceTimersByTimeAsync(1_000);
+    h.ambience.close();
     const count = h.write.mock.calls.length;
     await vi.advanceTimersByTimeAsync(1_000);
     expect(h.write.mock.calls.length).toBe(count);
+  });
+
+  it('types over the room tone while an MCP call runs', async () => {
+    const h = setup();
+    await vi.advanceTimersByTimeAsync(2_500);
+    h.ambience.handleToolActivity(mcp('mcp-started'));
+
+    await vi.advanceTimersByTimeAsync(180);
+    expect(h.lastPeak()).toBe(BED);
+    await vi.advanceTimersByTimeAsync(500);
+    expect(h.lastPeak()).toBe(TYPING);
+
+    h.ambience.handleToolActivity(mcp('mcp-ended'));
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(h.lastPeak()).toBe(BED);
     h.ambience.close();
   });
 
-  it('stays silent for MCP calls shorter than the typing delay', async () => {
+  it('stays at the room tone for MCP calls shorter than the typing delay', async () => {
     const h = setup();
+    await vi.advanceTimersByTimeAsync(2_500);
+    const count = h.write.mock.calls.length;
     h.ambience.handleToolActivity(mcp('mcp-started'));
     await vi.advanceTimersByTimeAsync(100);
     h.ambience.handleToolActivity(mcp('mcp-ended'));
     await vi.advanceTimersByTimeAsync(2_000);
 
-    expect(h.write).not.toHaveBeenCalled();
+    expect(h.maxPeakSince(count)).toBe(BED);
+    h.ambience.close();
   });
 
   it('ignores the end of an MCP call it never saw start', async () => {
     const h = setup();
+    await vi.advanceTimersByTimeAsync(2_500);
     h.ambience.handleToolActivity(mcp('mcp-started'));
-    h.ambience.handleToolActivity({
-      type: 'mcp-ended',
-      toolCallId: 'older',
-      namespace: 'linear',
-      name: 'search',
-    });
+    h.ambience.handleToolActivity(mcp('mcp-ended', 'older'));
     await vi.advanceTimersByTimeAsync(1_000);
 
-    expect(h.write).toHaveBeenCalled();
-    expect(peak(h.frames().at(-1)!)).toBe(2_000);
+    expect(h.lastPeak()).toBe(TYPING);
     h.ambience.close();
   });
 
@@ -124,14 +153,13 @@ describe('CallAmbience', () => {
     expect(frames.map((frame) => frame.sequence)).toEqual(
       Array.from({ length: 50 }, (_, index) => index),
     );
-    expect(peak(frames[0]!)).toBe(0);
-    expect(peak(frames.at(-1)!)).toBe(2_000);
+    expect(peak(frames[0]!)).toBeLessThanOrEqual(1);
+    expect(peak(frames.at(-1)!)).toBeGreaterThan(TYPING - BED);
     h.ambience.close();
   });
 
   it('waits for queued speech to drain before filling a pause', async () => {
     const h = setup();
-    h.ambience.handleToolActivity(mcp('mcp-started'));
     await vi.advanceTimersByTimeAsync(300);
     const before = h.write.mock.calls.length;
 
@@ -145,38 +173,42 @@ describe('CallAmbience', () => {
 
   it('plays a pen cue for todo writes and a strike-through for clearing', async () => {
     const h = setup();
+    await vi.advanceTimersByTimeAsync(2_500);
+    let count = h.write.mock.calls.length;
     h.ambience.handleToolActivity({
       type: 'tool-started',
       toolCallId: 'a',
       name: 'readMemory',
     });
     await vi.advanceTimersByTimeAsync(500);
-    expect(h.write).not.toHaveBeenCalled();
+    expect(h.maxPeakSince(count)).toBe(BED);
 
+    count = h.write.mock.calls.length;
     h.ambience.handleToolActivity({
       type: 'tool-started',
       toolCallId: 'b',
       name: 'createTodo',
     });
     await vi.advanceTimersByTimeAsync(500);
-    expect(h.frames().length).toBe(5);
-    expect(peak(h.frames()[0]!)).toBe(1_300);
+    expect(h.maxPeakSince(count)).toBe(WRITING);
 
-    h.write.mockClear();
+    count = h.write.mock.calls.length;
     h.ambience.handleToolActivity({
       type: 'tool-started',
       toolCallId: 'c',
       name: 'clearTodo',
     });
     await vi.advanceTimersByTimeAsync(500);
-    expect(h.frames().length).toBe(1);
-    expect(peak(h.frames()[0]!)).toBe(2_200);
+    expect(h.maxPeakSince(count)).toBe(STRIKE);
+    h.ambience.close();
   });
 
   it('goes quiet while another agent is in the call and resumes after it leaves', async () => {
     const h = setup();
     const leaveFirst = h.ambience.addPeerAgent();
     const leaveSecond = h.ambience.addPeerAgent();
+    await vi.advanceTimersByTimeAsync(200);
+    h.write.mockClear();
     h.ambience.handleToolActivity(mcp('mcp-started'));
     h.ambience.handleToolActivity({
       type: 'tool-started',
@@ -194,7 +226,7 @@ describe('CallAmbience', () => {
     leaveSecond();
     await vi.advanceTimersByTimeAsync(500);
     expect(h.write).toHaveBeenCalled();
-    expect(peak(h.frames().at(-1)!)).toBe(2_000);
+    expect(h.lastPeak()).toBeGreaterThan(TYPING - BED);
     h.ambience.close();
   });
 
@@ -203,7 +235,6 @@ describe('CallAmbience', () => {
       throw new Error('transport closed');
     });
     const h = setup(write);
-    h.ambience.handleToolActivity(mcp('mcp-started'));
     await vi.advanceTimersByTimeAsync(500);
     expect(write).toHaveBeenCalled();
 

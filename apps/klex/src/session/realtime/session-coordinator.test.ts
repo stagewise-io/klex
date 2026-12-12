@@ -19,6 +19,7 @@ import {
   type ToolActivityListener,
 } from '@/session/interaction';
 
+import type { AmbienceSounds } from './ambience';
 import { createRealtimeSessionCoordinator } from './session-coordinator';
 import {
   createDeterministicEchoProcessorFactory,
@@ -26,6 +27,13 @@ import {
   DETERMINISTIC_REALTIME_MODEL,
 } from './test-support';
 
+const sounds: AmbienceSounds = {
+  roomTone: new Int16Array(4_800).fill(1_000),
+  typing: [new Int16Array(48_000).fill(10_000)],
+  writing: [new Int16Array(480)],
+  strike: [new Int16Array(480)],
+  click: [new Int16Array(480)],
+};
 const logging = {
   child: () => ({
     debug: vi.fn(),
@@ -41,6 +49,7 @@ function setup(
     now?: () => number;
     video?: boolean;
     ambienceEnabled?: boolean;
+    loadAmbienceSounds?: () => Promise<AmbienceSounds>;
   } = {},
 ) {
   const interaction = createInteraction();
@@ -127,6 +136,7 @@ function setup(
   const coordinator = createRealtimeSessionCoordinator({
     createVision,
     ambienceEnabled: options.ambienceEnabled ?? false,
+    loadAmbienceSounds: options.loadAmbienceSounds ?? (async () => sounds),
     onToolActivity: (listener) => {
       toolActivityListeners.add(listener);
       return () => toolActivityListeners.delete(listener);
@@ -214,6 +224,29 @@ describe('realtime attachment coordinator', () => {
     expect(samples.some((sample) => sample !== 0)).toBe(true);
     await h.stop();
     expect(h.toolActivityListeners.size).toBe(0);
+  });
+
+  it('keeps the call working without ambience when its sounds cannot load', async () => {
+    const h = setup({
+      ambienceEnabled: true,
+      loadAmbienceSounds: async () => {
+        throw new Error('ffmpeg missing');
+      },
+    });
+    await h.coordinator.start();
+    await h.notify('session-offered');
+    const processor = await h.processors.nextProcessor();
+    await vi.waitFor(() =>
+      expect(
+        processor.receivedUpdates.some(
+          (update) =>
+            update.event.context.metadata.kind === 'realtime-session-started',
+        ),
+      ).toBe(true),
+    );
+
+    expect(h.toolActivityListeners.size).toBe(0);
+    await h.stop();
   });
 
   it('creates and closes negotiated video and accepts maximum-length delegation without a frame', async () => {

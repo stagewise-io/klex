@@ -34,7 +34,12 @@ import {
   setRealtimeSessionCount,
 } from '@/telemetry-metrics';
 
-import { CallAmbience, isCallAmbienceEnabled } from './ambience';
+import {
+  type AmbienceSounds,
+  CallAmbience,
+  isCallAmbienceEnabled,
+  loadAmbienceSounds,
+} from './ambience';
 import {
   DELEGATION_RECEIPT_NOTE,
   DELEGATION_TOOL,
@@ -76,6 +81,8 @@ export interface RealtimeSessionCoordinatorDependencies {
   onToolActivity?: (listener: ToolActivityListener) => () => void;
   /** Defaults to the `KLEX_VOICE_AMBIENCE` kill switch. */
   ambienceEnabled?: boolean;
+  /** Decodes the call ambience clips; cached after the first call. */
+  loadAmbienceSounds?: () => Promise<AmbienceSounds>;
 }
 
 const TEARDOWN_PHASE_TIMEOUT_MS = 5_000;
@@ -145,6 +152,7 @@ class RealtimeSessionCoordinatorModule implements RealtimeSessionCoordinator {
       createVision: typeof createRealtimeVisionForCall;
       onToolActivity?: (listener: ToolActivityListener) => () => void;
       ambienceEnabled: boolean;
+      loadAmbienceSounds: () => Promise<AmbienceSounds>;
     },
   ) {}
 
@@ -394,6 +402,8 @@ class RealtimeSessionCoordinatorModule implements RealtimeSessionCoordinator {
     }
 
     session.callConfiguration = this.deps.resolveCallConfiguration();
+    // Decoding runs alongside briefing and provider startup.
+    const ambienceSounds = this.loadAmbienceSounds();
 
     // The session reads the deadline against the wall clock, not `deps.now`.
     const lease = await this.acquireLease(
@@ -459,7 +469,11 @@ class RealtimeSessionCoordinatorModule implements RealtimeSessionCoordinator {
       timestamp: startedTimestamp,
     });
 
-    const ambience = this.startAmbience(session, transport);
+    const ambience = this.startAmbience(
+      session,
+      transport,
+      await ambienceSounds,
+    );
     const modelEventTask = this.consumeModelEvents(session, lease, processor);
     session.modelEventTask = modelEventTask;
     session.tasks.push(
@@ -774,14 +788,27 @@ class RealtimeSessionCoordinatorModule implements RealtimeSessionCoordinator {
     return new Date(this.deps.now()).toISOString();
   }
 
+  private async loadAmbienceSounds(): Promise<AmbienceSounds | undefined> {
+    if (!this.deps.ambienceEnabled) return undefined;
+    try {
+      return await this.deps.loadAmbienceSounds();
+    } catch (error) {
+      this.deps.logger.warn({ error }, 'Call ambience unavailable');
+      return undefined;
+    }
+  }
+
   private startAmbience(
     session: ActiveRealtimeSession,
     transport: MediaTransport,
+    sounds: AmbienceSounds | undefined,
   ): CallAmbience | undefined {
     // Teardown may have started while setup was still connecting.
-    if (!this.deps.ambienceEnabled || session.finish) return undefined;
+    if (!sounds || session.finish || session.controller.signal.aborted)
+      return undefined;
     const ambience = new CallAmbience({
       write: (frame) => transport.audioOutput.write(frame),
+      sounds,
     });
     session.ambience = ambience;
     session.stopToolActivity = this.deps.onToolActivity?.((event) =>
@@ -1042,6 +1069,7 @@ export function createRealtimeSessionCoordinator(
     createVision: deps.createVision ?? createRealtimeVisionForCall,
     ...(deps.onToolActivity && { onToolActivity: deps.onToolActivity }),
     ambienceEnabled: deps.ambienceEnabled ?? isCallAmbienceEnabled(),
+    loadAmbienceSounds: deps.loadAmbienceSounds ?? loadAmbienceSounds,
   });
 }
 

@@ -237,6 +237,27 @@ describe('MCP protected-resource discovery', () => {
     expect(cloud.getAccessToken).toHaveBeenCalledTimes(1);
   });
 
+  it('leaves a rejected user token to the SDK on a fresh transport', async () => {
+    const cloud = createCloud([]);
+    const fetchImpl = vi.fn<typeof fetch>(async (input, init) => {
+      const request = new Request(input, init);
+      if (request.url === metadataUrl) return metadata();
+      return unauthorized();
+    });
+    const authenticatedFetch = createDiscoveryAuthenticatedFetch(
+      cloud,
+      resource,
+      fetchImpl,
+    );
+
+    const response = await authenticatedFetch(resource, {
+      headers: { authorization: 'Bearer expired-user-token' },
+    });
+    expect(response.status).toBe(401);
+    expect(cloud.getAccessToken).not.toHaveBeenCalled();
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+
   it('surfaces other token failures', async () => {
     const cloud = createCloud([]);
     vi.mocked(cloud.getAccessToken).mockRejectedValue(

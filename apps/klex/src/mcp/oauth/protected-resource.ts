@@ -220,7 +220,14 @@ export function createDiscoveryAuthenticatedFetch(
     }
 
     const response = await fetchImpl(request.clone());
-    if (response.status !== 401 || foreignResource) return response;
+    // A request carrying the user's token belongs to the SDK's OAuth flow,
+    // which refreshes or re-authorizes it; agent credentials never replace it.
+    if (
+      response.status !== 401 ||
+      foreignResource ||
+      request.headers.has('authorization')
+    )
+      return response;
     const discovered = await discover(response);
     if (!discovered) return response;
     try {

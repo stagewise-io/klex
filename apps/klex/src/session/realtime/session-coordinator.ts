@@ -108,6 +108,8 @@ interface ActiveRealtimeSession {
   processor?: RealtimeModelSession;
   vision?: RealtimeVision;
   ambience?: CallAmbience;
+  /** `closed` of every other Klex agent's audio source still in the call. */
+  peerAgents: Set<Promise<unknown>>;
   stopToolActivity?: () => void;
   lease?: RealtimeConversationAttachment;
   contextHandle?: PreparedInferenceContextHandle;
@@ -350,6 +352,7 @@ class RealtimeSessionCoordinatorModule implements RealtimeSessionCoordinator {
       controller: new AbortController(),
       acquisitionController: new AbortController(),
       accepted: false,
+      peerAgents: new Set(),
       endSent: false,
       contextSettled: false,
       ...(parsedContext?.success && { externalContext: parsedContext.data }),
@@ -469,10 +472,10 @@ class RealtimeSessionCoordinatorModule implements RealtimeSessionCoordinator {
       timestamp: startedTimestamp,
     });
 
-    const ambience = this.startAmbience(
-      session,
-      transport,
-      await ambienceSounds,
+    // Voice never waits for ambience; it attaches once its clips are decoded.
+    let lastDirectWrite: Promise<unknown> = Promise.resolve();
+    void ambienceSounds.then((sounds) =>
+      this.startAmbience(session, transport, sounds, lastDirectWrite),
     );
     const modelEventTask = this.consumeModelEvents(session, lease, processor);
     session.modelEventTask = modelEventTask;
@@ -482,9 +485,12 @@ class RealtimeSessionCoordinatorModule implements RealtimeSessionCoordinator {
       this.pipeAudio(
         session,
         processor.audioOutput,
-        ambience
-          ? (frame) => ambience.write(frame)
-          : (frame) => transport.audioOutput.write(frame),
+        (frame) => {
+          if (session.ambience) return session.ambience.write(frame);
+          const write = transport.audioOutput.write(frame);
+          lastDirectWrite = write.catch(() => undefined);
+          return write;
+        },
         'Realtime audio output failed',
       ),
       this.monitorTransport(session, transport),
@@ -802,19 +808,23 @@ class RealtimeSessionCoordinatorModule implements RealtimeSessionCoordinator {
     session: ActiveRealtimeSession,
     transport: MediaTransport,
     sounds: AmbienceSounds | undefined,
-  ): CallAmbience | undefined {
-    // Teardown may have started while setup was still connecting.
-    if (!sounds || session.finish || session.controller.signal.aborted)
-      return undefined;
+    pendingVoice: Promise<unknown>,
+  ): void {
+    // Teardown may have started while the clips were decoding.
+    if (!sounds || session.finish || session.controller.signal.aborted) return;
     const ambience = new CallAmbience({
       write: (frame) => transport.audioOutput.write(frame),
       sounds,
+      after: pendingVoice,
     });
     session.ambience = ambience;
+    for (const closed of session.peerAgents) {
+      const release = ambience.addPeerAgent();
+      void closed.then(release, release);
+    }
     session.stopToolActivity = this.deps.onToolActivity?.((event) =>
       ambience.handleToolActivity(event),
     );
-    return ambience;
   }
 
   private stopAmbience(session: ActiveRealtimeSession): void {
@@ -831,9 +841,15 @@ class RealtimeSessionCoordinatorModule implements RealtimeSessionCoordinator {
     try {
       for await (const source of transport.audioSources) {
         if (session.finish || session.controller.signal.aborted) return;
-        if (source.metadata.klexAgent && session.ambience) {
-          const release = session.ambience.addPeerAgent();
-          void source.closed.then(release, release);
+        if (source.metadata.klexAgent) {
+          const closed = source.closed;
+          session.peerAgents.add(closed);
+          const forget = () => session.peerAgents.delete(closed);
+          void closed.then(forget, forget);
+          if (session.ambience) {
+            const release = session.ambience.addPeerAgent();
+            void closed.then(release, release);
+          }
         }
         await processor.audioInputs.attach(source);
       }

@@ -192,4 +192,13 @@ describe('AmbientMixer', () => {
     expect(mixer.audible).toBe(true);
     expect(last(mixer, 10).at(-1)).toBeGreaterThanOrEqual(bed);
   });
+
+  it('keeps typing silent when it starts while another agent is present', () => {
+    const mixer = new AmbientMixer(makeSounds(), () => 0.5);
+    mixer.setMuted(true);
+    mixer.setTyping(true);
+
+    const levels = frames(mixer, 20).map(rms);
+    expect(Math.max(...levels)).toBe(0);
+  });
 });

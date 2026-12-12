@@ -100,6 +100,35 @@ describe('CallAmbience', () => {
     expect(h.write.mock.calls.length).toBe(count);
   });
 
+  it('queues behind voice written before it attached and waits for it to drain', async () => {
+    const order: string[] = [];
+    let finishVoice!: () => void;
+    const pendingVoice = new Promise<void>((resolve) => {
+      finishVoice = () => {
+        order.push('voice');
+        resolve();
+      };
+    });
+    const write = vi.fn(async (_frame: AudioFrame) => {
+      order.push('ambience');
+    });
+    const ambience = new CallAmbience({
+      write,
+      sounds,
+      random: () => 0.5,
+      now: () => Date.now(),
+      after: pendingVoice,
+    });
+
+    await vi.advanceTimersByTimeAsync(200);
+    expect(write).not.toHaveBeenCalled();
+    finishVoice();
+    await vi.advanceTimersByTimeAsync(200);
+    expect(order[0]).toBe('voice');
+    expect(write).toHaveBeenCalled();
+    ambience.close();
+  });
+
   it('types over the room tone while an MCP call runs', async () => {
     const h = setup();
     await vi.advanceTimersByTimeAsync(2_500);

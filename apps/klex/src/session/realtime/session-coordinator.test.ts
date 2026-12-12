@@ -226,6 +226,85 @@ describe('realtime attachment coordinator', () => {
     expect(h.toolActivityListeners.size).toBe(0);
   });
 
+  it('never holds call audio back while ambience clips are still decoding', async () => {
+    const h = setup({
+      ambienceEnabled: true,
+      loadAmbienceSounds: () => new Promise<AmbienceSounds>(() => undefined),
+    });
+    await h.coordinator.start();
+    await h.notify('session-offered');
+    const transport = await h.connector.nextTransport();
+    await h.processors.nextProcessor();
+    const frame = {
+      encoding: 'pcm-s16le' as const,
+      sampleRateHz: 16000,
+      channels: 1 as const,
+      sequence: 1,
+      timestampUs: 20000,
+      data: new Uint8Array([1, 0]),
+    };
+    await transport.inject(frame);
+
+    await expect(transport.receiveSent()).resolves.toEqual(frame);
+    expect(h.toolActivityListeners.size).toBe(0);
+    await h.stop();
+  });
+
+  it('keeps late-attached ambience muted for an agent that joined while clips decoded', async () => {
+    let resolveSounds!: (value: AmbienceSounds) => void;
+    const h = setup({
+      ambienceEnabled: true,
+      loadAmbienceSounds: () =>
+        new Promise<AmbienceSounds>((resolve) => {
+          resolveSounds = resolve;
+        }),
+    });
+    await h.coordinator.start();
+    await h.notify('session-offered');
+    const transport = await h.connector.nextTransport();
+    const processor = await h.processors.nextProcessor();
+    await transport.addSource('peer', {
+      participantId: 'other-bot',
+      trackId: 'peer',
+      klexAgent: true,
+    });
+    await vi.waitFor(() =>
+      expect(processor.attachedSources.map((source) => source.id)).toContain(
+        'peer',
+      ),
+    );
+
+    resolveSounds(sounds);
+    await vi.waitFor(() => expect(h.toolActivityListeners.size).toBe(1));
+    h.reportToolActivity({
+      type: 'mcp-started',
+      toolCallId: 'tool',
+      namespace: 'linear',
+      name: 'list_issues',
+    });
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    const marker = {
+      encoding: 'pcm-s16le' as const,
+      sampleRateHz: 16000,
+      channels: 1 as const,
+      sequence: 7,
+      timestampUs: 0,
+      data: new Uint8Array([7, 0]),
+    };
+    await transport.inject(marker);
+
+    let loudest = 0;
+    for (;;) {
+      const sent = await transport.receiveSent();
+      if (sent.sequence === 7 && sent.sampleRateHz === 16000) break;
+      const view = new DataView(sent.data.buffer, sent.data.byteOffset);
+      for (let index = 0; index < sent.data.byteLength / 2; index += 1)
+        loudest = Math.max(loudest, Math.abs(view.getInt16(index * 2, true)));
+    }
+    expect(loudest).toBeLessThan(100);
+    await h.stop();
+  }, 10_000);
+
   it('keeps the call working without ambience when its sounds cannot load', async () => {
     const h = setup({
       ambienceEnabled: true,

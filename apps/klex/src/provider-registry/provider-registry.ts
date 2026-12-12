@@ -46,6 +46,7 @@ import {
   type ModelValidationResult,
   modelValidationResult,
 } from './model-validation';
+import { isGeminiVoiceId } from './providers/voice-catalogs';
 import { withRemoteInputMapping } from './remote-input';
 import { createVoiceOperations } from './voice-operations';
 
@@ -1152,7 +1153,18 @@ class ProviderRegistryModule implements ProviderRegistry {
               previous.modelId === entry.modelId &&
               previous.voiceId === entry.voiceId,
           );
-          if (!unchangedVoice) {
+          const gatewayGeminiLive =
+            provider.type === 'klex-cloud' &&
+            resolveKlexCloudProtocol(provider.settings, entry.modelId) ===
+              'gemini-live';
+          // Google's voice catalog needs a Google key, which a Klex Cloud
+          // token cannot list with, so Google validates the voice at setup.
+          if (gatewayGeminiLive && !isGeminiVoiceId(entry.voiceId))
+            return failure(
+              'invalid_configuration',
+              'Voice is not supported by this model',
+            );
+          if (!unchangedVoice && !gatewayGeminiLive) {
             const catalog = await this.listVoices(
               entry.providerId,
               entry.modelId,
@@ -1202,12 +1214,13 @@ class ProviderRegistryModule implements ProviderRegistry {
           if (
             voiceCapability === 'sts' &&
             provider.type === 'klex-cloud' &&
-            resolveKlexCloudProtocol(provider.settings, entry.modelId) !==
-              'openai-live'
+            !['openai-live', 'gemini-live'].includes(
+              resolveKlexCloudProtocol(provider.settings, entry.modelId),
+            )
           ) {
             return failure(
               'invalid_configuration',
-              `Klex Cloud realtime speech requires a model on the 'openai-live' protocol, received '${entry.modelId}'`,
+              `Klex Cloud realtime speech requires a model on the 'openai-live' or 'gemini-live' protocol, received '${entry.modelId}'`,
             );
           }
         } else if (

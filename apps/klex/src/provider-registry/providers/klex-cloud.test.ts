@@ -222,6 +222,28 @@ describe('Klex Cloud routing', () => {
     expect(klexCloudProtocol(configured, 'vendor/voice')).toBe('openai-live');
   });
 
+  it.each([
+    'gemini-3.8-live',
+    'google/gemini-3.1-flash-live-preview',
+    'gemini-2.5-flash-native-audio-preview-12-2025',
+  ])('routes %s by name to gemini-live as speech-to-speech', (modelId) => {
+    expect(klexCloudProtocol(instance, modelId)).toBe('gemini-live');
+    expect(provider.resolveModelMetadata?.(modelId)?.kind).toBe(
+      'speech-to-speech',
+    );
+    expect(() => provider.createLanguageModel(instance, modelId)).toThrow(
+      /'gemini-live' protocol, which serves realtime voice only/,
+    );
+  });
+
+  it.each([
+    'gemini-4-live-translate',
+    'gemini-3.5-transcribe-live',
+    'gemini-3-flash',
+  ])('keeps %s off gemini-live', (modelId) => {
+    expect(klexCloudProtocol(instance, modelId)).toBe('responses');
+  });
+
   it('refuses language generation on the openai-live protocol', () => {
     for (const [settings, modelId] of [
       [instance, 'gpt-live-1'],

@@ -918,6 +918,79 @@ describe('Gemini live processor', () => {
     await processor.close();
   });
 
+  it('sends gateway headers and stops on terminal gateway closes', async () => {
+    for (const code of [4402, 4403]) {
+      const sockets: FakeSocket[] = [];
+      const connect = vi.fn(() => {
+        const socket = new FakeSocket();
+        sockets.push(socket);
+        return socket;
+      });
+      const factory = createGeminiLiveProcessorFactory({
+        logging,
+        config: {
+          ...config,
+          websocketUrl:
+            'wss://gateway.example/v1/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent',
+          headers: { Authorization: 'Bearer sk_sw_synthetic' },
+        },
+        connect,
+        reconnectPolicy: { initialDelayMs: 1 },
+      });
+      const promise = factory.create({
+        namespace: 'test',
+        sessionId: 'session',
+        signal: new AbortController().signal,
+      });
+      sockets[0]?.open();
+      sockets[0]?.message({ setupComplete: {} });
+      const processor = await promise;
+      expect(connect).toHaveBeenCalledWith(
+        'wss://gateway.example/v1/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent',
+        { headers: { Authorization: 'Bearer sk_sw_synthetic' } },
+      );
+
+      sockets[0]?.emit('close', code, Buffer.from('insufficient_credits'));
+      await expect(processor.closed).resolves.toMatchObject({
+        type: 'failed',
+      });
+      expect(connect).toHaveBeenCalledTimes(1);
+    }
+  });
+
+  it('fails on a terminal gateway close after a reconnect error frame', async () => {
+    const sockets: FakeSocket[] = [];
+    const connect = vi.fn(() => {
+      const socket = new FakeSocket();
+      sockets.push(socket);
+      return socket;
+    });
+    const factory = createGeminiLiveProcessorFactory({
+      logging,
+      config,
+      connect,
+      reconnectPolicy: { initialDelayMs: 1 },
+    });
+    const promise = factory.create({
+      namespace: 'test',
+      sessionId: 'session',
+      signal: new AbortController().signal,
+    });
+    sockets[0]?.open();
+    sockets[0]?.message({ setupComplete: {} });
+    const processor = await promise;
+
+    sockets[0]?.emit('close', 1006, Buffer.from(''));
+    await vi.waitFor(() => expect(sockets).toHaveLength(2));
+    sockets[1]?.open();
+    sockets[1]?.message({ error: { message: 'Rejected' } });
+    sockets[1]?.emit('close', 4402, Buffer.from('insufficient_credits'));
+
+    await expect(processor.closed).resolves.toMatchObject({ type: 'failed' });
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    expect(connect).toHaveBeenCalledTimes(2);
+  });
+
   it('handles provider error and reports failure', async () => {
     const harness = await setup();
     harness.socket.open();

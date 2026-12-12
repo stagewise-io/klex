@@ -170,6 +170,11 @@ const MAX_CALL_LOG_ENTRIES = 400;
 const MAX_CALL_LOG_CHARS = 120_000;
 const MAX_RESUME_FAILURES = 2;
 const REJECTED_HANDLE_CLOSE_CODES = new Set([1007, 1008]);
+/**
+ * Klex Cloud gateway closes a replacement connection cannot fix: invalid
+ * request, out of credits, policy rejection and no upstream target.
+ */
+const GATEWAY_TERMINAL_CLOSE_CODES = new Set([4400, 4402, 4403, 4503]);
 const REJECTED_HANDLE_PATTERN = /handle|resum/i;
 /**
  * Google refuses a resume while the previous client still holds the session.
@@ -246,7 +251,7 @@ export class GeminiLiveSession implements RealtimeModelSession {
     return (
       this.thinking.backgroundReasoning ||
       ['gemini-3.8-live', 'gemini-3.8-live-extended-thinking'].includes(
-        this.config.modelId.replace(/^models\//, ''),
+        this.config.modelId.replace(/^(?:models|google)\//, ''),
       )
     );
   }
@@ -405,8 +410,19 @@ export class GeminiLiveSession implements RealtimeModelSession {
       this.handleConnectionLoss(token, error),
     );
     socket.on('close', (code: number, reason: Buffer) => {
-      if (token !== this.connectionToken || this.settled) return;
+      if (this.settled) return;
       const closeReason = reason.toString();
+      // A terminal gateway close refuses the replacement too, so it ends the
+      // call even after an error frame already fenced this connection off.
+      if (GATEWAY_TERMINAL_CLOSE_CODES.has(code)) {
+        this.fail(
+          new Error(
+            `Gemini live gateway closed the session (code ${code}${closeReason ? `: ${closeReason}` : ''})`,
+          ),
+        );
+        return;
+      }
+      if (token !== this.connectionToken) return;
       this.span.addEvent('gemini_live.socket_closed', {
         'gemini_live.close_code': code,
         'gemini_live.connection': this.connectionCount,
@@ -1532,7 +1548,11 @@ export class GeminiLiveSessionFactory implements RealtimeModelSessionFactory {
     let spanTransferred = false;
     try {
       const session = new GeminiLiveSession(
-        () => this.connect(this.config.websocketUrl, {}),
+        () =>
+          this.connect(
+            this.config.websocketUrl,
+            this.config.headers ? { headers: { ...this.config.headers } } : {},
+          ),
         options.signal,
         this.startupTimeoutMs,
         this.logger,

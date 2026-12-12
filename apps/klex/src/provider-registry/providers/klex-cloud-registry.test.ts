@@ -424,3 +424,38 @@ it('lets catalog entries outrank stale stored knownModels and keeps them for unc
     });
   });
 });
+
+it('accepts an explicit Gemini Live voice on Klex Cloud without a Google catalog', async () => {
+  await withMigratedRegistry([], async (registry, _path, config) => {
+    expect(
+      await registry.addInstance({
+        id: 'stagewise-managed-cloud',
+        type: 'klex-cloud',
+        settings: MANAGED_SETTINGS,
+        knownModels: {
+          'gemini-3.8-live': { capabilities: { voice: { sts: true } } },
+        },
+      }),
+    ).toMatchObject({ ok: true });
+    const selectVoice = (voiceId: string) =>
+      registry.updateModelSelection({
+        voice: {
+          sts: [
+            {
+              providerId: 'stagewise-managed-cloud',
+              modelId: 'gemini-3.8-live',
+              voiceId,
+            },
+          ],
+        },
+      });
+    vi.mocked(fetch).mockClear();
+    expect(await selectVoice('voice_custom')).toMatchObject({ ok: false });
+    expect(await selectVoice('Kore')).toMatchObject({ ok: true });
+    expect(fetch).not.toHaveBeenCalled();
+    expect(config.resolveRealtimeProvider()).toMatchObject({
+      kind: 'gemini-live',
+      config: { modelId: 'gemini-3.8-live', voiceId: 'Kore' },
+    });
+  });
+});

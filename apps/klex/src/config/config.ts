@@ -65,6 +65,8 @@ export interface ResolvedGeminiLiveConfig {
   modelId: string;
   apiKey: string;
   websocketUrl: string;
+  /** Handshake headers, e.g. gateway auth; Google keys travel in the URL. */
+  headers?: Readonly<Record<string, string>>;
   /** From `providerOptions.google.live.thinkingLevel`; the session applies model limits. */
   thinkingLevel?: GeminiLiveThinkingLevel;
 }
@@ -376,12 +378,34 @@ class ConfigModule implements Config {
       inputCapabilities: resolved.inputCapabilities,
     };
     if (resolved.providerType === 'klex-cloud') {
-      if (
-        resolveKlexCloudProtocol(resolved.settings, resolved.modelId) !==
-        'openai-live'
-      ) {
+      const protocol = resolveKlexCloudProtocol(
+        resolved.settings,
+        resolved.modelId,
+      );
+      if (protocol === 'gemini-live') {
+        const thinkingLevel = resolveGeminiLiveThinkingLevel(
+          resolved.providerOptions,
+        );
+        return {
+          kind: 'gemini-live',
+          model,
+          config: {
+            ...(reference.voiceId !== undefined && {
+              voiceId: reference.voiceId,
+            }),
+            modelId: resolved.modelId,
+            apiKey,
+            websocketUrl: geminiLiveGatewayWebSocketUrl(
+              klexCloudRealtimeBaseUrl(resolved.settings),
+            ),
+            headers: { Authorization: `Bearer ${apiKey}` },
+            ...(thinkingLevel !== undefined && { thinkingLevel }),
+          },
+        };
+      }
+      if (protocol !== 'openai-live') {
         throw new ConfigValidationError(
-          `Klex Cloud realtime speech requires a model on the 'openai-live' protocol, received '${resolved.modelId}'`,
+          `Klex Cloud realtime speech requires a model on the 'openai-live' or 'gemini-live' protocol, received '${resolved.modelId}'`,
           { code: 'type_mismatch' },
         );
       }
@@ -675,6 +699,21 @@ function isRealtimeProviderType(type: string): boolean {
 }
 
 /**
+ * Klex Cloud wire protocol of a model. `gemini-live` comes only from the name
+ * rule: the persisted `protocols` setting does not accept it, so older
+ * releases keep reading configs written by this one.
+ */
+export type KlexCloudModelProtocol = KlexCloudProtocol | 'gemini-live';
+
+/** Gemini Live models the gateway prices; translate and transcribe are not. */
+export function isKlexCloudGeminiLiveModel(modelId: string): boolean {
+  return (
+    /^(?:google\/)?gemini-[\w.-]*(?:live|native-audio)/i.test(modelId) &&
+    !/translate|transcribe/i.test(modelId)
+  );
+}
+
+/**
  * Per-model Klex Cloud protocol: the `protocols` setting, then name rules,
  * then Responses. Never derived from discovery, which is lost on restart; a
  * model must not change wire format mid-session.
@@ -682,7 +721,7 @@ function isRealtimeProviderType(type: string): boolean {
 export function resolveKlexCloudProtocol(
   settings: Readonly<Record<string, unknown>>,
   modelId: string,
-): KlexCloudProtocol {
+): KlexCloudModelProtocol {
   const protocols = settings.protocols;
   const configured =
     typeof protocols === 'object' &&
@@ -695,6 +734,7 @@ export function resolveKlexCloudProtocol(
   );
   if (match) return match;
   if (/^(?:[^/]+\/)?gpt-live-/i.test(modelId)) return 'openai-live';
+  if (isKlexCloudGeminiLiveModel(modelId)) return 'gemini-live';
   if (/^(?:[^/]+\/)?gpt-audio-/i.test(modelId)) return 'chat-completions';
   if (/^(?:anthropic\/|claude-)/i.test(modelId)) return 'anthropic-messages';
   return 'responses';
@@ -752,16 +792,23 @@ function realtimeWebSocketUrl(endpointUrl: string, path: string): URL {
   return url;
 }
 
+const GEMINI_LIVE_PATH =
+  'ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent';
+
 export function geminiLiveWebSocketUrl(
   endpointUrl: string,
   apiKey: string,
 ): string {
-  const url = realtimeWebSocketUrl(
-    endpointUrl,
-    'ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent',
-  );
+  const url = realtimeWebSocketUrl(endpointUrl, GEMINI_LIVE_PATH);
   url.search = '';
   url.searchParams.set('key', apiKey);
+  return url.toString();
+}
+
+/** The gateway serves Gemini Live at Google's path below its API root. */
+export function geminiLiveGatewayWebSocketUrl(endpointUrl: string): string {
+  const url = realtimeWebSocketUrl(endpointUrl, GEMINI_LIVE_PATH);
+  url.search = '';
   return url.toString();
 }
 

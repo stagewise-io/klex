@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 
+import { TokenRequestRejectedError } from '../cloud-connectivity/token-client';
 import {
   type CloudAuthProvider,
   createTransport,
@@ -195,6 +196,66 @@ describe('MCP protected-resource discovery', () => {
 
     expect((await authenticatedFetch(resource)).status).toBe(200);
     expect(cloud.getAccessToken).toHaveBeenCalledWith(resource, ['mcp:use']);
+  });
+
+  it('hands resources Cloud refuses agent credentials for to interactive OAuth', async () => {
+    const cloud = createCloud([]);
+    vi.mocked(cloud.getAccessToken).mockRejectedValue(
+      new Error('Access token exchange failed', {
+        cause: new TokenRequestRejectedError(
+          'invalid_scope',
+          'Token request rejected: invalid_scope',
+        ),
+      }),
+    );
+    const fetchImpl = vi.fn<typeof fetch>(async (input, init) => {
+      const request = new Request(input, init);
+      if (request.url === metadataUrl) return metadata();
+      if (request.headers.get('authorization') === 'Bearer user-token') {
+        return new Response(null, { status: 200 });
+      }
+      return unauthorized();
+    });
+    const authenticatedFetch = createDiscoveryAuthenticatedFetch(
+      cloud,
+      resource,
+      fetchImpl,
+    );
+
+    const first = await authenticatedFetch(resource, { method: 'POST' });
+    expect(first.status).toBe(401);
+    expect(first.headers.get('www-authenticate')).toContain(
+      'resource_metadata',
+    );
+    expect(cloud.getAccessToken).toHaveBeenCalledTimes(1);
+
+    expect((await authenticatedFetch(resource)).status).toBe(401);
+    const userRequest = await authenticatedFetch(resource, {
+      headers: { authorization: 'Bearer user-token' },
+    });
+    expect(userRequest.status).toBe(200);
+    expect(cloud.getAccessToken).toHaveBeenCalledTimes(1);
+  });
+
+  it('surfaces other token failures', async () => {
+    const cloud = createCloud([]);
+    vi.mocked(cloud.getAccessToken).mockRejectedValue(
+      new TokenRequestRejectedError('invalid_client', 'invalid_client'),
+    );
+    const fetchImpl = vi.fn<typeof fetch>(async (input, init) => {
+      const request = new Request(input, init);
+      if (request.url === metadataUrl) return metadata();
+      return unauthorized();
+    });
+    const authenticatedFetch = createDiscoveryAuthenticatedFetch(
+      cloud,
+      resource,
+      fetchImpl,
+    );
+
+    await expect(authenticatedFetch(resource)).rejects.toThrow(
+      'invalid_client',
+    );
   });
 
   it('refuses to attach a token when the resource query differs', async () => {

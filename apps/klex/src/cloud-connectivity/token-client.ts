@@ -17,6 +17,19 @@ export interface TokenClientDependencies {
   allowDangerousUnsecureCloud?: boolean;
 }
 
+/** The authorization server answered the token request with an OAuth error. */
+export class TokenRequestRejectedError extends Error {
+  constructor(
+    /** The OAuth `error` code, such as `invalid_scope`. */
+    readonly code: string,
+    message: string,
+    options?: ErrorOptions,
+  ) {
+    super(message, options);
+    this.name = 'TokenRequestRejectedError';
+  }
+}
+
 interface CachedToken {
   token: string;
   expiresAt: number;
@@ -386,7 +399,8 @@ class TokenClientModule implements TokenClient {
       if (error instanceof oauth.ResponseBodyError) {
         const body = error.error;
         const desc = error.error_description;
-        throw new Error(
+        throw new TokenRequestRejectedError(
+          body,
           `Token request rejected: ${body}${desc ? ` — ${desc}` : ''} (${diagnostics})`,
           { cause: error },
         );

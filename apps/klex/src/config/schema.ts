@@ -328,6 +328,8 @@ const KLEX_CLOUD_PROTOCOLS = [
   'anthropic-messages',
   // Realtime voice (gpt-live-*) over the gateway's live session endpoint.
   'openai-live',
+  // Google's native Generative Language API, for models served only there.
+  'google-generative',
 ] as const;
 type KlexCloudProtocol = (typeof KLEX_CLOUD_PROTOCOLS)[number];
 const klexCloudSettingsSchema = z
@@ -337,6 +339,11 @@ const klexCloudSettingsSchema = z
     protocols: z
       .record(nativeModelIdSchema, z.enum(KLEX_CLOUD_PROTOCOLS))
       .optional(),
+    catalogType: z.string().min(1).max(64).optional().meta({
+      readOnly: true,
+      description:
+        'Provider type whose model catalog and effort profiles apply to these models, such as google-gemini.',
+    }),
     realtimeBaseUrl: literalUrlSchema
       .refine(
         (value) =>

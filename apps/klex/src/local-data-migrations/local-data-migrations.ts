@@ -28,6 +28,8 @@ import { configV14ToV15 } from './config/v14-to-v15/migration';
 import { configV15 } from './config/v14-to-v15/schemas';
 import { configV15ToV16 } from './config/v15-to-v16/migration';
 import { configV16 } from './config/v15-to-v16/schemas';
+import { configV16ToV17 } from './config/v16-to-v17/migration';
+import { configV17 } from './config/v16-to-v17/schemas';
 import { episodicSearchV1ToV2 } from './episodic-search-index/v1-to-v2/migration';
 import { learningStateV1ToV2 } from './learning-extension-state/v1-to-v2/migration';
 import {
@@ -67,6 +69,7 @@ export const LOCAL_DATA_MIGRATIONS = {
       configV14,
       configV15,
       configV16,
+      configV17,
     ],
     migrations: [
       configV1ToV2,
@@ -84,6 +87,7 @@ export const LOCAL_DATA_MIGRATIONS = {
       configV13ToV14,
       configV14ToV15,
       configV15ToV16,
+      configV16ToV17,
     ],
   },
   'learning-extension-state': {

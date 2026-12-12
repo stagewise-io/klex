@@ -14,6 +14,7 @@ import {
   type ProviderRegistry,
 } from '../provider-registry';
 import { chatCompletionsProviderDefinition } from './chat-completions';
+import { resolveGoogleModelMetadata } from './google-gemini';
 import { klexCloudProviderDefinition } from './klex-cloud';
 import { openAiProviderDefinition } from './openai';
 import { responsesProviderDefinition } from './responses';
@@ -458,4 +459,40 @@ it('accepts an explicit Gemini Live voice on Klex Cloud without a Google catalog
       config: { modelId: 'gemini-3.8-live', voiceId: 'Kore' },
     });
   });
+});
+
+it('describes and controls an organization Gemini entry through its catalog type', async () => {
+  await withMigratedRegistry(
+    [{ id: 'gemini-4-carbon', object: 'model' }],
+    async (registry, path) => {
+      expect(
+        await registry.addInstance({
+          id: 'stagewise-org-google-gemini',
+          type: 'klex-cloud',
+          settings: {
+            baseUrl: 'https://gateway.example/byok/key-1/v1',
+            apiKey: 'sk_sw_token',
+            protocols: { 'gemini-4-carbon': 'google-generative' },
+            catalogType: 'google-gemini',
+          },
+          knownModels: { 'gemini-4-carbon': {} },
+        }),
+      ).toMatchObject({ ok: true });
+      const reference = {
+        providerId: 'stagewise-org-google-gemini',
+        modelId: 'gemini-4-carbon',
+      };
+      expect(registry.resolveModel(reference).contextSize).toBe(
+        resolveGoogleModelMetadata('gemini-4-carbon')?.contextSize,
+      );
+      expect(registry.resolveEffort?.(reference, 'low')).toMatchObject({
+        status: 'exact',
+        effective: 'low',
+      });
+      expect(registry.getLanguageModel(reference).provider).toMatch(/^google/);
+      expect(JSON.parse(await readFile(path, 'utf8'))._klex).toMatchObject({
+        schemaVersion: CONFIG_STORE_DEFINITION.schemaVersion,
+      });
+    },
+  );
 });

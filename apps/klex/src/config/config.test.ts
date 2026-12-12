@@ -217,7 +217,7 @@ describe('config v2', () => {
 
   it('advances compatibility metadata for consult model selection', async () => {
     expect(CONFIG_STORE_DEFINITION.compatibilityVersion).toBe(8);
-    expect(CONFIG_STORE_DEFINITION.minimumKlexVersion).toBe('0.47.0');
+    expect(CONFIG_STORE_DEFINITION.minimumKlexVersion).toBe('0.50.0');
 
     const dataDirectory = await directory();
     await writeFile(
@@ -1072,7 +1072,7 @@ describe('config v2', () => {
 
   it('records the current config compatibility metadata', async () => {
     expect(CONFIG_STORE_DEFINITION.compatibilityVersion).toBe(8);
-    expect(CONFIG_STORE_DEFINITION.minimumKlexVersion).toBe('0.47.0');
+    expect(CONFIG_STORE_DEFINITION.minimumKlexVersion).toBe('0.50.0');
 
     const dataDirectory = await directory();
     await writeFile(

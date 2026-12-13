@@ -173,7 +173,7 @@ describe('background generation options', () => {
     });
   });
 
-  it('fits a thinking budget into the call output cap or keeps configured options', () => {
+  it('fits a thinking budget into the call output cap or disables thinking', () => {
     const entry = {
       providerId: 'google',
       modelId: 'gemini-2.5-flash-lite',
@@ -187,7 +187,7 @@ describe('background generation options', () => {
       },
     });
     expect(background(resolverFor('google-gemini'), entry, 2_048)).toEqual({
-      providerOptions: entry.providerOptions,
+      providerOptions: { google: { thinkingConfig: { thinkingBudget: 0 } } },
     });
   });
 

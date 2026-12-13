@@ -28,6 +28,8 @@ Em uma instalação gerenciada pelo instalador, o aplicativo interativo pode ofe
 
 As atualizações automáticas ficam desativadas por padrão. Para ativá-las em uma instalação gerenciada, inicie o Klex com `--auto-update` ou defina `KLEX_AUTO_UPDATE=1`. Use `--no-auto-update` para ignorar a variável de ambiente e desativá-las. Isso funciona nos modos interativo e headless; outros tipos de instalação não usam esse atualizador.
 
+Para desativar a verificação de atualizações no aplicativo interativo, inicie o Klex com `--no-update-check` ou defina `KLEX_NO_UPDATE_CHECK=1`. A opção explícita `--update-check` prevalece sobre a variável de ambiente. O Klex não inicia se a verificação estiver desativada e as atualizações automáticas estiverem ativadas.
+
 O Klex procura atualizações antes de iniciar o Bot e periodicamente durante a execução. Após instalar uma atualização durante a execução, ele pausa novos trabalhos e espera o trabalho em andamento antes de reiniciar. A espera tem um limite de dez minutos de tempo ocupado; uma chamada em tempo real ativa pausa o contador. O trabalho pode ser interrompido se não terminar a tempo. Monitore os logs e verifique o Bot após uma atualização, em vez de presumir que todas as tarefas foram concluídas.
 
 <a id="protect-self-hosted-data"></a>

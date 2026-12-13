@@ -52,6 +52,11 @@ export interface CliOptions {
    * drain deadline passed. Independent of `headless`.
    */
   autoUpdate: boolean;
+  /**
+   * Let the interactive app check GitHub for releases. Cannot be off while
+   * `autoUpdate` is on. `DO_NOT_TRACK` does not affect it.
+   */
+  updateCheck: boolean;
   dangerousLocalAdminApiPort: number | undefined;
   healthPort: number | undefined;
   healthHost: string;
@@ -98,6 +103,7 @@ const CLI_OPTIONS = {
   help: { type: 'boolean', short: 'h' },
   headless: { type: 'boolean', short: 'H' },
   'auto-update': { type: 'boolean' },
+  'update-check': { type: 'boolean' },
   'cloud-base-url': { type: 'string' },
   'telemetry-endpoint': { type: 'string' },
   'telemetry-debug': { type: 'boolean' },
@@ -229,6 +235,17 @@ export function parseCliArgs(argv: string[]): CliOptions {
   const autoUpdate =
     values['auto-update'] ?? process.env.KLEX_AUTO_UPDATE === '1';
 
+  // CLI wins over env. --no-update-check sets values['update-check'] to false.
+  const updateCheck =
+    values['update-check'] ?? process.env.KLEX_NO_UPDATE_CHECK !== '1';
+  // Automatic updates need the check, and silently dropping either request
+  // would surprise the operator.
+  if (autoUpdate && !updateCheck) {
+    throw new Error(
+      '--auto-update or KLEX_AUTO_UPDATE cannot be combined with --no-update-check or KLEX_NO_UPDATE_CHECK',
+    );
+  }
+
   const dangerousLocalAdminApiPort = portOrUndefined(
     values['dangerous-local-admin-api-port'] ??
       process.env.KLEX_DANGEROUS_LOCAL_ADMIN_API_PORT,
@@ -264,6 +281,7 @@ export function parseCliArgs(argv: string[]): CliOptions {
     cloudEnrollToken,
     headless,
     autoUpdate,
+    updateCheck,
     dangerousLocalAdminApiPort,
     healthPort,
     healthHost,
@@ -271,6 +289,16 @@ export function parseCliArgs(argv: string[]): CliOptions {
     verbose,
     verifyNative,
   };
+}
+
+/**
+ * The interactive update banner's background check. Headless runs without
+ * automatic updates never check; automatic updates own their own check.
+ */
+export function startsInteractiveUpdateCheck(
+  options: Pick<CliOptions, 'headless' | 'autoUpdate' | 'updateCheck'>,
+): boolean {
+  return !options.headless && !options.autoUpdate && options.updateCheck;
 }
 
 /** Creation is a one-shot action; updates reopen the selected data directory. */
@@ -311,6 +339,8 @@ Options:
   --no-headless                Run with the interactive CLI UI (overrides KLEX_HEADLESS)
   --auto-update                Install updates automatically and restart once the bot is idle, or after a 10-minute drain timeout (overrides KLEX_AUTO_UPDATE)
   --no-auto-update             Disable automatic updates (overrides KLEX_AUTO_UPDATE)
+  --no-update-check            Do not check GitHub for updates in the interactive app; cannot be combined with automatic updates (overrides KLEX_NO_UPDATE_CHECK)
+  --update-check               Check for updates even if KLEX_NO_UPDATE_CHECK is set
   -h, --help                   Show this help message
   --version                    Print the version and exit
   --cloud-base-url <url>       Klex Cloud API base URL (overrides KLEX_CLOUD_BASE_URL, default: https://cloud.klex.bot)
@@ -335,6 +365,7 @@ Environment:
   KLEX_HEALTH_HOST             Probe bind address (default: 0.0.0.0)
   KLEX_HOME                    Root directory for all Klex data (default: ~/.klex)
   KLEX_AUTO_UPDATE             Install updates automatically when set to 1
+  KLEX_NO_UPDATE_CHECK         Do not check GitHub for updates when set to 1; DO_NOT_TRACK does not affect it
   KLEX_TELEMETRY_ENDPOINT      Enable telemetry and export to this OTLP base URL
   KLEX_TELEMETRY_HEADERS       JSON object of extra OTLP request headers
   KLEX_TELEMETRY_DEBUG         Enable debug telemetry (chat content and PII) when set to 1; requires an endpoint

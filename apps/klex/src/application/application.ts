@@ -15,7 +15,11 @@ import { createAgentDirectory, defaultAgentRoot } from '@/agent-directory';
 import { createAgentPicker } from '@/agent-picker';
 import { type AutoUpdate, createAutoUpdate } from '@/auto-update';
 import { createBotIssues } from '@/bot-issues';
-import { agentRestartArgs, type CliOptions } from '@/cli';
+import {
+  agentRestartArgs,
+  type CliOptions,
+  startsInteractiveUpdateCheck,
+} from '@/cli';
 import { createCliUi } from '@/cli-ui';
 import {
   type CloudConnectivity,
@@ -1059,7 +1063,7 @@ class ApplicationModule implements Application {
         ? autoUpdate.drainForRestart().then(restart)
         : restart();
     };
-    if (!updateManager && !cli.headless && !cli.autoUpdate) {
+    if (!updateManager && startsInteractiveUpdateCheck(cli)) {
       const installation = await discoverManagedInstallation({
         executablePath: process.execPath,
         platform: process.platform,

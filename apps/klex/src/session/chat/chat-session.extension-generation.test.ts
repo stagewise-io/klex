@@ -58,16 +58,19 @@ function call(
 async function harness(
   models: MockLanguageModelV4[],
   overrides: Partial<ChatSessionDependencies> = {},
+  resolveEffort?: ChatSessionDependencies['modelResolver']['resolveEffort'],
 ) {
   let deps: ExtensionDeps | undefined;
   const modelResolver: ChatSessionDependencies['modelResolver'] = {
+    ...(resolveEffort && { resolveEffort }),
     resolveInstinctCandidates: () => [],
     getLanguageModel: ({ modelId }) => {
       const model = models[Number(modelId)];
       if (!model) throw new Error('Unknown model');
       return model;
     },
-    resolveModel: () => ({
+    resolveModel: (entry) => ({
+      ...(entry.providerOptions && { providerOptions: entry.providerOptions }),
       providerId: 'test',
       providerType: 'test',
       modelId: '0',
@@ -466,6 +469,50 @@ describe('extension generation', () => {
     } finally {
       await all.session.close();
       await mixed.session.close();
+    }
+  });
+  it('runs at low effort instead of the selection reasoning options', async () => {
+    const model = new MockLanguageModelV4({ doGenerate: [call('accepted')] });
+    const resolveEffort = vi.fn(() => ({
+      identity: { providerId: 'test', providerType: 'test', modelId: '0' },
+      requested: 'low' as const,
+      status: 'exact' as const,
+      reasoning: 'low' as const,
+      providerOptions: { test: { store: false } },
+      reason: 'portable-level',
+    }));
+    const { generate, session, args } = await harness(
+      [model],
+      {},
+      resolveEffort,
+    );
+    try {
+      await generate({
+        ...args,
+        modelIds: [
+          {
+            providerId: 'test',
+            modelId: '0',
+            providerOptions: {
+              test: { reasoningEffort: 'high', store: false },
+            },
+          },
+        ],
+      });
+      expect(resolveEffort).toHaveBeenCalledWith(
+        {
+          providerId: 'test',
+          modelId: '0',
+          providerOptions: { test: { store: false } },
+        },
+        'low',
+      );
+      expect(model.doGenerateCalls[0]).toMatchObject({
+        reasoning: 'low',
+        providerOptions: { test: { store: false } },
+      });
+    } finally {
+      await session.close();
     }
   });
   it('cancels before starting a model', async () => {

@@ -8,7 +8,6 @@ import {
 } from 'node:fs';
 import { join } from 'node:path';
 
-import type { JSONObject } from '@ai-sdk/provider';
 import { generateText } from 'ai';
 import z from 'zod';
 
@@ -16,7 +15,10 @@ import type { ModuleLogger, RootLogger } from '@stagewise/logger';
 
 import type { BotIssueReporter } from '@/bot-issues';
 import type { Config } from '@/config';
-import type { ProviderModelResolver } from '@/provider-registry';
+import {
+  type ProviderModelResolver,
+  resolveBackgroundGenerationOptions,
+} from '@/provider-registry';
 import { summarizeGenerationFailure } from '@/session-history/generation-health';
 
 import type { ExtendedUIMessage } from '../../message-types';
@@ -98,7 +100,7 @@ export interface SoulDependencies {
   config: Pick<Config, 'getModelSelection'>;
   modelResolver: Pick<
     ProviderModelResolver,
-    'getLanguageModel' | 'resolveModel'
+    'getLanguageModel' | 'resolveModel' | 'resolveEffort'
   >;
   issues?: BotIssueReporter;
 }
@@ -261,6 +263,11 @@ class SoulModule implements Soul {
         const resolved = this.deps.modelResolver.resolveModel(entry);
         providerType = resolved.providerType;
         const model = this.deps.modelResolver.getLanguageModel(entry);
+        const callOptions = resolveBackgroundGenerationOptions(
+          this.deps.modelResolver,
+          entry,
+          resolved.providerOptions,
+        );
         resolving = false;
         const result = await abortable(
           () =>
@@ -271,9 +278,7 @@ class SoulModule implements Soul {
               maxRetries: 0,
               maxOutputTokens: 8_192,
               abortSignal: attemptSignal,
-              providerOptions: resolved.providerOptions as
-                | Record<string, JSONObject>
-                | undefined,
+              ...callOptions,
               telemetry: { isEnabled: true, functionId: `soul.${operation}` },
             }),
           attemptSignal,

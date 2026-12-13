@@ -9,5 +9,7 @@ Regenerate from `apps/desktop`:
 pnpm tauri icon src-tauri/icons/source/icon-macos.svg -o /tmp/klex-icons-macos
 pnpm tauri icon src-tauri/icons/source/icon.svg -o /tmp/klex-icons
 cp /tmp/klex-icons-macos/icon.icns src-tauri/icons/
-cp /tmp/klex-icons/{32x32.png,128x128.png,128x128@2x.png,icon.png,icon.ico} src-tauri/icons/
+for f in 32x32.png 128x128.png 128x128@2x.png icon.png icon.ico; do
+  cp "/tmp/klex-icons/$f" src-tauri/icons/
+done
 ```

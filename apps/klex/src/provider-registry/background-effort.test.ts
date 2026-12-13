@@ -1,0 +1,152 @@
+import type { JSONObject } from '@ai-sdk/provider';
+import { describe, expect, it, vi } from 'vitest';
+
+import type { ModelSelectionEntry } from '@/config';
+
+import { resolveBackgroundGenerationOptions } from './background-effort';
+import {
+  type EffortCapability,
+  type EffortIntent,
+  openRouterEffortCapability,
+  resolveEffort,
+  reviewedEffortCapability,
+} from './effort';
+
+function resolverFor(
+  providerType: string,
+  capability?: EffortCapability,
+): {
+  resolveEffort: (
+    entry: ModelSelectionEntry,
+    intent: EffortIntent,
+  ) => ReturnType<typeof resolveEffort>;
+} {
+  return {
+    resolveEffort: vi.fn((entry: ModelSelectionEntry, intent: EffortIntent) => {
+      const identity = {
+        providerId: entry.providerId,
+        providerType,
+        modelId: entry.modelId,
+      };
+      return resolveEffort({
+        identity,
+        intent,
+        capability: capability ?? reviewedEffortCapability(identity),
+        providerOptions: entry.providerOptions as
+          | Record<string, JSONObject>
+          | undefined,
+      });
+    }),
+  };
+}
+
+const background = (
+  resolver: Parameters<typeof resolveBackgroundGenerationOptions>[0],
+  entry: ModelSelectionEntry,
+) => resolveBackgroundGenerationOptions(resolver, entry, entry.providerOptions);
+
+describe('background generation options', () => {
+  it('replaces a configured high Gemini thinking level with low and keeps unrelated options', () => {
+    const entry = {
+      providerId: 'gateway',
+      modelId: 'gemini-4-carbon',
+      providerOptions: {
+        google: {
+          thinkingConfig: { thinkingLevel: 'high', includeThoughts: true },
+          safetySettings: [],
+        },
+        gateway: { caching: 'auto' },
+      },
+    };
+    const resolver = resolverFor('google-gemini');
+    expect(background(resolver, entry)).toEqual({
+      providerOptions: {
+        google: {
+          safetySettings: [],
+          thinkingConfig: { thinkingLevel: 'low' },
+        },
+        gateway: { caching: 'auto' },
+      },
+    });
+    expect(resolver.resolveEffort).toHaveBeenCalledWith(
+      {
+        ...entry,
+        providerOptions: {
+          google: { safetySettings: [] },
+          gateway: { caching: 'auto' },
+        },
+      },
+      'low',
+    );
+  });
+
+  it('lowers a Gemini model whose provider default is high even without configured options', () => {
+    expect(
+      background(resolverFor('google-vertex'), {
+        providerId: 'vertex',
+        modelId: 'gemini-4-carbon',
+      }),
+    ).toEqual({
+      providerOptions: { vertex: { thinkingConfig: { thinkingLevel: 'low' } } },
+    });
+  });
+
+  it('uses portable low reasoning for OpenAI', () => {
+    expect(
+      background(resolverFor('openai'), {
+        providerId: 'openai',
+        modelId: 'o3',
+        providerOptions: { openai: { reasoningEffort: 'high', store: false } },
+      }),
+    ).toEqual({
+      providerOptions: { openai: { store: false } },
+      reasoning: 'low',
+    });
+  });
+
+  it('uses low adaptive effort for Anthropic', () => {
+    expect(
+      background(resolverFor('anthropic'), {
+        providerId: 'anthropic',
+        modelId: 'claude-opus-4-6',
+        providerOptions: {
+          anthropic: { thinking: { type: 'enabled', budgetTokens: 32_000 } },
+        },
+      }),
+    ).toEqual({
+      providerOptions: {
+        anthropic: { thinking: { type: 'adaptive' }, effort: 'low' },
+      },
+    });
+  });
+
+  it('uses low effort for discovered OpenRouter capabilities', () => {
+    const capability = openRouterEffortCapability({
+      supported_efforts: ['low', 'medium', 'high'],
+      mandatory: true,
+    });
+    expect(
+      background(resolverFor('openrouter', capability), {
+        providerId: 'openrouter',
+        modelId: 'vendor/model',
+        providerOptions: { openrouter: { reasoning: { effort: 'high' } } },
+      }),
+    ).toEqual({
+      providerOptions: { openrouter: { reasoning: { effort: 'low' } } },
+    });
+  });
+
+  it('keeps configured options when effort cannot be controlled', () => {
+    const providerOptions = { custom: { reasoning_effort: 'high' } };
+    const entry = { providerId: 'custom', modelId: 'model', providerOptions };
+    expect(background(resolverFor('chat-completions'), entry)).toEqual({
+      providerOptions,
+    });
+    expect(background({}, entry)).toEqual({
+      providerOptions,
+    });
+    expect(background({}, { providerId: 'custom', modelId: 'model' })).toEqual(
+      {},
+    );
+  });
+});

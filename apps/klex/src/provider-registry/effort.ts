@@ -116,6 +116,21 @@ export function hasFixedEffort(
   );
 }
 
+/** Removes every explicit reasoning control so effort can be re-resolved. */
+export function withoutReasoningOptions(
+  options: Record<string, JSONObject> | undefined,
+): Record<string, JSONObject> | undefined {
+  if (!options) return undefined;
+  return Object.fromEntries(
+    Object.entries(options).map(([namespace, value]) => [
+      namespace,
+      Object.fromEntries(
+        Object.entries(value).filter(([key]) => !reasoningKeys.has(key)),
+      ) as JSONObject,
+    ]),
+  );
+}
+
 /** Only exact reviewed generations; opaque deployments and new aliases stay unknown. */
 export function reviewedEffortCapability(
   identity: EffortIdentity,

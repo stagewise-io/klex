@@ -22,7 +22,10 @@ import type {
   AnalyticsSessionHandle,
   ProductAnalyticsRecorder,
 } from '@/product-analytics';
-import type { ProviderModelResolver } from '@/provider-registry';
+import {
+  type ProviderModelResolver,
+  resolveBackgroundGenerationOptions,
+} from '@/provider-registry';
 import type { SessionInboxEvent } from '@/session/inbox';
 import {
   ActiveToolCalls,
@@ -1174,9 +1177,12 @@ class ChatSessionModule implements AgentSession {
               const model =
                 await this.deps.modelResolver.getLanguageModel(entry);
               const resolved = this.deps.modelResolver.resolveModel(entry);
-              const providerOptions = resolved.providerOptions as
-                | Record<string, JSONObject>
-                | undefined;
+              const { providerOptions, reasoning } =
+                resolveBackgroundGenerationOptions(
+                  this.deps.modelResolver,
+                  entry,
+                  resolved.providerOptions,
+                );
               const conversationEpoch = isBackgroundHousekeepingExtension(
                 extensionIdentifier,
               )
@@ -1231,6 +1237,7 @@ class ChatSessionModule implements AgentSession {
                 ...(providerOptions !== undefined && {
                   providerOptions: toWellFormedDeep(providerOptions),
                 }),
+                ...(reasoning !== undefined && { reasoning }),
               });
 
               if (args.abortSignal?.aborted) {

@@ -160,6 +160,23 @@ describe('Soul admin generation', () => {
     expect(readdirSync(soulDirectory)).toEqual(['SOUL.md']);
   });
 
+  it('generates at low effort instead of the chat selection reasoning options', async () => {
+    const { soul, modelResolver } = setup();
+    const resolveEffort = vi.fn(() => ({
+      status: 'exact',
+      providerOptions: { google: { thinkingConfig: { thinkingLevel: 'low' } } },
+    }));
+    Object.assign(modelResolver, { resolveEffort });
+    await soul.create('Be precise');
+    expect(resolveEffort).toHaveBeenCalledWith(
+      { ...entries[0], providerOptions: { test: {} } },
+      'low',
+    );
+    expect(generate.mock.calls[0]![0].providerOptions).toEqual({
+      google: { thinkingConfig: { thinkingLevel: 'low' } },
+    });
+  });
+
   it('PATCH includes the full existing soul and instructions, then replaces it', async () => {
     const { soul } = setup();
     await soul.create('First');

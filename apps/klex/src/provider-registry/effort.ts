@@ -112,8 +112,21 @@ export function hasFixedEffort(
   options: Record<string, JSONObject> | undefined,
 ): boolean {
   return Object.values(options ?? {}).some((value) =>
-    Object.keys(value).some((key) => reasoningKeys.has(key)),
+    Object.entries(value).some(([key, option]) =>
+      isReasoningOption(key, option),
+    ),
   );
+}
+
+/** Anthropic output_config also carries non-reasoning settings such as format. */
+function isReasoningOption(key: string, option: unknown): boolean {
+  if (!reasoningKeys.has(key)) return false;
+  if (key !== 'output_config' || !isPlainObject(option)) return true;
+  return Object.hasOwn(option, 'effort');
+}
+
+function isPlainObject(value: unknown): value is JSONObject {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 /** Removes every explicit reasoning control so effort can be re-resolved. */
@@ -125,7 +138,12 @@ export function withoutReasoningOptions(
     Object.entries(options).map(([namespace, value]) => [
       namespace,
       Object.fromEntries(
-        Object.entries(value).filter(([key]) => !reasoningKeys.has(key)),
+        Object.entries(value).flatMap(([key, option]) => {
+          if (!isReasoningOption(key, option)) return [[key, option]];
+          if (key !== 'output_config' || !isPlainObject(option)) return [];
+          const { effort: _effort, ...rest } = option;
+          return Object.keys(rest).length > 0 ? [[key, rest]] : [];
+        }),
       ) as JSONObject,
     ]),
   );

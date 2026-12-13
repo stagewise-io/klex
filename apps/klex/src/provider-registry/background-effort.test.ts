@@ -136,6 +136,27 @@ describe('background generation options', () => {
     });
   });
 
+  it('keeps Anthropic output_config settings other than effort', () => {
+    const format = { type: 'json_schema', schema: { type: 'object' } };
+    expect(
+      background(resolverFor('anthropic'), {
+        providerId: 'anthropic',
+        modelId: 'claude-opus-4-6',
+        providerOptions: {
+          anthropic: { output_config: { effort: 'high', format } },
+        },
+      }),
+    ).toEqual({
+      providerOptions: {
+        anthropic: {
+          output_config: { format },
+          thinking: { type: 'adaptive' },
+          effort: 'low',
+        },
+      },
+    });
+  });
+
   it('uses low effort for discovered OpenRouter capabilities', () => {
     const capability = openRouterEffortCapability({
       supported_efforts: ['low', 'medium', 'high'],

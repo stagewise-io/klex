@@ -506,6 +506,7 @@ describe('extension generation', () => {
           providerOptions: { test: { store: false } },
         },
         'low',
+        undefined,
       );
       expect(model.doGenerateCalls[0]).toMatchObject({
         reasoning: 'low',

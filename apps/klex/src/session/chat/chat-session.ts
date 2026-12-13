@@ -1182,6 +1182,7 @@ class ChatSessionModule implements AgentSession {
                   this.deps.modelResolver,
                   entry,
                   resolved.providerOptions,
+                  args.maxOutputTokens,
                 );
               const conversationEpoch = isBackgroundHousekeepingExtension(
                 extensionIdentifier,

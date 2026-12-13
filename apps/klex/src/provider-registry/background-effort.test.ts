@@ -19,31 +19,46 @@ function resolverFor(
   resolveEffort: (
     entry: ModelSelectionEntry,
     intent: EffortIntent,
+    options?: { maxOutputTokens?: number },
   ) => ReturnType<typeof resolveEffort>;
 } {
   return {
-    resolveEffort: vi.fn((entry: ModelSelectionEntry, intent: EffortIntent) => {
-      const identity = {
-        providerId: entry.providerId,
-        providerType,
-        modelId: entry.modelId,
-      };
-      return resolveEffort({
-        identity,
-        intent,
-        capability: capability ?? reviewedEffortCapability(identity),
-        providerOptions: entry.providerOptions as
-          | Record<string, JSONObject>
-          | undefined,
-      });
-    }),
+    resolveEffort: vi.fn(
+      (
+        entry: ModelSelectionEntry,
+        intent: EffortIntent,
+        options?: { maxOutputTokens?: number },
+      ) => {
+        const identity = {
+          providerId: entry.providerId,
+          providerType,
+          modelId: entry.modelId,
+        };
+        return resolveEffort({
+          identity,
+          intent,
+          capability: capability ?? reviewedEffortCapability(identity),
+          maxOutputTokens: options?.maxOutputTokens,
+          providerOptions: entry.providerOptions as
+            | Record<string, JSONObject>
+            | undefined,
+        });
+      },
+    ),
   };
 }
 
 const background = (
   resolver: Parameters<typeof resolveBackgroundGenerationOptions>[0],
   entry: ModelSelectionEntry,
-) => resolveBackgroundGenerationOptions(resolver, entry, entry.providerOptions);
+  maxOutputTokens?: number,
+) =>
+  resolveBackgroundGenerationOptions(
+    resolver,
+    entry,
+    entry.providerOptions,
+    maxOutputTokens,
+  );
 
 describe('background generation options', () => {
   it('replaces a configured high Gemini thinking level with low and keeps unrelated options', () => {
@@ -77,6 +92,7 @@ describe('background generation options', () => {
         },
       },
       'low',
+      undefined,
     );
   });
 
@@ -133,6 +149,24 @@ describe('background generation options', () => {
       }),
     ).toEqual({
       providerOptions: { openrouter: { reasoning: { effort: 'low' } } },
+    });
+  });
+
+  it('fits a thinking budget into the call output cap or keeps configured options', () => {
+    const entry = {
+      providerId: 'google',
+      modelId: 'gemini-2.5-flash-lite',
+      providerOptions: {
+        google: { thinkingConfig: { thinkingBudget: 16_384 } },
+      },
+    };
+    expect(background(resolverFor('google-gemini'), entry, 8_192)).toEqual({
+      providerOptions: {
+        google: { thinkingConfig: { thinkingBudget: 1_024 } },
+      },
+    });
+    expect(background(resolverFor('google-gemini'), entry, 2_048)).toEqual({
+      providerOptions: entry.providerOptions,
     });
   });
 

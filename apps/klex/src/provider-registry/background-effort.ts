@@ -23,13 +23,16 @@ export function resolveBackgroundGenerationOptions(
   resolver: Pick<ProviderModelResolver, 'resolveEffort'>,
   entry: ModelSelectionEntry,
   configuredOptions: Readonly<Record<string, unknown>> | undefined,
+  maxOutputTokens?: number,
 ): BackgroundGenerationOptions {
   const configured = configuredOptions as
     | Record<string, JSONObject>
     | undefined;
+  // Budget profiles must fit thinking plus output headroom in the call's cap.
   const effort = resolver.resolveEffort?.(
     { ...entry, providerOptions: withoutReasoningOptions(configured) },
     BACKGROUND_GENERATION_EFFORT,
+    maxOutputTokens !== undefined ? { maxOutputTokens } : undefined,
   );
   if (
     effort?.status === 'exact' ||

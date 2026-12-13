@@ -45,6 +45,7 @@ const SOUL_FILE = 'SOUL.md';
 
 /** Maximum persisted soul size, unchanged from the former writing tool. */
 const MAX_SOUL_LENGTH = 10_000;
+const MAX_OUTPUT_TOKENS = 8_192;
 const instructionsSchema = z.string().trim().max(10_000);
 
 /** Removes nested soul tags that could break the trusted prompt wrapper. */
@@ -267,6 +268,7 @@ class SoulModule implements Soul {
           this.deps.modelResolver,
           entry,
           resolved.providerOptions,
+          MAX_OUTPUT_TOKENS,
         );
         resolving = false;
         const result = await abortable(
@@ -276,7 +278,7 @@ class SoulModule implements Soul {
               system,
               prompt,
               maxRetries: 0,
-              maxOutputTokens: 8_192,
+              maxOutputTokens: MAX_OUTPUT_TOKENS,
               abortSignal: attemptSignal,
               ...callOptions,
               telemetry: { isEnabled: true, functionId: `soul.${operation}` },

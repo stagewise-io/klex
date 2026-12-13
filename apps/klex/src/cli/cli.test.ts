@@ -5,7 +5,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { KLEX_VERSION } from '@/release';
 
-import { agentRestartArgs, parseCliArgs } from './cli';
+import {
+  agentRestartArgs,
+  parseCliArgs,
+  startsInteractiveUpdateCheck,
+} from './cli';
 
 describe('parseCliArgs', () => {
   const originalEnv = { ...process.env };
@@ -30,6 +34,7 @@ describe('parseCliArgs', () => {
     delete process.env.DO_NOT_TRACK;
     delete process.env.KLEX_DEPLOYMENT;
     delete process.env.KLEX_AUTO_UPDATE;
+    delete process.env.KLEX_NO_UPDATE_CHECK;
   });
 
   afterEach(() => {
@@ -53,6 +58,7 @@ describe('parseCliArgs', () => {
       'DO_NOT_TRACK',
       'KLEX_DEPLOYMENT',
       'KLEX_AUTO_UPDATE',
+      'KLEX_NO_UPDATE_CHECK',
     ]) {
       if (key in originalEnv) {
         // biome-ignore lint/suspicious/noExplicitAny: restore env
@@ -185,6 +191,76 @@ describe('parseCliArgs', () => {
       const options = parseCliArgs(['--headless', '--auto-update']);
       expect(options.headless).toBe(true);
       expect(options.autoUpdate).toBe(true);
+    });
+  });
+
+  describe('update check', () => {
+    it('is enabled by default', () => {
+      expect(parseCliArgs([]).updateCheck).toBe(true);
+    });
+
+    it('is disabled by --no-update-check', () => {
+      expect(parseCliArgs(['--no-update-check']).updateCheck).toBe(false);
+    });
+
+    it('is disabled by KLEX_NO_UPDATE_CHECK=1', () => {
+      process.env.KLEX_NO_UPDATE_CHECK = '1';
+      expect(parseCliArgs([]).updateCheck).toBe(false);
+    });
+
+    it('ignores env values other than 1', () => {
+      process.env.KLEX_NO_UPDATE_CHECK = '0';
+      expect(parseCliArgs([]).updateCheck).toBe(true);
+    });
+
+    it('is not disabled by DO_NOT_TRACK=1', () => {
+      process.env.DO_NOT_TRACK = '1';
+      expect(parseCliArgs([]).updateCheck).toBe(true);
+    });
+
+    it('lets --update-check override KLEX_NO_UPDATE_CHECK', () => {
+      process.env.KLEX_NO_UPDATE_CHECK = '1';
+      expect(parseCliArgs(['--update-check']).updateCheck).toBe(true);
+    });
+
+    it.each([
+      { args: ['--auto-update', '--no-update-check'], env: {} },
+      { args: ['--no-update-check'], env: { KLEX_AUTO_UPDATE: '1' } },
+      { args: ['--auto-update'], env: { KLEX_NO_UPDATE_CHECK: '1' } },
+      { args: [], env: { KLEX_AUTO_UPDATE: '1', KLEX_NO_UPDATE_CHECK: '1' } },
+    ])('rejects automatic updates without the check %j', ({ args, env }) => {
+      Object.assign(process.env, env);
+      expect(() => parseCliArgs(args)).toThrow(
+        'cannot be combined with --no-update-check',
+      );
+    });
+
+    it('lets a CLI flag resolve an env conflict', () => {
+      process.env.KLEX_AUTO_UPDATE = '1';
+      process.env.KLEX_NO_UPDATE_CHECK = '1';
+      expect(parseCliArgs(['--no-auto-update'])).toMatchObject({
+        autoUpdate: false,
+        updateCheck: false,
+      });
+      expect(parseCliArgs(['--update-check'])).toMatchObject({
+        autoUpdate: true,
+        updateCheck: true,
+      });
+    });
+
+    it.each([
+      [{ headless: false, autoUpdate: false, updateCheck: true }, true],
+      [{ headless: false, autoUpdate: false, updateCheck: false }, false],
+      [{ headless: true, autoUpdate: false, updateCheck: true }, false],
+      [{ headless: false, autoUpdate: true, updateCheck: true }, false],
+    ])('starts the interactive check for %j: %s', (options, expected) => {
+      expect(startsInteractiveUpdateCheck(options)).toBe(expected);
+    });
+
+    it('does not start the interactive check with --no-update-check', () => {
+      expect(
+        startsInteractiveUpdateCheck(parseCliArgs(['--no-update-check'])),
+      ).toBe(false);
     });
   });
 

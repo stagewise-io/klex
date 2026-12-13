@@ -28,7 +28,9 @@ coordinator, including slow lock release and telemetry provider shutdown. Owned
 provider cleanup results memoize the underlying operation, not a rollback timeout,
 so actual failures cannot be hidden by a second, idempotent no-op.
 
-Manual interactive updates retain their existing discovery and offer flow. Without
+Manual interactive updates retain their existing discovery and offer flow;
+`--no-update-check` or `KLEX_NO_UPDATE_CHECK=1` skips it entirely. The CLI rejects
+that opt-out combined with automatic updates instead of silently dropping one. Without
 automatic updates, or outside a managed installation, a startup failure remains a
 fatal error rather than leaving an idle process behind.
 

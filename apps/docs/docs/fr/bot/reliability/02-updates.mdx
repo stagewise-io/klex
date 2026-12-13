@@ -28,6 +28,8 @@ Pour une installation gérée par l’installeur, l’application interactive pe
 
 Les mises à jour automatiques sont désactivées par défaut. Pour les activer sur une installation gérée, lancez Klex avec `--auto-update` ou définissez `KLEX_AUTO_UPDATE=1`. Utilisez `--no-auto-update` pour remplacer la variable d’environnement et les désactiver. Cela fonctionne en mode interactif et sans interface ; les autres types d’installation n’utilisent pas ce mécanisme de mise à jour.
 
+Pour désactiver la vérification des mises à jour dans l’application interactive, lancez Klex avec `--no-update-check` ou définissez `KLEX_NO_UPDATE_CHECK=1`. L’option explicite `--update-check` prime sur la variable d’environnement. Klex ne démarre pas si la vérification est désactivée alors que les mises à jour automatiques sont activées.
+
 Klex recherche une mise à jour avant le démarrage du Bot et régulièrement pendant son exécution. Après l’installation d’une mise à jour en cours d’exécution, Klex suspend les nouvelles tâches et attend la fin du travail en cours avant de redémarrer. Le délai d’attente est limité à dix minutes de travail en cours ; un appel en temps réel actif suspend le chronomètre. Le travail peut être interrompu s’il ne se termine pas à temps. Surveillez les journaux et vérifiez le Bot après une mise à jour plutôt que de supposer que toutes les tâches sont terminées.
 
 <a id="protect-self-hosted-data"></a>

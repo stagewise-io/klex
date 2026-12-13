@@ -28,6 +28,8 @@ For an installer-managed installation, the interactive app can offer an availabl
 
 Automatic updates are off by default. To enable them for a managed installation, start Klex with `--auto-update` or set `KLEX_AUTO_UPDATE=1`. Use `--no-auto-update` to override the environment variable and disable them. This works in interactive and headless modes; other installation types do not use this updater.
 
+To turn off the update check in the interactive app, start Klex with `--no-update-check` or set `KLEX_NO_UPDATE_CHECK=1`. The explicit `--update-check` flag overrides the environment variable. Klex does not start if the check is off while automatic updates are enabled.
+
 Klex checks for an update before starting the Bot and periodically while running. After an update is installed during operation, it pauses new work and waits for current work before restarting. The wait has a ten-minute busy-time budget; an active realtime call pauses the timer. Work can be interrupted if it does not finish in time. Monitor logs and check the Bot after an update rather than assuming every task completed.
 
 <a id="protect-self-hosted-data"></a>

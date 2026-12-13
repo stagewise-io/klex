@@ -1,3 +1,4 @@
+import { asSchema } from 'ai';
 import { describe, expect, it, vi } from 'vitest';
 
 import { catalog, compile } from './catalog';
@@ -65,6 +66,25 @@ describe('helper contract', () => {
         current: { keep: [['message']] },
       },
     );
+  });
+  it('requests output without nested array bounds and enforces them on compile', async () => {
+    const generate = vi.fn().mockResolvedValue(valid);
+    await generatePlan(input, { generate, modelIds });
+    const schema = await asSchema(generate.mock.calls[0]?.[0].outputSchema)
+      .jsonSchema;
+    expect(JSON.stringify(schema)).not.toMatch(/max(Items|Length)/);
+    expect(schema).toMatchObject({
+      properties: {
+        keep: { type: 'array', items: { type: 'array' } },
+      },
+      additionalProperties: false,
+    });
+    expect(() =>
+      compile(input, { keep: [Array.from({ length: 17 }, () => 'message')] }),
+    ).toThrow();
+    expect(() =>
+      compile(input, { keep: Array.from({ length: 129 }, () => ['message']) }),
+    ).toThrow();
   });
   it('rejects truncation, provider failure and absent models', async () => {
     const generate = vi

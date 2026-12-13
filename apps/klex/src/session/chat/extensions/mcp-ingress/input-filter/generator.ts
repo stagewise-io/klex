@@ -10,7 +10,7 @@ import {
   type CatalogField,
   compile,
   type Plan,
-  selectionSchema,
+  selectionOutputSchema,
 } from './catalog';
 import systemPrompt from './system-prompt.md';
 
@@ -80,7 +80,7 @@ export async function generatePlan(
           modelIds: options.modelIds,
           system: systemPrompt,
           prompt: `${attempt ? 'Previous output invalid. Return only a keep list of unique exact catalog paths as arrays of key segments.\n' : ''}${prompt}`,
-          outputSchema: selectionSchema,
+          outputSchema: selectionOutputSchema,
           maxOutputTokens: 4_096,
           maxRetries: 0,
           abortSignal: controller.signal,

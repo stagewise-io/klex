@@ -191,6 +191,25 @@ describe('background generation options', () => {
     });
   });
 
+  it('keeps configured options rather than disabling thinking when low is unavailable', () => {
+    const capability: EffortCapability = {
+      kind: 'controlled',
+      controls: [{ kind: 'levels', values: ['none', 'minimal'] }],
+      encoding: 'compatible',
+      namespace: 'ollama',
+      mandatory: false,
+      evidence: { source: 'discovered', reference: 'test' },
+    };
+    const providerOptions = { ollama: { reasoningEffort: 'minimal' } };
+    expect(
+      background(resolverFor('ollama', capability), {
+        providerId: 'ollama',
+        modelId: 'model',
+        providerOptions,
+      }),
+    ).toEqual({ providerOptions });
+  });
+
   it('keeps configured options when effort cannot be controlled', () => {
     const providerOptions = { custom: { reasoning_effort: 'high' } };
     const entry = { providerId: 'custom', modelId: 'model', providerOptions };

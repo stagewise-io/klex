@@ -5,9 +5,6 @@ import type { ModelSelectionEntry } from '@/config';
 import { type EffortIntent, withoutReasoningOptions } from './effort';
 import type { ProviderModelResolver } from './provider-registry';
 
-/** Off applies when a tight output cap cannot fit even a low thinking budget. */
-const BACKGROUND_GENERATION_EFFORTS: readonly EffortIntent[] = ['low', 'off'];
-
 export interface BackgroundGenerationOptions {
   providerOptions?: Record<string, JSONObject>;
   reasoning?: LanguageModelV4CallOptions['reasoning'];
@@ -33,25 +30,27 @@ export function resolveBackgroundGenerationOptions(
     ...entry,
     providerOptions: withoutReasoningOptions(configured),
   };
-  for (const intent of BACKGROUND_GENERATION_EFFORTS) {
-    // Budget profiles must fit thinking plus output headroom in the call's cap.
-    const effort = resolver.resolveEffort?.(
+  const resolve = (intent: EffortIntent) =>
+    resolver.resolveEffort?.(
       reference,
       intent,
       maxOutputTokens !== undefined ? { maxOutputTokens } : undefined,
     );
-    if (
-      effort?.status === 'exact' ||
-      effort?.status === 'approximate' ||
-      effort?.status === 'tentative'
-    ) {
-      return {
-        ...(effort.providerOptions !== undefined && {
-          providerOptions: effort.providerOptions,
-        }),
-        ...(effort.reasoning !== undefined && { reasoning: effort.reasoning }),
-      };
-    }
+  let effort = resolve('low');
+  // Disable thinking only when a tight cap cannot fit even a low budget.
+  if (effort?.reason === 'invalid-budget-or-output-headroom')
+    effort = resolve('off');
+  if (
+    effort?.status === 'exact' ||
+    effort?.status === 'approximate' ||
+    effort?.status === 'tentative'
+  ) {
+    return {
+      ...(effort.providerOptions !== undefined && {
+        providerOptions: effort.providerOptions,
+      }),
+      ...(effort.reasoning !== undefined && { reasoning: effort.reasoning }),
+    };
   }
   return configured !== undefined ? { providerOptions: configured } : {};
 }

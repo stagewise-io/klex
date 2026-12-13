@@ -443,6 +443,7 @@ describe('Klex Cloud discovery', () => {
     ['openai/gpt-6.1-terra', 'GPT-6.1 Terra'],
     ['openai/gpt-6-astra', 'GPT-6 Astra'],
     ['openai/gpt-6.2-astra', 'GPT-6.2 Astra'],
+    ['openai/gpt-6.3-astra', 'GPT-6.3 Astra'],
   ])('resolves exact catalog metadata for managed %s', (modelId, name) => {
     const metadata = {
       kind: 'language',

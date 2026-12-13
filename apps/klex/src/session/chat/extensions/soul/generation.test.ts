@@ -171,6 +171,7 @@ describe('Soul admin generation', () => {
     expect(resolveEffort).toHaveBeenCalledWith(
       { ...entries[0], providerOptions: { test: {} } },
       'low',
+      { maxOutputTokens: 8_192 },
     );
     expect(generate.mock.calls[0]![0].providerOptions).toEqual({
       google: { thinkingConfig: { thinkingLevel: 'low' } },

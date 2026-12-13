@@ -101,6 +101,9 @@ const MODEL_FALLBACKS = [
 const MODEL_CATALOG = [
   ...(
     [
+      // Accepts audio only as Responses `input_audio.audio_url`, which
+      // @ai-sdk/openai does not emit; declaring audio would route audio
+      // listening to requests that fail.
       ['gpt-6.3-astra', 'GPT-6.3 Astra'],
       ['gpt-6.2-astra', 'GPT-6.2 Astra'],
       ['gpt-6.2-sol', 'GPT-6.2 Sol'],

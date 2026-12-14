@@ -201,6 +201,61 @@ describe('SKILL.md front matter is read as YAML', () => {
     }
   });
 
+  it.each([
+    [
+      'a quoted description holds a name: line',
+      'name: pdf-tools # team\ndescription: "Extract text\n  name: other-skill"',
+      {
+        name: 'pdf-tools # team',
+        description: 'Extract text name: other-skill',
+      },
+    ],
+    [
+      'a quoted field holds description: and name: lines',
+      'name: pdf-tools\ndescription: Real text # kept\nlicense: "MIT\n  description: fake\n  name: other-skill"',
+      { name: 'pdf-tools', description: 'Real text # kept' },
+    ],
+    [
+      'a block field holds description: and name: lines',
+      'notes: |\n  description: fake\n  name: other-skill\nname: pdf-tools\ndescription: Real text',
+      { name: 'pdf-tools', description: 'Real text' },
+    ],
+    [
+      'the name key is quoted',
+      '"name": pdf-tools\ndescription: Real text',
+      { name: 'pdf-tools', description: 'Real text' },
+    ],
+    [
+      'the name key is explicit',
+      '? name\n: pdf-tools\ndescription: Real text',
+      { name: 'pdf-tools', description: 'Real text' },
+    ],
+    [
+      'the name is on the next line',
+      'name:\n  pdf-tools\ndescription: Real text',
+      { name: 'pdf-tools', description: 'Real text' },
+    ],
+  ])('reads each value from its own key when %s', (_, front, want) => {
+    const skill = parseSkill(`---\n${front}\n---\nBody`);
+    expect({ name: skill?.name, description: skill?.description }).toEqual(
+      want,
+    );
+  });
+
+  it('reads a description with a long run of spaces quickly', () => {
+    const spaces = ' '.repeat(100_000);
+    const started = performance.now();
+    const oneLine = parseSkill(
+      `---\nname: x\ndescription: a${spaces}b\n---\nB`,
+    );
+    const block = parseSkill(
+      `---\nname: x\ndescription: |\n  a${spaces}\n  ${spaces}b\n---\nB`,
+    );
+    expect(oneLine?.description).toBe(`a${spaces}b`);
+    expect(block?.description).toBe('a b');
+    expect(performance.now() - started).toBeLessThan(1_000);
+  });
+
   it('says why a file is not a skill', () => {
     expect(readSkill('no front matter here')).toEqual({
       error: 'missing front matter',

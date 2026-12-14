@@ -1,4 +1,4 @@
-import { type Document, isScalar, parseDocument, Scalar } from 'yaml';
+import { type Document, isMap, isScalar, parseDocument, Scalar } from 'yaml';
 
 import {
   MAX_BODY_LENGTH,
@@ -88,7 +88,7 @@ const FRONTMATTER = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?([\s\S]*)$/;
 /** A YAML block symbol such as `>`, `|-` or `>2`, maybe followed by a comment. */
 const BLOCK_HEADER = /^[>|][1-9+-]*\s*(#.*)?$/;
 
-const LINE_BREAKS = /\s*[\n\r\u0085\u2028\u2029]+\s*/gu;
+const LINE_BREAKS = /[\n\r\u0085\u2028\u2029]+/u;
 
 /** A readable skill, or the reason the file is not one. */
 export type SkillReadResult =
@@ -119,22 +119,18 @@ export function readSkill(content: string): SkillReadResult {
     const document = parseDocument(front, { schema: 'failsafe' });
     const [firstError] = document.errors;
     if (firstError) {
-      yamlError = `: ${firstError.message.split('\n')[0]}`;
+      yamlError = errorSuffix(firstError.message);
     } else {
       const name = scalarText(front, document, 'name');
       const description = scalarText(front, document, 'description');
       if (name && description?.trim()) {
-        return toSkill(
-          name,
-          description.trim().replace(LINE_BREAKS, ' '),
-          body,
-          '',
-        );
+        return toSkill(name, joinLines(description), body, '');
       }
     }
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    yamlError = `: ${message.split('\n')[0]}`;
+    yamlError = errorSuffix(
+      error instanceof Error ? error.message : String(error),
+    );
   }
 
   const fields = readLineFields(front);
@@ -156,37 +152,54 @@ function toSkill(
   return { skill: { name, description, body } };
 }
 
+/** The first line of a YAML error, without the trailing colon. */
+function errorSuffix(message: string): string {
+  return `: ${(message.split('\n')[0] ?? '').replace(/:$/, '')}`;
+}
+
+/** Trims each line and joins the non-empty ones with single spaces. */
+function joinLines(text: string): string {
+  return text
+    .split(LINE_BREAKS)
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .join(' ');
+}
+
 /**
- * A top-level text value. A one-line unquoted value is the text after `key:`
- * exactly as written, as the line reader read it. A block value (`>`, `|`)
- * loses only its trailing line breaks. Quoted and wrapped values are YAML's.
+ * A top-level text value. A one-line unquoted value is the text after the
+ * key's colon exactly as written, as the line reader read it, taken from the
+ * line YAML parsed the key on. A block value (`>`, `|`) loses only its
+ * trailing line breaks. Quoted and wrapped values are YAML's.
  */
 function scalarText(
   front: string,
   document: Document,
   key: string,
 ): string | undefined {
-  const node = document.get(key, true);
+  if (!isMap(document.contents)) return undefined;
+  const pair = document.contents.items.find(
+    (item) => isScalar(item.key) && item.key.value === key,
+  );
+  const node = pair?.value;
   if (!isScalar(node) || typeof node.value !== 'string') return undefined;
   if (node.type === Scalar.BLOCK_FOLDED || node.type === Scalar.BLOCK_LITERAL)
-    return node.value.replace(/[\r\n]+$/, '');
-  const oneLinePlain =
-    node.type === Scalar.PLAIN &&
-    node.range &&
-    !front.slice(node.range[0], node.range[1]).includes('\n');
-  return (oneLinePlain && topLevelLineValue(front, key)) || node.value;
+    return withoutTrailingLineBreaks(node.value);
+  const keyEnd = isScalar(pair?.key) ? pair.key.range?.[1] : undefined;
+  if (node.type !== Scalar.PLAIN || keyEnd === undefined || !node.range)
+    return node.value;
+  const lineEnd = front.indexOf('\n', keyEnd);
+  const keyLineEnd = lineEnd === -1 ? front.length : lineEnd;
+  if (node.range[0] < keyEnd || node.range[1] > keyLineEnd) return node.value;
+  const afterKey = front.slice(keyEnd, keyLineEnd);
+  const raw = afterKey.slice(afterKey.indexOf(':') + 1).trim();
+  return raw || node.value;
 }
 
-/** The text after `key:` on its top-level line, exactly as written. */
-function topLevelLineValue(front: string, key: string): string | undefined {
-  let value: string | undefined;
-  for (const line of front.split(/\r?\n/)) {
-    const separator = line.indexOf(':');
-    if (separator <= 0 || /^\s/.test(line)) continue;
-    if (line.slice(0, separator).trim() === key)
-      value = line.slice(separator + 1).trim();
-  }
-  return value;
+function withoutTrailingLineBreaks(text: string): string {
+  let end = text.length;
+  while (end > 0 && (text[end - 1] === '\n' || text[end - 1] === '\r')) end--;
+  return text.slice(0, end);
 }
 
 /** The old line-by-line reader, kept for files that strict YAML rejects. */

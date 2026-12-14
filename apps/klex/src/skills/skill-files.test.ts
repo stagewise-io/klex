@@ -291,6 +291,11 @@ describe('skill store with YAML descriptions', () => {
       'wrong-folder',
       '---\nname: other-name\ndescription: d\n---\n\nBody\n',
     );
+    await writeSkillFolder(
+      dir,
+      'damaged',
+      '---\nname: "damaged"\ndescription: ">"\n---\n\nBody\n',
+    );
 
     const store = createSkillDocumentStore(dir, logger);
     await store.start();
@@ -305,6 +310,10 @@ describe('skill store with YAML descriptions', () => {
         skill: 'wrong-folder',
         reason: 'name "other-name" does not match folder "wrong-folder"',
       },
+      'Skipping malformed skill',
+    );
+    expect(logger.warn).toHaveBeenCalledWith(
+      { skill: 'damaged', reason: 'unsupported description ">"' },
       'Skipping malformed skill',
     );
   });

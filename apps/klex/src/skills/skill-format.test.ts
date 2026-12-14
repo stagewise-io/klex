@@ -140,6 +140,16 @@ describe('SKILL.md front matter is read as YAML', () => {
     ],
     ['a tab after the colon', 'description:\tTabbed text', 'Tabbed text'],
     ['double spaces', 'description: Use  for  PDFs', 'Use  for  PDFs'],
+    [
+      'a # after a space',
+      'description: Fix #123 bugs in PDF exports',
+      'Fix #123 bugs in PDF exports',
+    ],
+    [
+      'a top-level description next to a nested one',
+      'description: @team PDF helper\nmetadata:\n  description: internal only',
+      '@team PDF helper',
+    ],
   ])('still reads %s the way it did before YAML', (_, front, want) => {
     const content = `---\nname: guard\n${front}\n---\n\nBody.\n`;
     expect(parseSkill(content)?.description).toBe(want);
@@ -154,6 +164,14 @@ describe('SKILL.md front matter is read as YAML', () => {
       };
       expect(parseSkill(serializeSkill(skill))).toEqual(skill);
     }
+  });
+
+  it('trims a name written as a YAML block', () => {
+    expect(
+      parseSkill(
+        '---\nname: >\n  pdf-tools\ndescription: PDF helper\n---\nBody',
+      )?.name,
+    ).toBe('pdf-tools');
   });
 
   it('says why a file is not a skill', () => {
@@ -171,5 +189,10 @@ describe('SKILL.md front matter is read as YAML', () => {
         '---\nname: x\ndescription: >\n  First.\ndescription: >\n  Second.\n---\nBody',
       ).error,
     ).toMatch(/^unsupported description ">": /);
+    expect(
+      readSkill(
+        serializeSkill({ name: 'pdf-tools', description: '>', body: 'Body' }),
+      ),
+    ).toEqual({ error: 'unsupported description ">"' });
   });
 });

@@ -161,12 +161,12 @@ export const DESCRIPTION_CASES: DescriptionCase[] = [
   {
     id: 'f1-plain-comment',
     front: `description: ${SHORT} # TODO mention OCR`,
-    description: SHORT,
+    description: `${SHORT} # TODO mention OCR`,
   },
   {
     id: 'f2-anchor',
     front: `description: &d ${SHORT}`,
-    description: SHORT,
+    description: `&d ${SHORT}`,
   },
   {
     id: 'f3-quoted-key',

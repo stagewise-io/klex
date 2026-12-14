@@ -1,4 +1,4 @@
-import { parse } from 'yaml';
+import { isScalar, parseDocument, Scalar } from 'yaml';
 
 import {
   MAX_BODY_LENGTH,
@@ -103,9 +103,10 @@ export function parseSkill(content: string): SkillDocument | null {
 /**
  * Reads a `SKILL.md`. The front matter is YAML. Only the top-level `name`
  * and `description` are used, and a multi-line description becomes one line.
- * Files that only the old line reader accepts (such as
- * `description: Use when: x`) still load through it, except a bare block
- * symbol like `>`, which it would wrongly keep as the description.
+ * A one-line unquoted description is kept exactly as written, so text such
+ * as `Fix #123` is not cut at YAML's ` #` comment marker. Files that only the
+ * old line reader accepts (such as `description: Use when: x`) still load
+ * through it. A description that is only a block symbol like `>` is refused.
  */
 export function readSkill(content: string): SkillReadResult {
   const match = FRONTMATTER.exec(content.replace(/^\uFEFF/, ''));
@@ -115,22 +116,33 @@ export function readSkill(content: string): SkillReadResult {
 
   let yamlError = '';
   try {
-    const data: unknown = parse(front, { schema: 'failsafe' });
-    if (data && typeof data === 'object' && !Array.isArray(data)) {
-      const { name, description } = data as Record<string, unknown>;
+    const document = parseDocument(front, { schema: 'failsafe' });
+    const [firstError] = document.errors;
+    if (firstError) {
+      yamlError = `: ${firstError.message.split('\n')[0]}`;
+    } else {
+      const name = document.get('name');
+      const node = document.get('description', true);
       if (
         typeof name === 'string' &&
-        name &&
-        typeof description === 'string' &&
-        description.trim()
+        name.trim() &&
+        isScalar(node) &&
+        typeof node.value === 'string' &&
+        node.value.trim()
       ) {
-        return {
-          skill: {
-            name,
-            description: description.trim().replace(LINE_BREAKS, ' '),
-            body,
-          },
-        };
+        const oneLinePlain =
+          node.type === Scalar.PLAIN &&
+          node.range &&
+          !front.slice(node.range[0], node.range[1]).includes('\n');
+        const description =
+          (oneLinePlain && topLevelLineValue(front, 'description')) ||
+          node.value;
+        return toSkill(
+          name.trim(),
+          description.trim().replace(LINE_BREAKS, ' '),
+          body,
+          '',
+        );
       }
     }
   } catch (error) {
@@ -143,9 +155,30 @@ export function readSkill(content: string): SkillReadResult {
   const name = fields.get('name');
   const description = fields.get('description');
   if (!name || !description) return { error: 'missing name or description' };
+  return toSkill(name, description, body, yamlError);
+}
+
+function toSkill(
+  name: string,
+  description: string,
+  body: string,
+  yamlError: string,
+): SkillReadResult {
   if (BLOCK_HEADER.test(description))
     return { error: `unsupported description "${description}"${yamlError}` };
   return { skill: { name, description, body } };
+}
+
+/** The text after `key:` on its top-level line, exactly as written. */
+function topLevelLineValue(front: string, key: string): string | undefined {
+  let value: string | undefined;
+  for (const line of front.split(/\r?\n/)) {
+    const separator = line.indexOf(':');
+    if (separator <= 0 || /^\s/.test(line)) continue;
+    if (line.slice(0, separator).trim() === key)
+      value = line.slice(separator + 1).trim();
+  }
+  return value;
 }
 
 /** The old line-by-line reader, kept for files that strict YAML rejects. */
@@ -153,7 +186,7 @@ function readLineFields(front: string): Map<string, string> | null {
   const fields = new Map<string, string>();
   for (const line of front.split(/\r?\n/)) {
     const separator = line.indexOf(':');
-    if (separator <= 0) continue;
+    if (separator <= 0 || /^\s/.test(line)) continue;
     const key = line.slice(0, separator).trim();
     const raw = line.slice(separator + 1).trim();
     const value = parseScalar(raw);

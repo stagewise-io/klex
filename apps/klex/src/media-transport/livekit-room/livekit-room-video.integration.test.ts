@@ -173,6 +173,7 @@ describe('LiveKitRoomMediaTransport real room video', () => {
           })(),
           input: {
             maxFps: 1,
+            clear() {},
             async write(still) {
               stills.push(still);
               stillWritten();

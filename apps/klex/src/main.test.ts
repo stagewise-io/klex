@@ -68,7 +68,10 @@ const mocks = vi.hoisted(() => {
   };
 });
 
-vi.mock('@stagewise/logger', () => ({ createLogger: () => mocks.logger }));
+vi.mock('@stagewise/logger', () => ({
+  createLogger: () => mocks.logger,
+  attachDiagnosticLogTransport: () => () => undefined,
+}));
 vi.mock('@/admin-api', () => ({
   createAdminApi: () => ({ ...mocks.resource, start: mocks.adminStart }),
 }));
@@ -89,6 +92,14 @@ vi.mock('@/composition/runtime', () => ({
 vi.mock('@/config', () => ({ createConfig: mocks.createConfig }));
 vi.mock('@/data-directory', () => ({
   ensureDataDirectory: mocks.ensureDataDirectory,
+}));
+vi.mock('@/diagnostics', () => ({
+  createDiagnostics: () => ({
+    ...mocks.resource,
+    recordLog: vi.fn(),
+    issueSink: { record: vi.fn(), resolve: vi.fn() },
+  }),
+  createDiagnosticsTokenVerifier: () => ({ verify: vi.fn() }),
 }));
 vi.mock('@/directory-lock', () => ({
   createDirectoryLock: () => ({

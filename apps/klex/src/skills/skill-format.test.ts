@@ -32,6 +32,22 @@ describe('SKILL.md format', () => {
     });
   });
 
+  it.each([
+    ['CRLF', (text: string) => text.replaceAll('\n', '\r\n')],
+    ['BOM', (text: string) => `\uFEFF${text}`],
+    [
+      'BOM and CRLF',
+      (text: string) => `\uFEFF${text.replaceAll('\n', '\r\n')}`,
+    ],
+  ])('reads files re-saved with %s', (_, resave) => {
+    const skill = {
+      name: 'deploy',
+      description: 'Use when deploying',
+      body: 'Ship.',
+    };
+    expect(parseSkill(resave(serializeSkill(skill)))).toEqual(skill);
+  });
+
   it('rejects malformed files', () => {
     expect(parseSkill('no frontmatter')).toBeNull();
     expect(parseSkill('---\nname: x\n---\nbody')).toBeNull();

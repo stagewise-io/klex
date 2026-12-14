@@ -5,6 +5,10 @@ export {
   type StoredProviderCredential,
   type StoredProviderFailure,
 } from './authorization/credential-store';
+export {
+  type BackgroundGenerationOptions,
+  resolveBackgroundGenerationOptions,
+} from './background-effort';
 export type {
   EffortCapability,
   EffortIntent,

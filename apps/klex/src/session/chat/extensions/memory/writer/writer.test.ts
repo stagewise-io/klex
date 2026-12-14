@@ -291,6 +291,13 @@ describe('intentional learning', () => {
       await blocked;
       const tools = f.childTools[0];
       if (!tools) throw new Error('Missing child tools');
+      const expanded = await callTool(tools, 'readActivity', { sourceId: '4' });
+      expect(expanded).toMatchObject({
+        status: 'ok',
+        text: expect.stringContaining('Evidence 4'),
+        truncated: false,
+      });
+      expect(expanded.text).not.toContain('Changed after handoff');
       expect(
         await callTool(tools, 'createEntity', {
           fields: { title: 'Staging', tags: ['systems/components'] },

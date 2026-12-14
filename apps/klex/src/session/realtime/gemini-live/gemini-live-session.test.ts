@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import type { RootLogger } from '@stagewise/logger';
 
+import type { ResolvedGeminiLiveConfig } from '@/config';
 import type { AudioFrame, AudioSource } from '@/media-transport';
 import { BoundedAsyncQueue } from '@/media-transport/async-queue';
 import type { SessionInboxEvent } from '@/session/inbox';
@@ -81,11 +82,16 @@ async function setup(
   startupTimeoutMs = 1_000,
   contextOverride?: Partial<PreparedInferenceContext>,
   voiceId?: string,
+  configOverride?: Partial<ResolvedGeminiLiveConfig>,
 ) {
   const socket = new FakeSocket();
   const factory = createGeminiLiveProcessorFactory({
     logging,
-    config: { ...config, ...(voiceId !== undefined && { voiceId }) },
+    config: {
+      ...config,
+      ...(voiceId !== undefined && { voiceId }),
+      ...configOverride,
+    },
     startupTimeoutMs,
     connect: () => socket,
   });
@@ -121,8 +127,231 @@ async function setup(
   return { socket, promise, controller };
 }
 
-async function activate(contextOverride?: Partial<PreparedInferenceContext>) {
-  const harness = await setup(1_000, contextOverride);
+it('acknowledges blocking-only delegation once and delivers later facts as context', async () => {
+  const { socket, promise, controller } = await setup(
+    1_000,
+    undefined,
+    undefined,
+    { modelId: 'gemini-3.1-flash-live-preview' },
+  );
+  socket.open();
+  expect(
+    JSON.parse(socket.sent[0]!).setup.tools[0].functionDeclarations[0],
+  ).not.toHaveProperty('behavior');
+  socket.message({ setupComplete: {} });
+  const processor = await promise;
+  socket.message({
+    toolCall: {
+      functionCalls: [
+        {
+          id: 'compat',
+          name: 'act',
+          args: { intent: 'task', text: 'Work' },
+        },
+      ],
+    },
+  });
+  await processor.sendToolResult({
+    executionId: 'compat',
+    status: 'success',
+    output: { requestId: 'r1', status: 'accepted' },
+  });
+  socket.message({ serverContent: { turnComplete: true } });
+  await processor.sendDelivery!({
+    eventId: 'done',
+    callId: 'call',
+    requestId: 'r1',
+    revision: 1,
+    sequence: 1,
+    kind: 'result',
+    text: 'Done',
+    delivery: 'when-idle',
+  });
+  const sent = socket.sent.map((raw) => JSON.parse(raw));
+  expect(sent.filter((event) => event.toolResponse)).toHaveLength(1);
+  expect(sent.at(-1)).toHaveProperty('clientContent.turnComplete', true);
+  controller.abort();
+});
+
+function delivery(
+  text: string,
+  mode: 'silent' | 'when-idle' | 'interrupt',
+  sequence = 1,
+) {
+  return {
+    eventId: `evt-${text}`,
+    callId: 'call',
+    requestId: 'r1',
+    revision: 1,
+    sequence,
+    kind: 'result' as const,
+    text,
+    delivery: mode,
+  };
+}
+
+function contentTexts(socket: FakeSocket): string[] {
+  return socket.sent
+    .map((raw) => JSON.parse(raw))
+    .flatMap(
+      (event) =>
+        event.clientContent?.turns.flatMap(
+          (turn: { parts: { text?: string }[] }) =>
+            turn.parts.map((part) => part.text ?? ''),
+        ) ?? [],
+    );
+}
+
+it('holds facts while the model speaks and sends them together after a barge-in', async () => {
+  const { socket, processor, controller } = await activate();
+  socket.message({ serverContent: { outputTranscription: { text: 'So' } } });
+  await processor.sendDelivery!(delivery('Idle fact', 'when-idle', 2));
+  await processor.sendDelivery!(delivery('Quiet fact', 'silent'));
+  expect(contentTexts(socket).join('\n')).not.toContain('fact');
+  socket.message({ serverContent: { interrupted: true } });
+  await vi.waitFor(() =>
+    expect(contentTexts(socket).join('\n')).toContain('Quiet fact'),
+  );
+  // A second client message would interrupt the turn the idle fact starts.
+  const batches = socket.sent
+    .map((raw) => JSON.parse(raw))
+    .filter((event) =>
+      JSON.stringify(event.clientContent ?? {}).includes('fact'),
+    );
+  expect(batches).toHaveLength(1);
+  const batch = JSON.stringify(batches[0]);
+  expect(batch).toContain('Idle fact');
+  expect(batch).toContain('Quiet fact');
+  expect(batches[0]?.clientContent?.turnComplete).toBe(true);
+  controller.abort();
+});
+
+it('treats output after a barge-in in the same message as cut off', async () => {
+  const { socket, processor, controller } = await activate();
+  const eventsIterator = processor.events[Symbol.asyncIterator]();
+  socket.message({ serverContent: { outputTranscription: { text: 'So' } } });
+  socket.message({
+    serverContent: {
+      interrupted: true,
+      outputTranscription: { text: ' anyway' },
+    },
+  });
+  const event = await eventsIterator.next();
+  expect(event.value).toMatchObject({
+    type: 'assistant-transcript',
+    text: 'So',
+  });
+  await processor.sendDelivery!(delivery('After barge-in', 'silent'));
+  expect(contentTexts(socket).join('\n')).toContain('After barge-in');
+  controller.abort();
+});
+
+it('sends interrupt facts while the model speaks', async () => {
+  const { socket, processor, controller } = await activate();
+  socket.message({ serverContent: { outputTranscription: { text: 'So' } } });
+  await processor.sendDelivery!(delivery('Urgent fact', 'interrupt'));
+  expect(contentTexts(socket).join('\n')).toContain('Urgent fact');
+  controller.abort();
+});
+
+it('keeps the receipt of a cancelled delegation silent', async () => {
+  const { socket, processor, controller } = await activate();
+  socket.message({
+    toolCall: {
+      functionCalls: [
+        { id: 'cancelled', name: 'act', args: { intent: 'task', text: 'X' } },
+      ],
+    },
+  });
+  socket.message({ toolCallCancellation: { ids: ['cancelled'] } });
+  await processor.sendToolResult({
+    executionId: 'cancelled',
+    status: 'success',
+    output: { requestId: 'r1', status: 'accepted' },
+  });
+  const sent = socket.sent.map((raw) => JSON.parse(raw));
+  expect(sent.some((event) => event.toolResponse)).toBe(false);
+  expect(sent.at(-1)).toHaveProperty('clientContent.turnComplete', false);
+  controller.abort();
+});
+
+it('closes non-blocking delegation immediately and delivers eventual facts separately', async () => {
+  const { setupMsg, socket, processor, controller } = await activate();
+  expect(setupMsg.setup.tools[0].functionDeclarations).toHaveLength(1);
+  expect(setupMsg.setup.tools[0].functionDeclarations[0]).toMatchObject({
+    name: 'act',
+    behavior: 'NON_BLOCKING',
+  });
+  socket.message({
+    toolCall: {
+      functionCalls: [
+        {
+          id: 'delegate',
+          name: 'act',
+          args: { intent: 'task', text: 'Look up a train' },
+        },
+      ],
+    },
+  });
+  await processor.sendToolResult({
+    executionId: 'delegate',
+    status: 'success',
+    output: { requestId: 'r1', status: 'accepted' },
+  });
+  const receipt = socket.sent
+    .map((raw) => JSON.parse(raw))
+    .filter((event) => event.toolResponse);
+  expect(receipt).toHaveLength(1);
+  expect(receipt[0].toolResponse.functionResponses[0]).toMatchObject({
+    id: 'delegate',
+    response: {
+      scheduling: 'SILENT',
+      result: { requestId: 'r1', status: 'accepted' },
+    },
+  });
+  socket.message({ serverContent: { turnComplete: true } });
+  // A new caller turn and spoken response can happen before Chat completes.
+  socket.message({
+    serverContent: {
+      inputTranscription: { text: 'While you remember, hello' },
+      outputTranscription: { text: 'Hello.' },
+      turnComplete: true,
+    },
+  });
+  await processor.sendDelivery!({
+    eventId: 'result',
+    callId: 'call',
+    requestId: 'r1',
+    revision: 1,
+    sequence: 1,
+    kind: 'result',
+    text: 'Noon train',
+    delivery: 'when-idle',
+  });
+  const responses = socket.sent
+    .map((raw) => JSON.parse(raw))
+    .filter((event) => event.toolResponse);
+  expect(responses).toHaveLength(1);
+  expect(
+    JSON.stringify(socket.sent.map((raw) => JSON.parse(raw)).at(-1)),
+  ).toContain('Noon train');
+  expect(socket.sent.map((raw) => JSON.parse(raw)).at(-1)).toHaveProperty(
+    'clientContent.turnComplete',
+    true,
+  );
+  controller.abort();
+});
+
+async function activate(
+  contextOverride?: Partial<PreparedInferenceContext>,
+  configOverride?: Partial<ResolvedGeminiLiveConfig>,
+) {
+  const harness = await setup(
+    1_000,
+    contextOverride,
+    undefined,
+    configOverride,
+  );
   harness.socket.open();
   const setupMsg = JSON.parse(harness.socket.sent[0] ?? '{}');
   harness.socket.message({ setupComplete: {} });
@@ -171,13 +400,11 @@ describe('Gemini live processor', () => {
       'You are Klex Gemini.',
     );
     const declaration = setupMsg.setup.tools[0].functionDeclarations[0];
-    expect(declaration.name).toBe('get_weather');
+    expect(declaration.name).toBe('act');
     expect(declaration.parameters).toBeUndefined();
-    expect(declaration.parametersJsonSchema).toEqual({
-      $schema: 'https://json-schema.org/draft/2020-12/schema',
-      type: 'object',
-      properties: { city: { type: 'string' } },
-    });
+    expect(declaration.parametersJsonSchema.properties).toHaveProperty(
+      'intent',
+    );
 
     harness.socket.message({ setupComplete: {} });
     await expect(harness.promise).resolves.toBeDefined();
@@ -208,9 +435,8 @@ describe('Gemini live processor', () => {
       tools: [{ name: 'useSlackApi', inputSchema }],
     });
     const declaration = setupMsg.setup.tools[0].functionDeclarations[0];
-    expect(
-      declaration.parametersJsonSchema.$defs.__schema0.anyOf,
-    ).toContainEqual({ type: 'array', items: {} });
+    expect(declaration.name).toBe('act');
+    expect(declaration.parametersJsonSchema).not.toHaveProperty('$defs');
     expect(JSON.stringify(declaration.parametersJsonSchema)).not.toContain(
       '"additionalProperties":{"$ref"',
     );
@@ -464,6 +690,141 @@ describe('Gemini live processor', () => {
     expect(await eventsIterator.next()).toMatchObject({ done: true });
   });
 
+  it('omits thinkingConfig but keeps non-blocking delegation for gemini-3.8-live', async () => {
+    const { setupMsg, processor } = await activate(undefined, {
+      thinkingLevel: 'high',
+    });
+    expect(setupMsg.setup.generationConfig).not.toHaveProperty(
+      'thinkingConfig',
+    );
+    expect(setupMsg.setup.tools[0].functionDeclarations[0]).toHaveProperty(
+      'behavior',
+      'NON_BLOCKING',
+    );
+    expect(warn).toHaveBeenCalledWith(
+      expect.objectContaining({ modelId: 'gemini-3.8-live' }),
+      expect.stringContaining('does not accept thinkingLevel'),
+    );
+    await processor.close();
+  });
+
+  it('sends the required thinking level and non-blocking tools for extended thinking', async () => {
+    for (const [thinkingLevel, expected] of [
+      [undefined, 'LOW'],
+      ['high', 'HIGH'],
+    ] as const) {
+      const { setupMsg, processor } = await activate(undefined, {
+        modelId: 'gemini-3.8-live-extended-thinking',
+        ...(thinkingLevel !== undefined && { thinkingLevel }),
+      });
+      expect(setupMsg.setup.model).toBe(
+        'models/gemini-3.8-live-extended-thinking',
+      );
+      expect(setupMsg.setup.generationConfig.thinkingConfig).toEqual({
+        thinkingLevel: expected,
+      });
+      expect(setupMsg.setup.tools[0].functionDeclarations[0].behavior).toBe(
+        'NON_BLOCKING',
+      );
+      await processor.close();
+    }
+  });
+
+  it('keeps the turn open while background reasoning is in progress', async () => {
+    const { socket, processor } = await activate(undefined, {
+      modelId: 'gemini-3.8-live-extended-thinking',
+    });
+    const eventsIterator = processor.events[Symbol.asyncIterator]();
+    const handleUpdate = {
+      sessionResumptionUpdate: { resumable: true, newHandle: 'handle-1' },
+    };
+    try {
+      socket.message({
+        serverContent: {
+          outputTranscription: { text: 'Checking now.' },
+          turnComplete: true,
+          interactionStatus: 'IN_PROGRESS',
+        },
+      });
+      expect(await eventsIterator.next()).toMatchObject({
+        value: { type: 'assistant-transcript', text: 'Checking now.' },
+      });
+
+      socket.message({ goAway: { timeLeft: '30s' } });
+      socket.message(handleUpdate);
+      expect(socket.close).not.toHaveBeenCalled();
+
+      socket.message({
+        serverContent: {
+          outputTranscription: { text: 'It is sunny.' },
+        },
+      });
+      socket.message(handleUpdate);
+      socket.message({
+        serverContent: { turnComplete: true, interactionStatus: 'IDLE' },
+      });
+      expect(await eventsIterator.next()).toMatchObject({
+        value: { type: 'assistant-transcript', text: 'It is sunny.' },
+      });
+      expect(socket.close).toHaveBeenCalledOnce();
+    } finally {
+      await processor.close();
+    }
+  });
+
+  it('handles the rest of an idle message before a pending goAway switch', async () => {
+    const { socket, processor } = await activate(undefined, {
+      modelId: 'gemini-3.8-live-extended-thinking',
+    });
+    const eventsIterator = processor.events[Symbol.asyncIterator]();
+    try {
+      socket.message({ serverContent: { interactionStatus: 'IN_PROGRESS' } });
+      socket.message({ goAway: { timeLeft: '30s' } });
+      socket.message({
+        sessionResumptionUpdate: { resumable: true, newHandle: 'handle-1' },
+      });
+      socket.message({
+        serverContent: { interactionStatus: 'IDLE' },
+        toolCall: {
+          functionCalls: [
+            { id: 'call-1', name: 'get_weather', args: { city: 'Berlin' } },
+          ],
+        },
+      });
+      expect(await eventsIterator.next()).toMatchObject({
+        value: { type: 'tool-call', eventId: 'call-1' },
+      });
+      // The tool call is pending, so the switch waits for its result.
+      expect(socket.close).not.toHaveBeenCalled();
+    } finally {
+      await processor.close();
+    }
+  });
+
+  it('ends background reasoning on interruption', async () => {
+    const { socket, processor } = await activate(undefined, {
+      modelId: 'gemini-3.8-live-extended-thinking',
+    });
+    const handleUpdate = {
+      sessionResumptionUpdate: { resumable: true, newHandle: 'handle-1' },
+    };
+    try {
+      socket.message({ serverContent: { interactionStatus: 'IN_PROGRESS' } });
+      socket.message({ serverContent: { interrupted: true } });
+      socket.message({
+        serverContent: {
+          outputTranscription: { text: 'Sure.' },
+          turnComplete: true,
+        },
+      });
+      socket.message({ goAway: { timeLeft: '30s' } });
+      socket.message(handleUpdate);
+      expect(socket.close).toHaveBeenCalledOnce();
+    } finally {
+      await processor.close();
+    }
+  });
+
   it('handles turn completion with full assistant transcript', async () => {
     const { socket, processor } = await activate();
     const eventsIterator = processor.events[Symbol.asyncIterator]();
@@ -551,9 +912,83 @@ describe('Gemini live processor', () => {
       name: 'get_weather',
       response: {
         result: { temperature: 18, unit: 'C' },
+        scheduling: 'SILENT',
       },
     });
     await processor.close();
+  });
+
+  it('sends gateway headers and stops on terminal gateway closes', async () => {
+    for (const code of [4402, 4403]) {
+      const sockets: FakeSocket[] = [];
+      const connect = vi.fn(() => {
+        const socket = new FakeSocket();
+        sockets.push(socket);
+        return socket;
+      });
+      const factory = createGeminiLiveProcessorFactory({
+        logging,
+        config: {
+          ...config,
+          websocketUrl:
+            'wss://gateway.example/v1/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent',
+          headers: { Authorization: 'Bearer sk_sw_synthetic' },
+        },
+        connect,
+        reconnectPolicy: { initialDelayMs: 1 },
+      });
+      const promise = factory.create({
+        namespace: 'test',
+        sessionId: 'session',
+        signal: new AbortController().signal,
+      });
+      sockets[0]?.open();
+      sockets[0]?.message({ setupComplete: {} });
+      const processor = await promise;
+      expect(connect).toHaveBeenCalledWith(
+        'wss://gateway.example/v1/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent',
+        { headers: { Authorization: 'Bearer sk_sw_synthetic' } },
+      );
+
+      sockets[0]?.emit('close', code, Buffer.from('insufficient_credits'));
+      await expect(processor.closed).resolves.toMatchObject({
+        type: 'failed',
+      });
+      expect(connect).toHaveBeenCalledTimes(1);
+    }
+  });
+
+  it('fails on a terminal gateway close after a reconnect error frame', async () => {
+    const sockets: FakeSocket[] = [];
+    const connect = vi.fn(() => {
+      const socket = new FakeSocket();
+      sockets.push(socket);
+      return socket;
+    });
+    const factory = createGeminiLiveProcessorFactory({
+      logging,
+      config,
+      connect,
+      reconnectPolicy: { initialDelayMs: 1 },
+    });
+    const promise = factory.create({
+      namespace: 'test',
+      sessionId: 'session',
+      signal: new AbortController().signal,
+    });
+    sockets[0]?.open();
+    sockets[0]?.message({ setupComplete: {} });
+    const processor = await promise;
+
+    sockets[0]?.emit('close', 1006, Buffer.from(''));
+    await vi.waitFor(() => expect(sockets).toHaveLength(2));
+    sockets[1]?.open();
+    sockets[1]?.message({ error: { message: 'Rejected' } });
+    sockets[1]?.emit('close', 4402, Buffer.from('insufficient_credits'));
+
+    await expect(processor.closed).resolves.toMatchObject({ type: 'failed' });
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    expect(connect).toHaveBeenCalledTimes(2);
   });
 
   it('handles provider error and reports failure', async () => {

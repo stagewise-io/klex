@@ -8,6 +8,7 @@ import type {
 
 import type { ModuleLogger, RootLogger } from '@stagewise/logger';
 
+import type { BotIssueReporter } from '@/bot-issues';
 import type {
   Config,
   ModelId,
@@ -266,6 +267,15 @@ export interface GenerateTextSuccess {
   usage: LanguageModelUsage;
   /** Why generation stopped; `length` means the output budget cut it off. */
   finishReason: FinishReason;
+  /** Every model tried, in order, ending with the one that succeeded. */
+  attempts?: readonly GenerateTextAttempt[];
+}
+
+/** One model tried during a generation with fallback. */
+export interface GenerateTextAttempt {
+  modelId: string;
+  outcome: 'success' | 'failed' | 'content-filter' | 'aborted';
+  durationMs: number;
 }
 
 /**
@@ -293,6 +303,16 @@ export interface GenerateTextFailure {
   failureReason: GenerateTextFailureReason;
   /** Human-readable details (per-model error messages). */
   failureDetails?: string;
+  /** Every model tried before the failure, in order. */
+  attempts?: readonly GenerateTextAttempt[];
+  /** The last model error, when one was thrown. */
+  lastError?: unknown;
+  /**
+   * Every model rejected the request itself (an HTTP 4xx such as a
+   * malformed image or an oversized input). Retrying the same input will
+   * not help; a smaller or text-only input might.
+   */
+  requestRejected?: boolean;
 }
 
 /**
@@ -1004,6 +1024,9 @@ export interface ExtensionDeps {
    * constructor.
    */
   mcp: Mcp | null;
+
+  /** Receives failures that must reach alerting with their root cause. */
+  issues?: BotIssueReporter;
 
   /**
    * Stable identifier of the session that owns this extension. Used for

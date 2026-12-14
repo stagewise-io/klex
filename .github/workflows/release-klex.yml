@@ -83,7 +83,9 @@ jobs:
     needs: detect
     if: needs.detect.outputs.should_release == 'true'
     permissions:
+      attestations: write
       contents: write
+      id-token: write
       packages: write
     uses: ./.github/workflows/_release-klex.yml
     with:

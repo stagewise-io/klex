@@ -4,7 +4,7 @@
 
 Write for someone who wants a more useful workday, not another software onboarding course. Readers may arrive with chat-assistant habits and no knowledge of MCP, skills, model sessions, or scheduling infrastructure. Preserve the existing docs presentation; this pass changes information architecture and copy, not the visual system.
 
-The first four sidebar sections progress from a useful conversation to ongoing responsibilities and a team. Get inspired and Understanding Klex are independent resources, not prerequisites.
+The first four sidebar sections progress from a useful conversation to ongoing responsibilities and a team. Understanding Klex is an independent resource, not a prerequisite.
 
 ## Principles
 
@@ -23,7 +23,6 @@ The first four sidebar sections progress from a useful conversation to ongoing r
 - A reusable procedure does not create a recurring trigger. Repeated work requires a suitable connected scheduling or event service; verify the schedule and one test run.
 - Connections, account authorization, and permissions are separate. A conversational request does not grant access.
 - Instructions to ask before acting are working agreements, not action-level approval controls. Preserve the existing security warnings and independent-safeguard guidance.
-- Inspiration pages describe illustrative workflows. Do not imply ready-made templates, installed integrations, or customer outcomes beyond existing evidence.
 - Use plain “bot” in narrative and preserve exact product UI labels where giving steps.
 
 ## Article pattern

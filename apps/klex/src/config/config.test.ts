@@ -217,7 +217,7 @@ describe('config v2', () => {
 
   it('advances compatibility metadata for consult model selection', async () => {
     expect(CONFIG_STORE_DEFINITION.compatibilityVersion).toBe(8);
-    expect(CONFIG_STORE_DEFINITION.minimumKlexVersion).toBe('0.41.0');
+    expect(CONFIG_STORE_DEFINITION.minimumKlexVersion).toBe('0.50.0');
 
     const dataDirectory = await directory();
     await writeFile(
@@ -1072,7 +1072,7 @@ describe('config v2', () => {
 
   it('records the current config compatibility metadata', async () => {
     expect(CONFIG_STORE_DEFINITION.compatibilityVersion).toBe(8);
-    expect(CONFIG_STORE_DEFINITION.minimumKlexVersion).toBe('0.41.0');
+    expect(CONFIG_STORE_DEFINITION.minimumKlexVersion).toBe('0.50.0');
 
     const dataDirectory = await directory();
     await writeFile(
@@ -2006,7 +2006,6 @@ describe('config v2', () => {
         modelId: 'gpt-live-1',
         apiKey: 'sk-live',
         baseUrl: 'https://openai.example/v1',
-        responsesModelId: 'gpt-5.6-terra',
       },
     });
     expect(config.resolveRealtimeProvider()?.model).not.toHaveProperty(
@@ -2022,7 +2021,7 @@ describe('config v2', () => {
     });
     expect(config.resolveRealtimeProvider()).toMatchObject({
       kind: 'openai-live',
-      config: { responsesModelId: 'gpt-5.6-luna' },
+      config: { modelId: 'gpt-live-1' },
     });
     await config.writeProviderInstance('gemini-voice', {
       type: 'google-gemini',
@@ -2061,7 +2060,60 @@ describe('config v2', () => {
     await config.close();
   });
 
-  it('rejects invalid GPT-Live Responses model options', async () => {
+  it('resolves and validates the Gemini Live thinking level option', async () => {
+    const config = createConfig({
+      logging,
+      dataDirectory: await directory(true),
+      env: {},
+    });
+    await config.start();
+    await config.writeProviderInstance('gemini-voice', {
+      type: 'google-gemini',
+      settings: { apiKey: 'sk-gemini-test' },
+      knownModels: {
+        'gemini-3.8-live-extended-thinking': {
+          capabilities: { voice: { sts: true } },
+        },
+      },
+    });
+    const select = (
+      providerOptions?: Record<string, Record<string, unknown>>,
+    ) =>
+      config.writeModelSelection({
+        ...emptyModelSelection,
+        voice: {
+          ...emptyModelSelection.voice,
+          sts: [
+            {
+              providerId: 'gemini-voice',
+              modelId: 'gemini-3.8-live-extended-thinking',
+              ...(providerOptions && { providerOptions }),
+            },
+          ],
+        },
+      });
+
+    await select();
+    expect(config.resolveRealtimeProvider()?.config).not.toHaveProperty(
+      'thinkingLevel',
+    );
+    await select({ google: { live: { thinkingLevel: 'MEDIUM' } } });
+    expect(config.resolveRealtimeProvider()).toMatchObject({
+      kind: 'gemini-live',
+      config: { thinkingLevel: 'medium' },
+    });
+    await select({ google: { live: { thinkingLevel: 'xhigh' } } });
+    expect(() => config.resolveRealtimeProvider()).toThrow(
+      'Gemini Live thinkingLevel must be one of minimal, low, medium, high',
+    );
+    await select({ google: { live: 'low' } });
+    expect(() => config.resolveRealtimeProvider()).toThrow(
+      'Gemini Live provider option must be an object',
+    );
+    await config.close();
+  });
+
+  it('ignores legacy GPT-Live Responses model options', async () => {
     const config = createConfig({
       logging,
       dataDirectory: await directory(true),
@@ -2091,9 +2143,12 @@ describe('config v2', () => {
       },
     });
 
-    expect(() => config.resolveRealtimeProvider()).toThrow(
-      'responsesModelId must be a non-empty string',
-    );
+    const resolved = config.resolveRealtimeProvider();
+    expect(resolved).toMatchObject({
+      kind: 'openai-live',
+      config: { modelId: 'gpt-live-1' },
+    });
+    expect(resolved?.config).not.toHaveProperty('responsesModelId');
     await config.close();
   });
 
@@ -2146,30 +2201,29 @@ describe('config v2', () => {
           modelId: 'gpt-live-1',
           apiKey: 'sk_sw_synthetic',
           baseUrl: 'https://gateway.example/v1',
-          responsesModelId: 'gpt-6-luna',
         },
       });
 
       await selectVoice('gpt-live-1', {
         openai: { live: { responsesModelId: 'gpt-6-terra' } },
       });
-      expect(config.resolveRealtimeProvider()?.config).toMatchObject({
-        responsesModelId: 'gpt-6-terra',
-      });
+      expect(config.resolveRealtimeProvider()?.config).not.toHaveProperty(
+        'responsesModelId',
+      );
       await selectVoice('gpt-live-1', {
         openai: { live: { responsesModelId: 'gpt-6-terra' } },
         'klex-cloud': { live: {} },
       });
-      expect(config.resolveRealtimeProvider()?.config).toMatchObject({
-        responsesModelId: 'gpt-6-terra',
-      });
+      expect(config.resolveRealtimeProvider()?.config).not.toHaveProperty(
+        'responsesModelId',
+      );
       await selectVoice('gpt-live-1', {
         openai: { live: { responsesModelId: 'gpt-6-terra' } },
         'klex-cloud': { live: { responsesModelId: 'gpt-6-luna' } },
       });
-      expect(config.resolveRealtimeProvider()?.config).toMatchObject({
-        responsesModelId: 'gpt-6-luna',
-      });
+      expect(config.resolveRealtimeProvider()?.config).not.toHaveProperty(
+        'responsesModelId',
+      );
 
       await writeProvider({ realtimeBaseUrl: 'wss://live.example/v1' });
       expect(config.resolveRealtimeProvider()?.config).toMatchObject({
@@ -2178,13 +2232,89 @@ describe('config v2', () => {
 
       await selectVoice('vendor/voice');
       expect(() => config.resolveRealtimeProvider()).toThrow(
-        "Klex Cloud realtime speech requires a model on the 'openai-live' protocol",
+        "Klex Cloud realtime speech requires a model on the 'openai-live' or 'gemini-live' protocol",
       );
       await writeProvider({ protocols: { 'vendor/voice': 'openai-live' } });
       expect(config.resolveRealtimeProvider()).toMatchObject({
         kind: 'openai-live',
         config: { modelId: 'vendor/voice' },
       });
+    } finally {
+      await config.close();
+    }
+  });
+
+  it('resolves Klex Cloud Gemini Live through the gateway with bearer auth', async () => {
+    const config = createConfig({
+      logging,
+      dataDirectory: await directory(true),
+      env: {},
+    });
+    await config.start();
+    const selectVoice = (
+      modelId: string,
+      providerOptions?: Record<string, Record<string, unknown>>,
+    ) =>
+      config.writeModelSelection({
+        ...emptyModelSelection,
+        voice: {
+          ...emptyModelSelection.voice,
+          sts: [
+            {
+              providerId: 'stagewise-managed-cloud',
+              modelId,
+              voiceId: 'Kore',
+              ...(providerOptions && { providerOptions }),
+            },
+          ],
+        },
+      });
+    try {
+      await config.writeProviderInstance('stagewise-managed-cloud', {
+        type: 'klex-cloud',
+        settings: {
+          baseUrl: 'https://gateway.example/v1',
+          apiKey: 'sk_sw_synthetic',
+        },
+        knownModels: {
+          'gemini-3.8-live': { capabilities: { voice: { sts: true } } },
+          'google/gemini-3.1-flash-live-preview': {
+            capabilities: { voice: { sts: true } },
+          },
+          'gemini-4-live-translate': { capabilities: { voice: { sts: true } } },
+        },
+      });
+      await selectVoice('gemini-3.8-live', {
+        google: { live: { thinkingLevel: 'low' } },
+      });
+      const resolved = config.resolveRealtimeProvider();
+      expect(resolved).toEqual({
+        kind: 'gemini-live',
+        model: expect.objectContaining({ modelId: 'gemini-3.8-live' }),
+        config: {
+          voiceId: 'Kore',
+          modelId: 'gemini-3.8-live',
+          apiKey: 'sk_sw_synthetic',
+          websocketUrl:
+            'wss://gateway.example/v1/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent',
+          headers: { Authorization: 'Bearer sk_sw_synthetic' },
+          thinkingLevel: 'low',
+        },
+      });
+      expect(
+        resolved?.kind === 'gemini-live' && resolved.config.websocketUrl,
+      ).not.toContain('sk_sw_');
+
+      await selectVoice('google/gemini-3.1-flash-live-preview');
+      expect(config.resolveRealtimeProvider()).toMatchObject({
+        kind: 'gemini-live',
+        config: { modelId: 'google/gemini-3.1-flash-live-preview' },
+      });
+
+      await selectVoice('gemini-4-live-translate');
+      expect(() => config.resolveRealtimeProvider()).toThrow(
+        "requires a model on the 'openai-live' or 'gemini-live' protocol",
+      );
     } finally {
       await config.close();
     }

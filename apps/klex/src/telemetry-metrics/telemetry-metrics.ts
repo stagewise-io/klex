@@ -150,8 +150,16 @@ export interface TelemetryMetrics {
     durationMs?: number,
     errorType?: string,
   ): void;
+  /** Counts every bot issue occurrence; exported at every enabled level. */
+  recordBotIssue(issue: BotIssueMetric): void;
   setEnabled(enabled: boolean): Promise<void>;
   setLevel(level: MetricsTelemetryLevel): Promise<void>;
+}
+
+export interface BotIssueMetric {
+  kind: string;
+  severity: string;
+  component: string;
 }
 
 export interface SessionTelemetryState {
@@ -344,6 +352,7 @@ class TelemetryMetricsModule implements TelemetryMetrics {
   private sessionStateChanges: Counter | null = null;
   private inboxChanges: UpDownCounter | null = null;
   private sessionLifecycle: Counter | null = null;
+  private botIssues: Counter | null = null;
   private queueOverflow: Counter | null = null;
   private eventLoopDelay: IntervalHistogram | null = null;
   private eventLoopDelayMax: Histogram | null = null;
@@ -875,6 +884,10 @@ class TelemetryMetricsModule implements TelemetryMetrics {
       description: 'Session lifecycle events',
       unit: '{event}',
     });
+    this.botIssues = meter.createCounter('klex.bot_issue.occurrences', {
+      description: 'Bot issue occurrences by kind, severity and component',
+      unit: '{occurrence}',
+    });
 
     meter
       .createObservableGauge('klex.data_directory.size', {
@@ -1120,6 +1133,19 @@ class TelemetryMetricsModule implements TelemetryMetrics {
     this.inboxChanges?.add(
       delta,
       session ? sessionRoleAttributes(session) : {},
+      context.active(),
+    );
+  }
+
+  recordBotIssue(issue: BotIssueMetric): void {
+    if (!this.started || !this.enabled) return;
+    this.botIssues?.add(
+      1,
+      {
+        'klex.issue.kind': issue.kind,
+        'klex.issue.severity': issue.severity,
+        'klex.issue.component': issue.component,
+      },
       context.active(),
     );
   }

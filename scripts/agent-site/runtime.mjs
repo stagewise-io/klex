@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 
 import { createCloudStatus } from './cloud-status.mjs';
+import { createMeetupSignup } from './meetup-signup.mjs';
 
 /** Dependency-free handler, copied with its manifest into each Vercel function. */
 class AgentSite {
@@ -213,10 +214,11 @@ export const createAgentSite = (manifest) => new AgentSite(manifest);
 // Only loaded when this module is the deployed function entrypoint.
 let deployedSite;
 const cloudStatus = createCloudStatus();
+let meetupSignup;
 export default async function handler(request, response) {
+  const pathname = new URL(request.url, 'https://www.klex.bot').pathname;
   if (
-    new URL(request.url, 'https://www.klex.bot').pathname ===
-      '/api/cloud-status' &&
+    pathname === '/api/cloud-status' &&
     ['GET', 'HEAD'].includes(request.method)
   ) {
     const result = await cloudStatus.response();
@@ -229,5 +231,14 @@ export default async function handler(request, response) {
       readFileSync(new URL('./manifest.json', import.meta.url), 'utf8'),
     ),
   );
+  if (
+    pathname === '/api/meetup-signup' &&
+    request.method === 'POST' &&
+    deployedSite.manifest.origin === 'https://www.klex.bot'
+  ) {
+    meetupSignup ??= createMeetupSignup();
+    await meetupSignup.handle(request, response);
+    return;
+  }
   deployedSite.handle(request, response);
 }

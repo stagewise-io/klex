@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { join, resolve } from 'node:path';
 
 import type {
+  DiagnosticLogEntry,
   ModuleLogger,
   OTelLoggerOptions,
   OTelTransportControl,
@@ -13,7 +14,12 @@ import { createAdminApi } from '@/admin-api';
 import { createAgentDirectory, defaultAgentRoot } from '@/agent-directory';
 import { createAgentPicker } from '@/agent-picker';
 import { type AutoUpdate, createAutoUpdate } from '@/auto-update';
-import { agentRestartArgs, type CliOptions } from '@/cli';
+import { createBotIssues } from '@/bot-issues';
+import {
+  agentRestartArgs,
+  type CliOptions,
+  startsInteractiveUpdateCheck,
+} from '@/cli';
 import { createCliUi } from '@/cli-ui';
 import {
   type CloudConnectivity,
@@ -22,6 +28,10 @@ import {
 import { startRuntime } from '@/composition/runtime';
 import { createConfig } from '@/config';
 import { ensureDataDirectory } from '@/data-directory';
+import {
+  createDiagnostics,
+  createDiagnosticsTokenVerifier,
+} from '@/diagnostics';
 import { createDirectoryLock, type DirectoryLock } from '@/directory-lock';
 import {
   createDrain,
@@ -70,6 +80,7 @@ import { createMemoryRecall } from '@/session/chat/extensions/memory/recall';
 import { createEntityStore } from '@/session/chat/extensions/memory/writer/entities';
 import { createNameLoaderExt } from '@/session/chat/extensions/name-loader';
 import { createReadAttachmentExt } from '@/session/chat/extensions/read-attachment/read-attachment';
+import { createRealtimeBridgeExt } from '@/session/chat/extensions/realtime-bridge';
 import { createSkillsExt } from '@/session/chat/extensions/skills';
 import { createSoul, createSoulExt } from '@/session/chat/extensions/soul';
 import { createTimeExt } from '@/session/chat/extensions/time';
@@ -79,6 +90,7 @@ import {
 } from '@/session/chat/extensions/todos';
 import { createVoiceCapabilityExt } from '@/session/chat/extensions/voice-capability';
 import systemPrompt from '@/session/chat/utils/system-prompt.md';
+import { createInteraction } from '@/session/interaction';
 import {
   createProductionMediaTransportConnector,
   createRealtime,
@@ -123,6 +135,10 @@ export interface ApplicationDependencies {
   closeInfrastructure: () => Promise<void>;
   healthServer?: HealthServer;
   attachTelemetryLogging: (options: OTelLoggerOptions) => OTelTransportControl;
+  /** Feeds debug-level records to the diagnostics log; returns a detach function. */
+  attachDiagnosticLog?: (
+    write: (entry: DiagnosticLogEntry) => void,
+  ) => () => void;
 }
 
 export interface Application {
@@ -583,6 +599,31 @@ class ApplicationModule implements Application {
     });
     this.own(telemetryMetrics);
     await telemetryMetrics.start();
+    const diagnostics = createDiagnostics({
+      logging,
+      dataDirectory,
+      managed: cli.deployment === 'cloud',
+      disabledLocally: () => config.get().disableDiagnosticsAccess,
+    });
+    this.own(diagnostics);
+    await diagnostics.start();
+    if (this.deps.attachDiagnosticLog) {
+      const detach = this.deps.attachDiagnosticLog((entry) =>
+        diagnostics.recordLog(entry),
+      );
+      this.own({ close: async () => detach() });
+    }
+    // Owned before every reporter, so it closes after all of them.
+    const botIssues = createBotIssues({
+      logging,
+      metrics: telemetryMetrics,
+      exportMessages: () =>
+        cli.deployment === 'cloud' ||
+        telemetryPolicy.getSnapshot().level === 'advanced' ||
+        telemetryPolicy.getSnapshot().level === 'debug',
+      sinks: [diagnostics.issueSink],
+    });
+    this.own(botIssues);
     const timezone = config.get().timezone;
     const providerRegistry = createProviderRegistry({
       logging,
@@ -620,6 +661,7 @@ class ApplicationModule implements Application {
       realtimeMediaCapability,
       dataDirectory: cli.dataDirectory,
       cloudConnectivity,
+      issues: botIssues,
     });
     runtimeMcp = mcp;
     const introspector = createIntrospector({ logging });
@@ -633,6 +675,7 @@ class ApplicationModule implements Application {
       logging,
       dataDirectory: cli.dataDirectory,
       config,
+      issues: botIssues,
     });
 
     const skillRegistry = createSkillRegistry({
@@ -675,6 +718,7 @@ class ApplicationModule implements Application {
       telemetryMetrics,
       productAnalytics,
       sessionHistory,
+      issues: botIssues,
     };
 
     /**
@@ -723,11 +767,14 @@ class ApplicationModule implements Application {
     const todoList = createTodoList();
     const todosExt = createTodosExt({ todoList });
 
+    const interaction = createInteraction();
+
     // Default session: full extension set + MCP access.
     const defaultSessionFactory = makeSessionFactory([
       createEffortExt,
       createNameLoaderExt,
       createSoulExt,
+      createRealtimeBridgeExt(interaction),
       createJsReplSandboxExt,
       createContextCompactionExt,
       defaultTimeExt,
@@ -780,6 +827,8 @@ class ApplicationModule implements Application {
       introspection: introspector,
       sessionFactory: defaultSessionFactory,
       basePrompt: systemPrompt,
+      issues: botIssues,
+      interaction,
     });
 
     const soul = createSoul({
@@ -791,6 +840,7 @@ class ApplicationModule implements Application {
         'extensions',
         createSoulExt.identifier,
       ),
+      issues: botIssues,
     });
     const adminApi = createAdminApi({
       entityStore,
@@ -801,6 +851,10 @@ class ApplicationModule implements Application {
       modelCallLogger,
       providerRegistry,
       cloudConnectivity,
+      diagnostics,
+      diagnosticsTokens: createDiagnosticsTokenVerifier({
+        cloud: cloudConnectivity,
+      }),
       sessionHistory,
       skillRegistry,
       episodeSummaryLog,
@@ -985,7 +1039,7 @@ class ApplicationModule implements Application {
         drain.drain({
           reason: 'termination',
           timeoutMs: terminationDrainTimeoutMs,
-          pauseWhileLeased: false,
+          pauseWhileCalling: false,
         }),
       );
     };
@@ -1009,7 +1063,7 @@ class ApplicationModule implements Application {
         ? autoUpdate.drainForRestart().then(restart)
         : restart();
     };
-    if (!updateManager && !cli.headless && !cli.autoUpdate) {
+    if (!updateManager && startsInteractiveUpdateCheck(cli)) {
       const installation = await discoverManagedInstallation({
         executablePath: process.execPath,
         platform: process.platform,

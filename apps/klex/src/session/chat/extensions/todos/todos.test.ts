@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { stringify } from 'yaml';
 
 import type { ModuleLogger } from '@stagewise/logger';
 
@@ -123,6 +124,11 @@ async function callTool(
   ) => Promise<Record<string, unknown>>;
   if (!execute) throw new Error(`Tool ${name} has no execute`);
   return execute(input);
+}
+
+/** Generated ids such as `4850` or `true` are quoted in YAML-rendered diffs. */
+function yamlScalar(value: string): string {
+  return stringify(value).trimEnd();
 }
 
 function makeTodo(overrides: Partial<Todo> = {}): Todo {
@@ -1112,7 +1118,7 @@ describe('Todos extension', () => {
     const diff = rendered.at(1);
     if (!diff) throw new Error('Expected a rendered todos diff');
     expect(extractTextParts(diff)).toBe(
-      `# todos-diff\nadded: []\nremoved: []\ndescriptionUpdated: |\n  - id: ${todo.id}\n    description: Edited by the operator\n    reminderTime: null\ntitleUpdated: []\nreminderUpdated: []`,
+      `# todos-diff\nadded: []\nremoved: []\ndescriptionUpdated: |\n  - id: ${yamlScalar(todo.id)}\n    description: Edited by the operator\n    reminderTime: null\ntitleUpdated: []\nreminderUpdated: []`,
     );
   });
 
@@ -1140,7 +1146,33 @@ describe('Todos extension', () => {
     const diff = rendered.at(1);
     if (!diff) throw new Error('Expected a rendered todos diff');
     expect(extractTextParts(diff)).toBe(
-      `# todos-diff\nadded: []\nremoved: []\ndescriptionUpdated: []\ntitleUpdated: |\n  - id: ${todo.id}\n    description: Check CLOUD-305 deploy for Ana\n    title: Deploy check\n    reminderTime: null\nreminderUpdated: []`,
+      `# todos-diff\nadded: []\nremoved: []\ndescriptionUpdated: []\ntitleUpdated: |\n  - id: ${yamlScalar(todo.id)}\n    description: Check CLOUD-305 deploy for Ana\n    title: Deploy check\n    reminderTime: null\nreminderUpdated: []`,
+    );
+  });
+
+  it('quotes all-digit ids in diffs so they stay strings', async () => {
+    const { deps } = createMockDeps();
+    const ext = todosExt.create(deps);
+    await ext.onStart?.();
+
+    const digitOne = 27.5 / 36;
+    const random = vi.spyOn(Math, 'random').mockReturnValue(digitOne);
+    const { todo } = await todoList
+      .create({ description: 'Numeric id', reminderTime: null })
+      .finally(() => random.mockRestore());
+    expect(todo.id).toBe('1111');
+    const history = [createTodosMessage([todo])];
+
+    await todoList.update(todo.id, { title: 'Numeric' });
+    const edited = await latestTodosPart(ext, history);
+    const rendered = ext.historyTransformer?.(
+      [...history, createTodosMessage(edited?.todos ?? [])],
+      {} as never,
+    ) as ExtendedUIMessage[];
+    const diff = rendered.at(1);
+    if (!diff) throw new Error('Expected a rendered todos diff');
+    expect(extractTextParts(diff)).toContain(
+      'titleUpdated: |\n  - id: "1111"\n',
     );
   });
 
@@ -1167,7 +1199,7 @@ describe('Todos extension', () => {
     const diff = rendered.at(1);
     if (!diff) throw new Error('Expected a rendered todos diff');
     expect(extractTextParts(diff)).toContain(
-      `titleUpdated: |\n  - id: ${todo.id}\n`,
+      `titleUpdated: |\n  - id: ${yamlScalar(todo.id)}\n`,
     );
   });
 

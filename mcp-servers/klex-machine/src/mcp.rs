@@ -98,6 +98,7 @@ impl DesktopView {
 }
 
 pub struct MachineOptions {
+    pub edit_ledger: Option<Arc<crate::cloud::edit_ledger::BotEditLedger>>,
     pub default_cwd: std::path::PathBuf,
     pub principal_id: String,
     pub store: Arc<NotificationStore>,
@@ -109,6 +110,7 @@ pub struct MachineOptions {
 }
 
 pub struct Machine {
+    edit_ledger: Option<Arc<crate::cloud::edit_ledger::BotEditLedger>>,
     principal_id: String,
     default_cwd: String,
     filesystem: FilesystemService,
@@ -250,6 +252,7 @@ impl Machine {
         unsubscribe.push(Box::new(store_unsubscribe));
 
         Arc::new(Self {
+            edit_ledger: options.edit_ledger,
             principal_id,
             default_cwd: display(&options.default_cwd),
             filesystem: FilesystemService::new(paths.clone()),
@@ -270,6 +273,14 @@ impl Machine {
 
     pub fn subscriptions(&self) -> &Arc<SubscriptionManager> {
         &self.subscriptions
+    }
+
+    pub fn shell(&self) -> &ShellService {
+        &self.shell
+    }
+
+    pub fn watchers(&self) -> &WatcherService {
+        &self.watchers
     }
 
     pub fn principal_id(&self) -> &str {
@@ -372,6 +383,29 @@ impl Machine {
     }
 
     async fn execute(&self, name: &str, args: Value, push: bool) -> Result<Value, String> {
+        let edited = self
+            .edit_ledger
+            .as_ref()
+            .filter(|_| matches!(name, "write" | "multiEdit" | "mkdir" | "copy" | "delete"))
+            .and_then(|_| {
+                args.get(if name == "copy" {
+                    "destination"
+                } else {
+                    "path"
+                })
+            })
+            .and_then(Value::as_str)
+            .map(str::to_owned);
+        let result = self.execute_inner(name, args, push).await?;
+        if let (Some(ledger), Some(path)) = (&self.edit_ledger, edited)
+            && let Ok(path) = self.paths.resolve(&path)
+        {
+            ledger.record(path, &self.principal_id, name);
+        }
+        Ok(result)
+    }
+
+    async fn execute_inner(&self, name: &str, args: Value, push: bool) -> Result<Value, String> {
         let string = |key: &str| args.get(key).and_then(Value::as_str).map(str::to_string);
         let number = |key: &str| args.get(key).and_then(Value::as_f64);
         match name {
@@ -863,4 +897,118 @@ fn validate_params(schema: &Value, params: &Value) -> Result<Value, String> {
     }
     crate::schema::validate(&declared, params)?;
     Ok(Value::Object(object.clone()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn input_schema<'a>(tools: &'a [Value], name: &str) -> &'a Value {
+        &tools
+            .iter()
+            .find(|tool| tool["name"] == name)
+            .unwrap_or_else(|| panic!("{name} is defined"))["inputSchema"]
+    }
+
+    #[test]
+    fn rejects_text_inputs_too_large_to_send_back_to_a_model() {
+        for tools in [&*LOCAL_TOOLS, &*PUSH_TOOLS] {
+            let write = input_schema(tools, "writeShellSession");
+            let data = |len: usize| json!({ "id": "00000000-0000-0000-0000-000000000000", "data": "a".repeat(len) });
+            assert!(crate::schema::validate(write, &data(65_536)).is_ok());
+            assert!(
+                crate::schema::validate(write, &data(65_537))
+                    .unwrap_err()
+                    .contains("Too big")
+            );
+            let file = input_schema(tools, "write");
+            let content = json!({ "path": "/tmp/a", "content": "a".repeat(262_145) });
+            assert!(crate::schema::validate(file, &content).is_err());
+        }
+    }
+}
+
+#[cfg(test)]
+mod inspector_tests {
+    use super::*;
+    #[tokio::test]
+    async fn attributes_successful_mcp_edits_across_principals() {
+        let dir = tempfile::tempdir().unwrap();
+        let ledger = Arc::new(
+            crate::cloud::edit_ledger::BotEditLedger::open(
+                dir.path(),
+                crate::logger::Logger::silent(),
+            )
+            .unwrap(),
+        );
+        let store = Arc::new(NotificationStore::new(
+            None,
+            crate::logger::Logger::silent(),
+        ));
+        let make = |principal: &str| {
+            Machine::new(MachineOptions {
+                default_cwd: dir.path().into(),
+                principal_id: principal.into(),
+                store: store.clone(),
+                owns_store: false,
+                logger: crate::logger::Logger::silent(),
+                omit_host_details: false,
+                desktop: None,
+                edit_ledger: Some(ledger.clone()),
+            })
+        };
+        let one = make("one");
+        let two = make("two");
+        one.execute("write", json!({"path":"a", "content":"hello"}), false)
+            .await
+            .unwrap();
+        assert_eq!(
+            ledger
+                .lookup(&dir.path().join("a"), false)
+                .unwrap()
+                .principal_id,
+            "one"
+        );
+        two.execute(
+            "multiEdit",
+            json!({"path":"a", "edits":[{"oldString":"hello", "newString":"world"}]}),
+            false,
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            ledger
+                .lookup(&dir.path().join("a"), false)
+                .unwrap()
+                .principal_id,
+            "two"
+        );
+        for (operation, args, path) in [
+            ("mkdir", json!({"path":"folder"}), "folder"),
+            (
+                "copy",
+                json!({"source":"a", "destination":"folder/b"}),
+                "folder/b",
+            ),
+            ("delete", json!({"path":"a"}), "a"),
+        ] {
+            one.execute(operation, args, false).await.unwrap();
+            assert_eq!(
+                ledger
+                    .lookup(&dir.path().join(path), false)
+                    .unwrap()
+                    .operation,
+                operation
+            );
+        }
+        assert!(
+            one.execute("multiEdit", json!({"path":"missing", "edits":[]}), false)
+                .await
+                .is_err()
+        );
+        assert!(ledger.lookup(&dir.path().join("missing"), false).is_none());
+        one.close().await.unwrap();
+        two.close().await.unwrap();
+        store.close().await.unwrap();
+    }
 }

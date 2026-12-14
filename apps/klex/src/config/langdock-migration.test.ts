@@ -122,6 +122,7 @@ it('loads the frozen v13 Langdock config with environment references and selecti
   expect(stored).toEqual({
     ...parsed,
     allowAutonomousMcpServers: true,
+    disableDiagnosticsAccess: false,
     _klex: {
       ...parsed._klex,
       schemaVersion: CONFIG_STORE_DEFINITION.schemaVersion,

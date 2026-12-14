@@ -132,6 +132,7 @@ describe('LiveKitRoomMediaTransport real room tiling', () => {
           sources: transport.videoSources,
           input: {
             maxFps: 1,
+            clear() {},
             async write(still) {
               stills.push(still);
               if (still.width === 1024) tiled();

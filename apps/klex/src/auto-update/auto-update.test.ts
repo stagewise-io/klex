@@ -91,7 +91,7 @@ describe('AutoUpdate', () => {
     expect(harness.drain.drain).toHaveBeenCalledWith({
       reason: 'update',
       timeoutMs: 10_000,
-      pauseWhileLeased: true,
+      pauseWhileCalling: true,
     });
   });
 

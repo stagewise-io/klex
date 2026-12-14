@@ -2,6 +2,145 @@
 
 All notable Klex changes are documented here.
 
+## 0.49.0 (2026-12-10)
+
+### Features
+
+- route realtime work through the default session (02f0077)
+
+### Bug Fixes
+
+- keep voice delegations, capacity and calls alive under PR 474 risks (7f02cd8)
+- keep non-blocking delegation and idle delivery with Gemini Live background reasoning (61002de)
+- fall back instead of missing pickup when the voice briefing fails (bd0a8a6)
+- isolate voice memories and preserve visual context (d5a903e)
+- isolate realtime caller context and call lifecycle (b0e83ed)
+- prevent interrupt loops and stale video replay (c497de6)
+- address realtime bridge review findings (f0e40a6)
+- keep Gemini Live reasoning state consistent across interrupts and idle switches (c377874)
+- send the required Gemini Live thinking level for extended-thinking models (146a286)
+
+### Other Changes
+
+- reproduce PR 474 voice merge risks (7ffc355)
+
+## 0.48.0 (2026-12-09)
+
+### Features
+
+- strengthen system prompt data integrity and compaction state (f405d2d)
+
+### Bug Fixes
+
+- gate undecodable image passthrough on declared maxBytes only (5936fa9)
+- pass through only images the local decoder rejects (5f0cfae)
+- send locally undecodable images to models declaring their type (3f02a24)
+- compact past images no decoder can read (b328994)
+- refuse only citation links in memory fact text (b01a5ea)
+
+### Other Changes
+
+- note canDecodeImage failure classification trade-off (ca619cd)
+- cover memory facts that contain the word history (81d8055)
+
+## 0.47.3 (2026-12-09)
+
+### Bug Fixes
+
+- stop replaying expired readAttachment URLs (530e023)
+
+## 0.47.2 (2026-12-09)
+
+### Bug Fixes
+
+- keep unreadable images and oversized requests from reaching providers (36b9fda)
+
+## 0.47.1 (2026-12-08)
+
+### Bug Fixes
+
+- repair tool calls in userless history and describe omitted inputs accurately (ee7bad3)
+- bound parsed tool arguments and multi-part tool results as a whole (d52049a)
+- keep the raw arguments of a repaired tool call in its error text (fe5a939)
+- cap replayed tool calls and results at the provider length limit (c78c6b0)
+- repair replayed tool-call arguments that are not a JSON object (fe47a64)
+
+## 0.47.0 (2026-12-08)
+
+### Features
+
+- add platform-admin diagnostics access to bot issues and debug log (c851c15)
+- report every bot error as a fingerprinted klex.bot_issue (43a9e92)
+
+### Bug Fixes
+
+- drop landed lines from retries and stop diagnostics writes after close (ddfd581)
+- hold unwritten issue counts, order late lines by time and report unavailable Cloud keys as 503 (1874b6a)
+- keep oversized and dropped issue lines countable and avoid duplicate retries (9a2250e)
+- keep diagnostics lines until written and repair partial tails (1f32a3b)
+- symbolicate Windows executable paths with spaces (53a1501)
+- gate free-text issue reasons and symbolicate executable frames (038478e)
+- scrub unquoted authorization and client_assertion fields (1fe9d45)
+- address bot issue review feedback (ce86910)
+- keep bot issue scopes, cause JSON and MCP causes intact (45278f0)
+- report deadline-capped instinct attempts as timeout (f42b1b3)
+- read memory notes and skills re-saved with CRLF or a BOM (7697937)
+
+### Other Changes
+
+- history writes survive a throwing bot issue sink (24e15ad)
+- organize generation-runner imports (33bf028)
+- format expected todo ids as YAML scalars (e1d12d0)
+- press Ink keys only after mounted input handlers attach (2994ab3)
+
+## 0.46.0 (2026-12-07)
+
+### Features
+
+- let memory writer expand activity previews (19ec653)
+- catalog Claude 5.5, Claude Fable 5.2 and Gemini 4 models (d484956)
+- catalog GPT-6.2 Sol and Astra (27570a6)
+
+### Bug Fixes
+
+- exempt configured tools' temporary file links from the public-data warning (76556e5)
+- show saved structured setup values in editable form (cf76fd9)
+- clear provider form validation on final submit (2280368)
+- mount provider setup inputs with their field value (4f4cf57)
+- catalog Gemini 4 Argon as deprecated with full metadata (bdc9acc)
+- leave deprecated Gemini 4 Argon to the family rule (6e9a0bd)
+- cap audio chunk overlap at maxLengthSeconds and report out-of-range listenAudio windows (KLEX-119) (0c713a9)
+- chunk long audio recordings for full-duration listening (KLEX-119) (3054141)
+
+### Other Changes
+
+- include audio chunking exports in context-compaction audio mock (KLEX-119) (39276be)
+
+## 0.45.0 (2026-12-06)
+
+### Features
+
+- add autobiographical self memory MVP and soul guardrails (KLEX-105) (2475750)
+- update Mistral, DeepSeek, and open-model vision catalogs (KLEX-95) (5cfceda)
+- publish static voice previews and remove generated previews (08abdf9)
+
+### Bug Fixes
+
+- skip replay repair for overflow, auth and quota failures (88bda07)
+- tighten replay repair triggers (3a61f25)
+- repair unreplayable Responses history before falling back (d37ed6b)
+- cap the GPT-Live underrun margin at one 120 ms step (29123fb)
+- keep GPT-Live playback smooth through stalls and late deltas (b5426b8)
+- preserve over-limit tag check on mergeEntities while capping self create/update tags (KLEX-105) (0e4e47e)
+- cap reserved self entity tags at 20 (KLEX-105) (0c20cd2)
+- keep self memory cache-safe through diffs (f5e2ce1)
+- cover versioned mistral-large-4 model IDs (KLEX-95) (3e82d80)
+
+### Other Changes
+
+- describe replayed Responses state handling (cc4f7b6)
+- qualify GPT-Live playout bounds by the underrun margin (9a085d6)
+
 ## 0.44.0 (2026-12-02)
 
 ### Features

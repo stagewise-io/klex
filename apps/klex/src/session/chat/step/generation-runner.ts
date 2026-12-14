@@ -24,20 +24,21 @@ import {
   isContextOverflowError,
 } from '@/utils/llm';
 
-import type {
-  StepCompleteEvent,
-  ToolCallInfo,
-} from '../extensions/extension-api';
+import type { ToolCallInfo } from '../extensions/extension-api';
 import type { ExtendedUIMessage } from '../message-types';
 import type { AgentTools } from '../tools';
 import type { ModelFallbackManager } from '../utils/model-fallback-manager';
 import {
   extractMissingOpenAIItemId,
+  extractReplayFailureCode,
   stripOpenAIItemReferences,
+  stripResponsesReplay,
 } from '../utils/repair-missing-item-references';
 import { repairPartialMessage } from '../utils/repair-partial-message';
+import { stampMessageProducer } from '../utils/replay-scope';
 import { runStreamedGeneration } from '../utils/run-streamed-generation';
 import { startChildSpan } from '../utils/tracing';
+import type { StepResult } from './step';
 import {
   resolveStreamDeadlines,
   type StreamDeadlines,
@@ -94,6 +95,11 @@ export interface GenerationRunnerDependencies {
    * Base system prompt forwarded to each generation attempt.
    */
   basePrompt: string;
+  /**
+   * Context window of the resolved model in tokens. A request clearly
+   * larger is refused locally as a context overflow.
+   */
+  contextSize?: number;
 }
 
 /** Outcome of a single generation attempt inside the retry loop. */
@@ -141,11 +147,13 @@ type CoarseOutcome =
 export class GenerationRunner {
   private generationAbortController: AbortController | null = null;
   private toolDispatcher: ToolDispatcher | null = null;
+  private repairedMissingItems = false;
+  private repairedReplay = false;
 
   constructor(private readonly deps: GenerationRunnerDependencies) {}
 
-  async run(): Promise<StepCompleteEvent> {
-    const { stepSpan, fallbackManager, messages } = this.deps;
+  async run(): Promise<StepResult> {
+    const { stepSpan, fallbackManager } = this.deps;
     const allowEmptyStop =
       this.deps.allowEmptyStop ?? this.isPostToolContinuation();
     let emptyStop = false;
@@ -178,13 +186,13 @@ export class GenerationRunner {
     let forceNextStep = false;
     let fatalError = false;
     let generationFailure: GenerationFailure | null = null;
+    let generationCause: unknown;
     let fatalErrorReason: string | null = null;
     let generationFailed = false;
     let modelFallbackOccurred = false;
     let requestRejected = false;
     let salvagedRejection = false;
     let contextOverflow = false;
-    let repairedMissingItems = false;
 
     const model = this.deps.model;
     let lastUsage: LanguageModelUsage | null = null;
@@ -255,6 +263,9 @@ export class GenerationRunner {
           compacted: this.deps.compacted,
           extensionSystemPromptParts: this.deps.extensionSystemPromptParts,
           basePrompt: this.deps.basePrompt,
+          ...(this.deps.contextSize !== undefined && {
+            contextSize: this.deps.contextSize,
+          }),
           ...(this.deps.providerOptions !== undefined && {
             providerOptions: this.deps.providerOptions,
           }),
@@ -300,7 +311,7 @@ export class GenerationRunner {
             allowEmptyStop &&
             response.finishReason === 'stop' &&
             response.message.parts.length === 0;
-          if (!emptyStop) messages.push(response.message);
+          if (!emptyStop) this.pushMessage(response.message);
           fallbackManager.recordSuccessfulGeneration();
           lastUsage = response.usage;
           lastFinishReason = response.finishReason;
@@ -316,26 +327,16 @@ export class GenerationRunner {
             !stalledBeforeOutput(stall) &&
             response.message !== null &&
             response.message.parts.length > 0;
-          if (!isAborted && !hasContent && !repairedMissingItems) {
-            const missingItemId = extractMissingOpenAIItemId(responseError);
-            if (
-              missingItemId !== null &&
-              stripOpenAIItemReferences(messages, this.deps.modelMessages)
-            ) {
-              repairedMissingItems = true;
-              latestMessage = null;
-              generationFailure = null;
-              stepSpan.addEvent('step.missing_item_repaired', {
-                'generation.attempt': attempt,
-                'generation.modelId': currentModelId,
-                'error.missingItemId': missingItemId,
-              });
-              this.deps.logger.warn(
-                { attempt, modelId: currentModelId, missingItemId },
-                'Provider reported missing OpenAI item reference — stripped item references from history and retrying generation',
-              );
-              continue;
-            }
+          if (
+            !isAborted &&
+            !stall &&
+            !hasUsableOutput(response.message) &&
+            this.repairReplayedItems(responseError, attempt, currentModelId)
+          ) {
+            latestMessage = null;
+            generationFailure = null;
+            generationCause = undefined;
+            continue;
           }
           const classification =
             stall || response.finishReason === 'error'
@@ -344,12 +345,14 @@ export class GenerationRunner {
           lastClassification = classification;
           contextOverflow =
             classification !== null && isContextOverflowError(responseError);
-          if (!isAborted && !classification?.isAbort)
+          if (!isAborted && !classification?.isAbort) {
             generationFailure = summarizeGenerationFailure(
               responseError,
               this.deps.modelContext,
               classification?.reason,
             );
+            generationCause = responseError;
+          }
           const coarse = this.decideOutcome(
             classification,
             hasContent,
@@ -378,36 +381,28 @@ export class GenerationRunner {
           !stalledBeforeOutput(stall) &&
           latestMessage !== null &&
           latestMessage.parts.length > 0;
-        if (!isAborted && !hasContent && !repairedMissingItems) {
-          const missingItemId = extractMissingOpenAIItemId(e);
-          if (
-            missingItemId !== null &&
-            stripOpenAIItemReferences(messages, this.deps.modelMessages)
-          ) {
-            repairedMissingItems = true;
-            latestMessage = null;
-            generationFailure = null;
-            stepSpan.addEvent('step.missing_item_repaired', {
-              'generation.attempt': attempt,
-              'generation.modelId': currentModelId,
-              'error.missingItemId': missingItemId,
-            });
-            this.deps.logger.warn(
-              { attempt, modelId: currentModelId, missingItemId },
-              'Provider reported missing OpenAI item reference — stripped item references from history and retrying generation',
-            );
-            continue;
-          }
+        if (
+          !isAborted &&
+          !stall &&
+          !hasUsableOutput(latestMessage) &&
+          this.repairReplayedItems(e, attempt, currentModelId)
+        ) {
+          latestMessage = null;
+          generationFailure = null;
+          generationCause = undefined;
+          continue;
         }
         const classification = classifyGenerationError(e);
         lastClassification = classification;
         contextOverflow = !classification.isAbort && isContextOverflowError(e);
-        if (!isAborted && !classification.isAbort)
+        if (!isAborted && !classification.isAbort) {
           generationFailure = summarizeGenerationFailure(
             e,
             this.deps.modelContext,
             classification.reason,
           );
+          generationCause = e;
+        }
         const coarse = this.decideOutcome(
           classification,
           hasContent,
@@ -468,6 +463,7 @@ export class GenerationRunner {
     if (requestRejected) {
       return {
         generationFailure,
+        generationCause,
         shouldContinue: true,
         forceNextStep: false,
         fatalError: false,
@@ -493,6 +489,7 @@ export class GenerationRunner {
       );
       return {
         generationFailure,
+        generationCause,
         shouldContinue: false,
         forceNextStep: false,
         fatalError: false,
@@ -537,6 +534,7 @@ export class GenerationRunner {
 
     return {
       generationFailure,
+      generationCause,
       shouldContinue: !emptyStop,
       forceNextStep,
       fatalError,
@@ -555,6 +553,62 @@ export class GenerationRunner {
       requestRejected: salvagedRejection,
       ...(contextOverflow && { contextOverflow: true }),
     };
+  }
+
+  private pushMessage(message: ExtendedUIMessage): void {
+    stampMessageProducer(message, this.deps.modelContext);
+    this.deps.messages.push(message);
+  }
+
+  /**
+   * Heals history that the provider cannot replay before any output was
+   * produced, so the same model can be retried once instead of falling back
+   * with the same poisoned history. A missing item id first strips only item
+   * references; a failure that replayed state can cause (such as reasoning
+   * encrypted by another deployment) strips all replayable reasoning and
+   * item ids. Each repair runs at most once per step, and only when it
+   * actually removed something.
+   */
+  private repairReplayedItems(
+    error: unknown,
+    attempt: number,
+    modelId: string,
+  ): boolean {
+    const { messages, modelMessages, stepSpan, logger } = this.deps;
+    if (!this.repairedMissingItems) {
+      const missingItemId = extractMissingOpenAIItemId(error);
+      if (
+        missingItemId !== null &&
+        stripOpenAIItemReferences(messages, modelMessages)
+      ) {
+        this.repairedMissingItems = true;
+        stepSpan.addEvent('step.missing_item_repaired', {
+          'generation.attempt': attempt,
+          'generation.modelId': modelId,
+          'error.missingItemId': missingItemId,
+        });
+        logger.warn(
+          { attempt, modelId, missingItemId },
+          'Provider reported missing OpenAI item reference — stripped item references from history and retrying generation',
+        );
+        return true;
+      }
+    }
+    if (this.repairedReplay || isContextOverflowError(error)) return false;
+    const code = extractReplayFailureCode(error);
+    if (code === null || !stripResponsesReplay(messages, modelMessages))
+      return false;
+    this.repairedReplay = true;
+    stepSpan.addEvent('step.replayed_items_repaired', {
+      'generation.attempt': attempt,
+      'generation.modelId': modelId,
+      'error.code': code,
+    });
+    logger.warn(
+      { attempt, modelId, code },
+      'Provider failed before output while history replayed reasoning or item ids — stripped them from history and retrying generation on the same model',
+    );
+    return true;
   }
 
   private isPostToolContinuation(): boolean {
@@ -670,7 +724,7 @@ export class GenerationRunner {
     message: ExtendedUIMessage | null,
     trigger: string,
   ): GenerationOutcome {
-    const { stepSpan, fallbackManager, messages } = this.deps;
+    const { stepSpan, fallbackManager } = this.deps;
 
     if (classification) {
       stepSpan.setAttribute('step.errorClassification', classification.reason);
@@ -691,7 +745,7 @@ export class GenerationRunner {
         if (message && message.parts.length > 0) {
           const salvaged = this.traceMessageRepair(message, trigger, attempt);
           if (salvaged) {
-            messages.push(message);
+            this.pushMessage(message);
             stepSpan.setAttribute('step.salvaged', true);
           }
         }
@@ -706,7 +760,7 @@ export class GenerationRunner {
         if (message) {
           const salvaged = this.traceMessageRepair(message, trigger, attempt);
           if (salvaged) {
-            messages.push(message);
+            this.pushMessage(message);
             stepSpan.setAttribute('step.salvaged', true);
           } else {
             stepSpan.setAttribute('step.salvageFailed', true);
@@ -816,6 +870,24 @@ function extractToolCalls(message: ExtendedUIMessage | null): ToolCallInfo[] {
     toolCalls.push(info);
   }
   return toolCalls;
+}
+
+/**
+ * Whether a failed attempt produced anything worth keeping. Step boundaries
+ * and empty text or reasoning blocks opened before a `response.failed` event
+ * are not output, so they must not block a history repair.
+ */
+function hasUsableOutput(message: ExtendedUIMessage | null): boolean {
+  return (
+    message?.parts.some(
+      (part) =>
+        part.type !== 'step-start' &&
+        !(
+          (part.type === 'text' || part.type === 'reasoning') &&
+          part.text.length === 0
+        ),
+    ) ?? false
+  );
 }
 
 /**

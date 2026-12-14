@@ -10,6 +10,7 @@ import {
   renderBlockSegments,
 } from '@/session/chat/utils/history-view';
 
+import { audioHandler } from './audio';
 import {
   type ContextDataContent,
   inferMimeType,
@@ -45,7 +46,14 @@ export {
 // ---------------------------------------------------------------------------
 
 /** Ordered list of handlers. First match wins. Text is the fallback. */
-const handlers: ResourceHandler[] = [imageHandler, jsonHandler, textHandler];
+export { audioHandler, imageHandler };
+
+const handlers: ResourceHandler[] = [
+  audioHandler,
+  imageHandler,
+  jsonHandler,
+  textHandler,
+];
 
 function findHandler(mimeType: string | undefined): ResourceHandler {
   for (const handler of handlers) {

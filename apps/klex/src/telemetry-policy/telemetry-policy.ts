@@ -28,6 +28,7 @@ const ADVANCED_STRING_SPAN_ATTRIBUTES = new Set([
   'klex.provider.error.code',
   'klex.provider.error.type',
   'klex.provider.error.status',
+  'klex.provider.error.param',
   // Klex model/provider identity
   'klex.model.provider_type',
   'klex.model.provider_id',
@@ -103,6 +104,7 @@ export const TELEMETRY_EVENT_LOG_NAMES: readonly string[] = Object.freeze([
   'operation.retried',
   'tool.call_completed',
   'model.call_completed',
+  'klex.bot_issue_resolved',
 ]);
 
 export interface TelemetryPolicySnapshot {

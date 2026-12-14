@@ -58,6 +58,10 @@ export class GeminiLiveVideoInput implements RealtimeVideoInput {
     if (this.connected && this.sendFrame(frame)) this.framesSent += 1;
   }
 
+  clear(): void {
+    this.latest = undefined;
+  }
+
   async describe(text: string): Promise<void> {
     const trimmed = text.trim();
     if (this.closed || !trimmed) return;

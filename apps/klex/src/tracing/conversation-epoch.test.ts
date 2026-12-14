@@ -175,6 +175,9 @@ describe('isBackgroundHousekeepingExtension', () => {
       isBackgroundHousekeepingExtension('io.stagewise/episode-summary'),
     ).toBe(true);
     expect(isBackgroundHousekeepingExtension('episode-summary')).toBe(true);
+    expect(isBackgroundHousekeepingExtension('core:realtime-briefing')).toBe(
+      true,
+    );
     expect(isBackgroundHousekeepingExtension('core:instinct-classifier')).toBe(
       true,
     );

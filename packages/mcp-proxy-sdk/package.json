@@ -47,8 +47,7 @@
     "README.md"
   ],
   "publishConfig": {
-    "access": "public",
-    "provenance": false
+    "access": "public"
   },
   "scripts": {
     "clean": "node clean.mjs",

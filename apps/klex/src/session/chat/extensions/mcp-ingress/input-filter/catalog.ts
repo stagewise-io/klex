@@ -7,6 +7,13 @@ import { headText } from '@/shared-utilities/text';
 export const selectionSchema = z.strictObject({
   keep: z.array(z.array(z.string()).max(16)).max(128),
 });
+/**
+ * Requested from the model without length limits: Gemini rejects nested array
+ * bounds as too many decoding states. `compile` enforces `selectionSchema`.
+ */
+export const selectionOutputSchema = z.strictObject({
+  keep: z.array(z.array(z.string())),
+});
 export const planSchema = z.strictObject({
   version: z.literal(1),
   identity: z.boolean().optional(),

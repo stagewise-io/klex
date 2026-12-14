@@ -11,7 +11,7 @@
   text-align: center;
 }
 
-/* End the floor halfway between the next-section link and the viewport edge. */
+/* End the floor halfway between the testimonials and the hero's bottom edge. */
 .new-hero::before,
 .new-hero::after {
   content: "";
@@ -133,30 +133,8 @@
 
 /* Reserve scene space without pushing the team below a laptop viewport. */
 .new-hero-mount {
+  flex-grow: 1;
   min-height: clamp(180px, 30svh, 320px);
-}
-
-.new-hero-next {
-  opacity: var(--hero-next-opacity, 1);
-  position: relative;
-  z-index: 3;
-  margin-top: auto;
-  border-color: color-mix(in oklab, var(--foreground) 20%, transparent);
-  border-radius: 9999px;
-  background-color: color-mix(in oklab, var(--background) 60%, transparent);
-  backdrop-filter: blur(12px);
-}
-
-/* Rises in like "Meet Klex Bots" when the team starts using its apps. */
-.new-hero:not(.has-apps) .new-hero-next,
-.new-hero-next[inert] {
-  visibility: hidden;
-}
-
-.new-hero.has-apps .new-hero-next {
-  animation:
-    new-fade-in 200ms ease-out both,
-    new-rise 550ms cubic-bezier(0.215, 0.61, 0.355, 1) both;
 }
 
 /* The grid is a floor of square tiles. The camera starts flat on the ground,
@@ -323,19 +301,6 @@
   z-index: 50;
 }
 
-@keyframes new-fade-in {
-  from {
-    opacity: 0;
-  }
-}
-
-/* Uses translate so the hover transform can still apply. */
-@keyframes new-rise {
-  from {
-    translate: 0 45%;
-  }
-}
-
 @keyframes new-reveal {
   from {
     opacity: 0;
@@ -382,23 +347,9 @@
   }
 }
 
-/* On short screens, prioritize the team and readable app previews. The
-   secondary story link remains available immediately below the hero. */
-@media (max-height: 720px) {
-  .new-hero {
-    margin-bottom: 4rem;
-  }
-  .new-hero-next {
-    position: absolute;
-    top: calc(100% + 1rem);
-    margin-top: 0;
-  }
-}
-
 @media (prefers-reduced-motion: reduce) {
   .new-hero.has-walk .new-description,
-  .new-hero.has-walk .new-hero-cta,
-  .new-hero.has-apps .new-hero-next {
+  .new-hero.has-walk .new-hero-cta {
     animation: none;
   }
   .new-hero h1,

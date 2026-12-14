@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { encodingCases, encodingErrors } from './encoding.fixture';
 
+import { encodingCases, encodingErrors } from './encoding.fixture';
 import {
   createQuickJsRuntime,
   type PersistentQuickJsRuntime,
@@ -30,6 +30,7 @@ describe('QuickJS error ownership', () => {
       snapshot: { namespaces: [] },
       deadline: Date.now() + 5_000,
       maximumOutputBytes: 262_144,
+      maximumImageBytes: 4 * 1024 * 1024,
       request,
     });
   }

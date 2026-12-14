@@ -1,0 +1,62 @@
+.support-header {
+  display: flex;
+  padding: 1.25rem var(--page-inline);
+}
+
+.support-main {
+  display: flex;
+  justify-content: center;
+  padding: clamp(2rem, 8vh, 6rem) var(--page-gutter) 4rem;
+}
+
+.support-card {
+  width: 100%;
+  max-width: 30rem;
+}
+
+.support-card h1 {
+  margin: 0 0 1.25rem;
+  font-family: "Fraunces", Georgia, serif;
+  font-size: clamp(2.75rem, 12vw, 4rem);
+  font-weight: 500;
+  letter-spacing: -0.045em;
+  line-height: 0.98;
+  text-wrap: balance;
+}
+
+.support-lead {
+  margin: 0 0 2rem;
+  color: var(--muted-foreground);
+  font-size: 1.125rem;
+  line-height: 1.6;
+}
+
+.support-email {
+  height: auto;
+  padding: 0.875rem 1.5rem;
+  border-radius: 999px;
+  font-size: 1rem;
+}
+
+.support-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1.5rem;
+  margin: 2.5rem 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.support-legal {
+  margin: 2rem 0 0;
+  color: var(--muted-foreground);
+  font-size: 0.8125rem;
+  line-height: 1.5;
+}
+
+.support-links a,
+.support-legal a {
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 0.25em;
+}

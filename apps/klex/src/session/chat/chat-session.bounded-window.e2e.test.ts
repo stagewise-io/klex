@@ -171,9 +171,7 @@ interface Internals {
   instanceId: string;
   messages: ExtendedUIMessage[];
   idleCheckpointApply: Promise<void> | null;
-  laneSuspended: boolean;
   flushPendingImmediate: () => void;
-  resumeGenerationLane: () => void;
 }
 
 function internals(session: ChatSessionHandle): Internals {
@@ -242,6 +240,54 @@ function stateParts(message: ExtendedUIMessage | undefined) {
 }
 
 describe('default session bounded window (end to end)', () => {
+  it('records passive voice evidence safely across checkpoint application and restart', async () => {
+    const dataDirectory = await mkdtemp(
+      join(tmpdir(), 'klex-voice-checkpoint-'),
+    );
+    directories.push(dataDirectory);
+    const history = await openHistory(dataDirectory);
+    const blocker = blockingHook();
+    const checkpointProducer = producer({ onCheckpointApplying: blocker.hook });
+    const first = createSession(dataDirectory, history, [
+      checkpointProducer.factory,
+    ]);
+    await first.start();
+    const state = internals(first);
+    state.messages.push(...turn(0), ...turn(1));
+    state.flushPendingImmediate();
+    checkpointProducer.deps().checkpoints.commit({
+      coversThroughMessageId: 'a0',
+      summary: 'Prior work',
+    });
+    await blocker.waitUntilBlocked();
+    const observation: ExtendedUIMessage = {
+      id: 'voice-during-checkpoint',
+      role: 'user',
+      parts: [
+        {
+          type: 'data-context',
+          data: {
+            sourceEnv: 'realtime-bridge',
+            metadata: { callId: 'call', kind: 'observation' },
+            content: [{ type: 'text', text: 'Passive caller evidence' }],
+          },
+        },
+      ],
+    };
+    first.recordRealtimeObservation(observation);
+    expect(
+      first.getMessages().some((message) => message.id === observation.id),
+    ).toBe(false);
+    blocker.release();
+    await settleIdleApply(state);
+    expect(first.getMessages().at(-1)).toEqual(observation);
+    await first.close();
+    const second = createSession(dataDirectory, history, []);
+    await second.start();
+    expect(second.getMessages().at(-1)).toEqual(observation);
+    await second.close();
+  });
+
   it('keeps the window bounded, logs everything, and restores the same window', async () => {
     const dataDirectory = await mkdtemp(join(tmpdir(), 'klex-bounded-e2e-'));
     directories.push(dataDirectory);
@@ -333,37 +379,6 @@ describe('default session bounded window (end to end)', () => {
       ...answers,
       `answer ${TURNS}`,
     ]);
-  });
-
-  it('applies a checkpoint committed during a lease once the lane resumes', async () => {
-    const dataDirectory = await mkdtemp(join(tmpdir(), 'klex-bounded-e2e-'));
-    directories.push(dataDirectory);
-    const history = await openHistory(dataDirectory);
-    const checkpointProducer = producer();
-    const session = createSession(dataDirectory, history, [
-      checkpointProducer.factory,
-    ]);
-    await session.start();
-    const state = internals(session);
-    state.messages.push(...turn(0), ...turn(1));
-    state.flushPendingImmediate();
-
-    state.laneSuspended = true;
-    const result = checkpointProducer.deps().checkpoints.commit({
-      coversThroughMessageId: 'a0',
-      summary: 'summary through turn 0',
-    });
-    expect(result).toEqual({ status: 'pending' });
-    expect(state.idleCheckpointApply).toBeNull();
-    expect(state.messages.map((m) => m.id)).toEqual(['u0', 'a0', 'u1', 'a1']);
-
-    state.resumeGenerationLane();
-    await state.idleCheckpointApply;
-    expect(isCheckpointHeader(state.messages[0])).toBe(true);
-    expect(state.messages.slice(1).map((m) => m.id)).toEqual(['u1', 'a1']);
-
-    await session.close();
-    await history.flush();
   });
 
   it('applies a checkpoint committed during an idle apply without a turn', async () => {

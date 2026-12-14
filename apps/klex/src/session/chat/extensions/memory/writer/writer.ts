@@ -62,7 +62,7 @@ import {
   maskSecrets,
   skillReadResult,
 } from './tools';
-import { writerView } from './view';
+import { writerDetailView, writerView } from './view';
 
 // Enabling memory on an existing bot must not replay its whole history on the user's budget.
 const FIRST_RUN_MAX_AGE_MS = 21 * 24 * 60 * 60_000;
@@ -74,6 +74,7 @@ const OPENED_MEMORY_CHARACTERS = 30_000;
 const SKILL_FILE = /^skills\/(.+)\/SKILL\.md$/;
 const LEARNING_CONTEXT_CHARACTERS = 30_000;
 const LEARNING_CONTEXT_MESSAGES = 12;
+const LEARNING_DETAIL_CHARACTERS = 240_000;
 const MAX_LEARNING_JOBS = 8;
 const MAX_LEARNING_RESULTS = 20;
 const MAX_LEARNING_OPERATIONS = 40;
@@ -84,7 +85,7 @@ const LEARNING_MAX_TOOL_CALLS = 40;
 type SourceSnapshot = Pick<
   ActivityPage,
   'text' | 'startedAt' | 'platforms' | 'truncated'
->;
+> & { detail?: { text: string; truncated: boolean } };
 interface LearningJob {
   id: string;
   status: 'queued' | 'running' | 'completed' | 'failed' | 'cancelled';
@@ -395,6 +396,7 @@ class MemoryWriterExtension implements Extension {
     const blocks: string[] = [];
     const sources = new Map<string, SourceSnapshot>();
     let remaining = LEARNING_CONTEXT_CHARACTERS;
+    let detailRemaining = LEARNING_DETAIL_CHARACTERS;
     let contextTruncated = recent.length < history.length;
     for (const message of [...fitted].reverse()) {
       const rendered = renderFittedMessage(message).text;
@@ -408,8 +410,22 @@ class MemoryWriterExtension implements Extension {
       blocks.unshift(block);
       // Only actually rendered records can be cited, including not-yet-persisted messages.
       const original = recent.find(({ id }) => id === message.id);
+      // Freeze detail now: queued learning must not read a later message revision.
+      const detailMessage =
+        original && detailRemaining > 0
+          ? writerDetailView([original]).messages[0]
+          : undefined;
+      const detailText = detailMessage
+        ? renderFittedMessage(detailMessage).text
+        : '';
+      const detail = {
+        text: detailText.slice(0, detailRemaining),
+        truncated: detailText.length > detailRemaining || !detailMessage,
+      };
+      detailRemaining -= detail.text.length;
       sources.set(message.id, {
         text: rendered,
+        detail,
         startedAt: null,
         platforms: original?.parts.flatMap((part) =>
           part.type === 'data-context' ? [part.data.sourceEnv] : [],

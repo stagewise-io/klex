@@ -21,9 +21,12 @@ import type {
   PreparedInferenceContext,
   PreparedInferenceContextHandle,
   RealtimeCommitEvent,
+  RealtimeConversationAttachment,
+  RealtimeDelivery,
 } from '@/session/interaction';
 import {
   appendExternalInteractionContext,
+  createInteraction,
   SessionInteractionLease,
 } from '@/session/interaction';
 import type {
@@ -33,6 +36,8 @@ import type {
   RealtimeVideoInput,
 } from '@/session/realtime/model-session';
 import { DEFAULT_SESSION_ID } from '@/session/types';
+
+import { deliveryEnvelope } from './delegation';
 
 interface Deferred<T> {
   promise: Promise<T>;
@@ -305,6 +310,7 @@ class DeterministicEchoProcessorModule implements DeterministicEchoProcessor {
   /** Discards frames; tests only check its wiring. */
   readonly videoInput: RealtimeVideoInput = {
     maxFps: 1,
+    clear: () => {},
     write: async () => {},
     describe: async () => {},
   };
@@ -333,6 +339,10 @@ class DeterministicEchoProcessorModule implements DeterministicEchoProcessor {
 
   get receivedUpdates(): readonly InteractionUpdateEnvelope[] {
     return this.updates;
+  }
+
+  async sendDelivery(update: RealtimeDelivery): Promise<void> {
+    this.updates.push(deliveryEnvelope(update));
   }
 
   get receivedToolResults(): readonly InteractionToolResult[] {
@@ -516,6 +526,34 @@ class DeterministicConversationHostModule
     output: { ok: true },
   });
   private nextId = 0;
+  private readonly interaction = createInteraction();
+
+  async attachRealtime(
+    request: InteractionLeaseRequest,
+  ): Promise<RealtimeConversationAttachment> {
+    if (this.acquisitionError) throw this.acquisitionError.error;
+    this.acquired.push(request);
+    await waitForAcquisitionTurn(request.signal);
+    this.interaction.registerEndpoint(() => undefined);
+    const attachment = this.interaction.attach(
+      `${request.namespace}:${request.externalSessionId}`,
+    );
+    return {
+      ...attachment,
+      bootstrap: async () => ({
+        context: {
+          ...DETERMINISTIC_CONTEXT,
+          messages: appendExternalInteractionContext(
+            DETERMINISTIC_CONTEXT.messages,
+            request,
+          ),
+        },
+        commit() {},
+        rollback() {},
+      }),
+      record() {},
+    };
+  }
 
   get requests(): readonly InteractionLeaseRequest[] {
     return this.acquired;

@@ -82,10 +82,13 @@ const sharedOptions: BuildOptions = {
   bundle: true,
   platform: 'node',
   target: 'node26',
-  sourcemap: false,
+  // Crash frames name real functions, and line:col resolve through maps kept
+  // as a CI artifact. `external` writes no sourceMappingURL, and SEA packaging
+  // embeds only the entry and worker, so maps never ship to users.
+  sourcemap: 'external',
   minify: true,
   treeShaking: true,
-  keepNames: false,
+  keepNames: true,
   loader: {
     '.md': 'text',
     '.wasm': 'binary',

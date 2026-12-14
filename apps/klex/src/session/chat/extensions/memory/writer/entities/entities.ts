@@ -947,7 +947,10 @@ function deserialize(
   matcherUpgrade: boolean;
   formatUpgrade: boolean;
 } {
-  const match = /^---\n([\s\S]*?)\n---\n([\s\S]*)$/.exec(content);
+  // Git autocrlf, PowerShell and other editors may re-save notes with a BOM or CRLF.
+  const match = /^---\n([\s\S]*?)\n---\n([\s\S]*)$/.exec(
+    content.replace(/^\uFEFF/, '').replaceAll('\r\n', '\n'),
+  );
   if (!match?.[1] || match[2] === undefined)
     throw new Error('Missing entity frontmatter');
   const raw = parse(match[1], { maxAliasCount: 0 });

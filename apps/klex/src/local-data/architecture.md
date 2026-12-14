@@ -23,6 +23,7 @@ The composition root in `local-data-registry` contains every structured Klex-own
 | `memory-writer-state` | `extensions/io.stagewise/memory/writer-state.json` | JSON | Optional |
 | `memory-relationships` | `extensions/io.stagewise/memory/relationships.json` | JSON | Optional |
 | `soul-extension-state` | `extensions/io.stagewise/soul/state.json` | JSON | Optional |
+| `diagnostics-access` | `diagnostics/access.json` | JSON | Optional |
 
 Soul generation stores only the latest safe provider/model failure in the optional
 `soul-extension-state` JSON store. It starts at schema/compatibility 1/1 with no
@@ -43,6 +44,20 @@ Local release tags contain no release of the introducing commit `1694cc64`, and
 the latest local baseline above has no soul state store. Remote release history
 could not be verified (GitHub returned 401), so the original shape is treated as
 released and remains accepted. No migration or manual recovery is needed.
+
+Diagnostics access stores the latest grant Klex Cloud pushed through
+`PUT /v1/diagnostics/access` (`{ enabled, expiresAt, updatedAt }`) in the
+optional `diagnostics-access` JSON store. It starts at schema/compatibility 1/1
+with minimum Klex version `0.47.0` and no migrations, and preserves unknown
+fields. Without the file the deployment default applies (on for managed bots,
+off for self-hosted). The store is absent from released baseline `v0.46.0`. The
+local override lives in config: config schema 16 adds
+`disableDiagnosticsAccess` (default false) with compatibility 8 and minimum
+Klex version `0.47.0`; the 15→16 migration only adds the default, and older
+readers reject schema 16 rather than ignore the override. The rotating
+`diagnostics/debug.jsonl` and `diagnostics/issues.jsonl` logs (each with one
+`.1.jsonl` generation) are logs, not migration stores: lines carry `v: 1`,
+readers skip lines they cannot parse, and rotation discards old history.
 
 Initialization creates missing parent directories for nested stores. SQLite definitions may declare `initPragmas`, which run one by one before `initSql` only when the database is created. Settings such as `auto_vacuum` take effect only on an empty file and are never re-applied to existing stores.
 

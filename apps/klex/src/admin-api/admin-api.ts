@@ -4,6 +4,7 @@ import type { ModuleLogger, RootLogger } from '@stagewise/logger';
 
 import type { CloudConnectivity } from '@/cloud-connectivity';
 import type { Config } from '@/config';
+import type { Diagnostics, DiagnosticsTokenVerifier } from '@/diagnostics';
 import type { Introspector } from '@/introspection';
 import type { Mcp } from '@/mcp';
 import type { ModelCallLogger } from '@/model-call-logger';
@@ -26,6 +27,8 @@ export interface AdminApiDependencies {
   modelCallLogger: ModelCallLogger;
   providerRegistry: ProviderRegistry;
   cloudConnectivity: CloudConnectivity;
+  diagnostics: Diagnostics;
+  diagnosticsTokens: DiagnosticsTokenVerifier;
   sessionHistory: SessionHistory;
   skillRegistry: SkillRegistry;
   episodeSummaryLog: EpisodeSummaryLog;
@@ -57,6 +60,8 @@ class AdminApiModule implements AdminApi {
       modelCallLogger: ModelCallLogger;
       providerRegistry: ProviderRegistry;
       cloudConnectivity: CloudConnectivity;
+      diagnostics: Diagnostics;
+      diagnosticsTokens: DiagnosticsTokenVerifier;
       sessionHistory: SessionHistory;
       skillRegistry: SkillRegistry;
       episodeSummaryLog: EpisodeSummaryLog;
@@ -79,6 +84,8 @@ class AdminApiModule implements AdminApi {
       modelCallLogger: this.deps.modelCallLogger,
       providerRegistry: this.deps.providerRegistry,
       cloudConnectivity: this.deps.cloudConnectivity,
+      diagnostics: this.deps.diagnostics,
+      diagnosticsTokens: this.deps.diagnosticsTokens,
       sessionHistory: this.deps.sessionHistory,
       skillRegistry: this.deps.skillRegistry,
       episodeSummaryLog: this.deps.episodeSummaryLog,
@@ -150,6 +157,8 @@ export function createAdminApi(deps: AdminApiDependencies): AdminApi {
     modelCallLogger: deps.modelCallLogger,
     providerRegistry: deps.providerRegistry,
     cloudConnectivity: deps.cloudConnectivity,
+    diagnostics: deps.diagnostics,
+    diagnosticsTokens: deps.diagnosticsTokens,
     sessionHistory: deps.sessionHistory,
     skillRegistry: deps.skillRegistry,
     episodeSummaryLog: deps.episodeSummaryLog,

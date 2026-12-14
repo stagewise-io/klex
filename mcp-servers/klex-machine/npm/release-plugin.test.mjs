@@ -81,7 +81,7 @@ beforeEach(async () => {
       version: '0.1.0',
       license: 'Apache-2.0',
       repository: { type: 'git', url: 'https://example.invalid/klex.git' },
-      publishConfig: { access: 'public', provenance: false },
+      publishConfig: { access: 'public' },
     }),
   );
 });
@@ -182,10 +182,7 @@ test('stages every platform package and pins the launcher to them', async () => 
     assert.deepEqual(manifest.os, [platform.os]);
     assert.deepEqual(manifest.cpu, [platform.cpu]);
     assert.equal(manifest.bin, undefined);
-    assert.deepEqual(manifest.publishConfig, {
-      access: 'public',
-      provenance: false,
-    });
+    assert.deepEqual(manifest.publishConfig, { access: 'public' });
     const executable =
       platform.os === 'win32' ? 'klex-machine.exe' : 'klex-machine';
     assert.match(

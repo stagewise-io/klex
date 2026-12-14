@@ -113,6 +113,8 @@ function createFakeChild(
     restorePendingEvents: vi.fn(),
     acquireInteractionLease: vi.fn(),
     getMessages: vi.fn(() => []),
+    recordRealtimeObservation: vi.fn(),
+    prepareRealtimeContext: vi.fn(),
     getSessionInfo: vi.fn(),
     createChildSession: vi.fn(),
     waitForIdle: vi.fn(async () => true),
@@ -245,12 +247,10 @@ describe('ChatSession lifecycle', () => {
       const abortGeneration = vi.fn();
       const internals = session as unknown as {
         currentTurn: Pick<Turn, 'abortGeneration' | 'abortTools'>;
-        laneSuspended: boolean;
         inboxEventMessage: (event: unknown) => ExtendedUIMessage;
         inbox: Pick<SessionInboxBuffer, 'getEvents'>;
       };
       internals.currentTurn = { abortGeneration, abortTools: vi.fn() };
-      internals.laneSuspended = true;
       if (failedDispatch)
         vi.spyOn(internals, 'inboxEventMessage').mockImplementationOnce(() => {
           throw new Error('dispatch failed');
@@ -279,10 +279,8 @@ describe('ChatSession lifecycle', () => {
       const abortGeneration = vi.fn();
       const internals = session as unknown as {
         currentTurn: Pick<Turn, 'abortGeneration' | 'abortTools'>;
-        laneSuspended: boolean;
       };
       internals.currentTurn = { abortGeneration, abortTools: vi.fn() };
-      internals.laneSuspended = true;
       session.inbox.sendMessage(
         {
           id: 'native',

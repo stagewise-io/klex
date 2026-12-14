@@ -8,14 +8,17 @@ import {
 } from 'node:fs';
 import { join } from 'node:path';
 
-import type { JSONObject } from '@ai-sdk/provider';
 import { generateText } from 'ai';
 import z from 'zod';
 
 import type { ModuleLogger, RootLogger } from '@stagewise/logger';
 
+import type { BotIssueReporter } from '@/bot-issues';
 import type { Config } from '@/config';
-import type { ProviderModelResolver } from '@/provider-registry';
+import {
+  type ProviderModelResolver,
+  resolveBackgroundGenerationOptions,
+} from '@/provider-registry';
 import { summarizeGenerationFailure } from '@/session-history/generation-health';
 
 import type { ExtendedUIMessage } from '../../message-types';
@@ -42,6 +45,7 @@ const SOUL_FILE = 'SOUL.md';
 
 /** Maximum persisted soul size, unchanged from the former writing tool. */
 const MAX_SOUL_LENGTH = 10_000;
+const MAX_OUTPUT_TOKENS = 8_192;
 const instructionsSchema = z.string().trim().max(10_000);
 
 /** Removes nested soul tags that could break the trusted prompt wrapper. */
@@ -89,14 +93,17 @@ export interface Soul {
   update(instructions: string, signal?: AbortSignal): Promise<string>;
 }
 
+const SOUL_ISSUE_SCOPE = 'soul';
+
 export interface SoulDependencies {
   logging: RootLogger;
   soulDirectory: string;
   config: Pick<Config, 'getModelSelection'>;
   modelResolver: Pick<
     ProviderModelResolver,
-    'getLanguageModel' | 'resolveModel'
+    'getLanguageModel' | 'resolveModel' | 'resolveEffort'
   >;
+  issues?: BotIssueReporter;
 }
 
 class SoulModule implements Soul {
@@ -182,6 +189,7 @@ class SoulModule implements Soul {
       }
       // A failed generation or write never truncates the existing document.
       saveSoul(this.deps.soulDirectory, content);
+      this.deps.issues?.resolve(SOUL_ISSUE_SCOPE);
       try {
         await writeSoulFailure(this.deps.soulDirectory, null);
       } catch (error) {
@@ -256,6 +264,12 @@ class SoulModule implements Soul {
         const resolved = this.deps.modelResolver.resolveModel(entry);
         providerType = resolved.providerType;
         const model = this.deps.modelResolver.getLanguageModel(entry);
+        const callOptions = resolveBackgroundGenerationOptions(
+          this.deps.modelResolver,
+          entry,
+          resolved.providerOptions,
+          MAX_OUTPUT_TOKENS,
+        );
         resolving = false;
         const result = await abortable(
           () =>
@@ -264,11 +278,9 @@ class SoulModule implements Soul {
               system,
               prompt,
               maxRetries: 0,
-              maxOutputTokens: 8_192,
+              maxOutputTokens: MAX_OUTPUT_TOKENS,
               abortSignal: attemptSignal,
-              providerOptions: resolved.providerOptions as
-                | Record<string, JSONObject>
-                | undefined,
+              ...callOptions,
               telemetry: { isEnabled: true, functionId: `soul.${operation}` },
             }),
           attemptSignal,
@@ -332,6 +344,20 @@ class SoulModule implements Soul {
   }
 
   private async persistFailure(failure: SoulFailure): Promise<void> {
+    // Provider errors may echo the prompt, so only the safe summary is reported.
+    this.deps.issues?.report({
+      kind: 'soul_failed',
+      severity: 'degraded',
+      component: 'soul',
+      scope: SOUL_ISSUE_SCOPE,
+      category: failure.category,
+      code: failure.statusCode,
+      detail: failure.reason,
+      context: {
+        providerType: failure.providerType,
+        modelId: failure.modelId,
+      },
+    });
     try {
       await writeSoulFailure(this.deps.soulDirectory, failure);
     } catch (error) {

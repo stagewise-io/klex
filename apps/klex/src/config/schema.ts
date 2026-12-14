@@ -328,6 +328,8 @@ const KLEX_CLOUD_PROTOCOLS = [
   'anthropic-messages',
   // Realtime voice (gpt-live-*) over the gateway's live session endpoint.
   'openai-live',
+  // Google's native Generative Language API, for models served only there.
+  'google-generative',
 ] as const;
 type KlexCloudProtocol = (typeof KLEX_CLOUD_PROTOCOLS)[number];
 const klexCloudSettingsSchema = z
@@ -337,6 +339,11 @@ const klexCloudSettingsSchema = z
     protocols: z
       .record(nativeModelIdSchema, z.enum(KLEX_CLOUD_PROTOCOLS))
       .optional(),
+    catalogType: z.string().min(1).max(64).optional().meta({
+      readOnly: true,
+      description:
+        'Provider type whose model catalog and effort profiles apply to these models, such as google-gemini.',
+    }),
     realtimeBaseUrl: literalUrlSchema
       .refine(
         (value) =>
@@ -729,9 +736,11 @@ const effortConfigSchema = z
     'Effort floor must not exceed ceiling',
   );
 
-/** Live application config, persisted schema version 15. */
+/** Live application config, persisted schema version 16. */
 const klexConfigSchema = z.object({
   allowAutonomousMcpServers: z.boolean().default(true),
+  /** Keeps platform-admin diagnostics reads off; Klex Cloud cannot override it. */
+  disableDiagnosticsAccess: z.boolean().default(false),
   configVersion: z.literal(2).default(2),
   officialName: z
     .string()

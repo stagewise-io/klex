@@ -508,6 +508,73 @@ describe('flat titled entities', () => {
     expect((await restart(root)).get(entity.id)).toEqual(entity);
     expect(store.conversion()).toBeNull();
   });
+  it.each([
+    ['CRLF', (text: string) => text.replaceAll('\n', '\r\n')],
+    ['BOM', (text: string) => `\uFEFF${text}`],
+    [
+      'BOM and CRLF',
+      (text: string) => `\uFEFF${text.replaceAll('\n', '\r\n')}`,
+    ],
+    [
+      'CRLF body only',
+      (text: string) => {
+        const end = text.indexOf('\n---\n') + 5;
+        return text.slice(0, end) + text.slice(end).replaceAll('\n', '\r\n');
+      },
+    ],
+  ])(
+    'reads notes re-saved with %s like Klex wrote them, without rewriting',
+    async (_, resave) => {
+      const { store, root } = await fixture();
+      const entity = await store.create(
+        { ...fields(), relatedTo: [relation('Bob', 'worksFor')] },
+        sections(),
+      );
+      const file = join(root, `${entity.id}.md`);
+      const lf = (await restart(root)).get(entity.id);
+      const resaved = resave(await readFile(file, 'utf8'));
+      await writeFile(file, resaved);
+      const loaded = (await restart(root)).get(entity.id);
+      expect(loaded).toEqual(entity);
+      expect(loaded && entityRevision(loaded)).toBe(lf && entityRevision(lf));
+      expect((await migrate(root)).get(entity.id)).toEqual(entity);
+      expect(await readFile(file, 'utf8')).toBe(resaved);
+    },
+  );
+  it('converts a legacy note with BOM and CRLF to a canonical LF note', async () => {
+    const { root } = await fixture();
+    const lf = await seed(root, `person/${legacyId}.md`, legacyNote(3));
+    const expected = (await migrate(root)).get('Alex Smith');
+    const converted = await readFile(join(root, 'Alex Smith.md'), 'utf8');
+    const { root: other } = await fixture();
+    await seed(
+      other,
+      `person/${legacyId}.md`,
+      `\uFEFF${legacyNote(3).replaceAll('\n', '\r\n')}`,
+    );
+    expect((await migrate(other)).get('Alex Smith')).toEqual(expected);
+    expect(await readFile(join(other, 'Alex Smith.md'), 'utf8')).toBe(
+      converted,
+    );
+    await expect(readFile(lf)).rejects.toMatchObject({ code: 'ENOENT' });
+  });
+  it('loads a note whose fact text contains history:', async () => {
+    const { root } = await fixture();
+    await seed(
+      root,
+      'Release Notes.md',
+      '---\nFormatVersion: 9\nTags:\n  - projects\nCreatedAt: 2026-12-01T00:00:00.000Z\nLastUpdatedAt: 2026-12-01T00:00:00.000Z\nLastReadAt: null\nLinkedIdentities: []\nLoadOn: []\nTrustScore: 2\nAuthorityScore: 5\n---\n\n## General\n\n- Release history: v1.0 in May [old](history:abc)\n',
+    );
+    expect(
+      (await restart(root)).get('Release Notes')?.sections.General,
+    ).toEqual([
+      {
+        text: 'Release history: v1.0 in May',
+        sources: [{ label: 'old', id: 'abc' }],
+        history: [],
+      },
+    ]);
+  });
   it('defines involutive inverses for every curated predicate', () => {
     for (const [predicate, inverse] of Object.entries(RELATION_INVERSES)) {
       expect(RELATION_INVERSES[inverse]).toBe(predicate);

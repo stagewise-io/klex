@@ -10,6 +10,7 @@ import type {
   InteractionToolResult,
   InteractionUpdateEnvelope,
   PreparedInferenceContext,
+  RealtimeDelivery,
 } from '@/session/interaction';
 
 export type RealtimeModelEvent =
@@ -55,6 +56,8 @@ export interface EncodedImageFrame {
  */
 export interface RealtimeVideoInput extends RealtimeSink<EncodedImageFrame> {
   readonly maxFps: number;
+  /** Discards retained frames so expired evidence cannot be replayed. */
+  clear(): void;
   /** Adds context about what is visible without requesting a response. */
   describe(text: string): Promise<void>;
 }
@@ -66,6 +69,10 @@ export interface RealtimeModelSession extends RealtimeEndpoint {
   readonly videoInput?: RealtimeVideoInput;
   readonly events: AsyncIterable<RealtimeModelEvent>;
   sendUpdate(update: InteractionUpdateEnvelope): Promise<void>;
+  sendDelivery?(
+    update: RealtimeDelivery,
+    isCurrent?: () => boolean,
+  ): Promise<void>;
   sendToolResult(result: InteractionToolResult): Promise<void>;
 }
 

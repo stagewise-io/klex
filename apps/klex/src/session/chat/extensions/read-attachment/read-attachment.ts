@@ -1,4 +1,4 @@
-import type { ModelMessage, ToolSet } from 'ai';
+import { getToolName, isToolUIPart, type ModelMessage, type ToolSet } from 'ai';
 import z from 'zod';
 
 import {
@@ -30,11 +30,13 @@ export const createReadAttachmentExt: ExtensionFactory = {
   identifier: 'io.klex/read-attachment',
   displayName: 'read-attachment',
   create: (deps) => {
-    // Degrade state for provider-rejected media, keyed by toolCallId.
+    // Degrade state for media a provider could not take, keyed by toolCallId.
     // `injected` holds files sent with the most recent generation attempt;
-    // when that step reports `requestRejected`, they move to `rejected` and
-    // are replaced by an error-text output from then on. In-memory only: after
-    // a restart there is at most one more rejected attempt before the file is
+    // when that step fails, they move to `rejected` and are replaced by an
+    // error-text output from then on. Any failure counts: URLs are often
+    // short-lived signed links, and a provider that cannot fetch one reports
+    // a generic 5xx rather than a 4xx rejection. In-memory only: after a
+    // restart there is at most one more failed attempt before the file is
     // degraded again. Persisted history is never rewritten.
     const injected = new Set<string>();
     const rejected = new Set<string>();
@@ -83,10 +85,13 @@ export const createReadAttachmentExt: ExtensionFactory = {
             : {
                 ...message,
                 parts: message.parts.map((part) =>
-                  part.type === 'dynamic-tool' &&
-                  part.toolName === 'readAttachment' &&
+                  (part.type === 'dynamic-tool' || isToolUIPart(part)) &&
+                  getToolName(part) === 'readAttachment' &&
                   part.state === 'output-available'
-                    ? { ...part, output: remoteInputUnavailable() }
+                    ? ({
+                        ...part,
+                        output: remoteInputUnavailable(),
+                      } as typeof part)
                     : part,
                 ),
               },
@@ -138,7 +143,11 @@ export const createReadAttachmentExt: ExtensionFactory = {
         );
       },
       onStepComplete: (event) => {
-        if (event.requestRejected) {
+        if (
+          event.requestRejected ||
+          event.generationFailed ||
+          event.modelFallbackOccurred
+        ) {
           for (const id of injected) rejected.add(id);
         }
         injected.clear();

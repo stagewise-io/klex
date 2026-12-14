@@ -40,6 +40,11 @@ export type GeminiLiveServerEvent =
       readonly type: 'turn-complete';
     }
   | {
+      /** Background reasoning lifecycle, independent of `turnComplete`. */
+      readonly type: 'interaction-status';
+      readonly inProgress: boolean;
+    }
+  | {
       readonly type: 'tool-call';
       readonly calls: readonly GeminiFunctionCall[];
     }
@@ -164,6 +169,17 @@ export function parseGeminiLiveServerEvents(
           });
         }
       }
+    }
+
+    // Before turn-complete, so the turn ends knowing whether reasoning continues.
+    if (
+      serverContent.interactionStatus === 'IN_PROGRESS' ||
+      serverContent.interactionStatus === 'IDLE'
+    ) {
+      events.push({
+        type: 'interaction-status',
+        inProgress: serverContent.interactionStatus === 'IN_PROGRESS',
+      });
     }
 
     if (serverContent.turnComplete === true) {

@@ -84,6 +84,32 @@ export const COMPACTION_RETRY_BASE_DELAY_MS = 30_000;
 /** Upper bound for {@link COMPACTION_RETRY_BASE_DELAY_MS} backoff. */
 export const COMPACTION_RETRY_MAX_DELAY_MS = 30 * 60_000;
 
+/**
+ * Failed overflow-forced compactions in a row after which older messages are
+ * dropped behind a checkpoint without a new summary.
+ */
+export const OVERFLOW_FALLBACK_AFTER_FAILURES = 2;
+
+/** The summary text of a checkpoint header, if it has one. */
+function checkpointSummary(
+  header: ExtendedUIMessage | undefined,
+): string | null {
+  for (const part of (header?.parts ?? []) as Array<{
+    type: string;
+    data?: unknown;
+  }>) {
+    if (
+      isDataPartOf<typeof CONTEXT_SUMMARY_KEY, { summary?: unknown }>(
+        CONTEXT_SUMMARY_KEY,
+        part,
+      ) &&
+      typeof part.data.summary === 'string'
+    )
+      return part.data.summary;
+  }
+  return null;
+}
+
 /** Rough serialized-characters-per-token ratio for raw tail sizing. */
 export const RAW_TAIL_CHARS_PER_TOKEN = 4;
 
@@ -235,6 +261,8 @@ class ContextCompactionExt implements Extension {
   private compacting = false;
   /** Set by the attempt in progress when no model produced a summary. */
   private attemptFailed = false;
+  /** Failed overflow compactions since the last checkpoint commit. */
+  private overflowFailures = 0;
   private consecutiveFailures = 0;
   /** Epoch ms before which threshold-triggered compaction stays paused. */
   private retryNotBefore = 0;
@@ -415,6 +443,59 @@ class ContextCompactionExt implements Extension {
       'Context window exceeded — forcing compaction',
     );
     await this.startCompaction('context-overflow');
+    if (this.awaitingCheckpointAnchor !== null) {
+      this.overflowFailures = 0;
+      return;
+    }
+    if (this.attemptFailed) this.overflowFailures++;
+    if (this.overflowFailures >= OVERFLOW_FALLBACK_AFTER_FAILURES)
+      this.commitUnsummarizedCheckpoint();
+  }
+
+  /**
+   * Last resort when the window no longer fits and no model can summarize
+   * it: drop older messages behind a checkpoint that keeps the previous
+   * summary and says what was lost. Without it every turn fails until an
+   * operator intervenes.
+   */
+  private commitUnsummarizedCheckpoint(): void {
+    const history = this.deps.getHistory();
+    const thresholdChars =
+      this.getCompactionThreshold() * RAW_TAIL_CHARS_PER_TOKEN;
+    const selection = selectCheckpointAnchor(
+      history,
+      thresholdChars * RAW_TAIL_THRESHOLD_RATIO,
+      thresholdChars * PINNED_TAIL_THRESHOLD_RATIO,
+    );
+    const anchorId = selection ? history[selection.anchorIndex]?.id : undefined;
+    if (!selection || anchorId === undefined) return;
+    const header = history[0];
+    const hasHeader = isCheckpointHeader(header);
+    const dropped = selection.anchorIndex + 1 - (hasHeader ? 1 : 0);
+    const note = `[${dropped} earlier messages were removed from context without a summary: the conversation no longer fit the model's context window and summarizing it failed ${this.overflowFailures} times in a row. Ask the user about anything that seems missing.]`;
+    const summary = [hasHeader ? checkpointSummary(header) : null, note]
+      .filter((part): part is string => !!part)
+      .join('\n\n');
+    const span = startChildSpan('context_compaction', {
+      attributes: {
+        'compaction.trigger': 'overflow-fallback',
+        'compaction.overflowFailures': this.overflowFailures,
+        'compaction.droppedMessages': dropped,
+      },
+    });
+    try {
+      const committed = this.commitCheckpoint(summary, anchorId, span);
+      if (committed === null) return;
+      this.awaitingCheckpointAnchor = committed;
+      this.overflowFailures = 0;
+      this.postCompactionBaseline = 0;
+      this.deps.logger.warn(
+        { anchorId, droppedMessages: dropped },
+        'Compaction keeps failing on an overflowing window — dropped older messages without a summary',
+      );
+    } finally {
+      span.end();
+    }
   }
 
   private startCompaction(
@@ -490,6 +571,7 @@ class ContextCompactionExt implements Extension {
 
   private recordAttemptOutcome(committed: boolean, span: Span | null): void {
     if (committed) {
+      this.overflowFailures = 0;
       this.consecutiveFailures = 0;
       this.retryNotBefore = 0;
       return;
@@ -633,7 +715,7 @@ class ContextCompactionExt implements Extension {
             ? (await import('../content-adaptation/content-adaptation'))
                 .adaptContent
             : null;
-          const messages = adapt
+          let messages = adapt
             ? await adapt(media, this.deps, {
                 modelId: candidate.modelId,
                 inputCapabilities:
@@ -654,7 +736,16 @@ class ContextCompactionExt implements Extension {
                   }
                 : { prompt: transcript }),
             });
-          const generated = await generate(messages);
+          let generated = await generate(messages);
+          if (!generated.success && generated.requestRejected && messages) {
+            // A rejected request with attachments is most often unreadable
+            // media; without the retry one bad image blocks compaction for good.
+            span.addEvent('compaction.retry_without_media', {
+              failureDetails: generated.failureDetails ?? '',
+            });
+            messages = undefined;
+            generated = await generate();
+          }
           result = validate(generated);
           const hasNativeMedia = messages?.some(
             (message) =>
@@ -736,6 +827,11 @@ class ContextCompactionExt implements Extension {
               },
               'Compaction failed — no model produced a summary',
             );
+            this.reportFailure(
+              fallbackResult.failureReason,
+              fallbackResult.failureDetails,
+              true,
+            );
             span.addEvent('compaction.failed', {
               reason: 'all-models-failed-including-chat',
               failureReason: fallbackResult.failureReason,
@@ -756,6 +852,11 @@ class ContextCompactionExt implements Extension {
         },
         'Compaction failed — no model produced a summary',
       );
+      this.reportFailure(
+        result.failureReason,
+        result.failureDetails,
+        usedChatFallback,
+      );
       span.addEvent('compaction.failed', {
         reason: 'all-models-failed',
         failureReason: result.failureReason,
@@ -765,6 +866,32 @@ class ContextCompactionExt implements Extension {
     }
 
     return this.commitCheckpoint(result.text, anchorId, span);
+  }
+
+  /** Shared by `reportFailure` and the resolve on a committed checkpoint. */
+  private issueScope(): string {
+    return `compaction:${this.deps.sessionContext.kind}:${this.deps.sessionContext.name}`;
+  }
+
+  /** Without a summary the window keeps growing until it overflows. */
+  private reportFailure(
+    failureReason: string,
+    failureDetails: string | undefined,
+    triedChatModels: boolean,
+  ): void {
+    this.deps.issues?.report({
+      kind: 'compaction_failed',
+      severity: 'degraded',
+      component: 'context-compaction',
+      scope: this.issueScope(),
+      category: failureReason,
+      detail: failureDetails ?? null,
+      context: {
+        sessionKind: this.deps.sessionContext.kind,
+        sessionName: this.deps.sessionContext.name,
+        triedChatModels,
+      },
+    });
   }
 
   /** Hands the summary to core; returns the anchor when it was accepted. */
@@ -791,6 +918,7 @@ class ContextCompactionExt implements Extension {
     }
 
     this.latestSummary = summary;
+    this.deps.issues?.resolve(this.issueScope());
     span.setAttribute('compaction.summaryLength', summary.length);
     span.addEvent('compaction.checkpoint_committed');
     this.deps.logger.info(

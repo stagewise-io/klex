@@ -6,6 +6,7 @@
 //! signatures; `macos.rs` and `linux.rs` hold what differs between Unixes.
 
 pub mod desktop;
+pub(crate) mod inspector;
 pub mod pty;
 
 #[cfg(target_os = "linux")]

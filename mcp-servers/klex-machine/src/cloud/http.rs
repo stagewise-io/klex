@@ -100,15 +100,21 @@ static TLS: LazyLock<Arc<rustls::ClientConfig>> = LazyLock::new(|| {
             let _ = roots.add(certificate);
         }
     }
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
     Arc::new(
-        rustls::ClientConfig::builder_with_provider(provider)
-            .with_safe_default_protocol_versions()
-            .expect("ring supports the default protocol versions")
+        client_config_builder()
             .with_root_certificates(roots)
             .with_no_client_auth(),
     )
 });
+
+/// aws-lc-rs offers the hybrid X25519MLKEM768 group first; ring has no ML-KEM.
+fn client_config_builder() -> rustls::ConfigBuilder<rustls::ClientConfig, rustls::WantsVerifier> {
+    rustls::ClientConfig::builder_with_provider(Arc::new(
+        rustls::crypto::aws_lc_rs::default_provider(),
+    ))
+    .with_safe_default_protocol_versions()
+    .expect("aws-lc-rs supports the default protocol versions")
+}
 
 pub fn tls() -> Arc<rustls::ClientConfig> {
     TLS.clone()
@@ -396,5 +402,65 @@ mod tests {
         ]))
         .unwrap();
         assert_eq!(proxied(&all, "https://cloud.example/"), None);
+    }
+
+    #[test]
+    fn negotiates_hybrid_post_quantum_key_exchange() {
+        use rustls::pki_types::{PrivateKeyDer, PrivatePkcs8KeyDer, ServerName};
+        use rustls::{ClientConnection, NamedGroup, ServerConfig, ServerConnection};
+
+        let certified = rcgen::generate_simple_self_signed(["cloud.test".to_string()]).unwrap();
+        let certificate = certified.cert.der().clone();
+        let key = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(
+            certified.signing_key.serialize_der(),
+        ));
+
+        let mut roots = RootCertStore::empty();
+        roots.add(certificate.clone()).unwrap();
+        let client_config = client_config_builder()
+            .with_root_certificates(roots)
+            .with_no_client_auth();
+        let server_config = ServerConfig::builder_with_provider(Arc::new(
+            rustls::crypto::aws_lc_rs::default_provider(),
+        ))
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .with_no_client_auth()
+        .with_single_cert(vec![certificate], key)
+        .unwrap();
+
+        let mut client = ClientConnection::new(
+            Arc::new(client_config),
+            ServerName::try_from("cloud.test").unwrap(),
+        )
+        .unwrap();
+        let mut server = ServerConnection::new(Arc::new(server_config)).unwrap();
+        let mut wire = Vec::new();
+        while client.is_handshaking() || server.is_handshaking() {
+            while client.wants_write() {
+                client.write_tls(&mut wire).unwrap();
+            }
+            server.read_tls(&mut wire.as_slice()).unwrap();
+            wire.clear();
+            server.process_new_packets().unwrap();
+            while server.wants_write() {
+                server.write_tls(&mut wire).unwrap();
+            }
+            client.read_tls(&mut wire.as_slice()).unwrap();
+            wire.clear();
+            client.process_new_packets().unwrap();
+        }
+
+        assert_eq!(
+            client
+                .negotiated_key_exchange_group()
+                .map(|group| group.name()),
+            Some(NamedGroup::X25519MLKEM768)
+        );
+        assert_eq!(
+            client.handshake_kind(),
+            Some(rustls::HandshakeKind::Full),
+            "the first ClientHello carries the hybrid key share"
+        );
     }
 }

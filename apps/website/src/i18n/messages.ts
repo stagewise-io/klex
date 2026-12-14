@@ -1,9 +1,11 @@
 import { exampleMessages } from './example-messages.ts';
 import { heroMessages } from './hero-messages.ts';
 import { resourceMessages } from './resource-messages.ts';
+import { untranslatedMessages } from './untranslated-messages.ts';
 
 // English is the source of truth. Every row must supply all eleven translations.
-// Order matches the non-English locales in i18n.ts. No spread/fallback can hide a missing translation.
+// Order matches the non-English locales in i18n.ts. No spread/fallback can hide a missing translation,
+// except the explicitly marked English placeholders in untranslated-messages.ts (TODO(KLEX-116)).
 export type Translations = readonly [
   zh: string,
   ja: string,
@@ -360,6 +362,7 @@ export const messages = {
   ...resourceMessages,
   ...exampleMessages,
   ...heroMessages,
+  ...untranslatedMessages,
   Uses: [
     '使用',
     '使用ツール',
@@ -919,6 +922,19 @@ export const messages = {
     'Правова інформація',
     'Правовая информация',
     'المركز القانوني',
+  ],
+  'Trust Center': [
+    '信任中心',
+    'トラストセンター',
+    '신뢰 센터',
+    'Trust Center',
+    'Centre de confiance',
+    'Centro de confianza',
+    'Centro de confiança',
+    'विश्वास केंद्र',
+    'Центр довіри',
+    'Центр доверия',
+    'مركز الثقة',
   ],
   Support: [
     '支持',

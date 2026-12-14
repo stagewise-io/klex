@@ -134,7 +134,10 @@ test('configures independent package roots, scopes, and tag formats', () => {
       pluginOptions(config, '@semantic-release/npm').pkgRoot,
       packageRoot,
     );
-    assert.ok(config.plugins.includes('@semantic-release/github'));
+    assert.deepEqual(pluginOptions(config, '@semantic-release/github'), {
+      successComment: false,
+      releasedLabels: false,
+    });
     if (scope.startsWith('mcp-extension-')) {
       const npmIndex = config.plugins.findIndex(
         (plugin) =>

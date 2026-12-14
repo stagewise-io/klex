@@ -30,11 +30,25 @@ import {
 // --- mocks ---
 
 vi.mock('../audio-input-optimizer/audio-processing', () => ({
+  CHUNK_DURATION_SECONDS: 120,
   cache: new Map(),
   descriptionCache: new Map(),
   inflightDescriptions: new Map(),
+  isFfmpegAvailable: () => true,
+  probeAudio: vi.fn(async () => 1),
+  formatAudioTimestamp: () => '00:01',
+  optimizeAudioChunks: vi.fn(async (_buffer, part) => [
+    {
+      part: { ...part, mediaType: 'audio/wav' },
+      startSeconds: 0,
+      endSeconds: 1,
+      totalDurationSeconds: 1,
+    },
+  ]),
   resolveEffectiveAudio: (caps: { audio?: object } | undefined) => ({
     supports: caps?.audio !== undefined,
+    maxLengthSeconds: 1800,
+    ...caps?.audio,
   }),
   extractAudioBuffer: () => Buffer.from('audio'),
   runOptimization: vi.fn(async (_buffer, part) => ({
@@ -83,6 +97,10 @@ function skipRetryBackoff(): void {
 }
 
 // --- helpers ---
+
+/** A 1x1 grayscale PNG. */
+const PNG =
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAAAAAA6fptVAAAACklEQVR4nGNgAAAAAgABSK+kcQAAAABJRU5ErkJggg==';
 
 function makeUsage(input: number, output: number): LanguageModelUsage {
   return {
@@ -481,6 +499,171 @@ describe('compaction media adaptation', () => {
     }
   });
 
+  it.each(['vision', 'helper'] as const)(
+    'compacts past an image no decoder can read (%s candidate)',
+    async (mode) => {
+      const entry = (modelId: string) => ({ providerId: 'test', modelId });
+      const undecodable = Buffer.from('not an image').toString('base64');
+      const deps = makeWindowDeps(
+        sliceOf(
+          {
+            id: 'undecodable-image',
+            role: 'user',
+            parts: [
+              {
+                type: 'file',
+                mediaType: 'image/heic',
+                url: `data:image/heic;base64,${undecodable}`,
+              },
+            ],
+          },
+          makeTextMessage('assistant', 'Photo received.'),
+          makeTextMessage('user', 'active turn'),
+        ),
+      );
+      vi.mocked(deps.config.getModelSelection).mockImplementation((purpose) =>
+        purpose === 'compaction'
+          ? [entry('compactor')]
+          : purpose === 'imageVision' && mode === 'helper'
+            ? [entry('helper')]
+            : [],
+      );
+      vi.mocked(deps.modelResolver.resolveModelInfo).mockImplementation(
+        ({ modelId }) =>
+          ({
+            contextSize: 20000,
+            inputCapabilities:
+              mode === 'vision' || modelId === 'helper' ? { image: {} } : {},
+          }) as never,
+      );
+      vi.mocked(deps.generateText).mockImplementation(async (args) =>
+        args.modelIds[0]?.modelId === 'helper'
+          ? genFailure()
+          : genSuccess('Photo summary'),
+      );
+      const { runOptimization } = await import(
+        '../image-input-optimizer/image-processing'
+      );
+      vi.mocked(runOptimization).mockRejectedValueOnce(
+        new Error('Input buffer has corrupt header'),
+      );
+      await step(
+        createContextCompactionExt.create(deps),
+        FALLBACK_COMPACTION_THRESHOLD,
+      );
+      await vi.waitFor(() =>
+        expect(deps.checkpoints.commit).toHaveBeenCalledWith(
+          expect.objectContaining({ summary: 'Photo summary' }),
+        ),
+      );
+      expect(runOptimization).toHaveBeenCalledOnce();
+      const args = vi.mocked(deps.generateText).mock.calls.at(-1)?.[0];
+      expect(args?.modelIds).toEqual([entry('compactor')]);
+      const attachments = (args?.messages ?? []).slice(1);
+      expect(JSON.stringify(attachments)).toContain(
+        '[Image attachment: image/heic]',
+      );
+      expect(JSON.stringify(attachments)).not.toContain(undecodable);
+    },
+  );
+
+  it('sends an image the local decoder rejects to a model declaring its type', async () => {
+    const entry = { providerId: 'test', modelId: 'compactor' };
+    const heic = Buffer.from('heic bytes').toString('base64');
+    const deps = makeWindowDeps(
+      sliceOf(
+        {
+          id: 'heic-image',
+          role: 'user',
+          parts: [
+            {
+              type: 'file',
+              mediaType: 'image/heic',
+              url: `data:image/heic;base64,${heic}`,
+            },
+          ],
+        },
+        makeTextMessage('assistant', 'Photo received.'),
+        makeTextMessage('user', 'active turn'),
+      ),
+      { generateText: vi.fn().mockResolvedValue(genSuccess('Photo summary')) },
+    );
+    vi.mocked(deps.config.getModelSelection).mockImplementation((purpose) =>
+      purpose === 'compaction' ? [entry] : [],
+    );
+    vi.mocked(deps.modelResolver.resolveModelInfo).mockReturnValue({
+      contextSize: 20000,
+      inputCapabilities: {
+        image: { mediaTypes: ['image/jpeg', 'image/heic'] },
+      },
+    } as never);
+    const { runOptimization } = await import(
+      '../image-input-optimizer/image-processing'
+    );
+    vi.mocked(runOptimization).mockRejectedValueOnce(
+      new Error('heif: Security limit exceeded'),
+    );
+    await step(
+      createContextCompactionExt.create(deps),
+      FALLBACK_COMPACTION_THRESHOLD,
+    );
+    await vi.waitFor(() =>
+      expect(deps.checkpoints.commit).toHaveBeenCalledOnce(),
+    );
+    const args = vi.mocked(deps.generateText).mock.calls.at(-1)?.[0];
+    const attachments = JSON.stringify((args?.messages ?? []).slice(1));
+    expect(attachments).toContain('"mediaType":"image/heic"');
+    expect(attachments).not.toContain('could not be decoded');
+  });
+
+  it('skips the candidate when a decodable image fails optimization', async () => {
+    const deps = makeWindowDeps(
+      sliceOf(
+        {
+          id: 'png-image',
+          role: 'user',
+          parts: [
+            {
+              type: 'file',
+              mediaType: 'image/png',
+              url: `data:image/png;base64,${PNG}`,
+            },
+          ],
+        },
+        makeTextMessage('assistant', 'Image received.'),
+        makeTextMessage('user', 'active turn'),
+      ),
+      { generateText: vi.fn().mockResolvedValue(genSuccess('Summary')) },
+    );
+    vi.mocked(deps.config.getModelSelection).mockImplementation((purpose) =>
+      purpose === 'compaction'
+        ? [{ providerId: 'test', modelId: 'compactor' }]
+        : [],
+    );
+    vi.mocked(deps.modelResolver.resolveModelInfo).mockReturnValue({
+      contextSize: 20000,
+      inputCapabilities: { image: { mediaTypes: ['image/png'] } },
+    } as never);
+    const { runOptimization } = await import(
+      '../image-input-optimizer/image-processing'
+    );
+    vi.mocked(runOptimization).mockRejectedValueOnce(
+      new Error('resize failed'),
+    );
+    await step(
+      createContextCompactionExt.create(deps),
+      FALLBACK_COMPACTION_THRESHOLD,
+    );
+    await vi.waitFor(() =>
+      expect(deps.logger.warn).toHaveBeenCalledWith(
+        expect.anything(),
+        'Could not adapt compaction candidate',
+      ),
+    );
+    expect(deps.generateText).not.toHaveBeenCalled();
+    expect(deps.checkpoints.commit).not.toHaveBeenCalled();
+  });
+
   it.each(['imageVision', 'audioListening'] as const)(
     'stops compaction when %s adaptation is aborted',
     async (purpose) => {
@@ -495,7 +678,7 @@ describe('compaction media adaptation', () => {
               {
                 type: 'file',
                 mediaType,
-                url: `data:${mediaType};base64,YWJvcnQ=`,
+                url: `data:${mediaType};base64,${purpose === 'imageVision' ? PNG : 'YWJvcnQ='}`,
               },
             ],
           },
@@ -547,7 +730,7 @@ describe('compaction media adaptation', () => {
     async (wrapped) => {
       const url =
         'https://example.test/image?token=PRIVATE_TOKEN&signature=PRIVATE_SIGNATURE';
-      const payload = 'UFJJVkFURV9QQVlMT0FE';
+      const payload = PNG;
       const value = {
         content: [
           { type: 'image-url', url },
@@ -2508,5 +2691,191 @@ describe('ContextCompactionExt — introspection', () => {
       status: 'idle',
       latestSummary: null,
     });
+  });
+});
+
+describe('ContextCompactionExt — unreadable media and overflow', () => {
+  /** Lost one character, as the sandbox images on the nightly bot did. */
+  const TRUNCATED = PNG.slice(0, 30) + PNG.slice(31);
+
+  function sandboxImages(...images: string[]): ExtendedUIMessage {
+    return {
+      id: 'sandbox-images',
+      role: 'assistant',
+      parts: [
+        {
+          type: 'dynamic-tool',
+          toolName: 'runInSandbox',
+          toolCallId: 'sandbox',
+          state: 'output-available',
+          input: { code: 'return chart()' },
+          output: {
+            content: images.map((data) => ({
+              type: 'image',
+              mimeType: 'image/png',
+              data,
+            })),
+          },
+        },
+      ],
+    } as ExtendedUIMessage;
+  }
+
+  function overflowResult(): StepCompleteEvent {
+    return {
+      ...makeResult(null),
+      requestRejected: true,
+      contextOverflow: true,
+    };
+  }
+
+  it('summarizes a session holding a truncated PNG without sending it', async () => {
+    const deps = makeWindowDeps(
+      sliceOf(sandboxImages(TRUNCATED), makeTextMessage('user', 'active turn')),
+      { generateText: vi.fn().mockResolvedValue(genSuccess('Summary')) },
+    );
+    vi.mocked(deps.modelResolver.resolveModelInfo).mockReturnValue({
+      contextSize: 20000,
+      inputCapabilities: { image: {} },
+    } as never);
+    await step(
+      createContextCompactionExt.create(deps),
+      FALLBACK_COMPACTION_THRESHOLD,
+    );
+    await vi.waitFor(() =>
+      expect(deps.checkpoints.commit).toHaveBeenCalledOnce(),
+    );
+    expect(deps.generateText).toHaveBeenCalledOnce();
+    const args = vi.mocked(deps.generateText).mock.calls[0]?.[0];
+    expect(args?.messages).toBeUndefined();
+    expect(JSON.stringify(args)).not.toContain(TRUNCATED);
+  });
+
+  it('retries without media when a model rejects the request', async () => {
+    const deps = makeWindowDeps(
+      sliceOf(sandboxImages(PNG), makeTextMessage('user', 'active turn')),
+    );
+    vi.mocked(deps.modelResolver.resolveModelInfo).mockReturnValue({
+      contextSize: 20000,
+      inputCapabilities: { image: {} },
+    } as never);
+    vi.mocked(deps.generateText)
+      .mockResolvedValueOnce({
+        success: false,
+        failureReason: 'all-models-failed',
+        failureDetails: 'could not parse image',
+        requestRejected: true,
+      })
+      .mockResolvedValue(genSuccess('Summary'));
+    await step(
+      createContextCompactionExt.create(deps),
+      FALLBACK_COMPACTION_THRESHOLD,
+    );
+    await vi.waitFor(() =>
+      expect(deps.checkpoints.commit).toHaveBeenCalledOnce(),
+    );
+    const [first, second] = vi
+      .mocked(deps.generateText)
+      .mock.calls.map(([args]) => args);
+    expect(JSON.stringify(first?.messages)).toContain(PNG);
+    expect(second?.messages).toBeUndefined();
+    expect(second?.prompt).toContain('[Image attachment: image/png]');
+    expect(deps.generateText).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not retry without media for other failures', async () => {
+    const deps = makeWindowDeps(
+      sliceOf(sandboxImages(PNG), makeTextMessage('user', 'active turn')),
+    );
+    vi.mocked(deps.config.getModelSelection).mockImplementation((purpose) =>
+      purpose === 'compaction'
+        ? [{ providerId: 'test', modelId: 'native' }]
+        : [],
+    );
+    vi.mocked(deps.modelResolver.resolveModelInfo).mockReturnValue({
+      contextSize: 20000,
+      inputCapabilities: { image: {} },
+    } as never);
+    await step(
+      createContextCompactionExt.create(deps),
+      FALLBACK_COMPACTION_THRESHOLD,
+    );
+    await vi.waitFor(() => expect(deps.generateText).toHaveBeenCalledOnce());
+    expect(deps.checkpoints.commit).not.toHaveBeenCalled();
+  });
+
+  it('drops older messages behind the previous summary when overflow compaction keeps failing', async () => {
+    const window = [
+      makeHeader('Earlier summary'),
+      makeTextMessage('user', 'Keep testing'),
+      ...Array.from({ length: 60 }, (_, i) =>
+        makeToolCallMessage('read', { i }, 'x'.repeat(400)),
+      ),
+    ];
+    const deps = makeWindowDeps(window);
+    const ext = createContextCompactionExt.create(deps);
+
+    await ext.onStepComplete!(overflowResult());
+    expect(deps.checkpoints.commit).not.toHaveBeenCalled();
+
+    await ext.onStepComplete!(overflowResult());
+    expect(deps.checkpoints.commit).toHaveBeenCalledOnce();
+    const request = deps.checkpoints.commit.mock.calls[0]?.[0];
+    const anchorIndex = window.findIndex(
+      (message) => message.id === request?.coversThroughMessageId,
+    );
+    expect(anchorIndex).toBeGreaterThan(1);
+    expect(request?.summary).toMatch(
+      new RegExp(
+        `^Earlier summary\\n\\n\\[${anchorIndex} earlier messages were removed from context without a summary`,
+      ),
+    );
+
+    // A pending checkpoint covers the next overflow; nothing more is dropped.
+    await ext.onStepComplete!(overflowResult());
+    expect(deps.checkpoints.commit).toHaveBeenCalledOnce();
+  });
+
+  function overflowingWindow(): ExtendedUIMessage[] {
+    return [
+      makeHeader('Earlier summary'),
+      makeTextMessage('user', 'Keep testing'),
+      ...Array.from({ length: 60 }, (_, i) =>
+        makeToolCallMessage('read', { i }, 'x'.repeat(400)),
+      ),
+    ];
+  }
+
+  it('does not count threshold failures toward the overflow fallback', async () => {
+    const deps = makeWindowDeps(overflowingWindow());
+    const ext = createContextCompactionExt.create(deps);
+
+    await step(ext, FALLBACK_COMPACTION_THRESHOLD);
+    skipRetryBackoff();
+    await step(ext, FALLBACK_COMPACTION_THRESHOLD);
+    await ext.onStepComplete!(overflowResult());
+
+    expect(deps.checkpoints.commit).not.toHaveBeenCalled();
+  });
+
+  it('needs two new overflow failures before dropping more messages', async () => {
+    const window = overflowingWindow();
+    const deps = makeWindowDeps(window);
+    const ext = createContextCompactionExt.create(deps);
+    await ext.onStepComplete!(overflowResult());
+    await ext.onStepComplete!(overflowResult());
+    expect(deps.checkpoints.commit).toHaveBeenCalledOnce();
+
+    applyLastCommit(window, deps);
+    window.push(
+      ...Array.from({ length: 60 }, (_, i) =>
+        makeToolCallMessage('read', { i }, 'y'.repeat(400)),
+      ),
+    );
+    await ext.onStepComplete!(overflowResult());
+    expect(deps.checkpoints.commit).toHaveBeenCalledOnce();
+
+    await ext.onStepComplete!(overflowResult());
+    expect(deps.checkpoints.commit).toHaveBeenCalledTimes(2);
   });
 });

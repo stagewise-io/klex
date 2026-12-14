@@ -65,6 +65,7 @@ describe('Klex local-data registry', () => {
       'memory-relationships',
       'memory-consolidator-state',
       'soul-extension-state',
+      'diagnostics-access',
     ]);
   });
 

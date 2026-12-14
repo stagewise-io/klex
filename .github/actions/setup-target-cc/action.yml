@@ -1,6 +1,6 @@
 name: Set up a C compiler for a Rust target
 description: >-
-  Makes the C compiler that ring's build script needs available for a
+  Makes the C compiler that aws-lc-sys's build script needs available for a
   klex-machine release target.
 
 inputs:
@@ -11,7 +11,7 @@ inputs:
 runs:
   using: composite
   steps:
-    # ring compiles C. cc-rs looks for <arch>-linux-musl-gcc, which
+    # aws-lc-sys compiles C. cc-rs looks for <arch>-linux-musl-gcc, which
     # musl-tools does not install under that name.
     - if: runner.os == 'Linux'
       uses: ./.github/actions/apt-install
@@ -23,7 +23,8 @@ runs:
       env:
         TARGET: ${{ inputs.target }}
       run: echo "CC_${TARGET//-/_}=musl-gcc" >> "$GITHUB_ENV"
-    # ring needs clang for aarch64-pc-windows-msvc.
+    # aws-lc-sys needs clang for aarch64-pc-windows-msvc. Windows x64 uses
+    # its prebuilt NASM objects, so neither NASM nor CMake is required.
     - if: runner.os == 'Windows' && runner.arch == 'ARM64'
       name: Put clang on PATH
       shell: pwsh

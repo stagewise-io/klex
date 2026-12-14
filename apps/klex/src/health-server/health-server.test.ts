@@ -63,7 +63,7 @@ describe('health server', () => {
       logging,
       sessionHost: {
         isQuiescent: () => !busy,
-        isInteractionLeased: () => false,
+        hasActiveRealtimeCall: () => false,
         beginDrain: () => undefined,
       },
       mcp: {
@@ -76,7 +76,7 @@ describe('health server', () => {
     const draining = drain.drain({
       reason: 'termination',
       timeoutMs: 1_000,
-      pauseWhileLeased: false,
+      pauseWhileCalling: false,
     });
     try {
       expect((await fetch(`${url}/readyz`)).status).toBe(503);

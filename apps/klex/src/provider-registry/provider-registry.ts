@@ -46,6 +46,7 @@ import {
   type ModelValidationResult,
   modelValidationResult,
 } from './model-validation';
+import { isGeminiVoiceId } from './providers/voice-catalogs';
 import { withRemoteInputMapping } from './remote-input';
 import { createVoiceOperations } from './voice-operations';
 
@@ -293,8 +294,10 @@ export interface ProviderDefinition {
     modelId: string,
     signal: AbortSignal,
   ): Promise<ProviderOperationResult<ProviderVoiceList>>;
+  /** `settings` are the provider entry's, for types whose catalog depends on them. */
   resolveModelMetadata?(
     modelId: string,
+    settings?: Readonly<Record<string, unknown>>,
   ): Omit<ProviderModel, 'modelId'> | undefined;
   /**
    * Metadata that outranks `knownModels`, for providers whose config is
@@ -303,7 +306,16 @@ export interface ProviderDefinition {
    */
   resolveAuthoritativeModelMetadata?(
     modelId: string,
+    settings?: Readonly<Record<string, unknown>>,
   ): Omit<ProviderModel, 'modelId'> | undefined;
+  /**
+   * Reviewed reasoning controls for a model on an endpoint with a custom
+   * `baseUrl`, which otherwise needs its own capability evidence.
+   */
+  resolveEffortCapability?(
+    instance: ProviderInstance,
+    modelId: string,
+  ): EffortCapability | undefined;
   testConnection(
     instance: ProviderInstance,
     signal: AbortSignal,
@@ -387,6 +399,7 @@ export interface ProviderModelResolver {
   resolveEffort?(
     reference: ModelSelectionEntry,
     intent: EffortIntent,
+    options?: { maxOutputTokens?: number },
   ): EffortResolution;
 }
 
@@ -1110,6 +1123,7 @@ class ProviderRegistryModule implements ProviderRegistry {
         const definition = this.requireDefinition(provider.type);
         const maintainedMetadata = definition.resolveModelMetadata?.(
           entry.modelId,
+          instance.value.settings,
         );
         const cached = this.modelCache.get(entry.providerId);
         const discovered =
@@ -1151,7 +1165,18 @@ class ProviderRegistryModule implements ProviderRegistry {
               previous.modelId === entry.modelId &&
               previous.voiceId === entry.voiceId,
           );
-          if (!unchangedVoice) {
+          const gatewayGeminiLive =
+            provider.type === 'klex-cloud' &&
+            resolveKlexCloudProtocol(provider.settings, entry.modelId) ===
+              'gemini-live';
+          // Google's voice catalog needs a Google key, which a Klex Cloud
+          // token cannot list with, so Google validates the voice at setup.
+          if (gatewayGeminiLive && !isGeminiVoiceId(entry.voiceId))
+            return failure(
+              'invalid_configuration',
+              'Voice is not supported by this model',
+            );
+          if (!unchangedVoice && !gatewayGeminiLive) {
             const catalog = await this.listVoices(
               entry.providerId,
               entry.modelId,
@@ -1201,12 +1226,13 @@ class ProviderRegistryModule implements ProviderRegistry {
           if (
             voiceCapability === 'sts' &&
             provider.type === 'klex-cloud' &&
-            resolveKlexCloudProtocol(provider.settings, entry.modelId) !==
-              'openai-live'
+            !['openai-live', 'gemini-live'].includes(
+              resolveKlexCloudProtocol(provider.settings, entry.modelId),
+            )
           ) {
             return failure(
               'invalid_configuration',
-              `Klex Cloud realtime speech requires a model on the 'openai-live' protocol, received '${entry.modelId}'`,
+              `Klex Cloud realtime speech requires a model on the 'openai-live' or 'gemini-live' protocol, received '${entry.modelId}'`,
             );
           }
         } else if (
@@ -1264,10 +1290,13 @@ class ProviderRegistryModule implements ProviderRegistry {
       mergeProviderModels(
         {
           modelId: model.modelId,
-          ...definition.resolveModelMetadata?.(model.modelId),
+          ...definition.resolveModelMetadata?.(
+            model.modelId,
+            instance.value.settings,
+          ),
         },
         model,
-        authoritativeModel(definition, model.modelId),
+        authoritativeModel(definition, model.modelId, instance.value.settings),
       ) ?? model;
     if (!definition.discoverModels) {
       return success(
@@ -1493,6 +1522,7 @@ class ProviderRegistryModule implements ProviderRegistry {
   resolveEffort(
     reference: ModelSelectionEntry,
     intent: EffortIntent,
+    options?: { maxOutputTokens?: number },
   ): EffortResolution {
     this.assertStarted();
     const resolved = this.resolveModel(reference);
@@ -1513,8 +1543,13 @@ class ProviderRegistryModule implements ProviderRegistry {
     return resolveEffort({
       identity,
       intent,
+      maxOutputTokens: options?.maxOutputTokens,
       capability:
         discovered ??
+        this.requireDefinition(instance.value.type).resolveEffortCapability?.(
+          instance.value,
+          reference.modelId,
+        ) ??
         (instance.value.settings.baseUrl
           ? {
               kind: 'unknown',
@@ -1558,10 +1593,13 @@ class ProviderRegistryModule implements ProviderRegistry {
         : undefined;
     const user = instance.knownModels?.[modelId];
     return mergeProviderModels(
-      { modelId, ...definition.resolveModelMetadata?.(modelId) },
+      {
+        modelId,
+        ...definition.resolveModelMetadata?.(modelId, instance.settings),
+      },
       discovered,
       user ? { modelId, ...user } : undefined,
-      authoritativeModel(definition, modelId),
+      authoritativeModel(definition, modelId, instance.settings),
     );
   }
 
@@ -1840,8 +1878,12 @@ function settingsErrorMessage(error: unknown): string {
 function authoritativeModel(
   definition: ProviderDefinition,
   modelId: string,
+  settings: Readonly<Record<string, unknown>>,
 ): ProviderModel | undefined {
-  const metadata = definition.resolveAuthoritativeModelMetadata?.(modelId);
+  const metadata = definition.resolveAuthoritativeModelMetadata?.(
+    modelId,
+    settings,
+  );
   return metadata && { modelId, ...metadata };
 }
 

@@ -5,10 +5,19 @@ import type { McpInvocation } from '@/tool-provider';
 
 import type { AgentUITools } from './tools';
 
+/** Configured provider and model that generated an assistant message. */
+export interface MessageProducer {
+  providerId: string;
+  modelId: string;
+}
+
 /**
  * Extension to the metadata of UI messages for agents
  */
-export type UIMessageMetadata = Record<string, never>;
+export type UIMessageMetadata = {
+  /** Set on assistant messages generated since replay scoping was added. */
+  producer?: MessageProducer;
+};
 
 /**
  * Custom data part that signals the model should continue its previous

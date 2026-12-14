@@ -5,6 +5,8 @@ import type { ModelInputCapabilities } from '@/config';
 import type { SessionInboxEvent } from '@/session/inbox';
 import type { McpInvocation } from '@/tool-provider';
 
+import type { RealtimeAttachment } from './interaction';
+
 export type InteractionMode = 'realtime';
 
 export interface InteractionModelMetadata {
@@ -21,6 +23,8 @@ export interface InteractionToolDescriptor {
 }
 
 export interface PreparedInferenceContext {
+  /** Synthetic provider-local user hello; never actual caller speech. */
+  readonly startupUserGreeting?: string;
   readonly instructions: string;
   readonly messages: readonly ModelMessage[];
   readonly tools: readonly InteractionToolDescriptor[];
@@ -163,9 +167,19 @@ export interface InteractionLeaseRequest {
   readonly namespace: string;
   readonly signal: AbortSignal;
   readonly model: InteractionModelMetadata;
+  /** Epoch ms by which the prepared context must be ready for pickup. */
+  readonly deadline?: number;
+}
+
+export interface RealtimeConversationAttachment extends RealtimeAttachment {
+  bootstrap(): Promise<PreparedInferenceContextHandle>;
+  record(event: RealtimeCommitEvent): void;
 }
 
 export interface ConversationHost {
+  attachRealtime?(
+    request: InteractionLeaseRequest,
+  ): Promise<RealtimeConversationAttachment>;
   acquireInteractionLease(
     request: InteractionLeaseRequest,
   ): Promise<InteractionLease>;

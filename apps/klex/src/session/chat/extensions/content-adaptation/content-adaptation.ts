@@ -11,15 +11,18 @@ import {
   UNSUPPORTED_AUDIO_TEXT,
 } from '../audio-input-optimizer/audio-helper';
 import {
+  CHUNK_DURATION_SECONDS,
   cache,
   extractAudioBuffer,
   type ProcessedPart,
+  probeAudio,
   resolveEffectiveAudio,
   runOptimization,
 } from '../audio-input-optimizer/audio-processing';
 import audioSystemPrompt from '../audio-input-optimizer/audio-system-prompt.md';
 import type { ExtensionDeps } from '../extension-api';
 import {
+  canDecodeImage,
   extractImageBuffer,
   runOptimization as optimizeImage,
   resolveEffectiveVision,
@@ -84,14 +87,13 @@ export async function adaptContent(
             return { type: 'text' as const, text: describeMediaContent(part) };
           }
           const adapted = await adaptImagePart(part, trackedDeps, model);
+          if (aborted)
+            throw new Error('Media adaptation aborted', { cause: 'aborted' });
           if (
             adapted.type === 'text' &&
             adapted.text === UNSUPPORTED_IMAGE_TEXT
-          ) {
-            if (aborted)
-              throw new Error('Media adaptation aborted', { cause: 'aborted' });
+          )
             throw new Error('Image could not be adapted for compaction');
-          }
           return adapted;
         }),
       );
@@ -119,6 +121,18 @@ async function adaptImagePart(
       return await optimizeImage(buffer, part, settings);
     } catch (error) {
       deps.logger.warn({ error }, 'Could not adapt image');
+    }
+    if (!(await canDecodeImage(buffer))) {
+      // The local decoder can be stricter than the provider (e.g. libheif limits).
+      const mediaType = part.mediaType && normalizeMediaType(part.mediaType);
+      const maxBytes = model.inputCapabilities?.image?.maxBytes;
+      if (
+        mediaType &&
+        settings.supportedMediaTypes.includes(mediaType) &&
+        (maxBytes === undefined || buffer.length <= maxBytes)
+      )
+        return part;
+      return undecodableImageNote(part);
     }
   } else {
     const hash = buffer
@@ -148,8 +162,18 @@ async function adaptImagePart(
           ],
         }),
       };
+    if (buffer && !(await canDecodeImage(buffer)))
+      return undecodableImageNote(part);
   }
   return { type: 'text', text: UNSUPPORTED_IMAGE_TEXT };
+}
+
+// Failing the candidate here would block every later compaction attempt too.
+function undecodableImageNote(part: FilePart | ImagePart): TextPart {
+  return {
+    type: 'text',
+    text: `${describeMediaContent(part)} The image data could not be decoded, so no model can view it.`,
+  };
 }
 
 /** A target projection. Neither source parts nor canonical history are modified. */
@@ -164,10 +188,24 @@ export async function adaptAudioPart(
   const hash = buffer
     ? createHash('sha1').update(buffer).digest('hex').slice(0, 16)
     : null;
-  if (!settings.supports) {
+  let durationSeconds: number | undefined;
+  if (settings.supports && buffer !== null) {
+    try {
+      durationSeconds = await probeAudio(buffer);
+    } catch (error) {
+      deps.logger.warn({ error }, 'Could not probe audio');
+      return { type: 'text', text: UNSUPPORTED_AUDIO_TEXT };
+    }
+  }
+  if (
+    !settings.supports ||
+    (durationSeconds !== undefined &&
+      durationSeconds >
+        Math.min(CHUNK_DURATION_SECONDS, settings.maxLengthSeconds))
+  ) {
     if (!buffer && !describeReferences)
       return { type: 'text', text: UNSUPPORTED_AUDIO_TEXT };
-    const helpers = resolveAudioModels(deps);
+    const helpers = resolveAudioModels(deps, model);
     const description =
       helpers.length > 0
         ? await describeAudio(
@@ -208,7 +246,12 @@ export async function adaptAudioPart(
   const cached = cache.get(key);
   if (cached !== undefined) return cached;
   try {
-    const optimized = await runOptimization(buffer, part, settings);
+    const optimized = await runOptimization(
+      buffer,
+      part,
+      settings,
+      durationSeconds,
+    );
     cache.set(key, optimized);
     return optimized;
   } catch (error) {

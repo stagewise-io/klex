@@ -7,6 +7,7 @@ import type {
   ProviderDefinition,
   ProviderInstance,
 } from '../provider-registry';
+import { resolveGoogleModelMetadata } from './google-gemini';
 import {
   klexCloudProtocol,
   klexCloudProviderDefinition as provider,
@@ -71,6 +72,26 @@ describe('Klex Cloud settings', () => {
     });
   });
 
+  it('accepts native Gemini routing and a catalog type', () => {
+    const settings = {
+      baseUrl: 'https://gateway.example/byok/key-1/v1',
+      apiKey: 'sk_sw_synthetic',
+      protocols: { 'gemini-4-carbon': 'google-generative' },
+      catalogType: 'google-gemini',
+    };
+    expect(parseProviderSettings('klex-cloud', settings)).toEqual(settings);
+    expect(getProviderSettingsJsonSchema('klex-cloud')).toMatchObject({
+      properties: {
+        catalogType: { type: 'string', readOnly: true },
+        protocols: {
+          additionalProperties: {
+            enum: expect.arrayContaining(['google-generative']),
+          },
+        },
+      },
+    });
+  });
+
   it.each([
     ['missing base URL', { apiKey: 'key' }],
     ['missing API key', { baseUrl: 'https://gateway.example/v1' }],
@@ -97,6 +118,14 @@ describe('Klex Cloud settings', () => {
         baseUrl: 'https://gateway.example/v1',
         apiKey: 'key',
         protocols: { model: 'google' },
+      },
+    ],
+    [
+      'empty catalog type',
+      {
+        baseUrl: 'https://gateway.example/v1',
+        apiKey: 'key',
+        catalogType: '',
       },
     ],
     [
@@ -222,6 +251,28 @@ describe('Klex Cloud routing', () => {
     expect(klexCloudProtocol(configured, 'vendor/voice')).toBe('openai-live');
   });
 
+  it.each([
+    'gemini-3.8-live',
+    'google/gemini-3.1-flash-live-preview',
+    'gemini-2.5-flash-native-audio-preview-12-2025',
+  ])('routes %s by name to gemini-live as speech-to-speech', (modelId) => {
+    expect(klexCloudProtocol(instance, modelId)).toBe('gemini-live');
+    expect(provider.resolveModelMetadata?.(modelId)?.kind).toBe(
+      'speech-to-speech',
+    );
+    expect(() => provider.createLanguageModel(instance, modelId)).toThrow(
+      /'gemini-live' protocol, which serves realtime voice only/,
+    );
+  });
+
+  it.each([
+    'gemini-4-live-translate',
+    'gemini-3.5-transcribe-live',
+    'gemini-3-flash',
+  ])('keeps %s off gemini-live', (modelId) => {
+    expect(klexCloudProtocol(instance, modelId)).toBe('responses');
+  });
+
   it('refuses language generation on the openai-live protocol', () => {
     for (const [settings, modelId] of [
       [instance, 'gpt-live-1'],
@@ -276,6 +327,36 @@ describe('Klex Cloud requests', () => {
     expect(responses.reasoning).toMatchObject({ effort: 'high' });
     expect(chat.reasoning_effort).toBe('low');
     expect(messages.thinking).toEqual({ type: 'enabled', budget_tokens: 2048 });
+  });
+
+  it('sends native Gemini models to the Google API with the token as its key', async () => {
+    vi.stubEnv('GOOGLE_GENERATIVE_AI_API_KEY', 'environment-google-key');
+    const requests = captureRequests();
+    const model = provider.createLanguageModel(
+      withProtocols({ 'gemini-4-carbon': 'google-generative' }),
+      'gemini-4-carbon',
+    );
+    await expect(
+      model.doGenerate({
+        prompt,
+        providerOptions: {
+          google: { thinkingConfig: { thinkingLevel: 'low' } },
+        },
+      }),
+    ).rejects.toThrow();
+    expect(requests).toHaveLength(1);
+    const request = requests[0];
+    if (!request) throw new Error('Missing request');
+    expect(request.url).toBe(
+      'https://gateway.example/v1/models/gemini-4-carbon:generateContent',
+    );
+    const headers = new Headers(request.init.headers);
+    expect(headers.get('x-goog-api-key')).toBe('sk_sw_synthetic');
+    expect(headers.get('authorization')).toBeNull();
+    expect(headers.get('x-title')).toBe('Klex');
+    expect(
+      JSON.parse(String(request.init.body)).generationConfig.thinkingConfig,
+    ).toEqual({ thinkingLevel: 'low' });
   });
 
   it('keeps Anthropic prompt caching', async () => {
@@ -417,8 +498,11 @@ describe('Klex Cloud discovery', () => {
   it.each([
     ['openai/gpt-6-luna', 'GPT-6 Luna'],
     ['openai/gpt-6.1-sol', 'GPT-6.1 Sol'],
+    ['openai/gpt-6.2-sol', 'GPT-6.2 Sol'],
     ['openai/gpt-6.1-terra', 'GPT-6.1 Terra'],
     ['openai/gpt-6-astra', 'GPT-6 Astra'],
+    ['openai/gpt-6.2-astra', 'GPT-6.2 Astra'],
+    ['openai/gpt-6.3-astra', 'GPT-6.3 Astra'],
   ])('resolves exact catalog metadata for managed %s', (modelId, name) => {
     const metadata = {
       kind: 'language',
@@ -490,6 +574,80 @@ describe('Klex Cloud discovery', () => {
     expect(
       provider.resolveModelMetadata('anthropic/claude-sonnet-5')?.contextSize,
     ).toBeGreaterThan(0);
+  });
+});
+
+describe('Klex Cloud catalog types', () => {
+  const gemini = {
+    ...instance,
+    settings: {
+      ...instance.settings,
+      protocols: { 'gemini-4-carbon': 'google-generative' },
+      catalogType: 'google-gemini',
+    },
+  };
+
+  it('describes models from the catalog the entry names', () => {
+    const catalog = resolveGoogleModelMetadata('gemini-4-carbon');
+    expect(catalog?.contextSize).toBeGreaterThan(0);
+    expect(
+      provider.resolveModelMetadata?.('gemini-4-carbon', gemini.settings),
+    ).toEqual(catalog);
+    expect(
+      provider.resolveAuthoritativeModelMetadata?.(
+        'gemini-4-carbon',
+        gemini.settings,
+      )?.contextSize,
+    ).toBe(catalog?.contextSize);
+  });
+
+  it('ignores catalog types this release does not know', () => {
+    expect(
+      provider.resolveModelMetadata?.('gemini-4-carbon', {
+        ...gemini.settings,
+        catalogType: 'future-provider',
+      }),
+    ).toEqual(provider.resolveModelMetadata?.('gemini-4-carbon'));
+    expect(
+      provider.resolveEffortCapability?.(
+        {
+          ...gemini,
+          settings: { ...gemini.settings, catalogType: 'constructor' },
+        },
+        'gemini-4-carbon',
+      ),
+    ).toBeUndefined();
+  });
+
+  it('takes reviewed effort controls where the adapter reads them', () => {
+    expect(
+      provider.resolveEffortCapability?.(gemini, 'gemini-4-carbon'),
+    ).toMatchObject({
+      kind: 'controlled',
+      encoding: 'google-level',
+      namespace: 'google',
+    });
+    expect(
+      provider.resolveEffortCapability?.(
+        {
+          ...gemini,
+          settings: { ...gemini.settings, catalogType: 'google-vertex' },
+        },
+        'gemini-4-carbon',
+      ),
+    ).toMatchObject({ kind: 'controlled', namespace: 'google' });
+  });
+
+  it('leaves effort unknown on protocols that read the klex-cloud namespace', () => {
+    expect(
+      provider.resolveEffortCapability?.(
+        { ...gemini, settings: { ...gemini.settings, protocols: {} } },
+        'gemini-4-carbon',
+      ),
+    ).toBeUndefined();
+    expect(
+      provider.resolveEffortCapability?.(instance, 'gemini-4-carbon'),
+    ).toBeUndefined();
   });
 });
 

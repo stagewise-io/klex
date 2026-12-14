@@ -254,12 +254,14 @@ describe('KlexOpenTelemetry — provider rejection privacy', () => {
         error: {
           code: 'context_length_exceeded',
           type: 'invalid_request_error',
+          param: 'input[57].arguments',
           message: privateText,
         },
       },
       expected: {
         'klex.provider.error.code': 'context_length_exceeded',
         'klex.provider.error.type': 'invalid_request_error',
+        'klex.provider.error.param': 'input[57].arguments',
       },
     },
     {

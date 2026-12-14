@@ -29,6 +29,7 @@ const reference = { providerId: 'openai-main', modelId: 'org:model:v2' };
 const baseConfig: KlexConfig = {
   configVersion: 2,
   allowAutonomousMcpServers: true,
+  disableDiagnosticsAccess: false,
   instinct: defaultInstinctConfig,
   officialName: 'Agent',
   providers: {

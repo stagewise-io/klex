@@ -211,6 +211,7 @@ async fn principal_router(
     let store = Arc::new(NotificationStore::new(Some(data_dir), logger.clone()));
     store.ready().await.map_err(|error| error.0)?;
     let router = Arc::new(PrincipalRouter::new(PrincipalRouterOptions {
+        data_dir: data_dir.to_path_buf(),
         authenticator: Authenticator::new(
             protected_resource.issuer,
             protected_resource.resource,
@@ -222,7 +223,7 @@ async fn principal_router(
         logger: logger.clone(),
         omit_host_details,
         desktop,
-    }));
+    })?);
     Ok(Served { router, store })
 }
 

@@ -193,6 +193,44 @@ describe('runtime log schema', () => {
       }
     },
   );
+
+  it('exports scrubbed bot issue fields at basic and drops them elsewhere', async () => {
+    const records = await exportRecords('basic', (logger) => {
+      logger.error(
+        {
+          event: 'klex.bot_issue',
+          'klex.issue.kind': 'turn_failed',
+          'klex.issue.count': 3,
+          'klex.issue.cause': 'Bearer sk-abcdefghijklmnopqrstuvwx rejected',
+          'klex.issue.nested': { dropped: true },
+          'klex.issue.context': JSON.stringify({
+            endpoint: 'https://api.example.com/v1/x?key=1',
+          }),
+        },
+        'Bot issue',
+      );
+      logger.error(
+        { event: 'other.event', 'klex.issue.kind': 'turn_failed' },
+        'Not an issue record',
+      );
+    });
+    const [issue, other] = records.map((record) => attributeMap(record));
+    expect(issue?.['klex.issue.kind']).toEqual({ stringValue: 'turn_failed' });
+    expect(issue?.['klex.issue.count']).toBeDefined();
+    expect(issue?.['klex.issue.cause']).toEqual({
+      stringValue: 'Bearer [REDACTED] rejected',
+    });
+    expect(issue?.['klex.issue.nested']).toBeUndefined();
+    expect(
+      JSON.parse(
+        String(
+          (issue?.['klex.issue.context'] as { stringValue?: string })
+            ?.stringValue,
+        ),
+      ),
+    ).toEqual({ endpoint: '[URL_REDACTED]' });
+    expect(other?.['klex.issue.kind']).toBeUndefined();
+  });
 });
 
 interface ExportedRecord {

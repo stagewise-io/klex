@@ -149,6 +149,25 @@ describe('readAttachment — provider rejection degrade', () => {
     });
   });
 
+  it.each([
+    ['a generic generation failure', { generationFailed: true }],
+    ['a model fallback', { modelFallbackOccurred: true }],
+  ])('degrades media after %s', async (_, failure) => {
+    // An expired signed URL surfaces as a provider 5xx, not a 4xx rejection.
+    const { extension, transform, convert, execute } = fixture();
+    const output = await execute({ url, mediaType: 'application/pdf' });
+    const messages = await convert(pendingHistory(output));
+
+    await transform(messages, selected);
+    await extension.onStepComplete?.({ ...stepEvent(false), ...failure });
+
+    const next = (await transform(messages, selected)) as ModelMessage[];
+    expect(toolOutput(next)).toEqual({
+      type: 'error-text',
+      value: REMOTE_INPUT_REJECTED,
+    });
+  });
+
   it('keeps media when the step completes without rejection', async () => {
     const { extension, transform, convert, execute } = fixture();
     const output = await execute({ url, mediaType: 'application/pdf' });
@@ -276,6 +295,49 @@ describe('readAttachment', () => {
       ],
     });
     expect(JSON.stringify(messages)).toBe(original);
+  });
+
+  it('stops replaying static tool results once a later generation consumed them', async () => {
+    const { transform, convert, execute, modelResolver } = fixture();
+    const output = await execute({ url, mediaType: 'image/png' });
+    const history: ExtendedUIMessage[] = JSON.parse(
+      JSON.stringify([
+        {
+          id: 'calls',
+          role: 'assistant',
+          parts: [
+            {
+              type: 'tool-readAttachment',
+              toolCallId: 'call',
+              state: 'output-available',
+              input: { url, mediaType: 'image/png' },
+              output,
+            },
+          ],
+        },
+      ]),
+    );
+    const pending = (await transform(
+      await convert(history),
+      selected,
+    )) as ModelMessage[];
+    expect(toolOutput(pending).type).toBe('content');
+
+    history.push({
+      id: 'answer',
+      role: 'assistant',
+      parts: [{ type: 'text', text: 'I saw the image.' }],
+    });
+    modelResolver.getLanguageModel.mockClear();
+    const later = (await transform(
+      await convert(history),
+      selected,
+    )) as ModelMessage[];
+    expect(toolOutput(later)).toEqual(remoteInputUnavailable());
+    expect(
+      JSON.stringify(later.filter((m) => m.role === 'tool')),
+    ).not.toContain('secret=private');
+    expect(modelResolver.getLanguageModel).not.toHaveBeenCalled();
   });
 
   it('preserves all attachments in the pending batch but not earlier batches', async () => {

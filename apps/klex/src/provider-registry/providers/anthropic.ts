@@ -31,25 +31,51 @@ const IMAGE_CAPABILITY = {
   maxHeight: 8_000,
   maxTotalPixels: 64_000_000,
 };
-const MODEL_CATALOG = (
-  [
-    ['claude-fable-5-1', 'Claude Fable 5.1', 1_000_000],
-    ['claude-opus-5', 'Claude Opus 5', 1_000_000],
-    ['claude-sonnet-5', 'Claude Sonnet 5', 1_000_000],
-    ['claude-haiku-4-5-20251001', 'Claude Haiku 4.5', 200_000],
-  ] as const
-).map(([modelId, displayName, contextSize]) =>
-  exactModel(
-    modelId,
-    {
-      kind: 'language',
-      displayName,
-      contextSize,
-      capabilities: { input: { image: IMAGE_CAPABILITY } },
-    },
-    MODEL_DOCS,
+const MODEL_CATALOG = [
+  ...(
+    [
+      ['claude-opus-5-5', 'Claude Opus 5.5'],
+      ['claude-fable-5-2', 'Claude Fable 5.2'],
+      ['claude-sonnet-5-5', 'Claude Sonnet 5.5'],
+      ['claude-haiku-5-5', 'Claude Haiku 5.5'],
+    ] as const
+  ).map(([modelId, displayName]) =>
+    exactModel(
+      modelId,
+      {
+        kind: 'language',
+        displayName,
+        contextSize: 1_000_000,
+        capabilities: {
+          input: { image: IMAGE_CAPABILITY },
+          tools: true,
+          reasoning: true,
+        },
+      },
+      MODEL_DOCS,
+      '2026-12-06',
+    ),
   ),
-);
+  ...(
+    [
+      ['claude-fable-5-1', 'Claude Fable 5.1', 1_000_000],
+      ['claude-opus-5', 'Claude Opus 5', 1_000_000],
+      ['claude-sonnet-5', 'Claude Sonnet 5', 1_000_000],
+      ['claude-haiku-4-5-20251001', 'Claude Haiku 4.5', 200_000],
+    ] as const
+  ).map(([modelId, displayName, contextSize]) =>
+    exactModel(
+      modelId,
+      {
+        kind: 'language',
+        displayName,
+        contextSize,
+        capabilities: { input: { image: IMAGE_CAPABILITY } },
+      },
+      MODEL_DOCS,
+    ),
+  ),
+];
 
 export function resolveAnthropicModelMetadata(modelId: string) {
   return resolveCatalogMetadata(modelId, MODEL_CATALOG, undefined, [

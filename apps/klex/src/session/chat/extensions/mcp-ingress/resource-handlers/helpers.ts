@@ -162,6 +162,10 @@ export function isImageMime(mimeType: string | undefined): boolean {
   return normalizeMimeType(mimeType)?.startsWith('image/') ?? false;
 }
 
+export function isAudioMime(mimeType: string | undefined): boolean {
+  return normalizeMimeType(mimeType)?.startsWith('audio/') ?? false;
+}
+
 /** Infers a MIME type from the content blocks when not explicitly provided. */
 export function inferMimeType(result: ReadResourceResult): string {
   for (const c of result.contents) {
@@ -316,13 +320,13 @@ export function renderFullContent(
 ): (TextPart | FilePart)[] {
   const parts: (TextPart | FilePart)[] = [];
   for (const block of content) {
-    if (block.type === 'image') {
+    if (block.type === 'image' || block.type === 'audio') {
       parts.push({
         type: 'text',
         text: renderDataRecord('resource', {
           ...attrs,
           type: 'full',
-          image: block.mimeType,
+          [block.type]: block.mimeType,
         }),
       });
       parts.push({

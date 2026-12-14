@@ -82,6 +82,10 @@
       "protocol": "openai-realtime",
       "voiceSet": "openai-realtime"
     },
+    "gemini-4-live": {
+      "protocol": "gemini-live",
+      "voiceSet": "gemini"
+    },
     "gemini-3.8-live": {
       "protocol": "gemini-live",
       "voiceSet": "gemini"

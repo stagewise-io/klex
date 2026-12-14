@@ -265,6 +265,8 @@ components:
 describe('Gemini voice catalogs', () => {
   it('excludes unrelated Gemini models and retains provider defaults', () => {
     expect(isGeminiVoiceModel(`models/${model}`)).toBe(true);
+    expect(isGeminiVoiceModel('gemini-4-live')).toBe(true);
+    expect(isGeminiVoiceModel('gemini-4-live-translate')).toBe(false);
     expect(isGeminiVoiceModel('gemini-custom-live')).toBe(false);
   });
 

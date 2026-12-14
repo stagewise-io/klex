@@ -443,3 +443,18 @@ A Klex Cloud MCP server is therefore configured with only its URL:
 Incoming Slack notifications use at-least-once delivery. Klex subscribes before
 draining persisted events and deduplicates by `eventId`, so reconnecting after a
 process or network interruption does not lose accepted Slack events.
+
+## Diagnostics access
+
+Stagewise platform admins can read a bot's recent issues and debug log through
+the Admin API when diagnostics access is on. Managed bots start with it on and
+self-hosted bots with it off; Klex Cloud changes it per organization. To keep
+it off regardless of Cloud, set:
+
+```json
+{ "disableDiagnosticsAccess": true }
+```
+
+Cloud cannot re-enable access while this is true; diagnostics reads return
+`403`. Config schema 16 adds the field with compatibility version 8 and
+minimum Klex version `0.47.0`; older readers reject schema 16.

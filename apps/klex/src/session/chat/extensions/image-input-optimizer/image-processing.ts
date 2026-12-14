@@ -251,6 +251,23 @@ async function transformImage(
 }
 
 /**
+ * False only when sharp is loaded and rejects the bytes. Such an image fails
+ * identically for every model and retry, unlike a capability or helper failure.
+ * Every rejection counts: libvips decode errors carry no stable class, and the
+ * rare resource failure costs one image in one checkpoint, not every compaction.
+ */
+export async function canDecodeImage(buffer: Buffer): Promise<boolean> {
+  const sharp = loadSharp();
+  if (sharp === null) return true;
+  try {
+    await sharp(buffer).resize(1, 1, { fit: 'inside' }).raw().toBuffer();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Core image optimization pipeline: metadata extraction, resize,
  * format conversion, and data-size reduction. Does NOT handle
  * caching or error recovery — the caller is responsible for both.

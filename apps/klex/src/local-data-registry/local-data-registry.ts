@@ -3,6 +3,7 @@ import {
   CLOUD_IDENTITY_METADATA_STORE_DEFINITION,
 } from '@/cloud-connectivity';
 import { CONFIG_STORE_DEFINITION } from '@/config';
+import { DIAGNOSTICS_ACCESS_STORE_DEFINITION } from '@/diagnostics';
 import type { LocalDataStoreDefinition } from '@/local-data';
 import { MCP_OAUTH_STORE_DEFINITION } from '@/mcp';
 import { MODEL_CALL_STORE_DEFINITION } from '@/model-call-logger';
@@ -37,4 +38,5 @@ export const KLEX_LOCAL_DATA_STORES = [
   MEMORY_RELATIONSHIPS_STORE_DEFINITION,
   MEMORY_CONSOLIDATOR_STORE_DEFINITION,
   SOUL_STATE_STORE_DEFINITION,
+  DIAGNOSTICS_ACCESS_STORE_DEFINITION,
 ] as const satisfies readonly LocalDataStoreDefinition[];

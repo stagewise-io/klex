@@ -98,6 +98,7 @@ async function handleMessage(message: ParentMessage): Promise<void> {
       snapshot: message.snapshot,
       deadline: message.deadline,
       maximumOutputBytes: JAVASCRIPT_SANDBOX_LIMITS.maximumOutputBytes,
+      maximumImageBytes: JAVASCRIPT_SANDBOX_LIMITS.maximumImageBytes,
       request: (request) => requestProvider(message.executionId, request),
     });
     post({ type: 'complete', executionId: message.executionId, result });

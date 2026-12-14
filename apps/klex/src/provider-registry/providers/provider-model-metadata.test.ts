@@ -54,6 +54,53 @@ const CASES: ReadonlyArray<{
 ];
 
 describe('built-in provider model catalogs', () => {
+  it.each(['google-gemini', 'google-vertex'] as const)(
+    '%s shares Gemini multimodal metadata and deprecation labels',
+    (type) => {
+      const definition = builtInProviderDefinitions.find(
+        (item) => item.type === type,
+      );
+      for (const [modelId, displayName] of [
+        ['gemini-4-carbon', 'Gemini 4 Carbon'],
+        ['gemini-4-neon', 'Gemini 4 Neon'],
+        ['gemini-4-hydrogen', 'Gemini 4 Hydrogen'],
+      ] as const) {
+        expect(definition?.resolveModelMetadata?.(modelId)).toMatchObject({
+          kind: 'language',
+          displayName,
+          contextSize: 1_048_576,
+          capabilities: {
+            input: {
+              image: {
+                mediaTypes: expect.arrayContaining(['image/png', 'image/jpeg']),
+                maxBytes: 20_000_000,
+              },
+              audio: {
+                mediaTypes: expect.arrayContaining(['audio/wav', 'audio/mpeg']),
+                maxLengthSeconds: 34_200,
+              },
+            },
+          },
+          provenance: [expect.objectContaining({ source: 'provider-exact' })],
+        });
+      }
+      for (const modelId of [
+        'gemini-4-argon',
+        'gemini-3.7-flash',
+        'gemini-3.5-flash',
+        'gemini-2.5-pro',
+        'gemini-2.5-flash',
+      ]) {
+        expect(
+          definition?.resolveModelMetadata?.(modelId)?.displayName,
+        ).toContain('(deprecated)');
+      }
+      expect(
+        definition?.resolveModelMetadata?.('gemini-2.5-flash-lite')
+          ?.displayName,
+      ).toBe('Gemini 2.5 Flash-Lite');
+    },
+  );
   it.each([
     ['mistral', 'deepseek-v4-1-flash-1017', 'DeepSeek V4.1 Flash 1017'],
     ['mistral', 'zai-glm-5-3-flash', 'Z.ai GLM 5.3 Flash'],
@@ -79,6 +126,76 @@ describe('built-in provider model catalogs', () => {
       });
     },
   );
+
+  it.each([
+    ['anthropic', 'claude-opus-5-5', 'Claude Opus 5.5', 1_000_000],
+    ['anthropic', 'claude-fable-5-2', 'Claude Fable 5.2', 1_000_000],
+    ['anthropic', 'claude-sonnet-5-5', 'Claude Sonnet 5.5', 1_000_000],
+    ['anthropic', 'claude-haiku-5-5', 'Claude Haiku 5.5', 1_000_000],
+    ['anthropic-messages', 'claude-opus-5-5', 'Claude Opus 5.5', 1_000_000],
+    ['google-gemini', 'gemini-4-carbon', 'Gemini 4 Carbon', 1_048_576],
+    ['google-gemini', 'gemini-4-neon', 'Gemini 4 Neon', 1_048_576],
+    ['google-gemini', 'gemini-4-hydrogen', 'Gemini 4 Hydrogen', 1_048_576],
+    [
+      'google-gemini',
+      'gemini-4-argon',
+      'Gemini 4 Argon (deprecated)',
+      1_048_576,
+    ],
+    ['google-vertex', 'gemini-4-neon', 'Gemini 4 Neon', 1_048_576],
+    [
+      'google-generative',
+      'models/gemini-4-hydrogen',
+      'Gemini 4 Hydrogen',
+      1_048_576,
+    ],
+  ] as const)(
+    'declares exact tool and reasoning metadata for %s / %s',
+    (type, modelId, displayName, contextSize) => {
+      const definition = builtInProviderDefinitions.find(
+        (item) => item.type === type,
+      );
+      expect(definition?.resolveModelMetadata?.(modelId)).toMatchObject({
+        kind: 'language',
+        displayName,
+        contextSize,
+        capabilities: {
+          input: { image: expect.any(Object) },
+          tools: true,
+          reasoning: true,
+        },
+        provenance: [
+          expect.objectContaining({
+            source: 'provider-exact',
+            reviewedAt: '2026-12-06',
+          }),
+        ],
+      });
+    },
+  );
+
+  it('keeps earlier Claude and Gemini entries unchanged beside successors', () => {
+    const anthropic = builtInProviderDefinitions.find(
+      ({ type }) => type === 'anthropic',
+    );
+    const opus5 = anthropic?.resolveModelMetadata?.('claude-opus-5');
+    expect(opus5).toMatchObject({
+      displayName: 'Claude Opus 5',
+      contextSize: 1_000_000,
+    });
+    expect(opus5?.capabilities?.tools).toBeUndefined();
+    expect(
+      anthropic?.resolveModelMetadata?.('claude-haiku-4-5-20251001'),
+    ).toMatchObject({ displayName: 'Claude Haiku 4.5', contextSize: 200_000 });
+
+    const gemini = builtInProviderDefinitions.find(
+      ({ type }) => type === 'google-gemini',
+    );
+    expect(gemini?.resolveModelMetadata?.('gemini-3.8-flash')).toMatchObject({
+      displayName: 'Gemini 3.8 Flash',
+      contextSize: 1_048_576,
+    });
+  });
 
   it.each([
     'deepseek-flash-latest',
@@ -310,6 +427,25 @@ describe('built-in provider model catalogs', () => {
         voice: { sts: true },
       },
     });
+
+    expect(gemini?.resolveModelMetadata?.('gemini-4-live')).toMatchObject({
+      kind: 'speech-to-speech',
+      displayName: 'Gemini 4 Live',
+      contextSize: 131_072,
+      capabilities: {
+        input: { image: expect.any(Object), audio: expect.any(Object) },
+        voice: { sts: true },
+        tools: true,
+      },
+    });
+    const translate = gemini?.resolveModelMetadata?.('gemini-4-live-translate');
+    expect(translate).toMatchObject({
+      kind: 'speech-to-speech',
+      displayName: 'Gemini 4 Live Translate',
+      contextSize: 16_384,
+      capabilities: { input: { audio: {} }, voice: { sts: true } },
+    });
+    expect(translate?.capabilities?.input?.image).toBeUndefined();
 
     const deepseek = builtInProviderDefinitions.find(
       ({ type }) => type === 'deepseek',

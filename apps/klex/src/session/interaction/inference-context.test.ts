@@ -1,10 +1,14 @@
 import type { ModelMessage } from 'ai';
 import { describe, expect, it } from 'vitest';
 
+import type { ExtensionHandler } from '@/session/chat/extension-handler';
+import type { ResolvedModel } from '@/session/chat/extensions/extension-api';
+import type { ExtendedUIMessage } from '@/session/chat/message-types';
 import { LINES_FORMAT_PROMPT } from '@/session/chat/utils/history-view';
 
 import {
   appendExternalInteractionContext,
+  assembleInferenceContext,
   assembleInferenceInstructions,
 } from './inference-context';
 
@@ -88,5 +92,59 @@ describe('assembleInferenceInstructions', () => {
         'extension two',
       ]),
     ).toBe(`base\n\n${LINES_FORMAT_PROMPT}\n\nextension one\n\nextension two`);
+  });
+});
+
+/** A 1x1 grayscale PNG. */
+const PNG =
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAAAAAA6fptVAAAACklEQVR4nGNgAAAAAgABSK+kcQAAAABJRU5ErkJggg==';
+const TRUNCATED = PNG.slice(0, 30) + PNG.slice(31);
+
+const handler = {
+  runHistoryTransformers: async (history: ExtendedUIMessage[]) => ({
+    history,
+    flags: {},
+  }),
+  getDataPartTransformers: () => ({}),
+  runContextTransformers: async (history: ModelMessage[]) => ({
+    history,
+    flags: {},
+  }),
+  getTools: () => ({}),
+  getSystemPromptParts: () => [],
+} as unknown as ExtensionHandler;
+
+describe('assembleInferenceContext', () => {
+  it('keeps unreadable images out of realtime context', async () => {
+    const { messages } = await assembleInferenceContext({
+      history: [
+        {
+          id: 'user-1',
+          role: 'user',
+          parts: [
+            { type: 'text', text: 'What is in it?' },
+            {
+              type: 'file',
+              mediaType: 'image/png',
+              url: `data:image/png;base64,${TRUNCATED}`,
+            },
+            {
+              type: 'file',
+              mediaType: 'image/png',
+              url: `data:image/png;base64,${PNG}`,
+            },
+          ],
+        },
+      ],
+      extensionHandler: handler,
+      model: { modelId: 'realtime', contextSize: 32_000 } as ResolvedModel,
+      baseInstructions: 'Talk.',
+    });
+    const serialized = JSON.stringify(messages);
+    expect(serialized).not.toContain(TRUNCATED);
+    expect(serialized).toContain(PNG);
+    expect(serialized).toContain(
+      'Image omitted: the image/png data is unreadable',
+    );
   });
 });

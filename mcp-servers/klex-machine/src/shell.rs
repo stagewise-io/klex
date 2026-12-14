@@ -2,7 +2,7 @@
 
 use std::future::Future;
 use std::io::Read;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -77,10 +77,101 @@ pub struct ReadOptions {
 
 pub type ExitHook = Arc<dyn Fn(ShellInfo, String) + Send + Sync>;
 
-struct Buffer {
+pub(crate) struct Buffer {
     output: Vec<u16>,
     start: usize,
     end: usize,
+}
+
+impl Buffer {
+    pub(crate) fn new() -> Self {
+        Self {
+            output: Vec::new(),
+            start: 0,
+            end: 0,
+        }
+    }
+
+    pub(crate) fn append(&mut self, text: &str, limit: usize) {
+        self.output.extend(text.encode_utf16());
+        self.end = self.start + self.output.len();
+        let mut remove = self.output.len().saturating_sub(limit);
+        // Start the retained tail on a character, as `utf16::tail` does.
+        if remove > 0
+            && remove < self.output.len()
+            && (0xDC00..=0xDFFF).contains(&self.output[remove])
+        {
+            remove += 1;
+        }
+        self.output.drain(..remove);
+        self.start += remove;
+        // A single large burst would otherwise keep its allocation after the drain.
+        if self.output.capacity() > 2 * limit {
+            self.output.shrink_to(limit);
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn capacity(&self) -> usize {
+        self.output.capacity()
+    }
+
+    pub(crate) fn at_end(&self, cursor: Option<usize>) -> bool {
+        // A cursor past the end is invalid, so it must fail in `page` without waiting.
+        cursor.filter(|c| *c != 0).unwrap_or(self.start) == self.end
+    }
+
+    #[cfg(test)]
+    pub(crate) fn read(
+        &self,
+        cursor: Option<usize>,
+        running: bool,
+        exit_code: Option<i64>,
+        signal: Option<i64>,
+    ) -> Result<Value, String> {
+        Ok(self.page(cursor)?.json(running, exit_code, signal))
+    }
+
+    /// Copies one page out, so callers can convert it after releasing the
+    /// lock the output reader appends under.
+    pub(crate) fn page(&self, cursor: Option<usize>) -> Result<Page, String> {
+        let requested = cursor.filter(|c| *c != 0).unwrap_or(self.start);
+        if requested > self.end {
+            return Err("cursor is beyond the available output".into());
+        }
+        let from = requested.max(self.start);
+        let mut next = from.saturating_add(MAX_READ_UNITS).min(self.end);
+        // Keep surrogate pairs together so concatenating pages preserves Unicode.
+        if next < self.end
+            && next > from
+            && (0xD800..=0xDBFF).contains(&self.output[next - self.start - 1])
+        {
+            next -= 1;
+        }
+        Ok(Page {
+            output: self.output[from - self.start..next - self.start].to_vec(),
+            cursor: next,
+            start: self.start,
+            end: self.end,
+            truncated: requested < self.start,
+        })
+    }
+}
+
+pub(crate) struct Page {
+    output: Vec<u16>,
+    cursor: usize,
+    start: usize,
+    end: usize,
+    truncated: bool,
+}
+
+impl Page {
+    pub(crate) fn json(&self, running: bool, exit_code: Option<i64>, signal: Option<i64>) -> Value {
+        json!({ "output": String::from_utf16_lossy(&self.output), "cursor": self.cursor,
+        "startCursor": self.start, "endCursor": self.end, "truncated": self.truncated,
+        "hasMore": self.cursor < self.end, "running": running, "exitCode": exit_code, "signal": signal })
+    }
 }
 
 struct Session {
@@ -89,6 +180,10 @@ struct Session {
     changed: Notify,
     pty: Box<dyn Pty>,
     closing: AtomicBool,
+    /// Terminal reads taken and buffered, so the exit watcher can tell when
+    /// everything the shell wrote is in `buffer`.
+    chunks_read: AtomicU64,
+    chunks_buffered: AtomicU64,
 }
 
 impl Session {
@@ -304,6 +399,8 @@ impl ShellService {
             changed: Notify::new(),
             pty: spawned.pty,
             closing: AtomicBool::new(false),
+            chunks_read: AtomicU64::new(0),
+            chunks_buffered: AtomicU64::new(0),
         });
         if let Some(reason) = spawned.exec_failure {
             // Buffered directly: output written just before a PTY hangup can
@@ -403,19 +500,22 @@ impl ShellService {
                 let _ = tokio::time::timeout(Duration::from_millis(wait_ms as u64), notified).await;
             }
         }
+        // Read before the buffer: once `running` is false, the buffer is final.
         let info = session.info();
-        let buffer = lock(&session.buffer);
-        let cursor = requested.max(buffer.start);
-        let available = &buffer.output[cursor - buffer.start..];
-        let output = &available[..available.len().min(MAX_READ_UNITS)];
+        // Copied out so the output reader is not held up while this converts.
+        let (cursor, output, truncated) = {
+            let buffer = lock(&session.buffer);
+            let cursor = requested.max(buffer.start);
+            let available = &buffer.output[cursor - buffer.start..];
+            let output = available[..available.len().min(MAX_READ_UNITS)].to_vec();
+            let truncated = requested < buffer.start || available.len() > MAX_READ_UNITS;
+            (cursor, output, truncated)
+        };
         let mut result = Map::new();
         result.insert("id".into(), json!(options.id));
-        result.insert("output".into(), json!(String::from_utf16_lossy(output)));
+        result.insert("output".into(), json!(String::from_utf16_lossy(&output)));
         result.insert("cursor".into(), json!(cursor + output.len()));
-        result.insert(
-            "truncated".into(),
-            json!(requested < buffer.start || available.len() > MAX_READ_UNITS),
-        );
+        result.insert("truncated".into(), json!(truncated));
         result.insert("running".into(), json!(info.running));
         if let Some(exit_code) = info.exit_code {
             result.insert("exitCode".into(), json!(exit_code));
@@ -448,6 +548,29 @@ impl ShellService {
         sessions
     }
 
+    pub async fn read_output(
+        &self,
+        id: &str,
+        cursor: Option<usize>,
+        wait_ms: Option<u64>,
+    ) -> Result<Value, String> {
+        let session = self.get(id)?;
+        let notified = session.changed.notified();
+        tokio::pin!(notified);
+        notified.as_mut().enable();
+        let idle = lock(&session.buffer).at_end(cursor) && session.info().running;
+        if idle {
+            let _ = tokio::time::timeout(
+                Duration::from_millis(wait_ms.unwrap_or(0).min(15000)),
+                notified,
+            )
+            .await;
+        }
+        let info = session.info();
+        let page = lock(&session.buffer).page(cursor)?;
+        Ok(page.json(info.running, info.exit_code, info.signal))
+    }
+
     pub async fn close_all(&self) {
         let ids: Vec<String> = {
             let mut inner = lock(&self.inner);
@@ -477,7 +600,11 @@ fn spawn_reader(
         loop {
             match reader.read(&mut chunk) {
                 Ok(0) => break,
-                Ok(count) => session.append(&decoder.write(&chunk[..count])),
+                Ok(count) => {
+                    session.chunks_read.fetch_add(1, Ordering::SeqCst);
+                    session.append(&decoder.write(&chunk[..count]));
+                    session.chunks_buffered.fetch_add(1, Ordering::SeqCst);
+                }
                 Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
                 Err(_) => break,
             }
@@ -495,7 +622,7 @@ fn spawn_exit_watcher(
 ) {
     std::thread::spawn(move || {
         let (exit_code, signal) = child.wait();
-        let _ = drained.recv_timeout(pty::EXIT_DRAIN);
+        wait_for_output(&session, &drained);
         drop(child);
         let info = {
             let mut info = lock(&session.info);
@@ -513,14 +640,153 @@ fn spawn_exit_watcher(
     });
 }
 
+const EXIT_POLL: Duration = Duration::from_millis(20);
+const MAX_EXIT_DRAIN: Duration = Duration::from_secs(2);
+
+/// Blocks after the shell exits until its output is buffered, so a read that
+/// reports `running: false` already holds everything the shell wrote.
+fn wait_for_output(session: &Session, drained: &std::sync::mpsc::Receiver<()>) {
+    let reader_running = wait_until_settled(session, drained);
+    session.pty.release_terminal();
+    if reader_running {
+        let _ = drained.recv_timeout(pty::EXIT_DRAIN);
+    }
+}
+
+/// Returns false once the reader has hit EOF, so everything is buffered.
+fn wait_until_settled(session: &Session, drained: &std::sync::mpsc::Receiver<()>) -> bool {
+    use std::sync::mpsc::RecvTimeoutError;
+    let started = std::time::Instant::now();
+    let mut last_read = session.chunks_read.load(Ordering::SeqCst);
+    let mut settled_polls = 0;
+    loop {
+        match drained.recv_timeout(EXIT_POLL) {
+            Ok(()) | Err(RecvTimeoutError::Disconnected) => return false,
+            Err(RecvTimeoutError::Timeout) => {}
+        }
+        if started.elapsed() >= MAX_EXIT_DRAIN {
+            return true;
+        }
+        // Without a pending count, closing the terminal and waiting for EOF
+        // is all that can be done.
+        let Some(pending) = session.pty.pending_output() else {
+            return true;
+        };
+        // A chunk the reader took from the terminal can still be waiting for
+        // the buffer lock, which readers of a large buffer hold for a while.
+        let buffered = session.chunks_buffered.load(Ordering::SeqCst);
+        let read = session.chunks_read.load(Ordering::SeqCst);
+        let settled = pending == 0 && read == buffered && read == last_read;
+        last_read = read;
+        settled_polls = if settled { settled_polls + 1 } else { 0 };
+        if settled_polls >= 2 {
+            return true;
+        }
+    }
+}
+
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn inspector_paginates_all_retained_utf16_output() {
+        let mut buffer = Buffer::new();
+        assert!(buffer.at_end(None));
+        assert!(buffer.at_end(Some(0)));
+        buffer.append(&"😀".repeat(MAX_BUFFER_UNITS), MAX_BUFFER_UNITS);
+        assert!(!buffer.at_end(None));
+        assert!(!buffer.at_end(Some(0)));
+        let first = buffer.read(None, false, Some(0), None).unwrap();
+        assert_eq!(first["startCursor"], MAX_BUFFER_UNITS);
+        assert_eq!(first["hasMore"], true);
+        assert_eq!(first, buffer.read(Some(0), false, Some(0), None).unwrap());
+        let stale = buffer.read(Some(1), false, Some(0), None).unwrap();
+        assert_eq!(stale["truncated"], true);
+        let mut cursor = None;
+        let mut full = String::new();
+        loop {
+            let page = buffer.read(cursor, false, Some(0), None).unwrap();
+            full.push_str(page["output"].as_str().unwrap());
+            cursor = Some(page["cursor"].as_u64().unwrap() as usize);
+            if page["hasMore"] == false {
+                break;
+            }
+        }
+        assert_eq!(full, "😀".repeat(MAX_BUFFER_UNITS / 2));
+        assert_eq!(
+            buffer.read(cursor, false, Some(0), None).unwrap()["output"],
+            ""
+        );
+        assert!(
+            buffer
+                .read(Some(buffer.end + 1), false, None, None)
+                .is_err()
+        );
+    }
 
     fn service() -> (tempfile::TempDir, ShellService) {
         let directory = tempfile::tempdir().unwrap();
         let service = ShellService::new(MachinePathResolver::new(directory.path()), 2, None);
         (directory, service)
+    }
+
+    #[tokio::test]
+    async fn future_cursor_fails_without_waiting() {
+        let (_directory, service) = service();
+        let info = service
+            .create(
+                CreateOptions {
+                    shell: Some("/bin/sh".into()),
+                    args: Some(vec!["-c".into(), "sleep 30".into()]),
+                    ..Default::default()
+                },
+                None,
+            )
+            .unwrap();
+        let read = tokio::time::timeout(
+            Duration::from_secs(1),
+            service.read_output(&info.id, Some(5), Some(15_000)),
+        )
+        .await
+        .expect("a cursor past the end must not long-poll");
+        assert!(read.is_err());
+        service.close(&info.id).unwrap();
+    }
+
+    #[tokio::test]
+    async fn empty_running_shell_waits_for_first_output() {
+        let (_directory, service) = service();
+        for cursor in [Some(0), None] {
+            let info = service
+                .create(
+                    CreateOptions {
+                        shell: Some("/bin/sh".into()),
+                        args: Some(vec!["-c".into(), "sleep 30".into()]),
+                        ..Default::default()
+                    },
+                    None,
+                )
+                .unwrap();
+            let session = service.get(&info.id).unwrap();
+            let read = service.read_output(&info.id, cursor, Some(15000));
+            tokio::pin!(read);
+            assert!(
+                tokio::time::timeout(Duration::from_millis(25), &mut read)
+                    .await
+                    .is_err(),
+                "an empty running shell must wait for output"
+            );
+            session.append("first output");
+            let output = tokio::time::timeout(Duration::from_secs(1), &mut read)
+                .await
+                .expect("first output must wake the read before wait_ms expires")
+                .unwrap();
+            assert_eq!(output["output"], "first output");
+            assert_eq!(output["cursor"], 12);
+            assert_eq!(output["running"], true);
+            service.close(&info.id).unwrap();
+        }
     }
 
     #[tokio::test]
@@ -647,5 +913,150 @@ mod tests {
         for info in service.list() {
             service.close(&info.id).unwrap();
         }
+    }
+
+    /// Reads the way a model script does: no cursor, until `running` is false.
+    async fn read_until_exit(service: &ShellService, id: &str) -> String {
+        loop {
+            let result = service
+                .read(ReadOptions {
+                    id: id.into(),
+                    cursor: None,
+                    wait_ms: Some(5_000.0),
+                })
+                .await
+                .unwrap();
+            if result["running"] == false {
+                return result["output"].as_str().unwrap().into();
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn keeps_the_last_output_of_a_short_lived_command() {
+        let (_directory, service) = service();
+        for length in [58_667usize, 58_668, 232_115, 232_116] {
+            // A background job keeps the terminal open past the shell's exit.
+            let script = format!("sleep 1 & head -c {length} /dev/zero | tr '\\0' A; echo =");
+            let info = service
+                .create(
+                    CreateOptions {
+                        shell: Some("/bin/sh".into()),
+                        args: Some(vec!["-c".into(), script]),
+                        ..Default::default()
+                    },
+                    None,
+                )
+                .unwrap();
+            let output = read_until_exit(&service, &info.id).await;
+            let line: String = output.chars().filter(|c| !c.is_whitespace()).collect();
+            assert_eq!(line.len(), length + 1, "{length}");
+            assert!(line.ends_with("A="), "{length}");
+            service.close(&info.id).unwrap();
+        }
+    }
+
+    struct LaggingPty {
+        pending: Option<usize>,
+        released: Arc<AtomicBool>,
+    }
+
+    impl Pty for LaggingPty {
+        fn write(&self, _: &[u8]) -> std::io::Result<()> {
+            Ok(())
+        }
+        fn resize(&self, _: u16, _: u16) -> Result<(), String> {
+            Ok(())
+        }
+        fn hangup(&self) {}
+        fn pending_output(&self) -> Option<usize> {
+            self.pending
+        }
+        fn release_terminal(&self) {
+            self.released.store(true, Ordering::SeqCst);
+        }
+    }
+
+    fn lagging_session(pending: Option<usize>, released: &Arc<AtomicBool>) -> Arc<Session> {
+        Arc::new(Session {
+            info: Mutex::new(ShellInfo {
+                id: "lagging".into(),
+                shell: String::new(),
+                cwd: String::new(),
+                pid: 1,
+                running: true,
+                exit_code: None,
+                signal: None,
+                created_at: String::new(),
+            }),
+            buffer: Mutex::new(Buffer {
+                output: Vec::new(),
+                start: 0,
+                end: 0,
+            }),
+            changed: Notify::new(),
+            pty: Box::new(LaggingPty {
+                pending,
+                released: released.clone(),
+            }),
+            closing: AtomicBool::new(false),
+            chunks_read: AtomicU64::new(1),
+            chunks_buffered: AtomicU64::new(0),
+        })
+    }
+
+    #[test]
+    fn exit_waits_for_a_chunk_still_on_its_way_to_the_buffer() {
+        let released = Arc::new(AtomicBool::new(false));
+        let session = lagging_session(Some(0), &released);
+        session.append("AAAA");
+        let (drained_tx, drained_rx) = std::sync::mpsc::channel::<()>();
+        // The terminal is empty, but the reader's last chunk waits on the
+        // buffer lock longer than the old fixed drain allowed.
+        let reader = {
+            let session = session.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(pty::EXIT_DRAIN * 3);
+                session.append("==\n");
+                session.chunks_buffered.fetch_add(1, Ordering::SeqCst);
+                drained_tx
+            })
+        };
+        wait_for_output(&session, &drained_rx);
+        assert_eq!(session.output(), "AAAA==\n");
+        assert!(released.load(Ordering::SeqCst));
+        drop(reader.join().unwrap());
+    }
+
+    #[test]
+    fn exit_releases_the_terminal_without_a_pending_count() {
+        let released = Arc::new(AtomicBool::new(false));
+        let session = lagging_session(None, &released);
+        let (drained_tx, drained_rx) = std::sync::mpsc::channel::<()>();
+        // The reader only reaches EOF once the terminal is released.
+        let reader = {
+            let session = session.clone();
+            let released = released.clone();
+            std::thread::spawn(move || {
+                while !released.load(Ordering::SeqCst) {
+                    std::thread::sleep(EXIT_POLL);
+                }
+                session.append("tail");
+                let _ = drained_tx.send(());
+            })
+        };
+        wait_for_output(&session, &drained_rx);
+        assert_eq!(session.output(), "tail");
+        reader.join().unwrap();
+    }
+
+    #[test]
+    fn exit_releases_the_terminal_after_the_reader_stops_early() {
+        let released = Arc::new(AtomicBool::new(false));
+        let session = lagging_session(Some(0), &released);
+        let (drained_tx, drained_rx) = std::sync::mpsc::channel::<()>();
+        drained_tx.send(()).unwrap();
+        wait_for_output(&session, &drained_rx);
+        assert!(released.load(Ordering::SeqCst));
     }
 }

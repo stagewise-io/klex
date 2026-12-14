@@ -17,7 +17,6 @@ English content lives in two folders that mirror the docs tabs:
 - `docs/guides/working-with-bots/`
 - `docs/guides/growing-with-bots/`
 - `docs/guides/building-your-team/`
-- `docs/guides/inspiration/`
 - `docs/guides/understanding-klex/`: reference material, including tools,
   security, privacy, hosting, and administration.
 - `docs/technical/`: Technical Deep-Dive content.

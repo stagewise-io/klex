@@ -31,11 +31,13 @@ import {
   type InteractionToolResult,
   type InteractionUpdateEnvelope,
   type PreparedInferenceContext,
+  type RealtimeDelivery,
   renderInteractionUpdateText,
 } from '@/session/interaction';
 import { tailText } from '@/shared-utilities/text';
 
 import { monitorRealtimeAudio } from '../audio-telemetry';
+import { DELEGATION_TOOL, deliveryEnvelope } from '../delegation';
 import type {
   RealtimeModelEvent,
   RealtimeModelSession,
@@ -46,6 +48,7 @@ import {
   type GeminiContentTurn,
   toGeminiContentTurns,
 } from './conversation-items';
+import { type GeminiLiveThinking, geminiLiveThinking } from './thinking';
 import { GeminiLiveVideoInput } from './video-input';
 import {
   type GeminiLiveServerEvent,
@@ -167,6 +170,11 @@ const MAX_CALL_LOG_ENTRIES = 400;
 const MAX_CALL_LOG_CHARS = 120_000;
 const MAX_RESUME_FAILURES = 2;
 const REJECTED_HANDLE_CLOSE_CODES = new Set([1007, 1008]);
+/**
+ * Klex Cloud gateway closes a replacement connection cannot fix: invalid
+ * request, out of credits, policy rejection and no upstream target.
+ */
+const GATEWAY_TERMINAL_CLOSE_CODES = new Set([4400, 4402, 4403, 4503]);
 const REJECTED_HANDLE_PATTERN = /handle|resum/i;
 /**
  * Google refuses a resume while the previous client still holds the session.
@@ -232,9 +240,43 @@ export class GeminiLiveSession implements RealtimeModelSession {
   private readonly inputTask: Promise<void>;
   private readonly functionNames = new Map<string, string>();
   private readonly pendingToolCalls = new Set<string>();
+  private readonly seenDelegations = new Set<string>();
+  private readonly delivered = new Set<string>();
+  private readonly scheduled: {
+    update: RealtimeDelivery;
+    isCurrent(): boolean;
+  }[] = [];
+
+  private get nonBlocking(): boolean {
+    return (
+      this.thinking.backgroundReasoning ||
+      ['gemini-3.8-live', 'gemini-3.8-live-extended-thinking'].includes(
+        this.config.modelId.replace(/^(?:models|google)\//, ''),
+      )
+    );
+  }
+
+  async sendDelivery(
+    update: RealtimeDelivery,
+    isCurrent: () => boolean = () => true,
+  ): Promise<void> {
+    if (!isCurrent()) return;
+    if (this.delivered.has(update.eventId)) return;
+    this.delivered.add(update.eventId);
+    // Gemini treats any client content as an interruption of active speech.
+    if (update.delivery !== 'interrupt' && this.modelTurnActive) {
+      if (this.scheduled.length >= 256)
+        throw new Error('Voice delivery capacity exceeded');
+      this.scheduled.push({ update, isCurrent });
+      return;
+    }
+    await this.sendUpdate(deliveryEnvelope(update));
+  }
   private readonly callLog: CallLogEntry[] = [];
   private callLogChars = 0;
   private liveCallIds = new Set<string>();
+  /** Calls the provider cancelled on barge-in; their receipts stay silent. */
+  private readonly cancelledCallIds = new Set<string>();
   private socket: GeminiRealtimeWebSocket | undefined;
   private socketClosed: Promise<void> = Promise.resolve();
   private connectionToken = 0;
@@ -256,6 +298,8 @@ export class GeminiLiveSession implements RealtimeModelSession {
   private audioSinceHandle: string[] = [];
   private droppedAudioChunks = 0;
   private modelTurnActive = false;
+  /** Background reasoning continues past `turnComplete` until the server reports idle. */
+  private interactionInProgress = false;
   private awaitingResponse = false;
   private outputBuffer = new Uint8Array(0);
   private outputWork = Promise.resolve();
@@ -267,6 +311,7 @@ export class GeminiLiveSession implements RealtimeModelSession {
   private settled = false;
   private readySettled = false;
   private readonly startupTimer: ReturnType<typeof setTimeout>;
+  private readonly thinking: GeminiLiveThinking;
 
   readonly audioInputs = {
     attach: (source: AudioSource) => this.attachSource(source),
@@ -288,6 +333,17 @@ export class GeminiLiveSession implements RealtimeModelSession {
     private readonly debug: GeminiLiveDebugOptions = {},
     video = false,
   ) {
+    this.thinking = geminiLiveThinking(config.modelId, config.thinkingLevel);
+    if (this.thinking.adjustment !== undefined)
+      logger.warn(
+        { modelId: config.modelId, thinkingLevel: config.thinkingLevel },
+        `Gemini live thinkingLevel adjusted: ${this.thinking.adjustment}`,
+      );
+    if (this.thinking.thinkingLevel !== undefined)
+      span.setAttribute(
+        'gemini_live.thinking_level',
+        this.thinking.thinkingLevel,
+      );
     this.videoInput = video
       ? new GeminiLiveVideoInput({
           sendFrame: (message) => this.sendLive(message),
@@ -354,8 +410,19 @@ export class GeminiLiveSession implements RealtimeModelSession {
       this.handleConnectionLoss(token, error),
     );
     socket.on('close', (code: number, reason: Buffer) => {
-      if (token !== this.connectionToken || this.settled) return;
+      if (this.settled) return;
       const closeReason = reason.toString();
+      // A terminal gateway close refuses the replacement too, so it ends the
+      // call even after an error frame already fenced this connection off.
+      if (GATEWAY_TERMINAL_CLOSE_CODES.has(code)) {
+        this.fail(
+          new Error(
+            `Gemini live gateway closed the session (code ${code}${closeReason ? `: ${closeReason}` : ''})`,
+          ),
+        );
+        return;
+      }
+      if (token !== this.connectionToken) return;
       this.span.addEvent('gemini_live.socket_closed', {
         'gemini_live.close_code': code,
         'gemini_live.connection': this.connectionCount,
@@ -409,8 +476,20 @@ export class GeminiLiveSession implements RealtimeModelSession {
 
   async sendUpdate(update: InteractionUpdateEnvelope): Promise<void> {
     if (this.settled) return;
+    const text = this.recordUpdate(update);
+    if (text === undefined) return;
+    const outage = this.outage;
+    if (outage) {
+      await outage.ready.promise.catch(() => undefined);
+      return;
+    }
+    this.sendLive(textContent(text, update.requestResponse));
+  }
+
+  /** Adds an update to the call log and the replay set; returns its text. */
+  private recordUpdate(update: InteractionUpdateEnvelope): string | undefined {
     const text = update.modelText ?? renderInteractionUpdateText(update.event);
-    if (!text.trim()) return;
+    if (!text.trim()) return undefined;
     this.appendCallLog('user', 'context', text);
     this.trackUnconfirmed({
       kind: 'content',
@@ -418,12 +497,7 @@ export class GeminiLiveSession implements RealtimeModelSession {
       turnComplete: update.requestResponse,
     });
     if (update.requestResponse) this.awaitingResponse = true;
-    const outage = this.outage;
-    if (outage) {
-      await outage.ready.promise.catch(() => undefined);
-      return;
-    }
-    this.sendLive(textContent(text, update.requestResponse));
+    return text;
   }
 
   /** Video notes are call context, so resumes replay and restarts reseed them. */
@@ -436,12 +510,15 @@ export class GeminiLiveSession implements RealtimeModelSession {
 
   async sendToolResult(result: InteractionToolResult): Promise<void> {
     if (this.settled) return;
+    // Close the provider function immediately. Actual work continues in Chat;
+    // its eventual reply is separate context, never a second function response.
     this.pendingToolCalls.delete(result.executionId);
     const name =
       this.functionNames.get(result.executionId) ?? result.executionId;
     const responsePayload =
       result.status === 'success'
         ? {
+            ...(this.nonBlocking ? { scheduling: 'SILENT' } : {}),
             result:
               recallAnswerText(result.toolName, result.output) ??
               result.output ??
@@ -449,9 +526,17 @@ export class GeminiLiveSession implements RealtimeModelSession {
           }
         : { error: result.error ?? 'Tool execution failed', code: result.code };
     const text = toolResultText(result.executionId, name, responsePayload);
+    // Non-blocking receipts and receipts for cancelled calls never ask for a
+    // turn, including when they are replayed or sent as context.
+    const silent =
+      this.cancelledCallIds.delete(result.executionId) || this.nonBlocking;
     this.appendCallLog('user', 'context', text);
-    this.trackUnconfirmed({ kind: 'tool-result', text });
-    this.awaitingResponse = true;
+    this.trackUnconfirmed(
+      silent
+        ? { kind: 'content', text, turnComplete: false }
+        : { kind: 'tool-result', text },
+    );
+    this.awaitingResponse = !silent;
     const outage = this.outage;
     if (outage) {
       await outage.ready.promise.catch(() => undefined);
@@ -471,7 +556,7 @@ export class GeminiLiveSession implements RealtimeModelSession {
           ],
         },
       });
-    else this.sendLive(textContent(text, true));
+    else this.sendLive(textContent(text, !silent));
     this.maybeReconnectForGoAway();
   }
 
@@ -481,7 +566,7 @@ export class GeminiLiveSession implements RealtimeModelSession {
 
   private handleOpen(token: number): void {
     if (token !== this.connectionToken || this.settled) return;
-    const tools = this.context?.tools ?? [];
+    const tools = [DELEGATION_TOOL];
     this.span.addEvent('gemini_live.socket_opened', {
       'gemini_live.connection': this.connectionCount,
       'gemini_live.resuming': this.connectionHandle !== undefined,
@@ -500,6 +585,9 @@ export class GeminiLiveSession implements RealtimeModelSession {
                 prebuiltVoiceConfig: { voiceName: this.config.voiceId },
               },
             },
+          }),
+          ...(this.thinking.thinkingLevel !== undefined && {
+            thinkingConfig: { thinkingLevel: this.thinking.thinkingLevel },
           }),
         },
         inputAudioTranscription: {},
@@ -523,6 +611,7 @@ export class GeminiLiveSession implements RealtimeModelSession {
             {
               functionDeclarations: tools.map((tool) => ({
                 name: tool.name,
+                ...(this.nonBlocking ? { behavior: 'NON_BLOCKING' } : {}),
                 ...(tool.description !== undefined && {
                   description: tool.description,
                 }),
@@ -575,6 +664,10 @@ export class GeminiLiveSession implements RealtimeModelSession {
       this.fail(error);
       return;
     }
+    // Deferred so a switch cannot drop the rest of this message.
+    let interactionIdled = false;
+    // Output after `interrupted` in one message belongs to the cut-off turn.
+    let interrupted = false;
     for (const event of events) {
       if (token !== this.connectionToken || this.settled) return;
       switch (event.type) {
@@ -604,9 +697,12 @@ export class GeminiLiveSession implements RealtimeModelSession {
           return;
         }
         case 'interrupted':
+          interrupted = true;
           this.modelTurnActive = false;
+          this.interactionInProgress = false;
           this.interrupt();
           this.videoInput?.modelIdle();
+          this.flushScheduled();
           break;
         case 'input-transcript':
           this.handleCurrent = false;
@@ -618,15 +714,17 @@ export class GeminiLiveSession implements RealtimeModelSession {
           });
           break;
         case 'model-thought':
-          this.markModelOutput();
+          if (!interrupted) this.markModelOutput();
           break;
         case 'output-transcript':
+          if (interrupted) break;
           this.markModelOutput();
           this.activeTranscript =
             (this.activeTranscript ?? '') + event.transcript;
           break;
         case 'output-audio-delta': {
           if (!this.connectionReady) this.handleSetupComplete(token, true);
+          if (interrupted) break;
           this.markModelOutput();
           const generation = this.generation;
           let decoded: Uint8Array;
@@ -645,15 +743,30 @@ export class GeminiLiveSession implements RealtimeModelSession {
             .catch((error: unknown) => this.fail(error));
           break;
         }
+        case 'interaction-status': {
+          const wasInProgress = this.interactionInProgress;
+          this.interactionInProgress = event.inProgress;
+          if (event.inProgress) this.modelTurnActive = true;
+          else if (wasInProgress) {
+            this.finishAssistantTranscript(false);
+            this.finishInteraction();
+            interactionIdled = true;
+          }
+          break;
+        }
         case 'turn-complete':
-          this.modelTurnActive = false;
-          this.awaitingResponse = false;
           this.finishAssistantTranscript(false);
-          this.videoInput?.modelIdle();
+          if (!this.interactionInProgress) this.finishInteraction();
           break;
         case 'tool-call':
           this.markModelOutput();
           for (const call of event.calls) {
+            if (this.seenDelegations.has(call.callId)) continue;
+            if (this.seenDelegations.size >= 4096) {
+              this.fail(new Error('Delegation capacity exceeded'));
+              return;
+            }
+            this.seenDelegations.add(call.callId);
             this.functionNames.set(call.callId, call.name);
             this.liveCallIds.add(call.callId);
             this.pendingToolCalls.add(call.callId);
@@ -681,7 +794,12 @@ export class GeminiLiveSession implements RealtimeModelSession {
           }
           break;
         case 'tool-call-cancellation':
-          for (const id of event.ids) this.pendingToolCalls.delete(id);
+          for (const id of event.ids) {
+            this.pendingToolCalls.delete(id);
+            this.liveCallIds.delete(id);
+            // A reconnect may have retired the live ID before this arrives.
+            this.cancelledCallIds.add(id);
+          }
           this.maybeReconnectForGoAway();
           break;
         case 'session-resumption-update':
@@ -700,6 +818,51 @@ export class GeminiLiveSession implements RealtimeModelSession {
           break;
       }
     }
+    if (interactionIdled && token === this.connectionToken && !this.settled)
+      this.maybeReconnectForGoAway();
+  }
+
+  private finishInteraction(): void {
+    this.modelTurnActive = false;
+    this.awaitingResponse = false;
+    this.videoInput?.modelIdle();
+    this.flushScheduled();
+  }
+
+  /** Releases deliveries held while the model was speaking. */
+  /**
+   * Releases deliveries held while the model was speaking as one message:
+   * each further client message would interrupt the turn the first one starts.
+   */
+  private flushScheduled(): void {
+    // During an outage the reconnect rechecks and folds held facts itself.
+    if (this.settled || this.outage) return;
+    const texts: string[] = [];
+    let turnComplete = false;
+    for (const { update, isCurrent } of this.scheduled.splice(0)) {
+      if (!isCurrent()) continue;
+      const envelope = deliveryEnvelope(update);
+      const text = this.recordUpdate(envelope);
+      if (text === undefined) continue;
+      texts.push(text);
+      turnComplete ||= envelope.requestResponse;
+    }
+    if (texts.length === 0) return;
+    try {
+      this.sendLive({
+        clientContent: {
+          turns: texts.map((text) => ({ role: 'user', parts: [{ text }] })),
+          turnComplete,
+        },
+      });
+    } catch (error) {
+      this.fail(error);
+    }
+  }
+
+  private recordScheduled(): void {
+    for (const { update, isCurrent } of this.scheduled.splice(0))
+      if (isCurrent()) this.recordUpdate(deliveryEnvelope(update));
   }
 
   private markModelOutput(): void {
@@ -732,6 +895,9 @@ export class GeminiLiveSession implements RealtimeModelSession {
     clearTimeout(outage.graceTimer);
     clearTimeout(outage.retryTimer);
     const resumed = this.connectionHandle !== undefined;
+    // Held facts are revalidated now and ride in the replay batch: a second
+    // client message would interrupt the turn the replay completes.
+    if (!modelSpeaking) this.recordScheduled();
     // Gap audio must precede anything that completes a turn, or the model
     // starts answering before it heard the caller.
     let replayedItems: number;
@@ -889,6 +1055,7 @@ export class GeminiLiveSession implements RealtimeModelSession {
       this.goAwayPending &&
       !this.outage &&
       !this.modelTurnActive &&
+      !this.interactionInProgress &&
       this.pendingToolCalls.size === 0 &&
       this.handleCurrent
     )
@@ -985,6 +1152,7 @@ export class GeminiLiveSession implements RealtimeModelSession {
       // Audio already received keeps playing; only the turn bookkeeping of
       // the lost connection is closed out.
       this.modelTurnActive = false;
+      this.interactionInProgress = false;
       this.liveCallIds = new Set();
       this.finishAssistantTranscript(true);
       this.span.addEvent('gemini_live.reconnect_started', {
@@ -1380,7 +1548,11 @@ export class GeminiLiveSessionFactory implements RealtimeModelSessionFactory {
     let spanTransferred = false;
     try {
       const session = new GeminiLiveSession(
-        () => this.connect(this.config.websocketUrl, {}),
+        () =>
+          this.connect(
+            this.config.websocketUrl,
+            this.config.headers ? { headers: { ...this.config.headers } } : {},
+          ),
         options.signal,
         this.startupTimeoutMs,
         this.logger,

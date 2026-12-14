@@ -5,6 +5,8 @@ import {
   cache,
   descriptionCache,
   inflightDescriptions,
+  optimizeAudioChunks,
+  probeAudio,
   runOptimization,
 } from '../audio-input-optimizer/audio-processing';
 import {
@@ -18,12 +20,24 @@ import { adaptAudioContent } from './content-adaptation';
 import { adaptRemoteMedia } from './file-adaptation';
 
 vi.mock('../audio-input-optimizer/audio-processing', () => ({
+  CHUNK_DURATION_SECONDS: 120,
   cache: new Map(),
   descriptionCache: new Map(),
   inflightDescriptions: new Map(),
   isFfmpegAvailable: () => true,
+  probeAudio: vi.fn(async () => 1),
+  formatAudioTimestamp: () => '00:01',
+  optimizeAudioChunks: vi.fn(async (buffer, part, settings) => [
+    {
+      part: await runOptimization(buffer, part, settings),
+      startSeconds: 0,
+      endSeconds: 1,
+      totalDurationSeconds: 1,
+    },
+  ]),
   resolveEffectiveAudio: (caps: { audio?: object }) => ({
     supports: caps.audio !== undefined,
+    maxLengthSeconds: 1800,
     ...caps.audio,
   }),
   extractAudioBuffer: (part: FilePart) =>
@@ -64,6 +78,14 @@ function depsForAudio() {
 }
 
 describe('content adaptation', () => {
+  it('routes 300-second native audio through chunked listening with default limits', async () => {
+    vi.mocked(probeAudio).mockResolvedValueOnce(300).mockResolvedValueOnce(300);
+    const deps = depsForAudio();
+    const result = await adaptAudioContent(original, deps, makeModel());
+    expect(optimizeAudioChunks).toHaveBeenCalled();
+    expect(deps.generateText).toHaveBeenCalledOnce();
+    expect(JSON.stringify(result)).toContain('Meet at noon.');
+  });
   it.each(['file-123', { openai: 'file-123' }])(
     'preserves non-URL audio references with a model reference: %j',
     async (data) => {
@@ -175,6 +197,7 @@ describe('content adaptation', () => {
       expect.any(Buffer),
       before[0]?.content[0],
       expect.objectContaining({ maxBytes: 1234, maxLengthSeconds: 12 }),
+      1,
     );
     await adaptAudioContent(original, deps, model);
     expect(runOptimization).toHaveBeenCalledTimes(1);

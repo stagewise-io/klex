@@ -368,9 +368,7 @@ describe('Gemini live session durability', () => {
     await input.push(frame());
     second.open();
     expect(second.setup.sessionResumption).toEqual({ handle: 'handle-2' });
-    expect(second.setup.tools?.[0]?.functionDeclarations[0]?.name).toBe(
-      'get_weather',
-    );
+    expect(second.setup.tools?.[0]?.functionDeclarations[0]?.name).toBe('act');
     expect(second.setup.contextWindowCompression).toBeDefined();
     // Let the mixer emit the frame while the setup is still pending.
     await new Promise((resolve) => setTimeout(resolve, 80));
@@ -578,6 +576,156 @@ describe('Gemini live session durability', () => {
     expect(second.setup.sessionResumption).toEqual({ handle: 'handle-1' });
   });
 
+  it('keeps a non-blocking receipt silent when its call predates a reconnect', async () => {
+    const { sockets, processor } = await start();
+    processorUnderTest = processor;
+    const events = processor.events[Symbol.asyncIterator]();
+    const first = sockets[0] as FakeGeminiSocket;
+    first.message(handleUpdate('handle-1'));
+    first.message({
+      toolCall: {
+        functionCalls: [{ id: 'call-1', name: 'get_weather', args: {} }],
+      },
+    });
+    await events.next();
+    first.drop(1011, 'Internal error');
+    const second = await nextSocket(sockets, 1);
+    second.open();
+    second.message({ setupComplete: {} });
+    await processor.sendToolResult({
+      executionId: 'call-1',
+      status: 'success',
+      output: { temperature: 18 },
+    });
+    const receipt = second.sent.at(-1);
+    expect(texts([receipt ?? {}])).toEqual([
+      expect.stringContaining('# tool-result'),
+    ]);
+    expect(receipt?.clientContent?.turnComplete).toBe(false);
+  });
+
+  it('keeps the receipt silent when a cancellation arrives after a reconnect', async () => {
+    const { sockets, processor } = await start();
+    processorUnderTest = processor;
+    const events = processor.events[Symbol.asyncIterator]();
+    const first = sockets[0] as FakeGeminiSocket;
+    first.message(handleUpdate('handle-1'));
+    first.message({
+      toolCall: {
+        functionCalls: [{ id: 'call-1', name: 'get_weather', args: {} }],
+      },
+    });
+    await events.next();
+    first.drop(1011, 'Internal error');
+    const second = await nextSocket(sockets, 1);
+    second.open();
+    second.message({ setupComplete: {} });
+    second.message({ toolCallCancellation: { ids: ['call-1'] } });
+    await processor.sendToolResult({
+      executionId: 'call-1',
+      status: 'success',
+      output: { temperature: 18 },
+    });
+    const receipt = second.sent.at(-1);
+    expect(texts([receipt ?? {}])).toEqual([
+      expect.stringContaining('# tool-result'),
+    ]);
+    expect(receipt?.clientContent?.turnComplete).toBe(false);
+  });
+
+  it('drops held facts that went stale while reconnecting', async () => {
+    const { sockets, processor } = await start();
+    processorUnderTest = processor;
+    const first = sockets[0] as FakeGeminiSocket;
+    first.message(handleUpdate('handle-1'));
+    first.message({ serverContent: { outputTranscription: { text: 'So' } } });
+    let current = true;
+    await processor.sendDelivery!(
+      {
+        eventId: 'stale',
+        callId: 'call',
+        requestId: 'r1',
+        revision: 1,
+        sequence: 1,
+        kind: 'result',
+        text: 'Stale fact',
+        delivery: 'when-idle',
+      },
+      () => current,
+    );
+    first.drop(1011, 'Internal error');
+    const second = await nextSocket(sockets, 1);
+    current = false;
+    second.open();
+    second.message({ setupComplete: {} });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(texts(second.after(1)).join('\n')).not.toContain('Stale fact');
+  });
+
+  it('replays facts held for a model turn that a drop cut off', async () => {
+    const { sockets, processor } = await start();
+    processorUnderTest = processor;
+    const first = sockets[0] as FakeGeminiSocket;
+    first.message(handleUpdate('handle-1'));
+    first.message({ serverContent: { outputTranscription: { text: 'So' } } });
+    await processor.sendDelivery!({
+      eventId: 'held',
+      callId: 'call',
+      requestId: 'r1',
+      revision: 1,
+      sequence: 1,
+      kind: 'result',
+      text: 'Held fact',
+      delivery: 'when-idle',
+    });
+    expect(texts(first.sent).join('\n')).not.toContain('Held fact');
+    first.drop(1011, 'Internal error');
+    const second = await nextSocket(sockets, 1);
+    second.open();
+    second.message({ setupComplete: {} });
+    await vi.waitFor(() =>
+      expect(texts(second.after(1)).join('\n')).toContain('Held fact'),
+    );
+  });
+
+  it('folds held facts into the replay so they cannot interrupt the resumed turn', async () => {
+    const { sockets, processor } = await start();
+    processorUnderTest = processor;
+    const first = sockets[0] as FakeGeminiSocket;
+    first.message(handleUpdate('handle-1'));
+    const fact = {
+      callId: 'call',
+      requestId: 'r1',
+      revision: 1,
+      kind: 'result',
+    } as const;
+    await processor.sendDelivery!({
+      ...fact,
+      eventId: 'asked',
+      sequence: 1,
+      text: 'Answer this',
+      delivery: 'when-idle',
+    });
+    first.message({ serverContent: { outputTranscription: { text: 'So' } } });
+    await processor.sendDelivery!({
+      ...fact,
+      eventId: 'held',
+      sequence: 2,
+      text: 'Held silent fact',
+      delivery: 'silent',
+    });
+    first.drop(1011, 'Internal error');
+    const second = await nextSocket(sockets, 1);
+    second.open();
+    second.message({ setupComplete: {} });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    const content = second.after(1).filter((message) => message.clientContent);
+    expect(content).toHaveLength(1);
+    expect(texts(content).join('\n')).toContain('Answer this');
+    expect(texts(content).join('\n')).toContain('Held silent fact');
+    expect(content[0]?.clientContent?.turnComplete).toBe(true);
+  });
+
   it('survives a mid-call drop and replays input the resumed state may lack', async () => {
     const { sockets, processor, input } = await start();
     processorUnderTest = processor;
@@ -624,13 +772,14 @@ describe('Gemini live session durability', () => {
     ]);
     // The call belongs to the lost connection, so no raw toolResponse.
     expect(replayed.some((message) => message.toolResponse)).toBe(false);
-    // One replay message completes the turn, and only after all gap audio.
+    // One replay message, after all gap audio. The non-blocking receipt
+    // stays silent, so it does not complete a turn.
     const contentIndexes = replayed.flatMap((message, index) =>
       message.clientContent ? [index] : [],
     );
     expect(contentIndexes).toHaveLength(1);
     const contentIndex = contentIndexes[0] ?? -1;
-    expect(replayed[contentIndex]?.clientContent?.turnComplete).toBe(true);
+    expect(replayed[contentIndex]?.clientContent?.turnComplete).toBe(false);
     expect(
       replayed.slice(contentIndex).some((message) => message.realtimeInput),
     ).toBe(false);

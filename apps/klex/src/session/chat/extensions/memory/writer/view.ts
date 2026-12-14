@@ -7,7 +7,7 @@ import {
 } from '@/session/chat/utils/history-view';
 import { headText, tailText } from '@/shared-utilities/text';
 
-import { maskSecrets } from './tools';
+import { maskSecrets } from './tools/secrets';
 
 // Writer-only: the main session keeps the shared activity view unchanged.
 const HIDDEN_TOOLS = new Set([
@@ -55,24 +55,27 @@ function strip(text: string): string {
 }
 
 /** Terminal colours, cursor codes and carriage returns cost tokens and carry no facts. */
-function clean(value: unknown): unknown {
+function clean(value: unknown, detail = false): unknown {
   if (typeof value === 'string') {
     const half = RAW_STRING_LIMIT / 2;
     // Strip each half alone: an escape cut open at the gap must not eat the tail.
     return maskSecrets(
-      value.length > RAW_STRING_LIMIT
+      !detail && value.length > RAW_STRING_LIMIT
         ? `${strip(headText(value, half))}…${strip(tailText(value, half))}`
         : strip(value),
     );
   }
-  if (Array.isArray(value)) return value.map(clean);
+  if (Array.isArray(value)) return value.map((item) => clean(item, detail));
   if (
     typeof value === 'object' &&
     value !== null &&
     Object.getPrototypeOf(value) === Object.prototype
   )
     return Object.fromEntries(
-      Object.entries(value).map(([key, nested]) => [key, clean(nested)]),
+      Object.entries(value).map(([key, nested]) => [
+        key,
+        clean(nested, detail),
+      ]),
     );
   return value;
 }
@@ -90,6 +93,43 @@ function unwrapText(part: unknown): unknown {
     ? { ...part, output: output.text }
     : part;
 }
+
+// The canonical reader bounds source bytes; page slicing, not projection, bounds
+// detail output. Plain JSON avoids the compact serializer's depth/node limits.
+const fullText = { max: Number.MAX_SAFE_INTEGER, truncate: 'end' as const };
+const fullValue = { ...fullText, json: 'plain' as const };
+const detailHistoryView = createHistoryView({
+  transformers: { time: (data) => timeHistoryBlocks(data) },
+  filter: {
+    ...ACTIVITY_HISTORY_FILTER,
+    skipMessage: isMemoryResultMessage,
+    text: { roles: ['user', 'assistant'], limit: fullText },
+    reasoning: false,
+    tools: {
+      name: fullText,
+      input: fullValue,
+      output: fullValue,
+      error: fullText,
+      skip: (name) => HIDDEN_TOOLS.has(name),
+    },
+    context: {
+      source: fullText,
+      metadata: fullValue,
+      text: fullText,
+      resources: { limit: fullText },
+      media: 'placeholder',
+    },
+  },
+});
+
+/** Expand retained evidence without compact-view clipping; never expose raw secrets. */
+export const writerDetailView: ActivityView = (messages) =>
+  detailHistoryView.fit(
+    messages.map((message) => ({
+      ...message,
+      parts: message.parts.map((part) => clean(unwrapText(part), true)),
+    })) as typeof messages,
+  );
 
 /** Activity view for the memory writer: compact, terminal-clean, secrets masked. */
 export const writerView: ActivityView = (messages) =>

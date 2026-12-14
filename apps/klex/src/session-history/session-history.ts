@@ -9,6 +9,7 @@ import {
 
 import type { ModuleLogger, RootLogger } from '@stagewise/logger';
 
+import type { BotIssueReporter } from '@/bot-issues';
 import type { Config, KlexConfig } from '@/config';
 import { assertCurrentSqliteStore } from '@/local-data';
 import type { ExtendedUIMessage } from '@/session/chat/message-types';
@@ -51,6 +52,7 @@ export interface SessionHistoryDependencies {
   logging: RootLogger;
   dataDirectory: string;
   config: Pick<Config, 'get'>;
+  issues?: BotIssueReporter;
   /** Clock override for tests. */
   now?: () => Date;
 }
@@ -128,6 +130,18 @@ export class InvalidSessionHistoryCursorError extends Error {
     super('Invalid session history cursor');
     this.name = 'InvalidSessionHistoryCursorError';
   }
+}
+
+type HistoryWriteOperation =
+  | 'queue'
+  | 'generation_health'
+  | 'end'
+  | 'sync'
+  | 'enforcement';
+
+/** One scope per operation, so one write's success never resolves another's failure. */
+function historyIssueScope(operation: HistoryWriteOperation): string {
+  return `session-history:${operation}`;
 }
 
 /** Default size cap of the stored message bytes (512 MiB). */
@@ -385,9 +399,29 @@ class SessionHistoryModule implements SessionHistory {
       logger: ModuleLogger;
       dataDirectory: string;
       config: Pick<Config, 'get'>;
+      issues?: BotIssueReporter;
       now: () => Date;
     },
   ) {}
+
+  /** A failed health write also hides the failure from the issues badge. */
+  private reportWriteFailure(
+    operation: HistoryWriteOperation,
+    error: unknown,
+  ): void {
+    this.deps.issues?.report({
+      kind: 'history_write_failed',
+      severity: 'degraded',
+      component: 'session-history',
+      scope: historyIssueScope(operation),
+      category: operation,
+      error,
+    });
+  }
+
+  private resolveWrite(operation: HistoryWriteOperation): void {
+    this.deps.issues?.resolve(historyIssueScope(operation));
+  }
 
   async start(): Promise<void> {
     if (this.started) return;
@@ -471,9 +505,13 @@ class SessionHistoryModule implements SessionHistory {
       this.deps.logger.warn('Session history write dropped after close');
       return Promise.resolve();
     }
-    const run = this.queue.then(task).catch((error: unknown) => {
-      this.deps.logger.error({ error }, 'Session history write task failed');
-    });
+    const run = this.queue.then(task).then(
+      () => this.resolveWrite('queue'),
+      (error: unknown) => {
+        this.deps.logger.error({ error }, 'Session history write task failed');
+        this.reportWriteFailure('queue', error);
+      },
+    );
     this.queue = run;
     return run;
   }
@@ -698,11 +736,13 @@ class SessionHistoryModule implements SessionHistory {
         });
       await client.batch(statements, 'write');
       if (health) recorder.inserted = true;
+      this.resolveWrite('generation_health');
     } catch (error) {
       this.deps.logger.error(
         { error, instanceId: recorder.instanceId },
         'Failed to update session generation health',
       );
+      this.reportWriteFailure('generation_health', error);
     }
   }
 
@@ -731,8 +771,10 @@ class SessionHistoryModule implements SessionHistory {
         { error, instanceId: recorder.instanceId },
         'Failed to mark session history as ended',
       );
+      this.reportWriteFailure('end', error);
       return;
     }
+    this.resolveWrite('end');
     await this.runEnforcement();
   }
 
@@ -745,7 +787,9 @@ class SessionHistoryModule implements SessionHistory {
     if (!client) return false;
     try {
       const snapshot = [...getMessages()];
-      return await this.writeSnapshot(client, recorder, snapshot);
+      const written = await this.writeSnapshot(client, recorder, snapshot);
+      if (written) this.resolveWrite('sync');
+      return written;
     } catch (error) {
       // Keep the getter so the next sync retries the whole diff.
       recorder.pending ??= getMessages;
@@ -753,6 +797,7 @@ class SessionHistoryModule implements SessionHistory {
         { error, instanceId: recorder.instanceId },
         'Session history sync failed',
       );
+      this.reportWriteFailure('sync', error);
       return false;
     }
   }
@@ -995,11 +1040,13 @@ class SessionHistoryModule implements SessionHistory {
     this.lastEnforcementAt = this.deps.now().getTime();
     try {
       await this.evict(client);
+      this.resolveWrite('enforcement');
     } catch (error) {
       this.deps.logger.error(
         { error },
         'Session history size enforcement failed',
       );
+      this.reportWriteFailure('enforcement', error);
     }
   }
 
@@ -1782,6 +1829,7 @@ export function createSessionHistory(
     }),
     dataDirectory: deps.dataDirectory,
     config: deps.config,
+    issues: deps.issues,
     now: deps.now ?? (() => new Date()),
   });
 }

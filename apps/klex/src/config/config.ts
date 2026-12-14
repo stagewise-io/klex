@@ -50,11 +50,25 @@ export interface ResolvedOpenAIRealtimeConfig {
   websocketUrl: string;
 }
 
+export const GEMINI_LIVE_THINKING_LEVELS = [
+  'minimal',
+  'low',
+  'medium',
+  'high',
+] as const;
+
+export type GeminiLiveThinkingLevel =
+  (typeof GEMINI_LIVE_THINKING_LEVELS)[number];
+
 export interface ResolvedGeminiLiveConfig {
   voiceId?: string;
   modelId: string;
   apiKey: string;
   websocketUrl: string;
+  /** Handshake headers, e.g. gateway auth; Google keys travel in the URL. */
+  headers?: Readonly<Record<string, string>>;
+  /** From `providerOptions.google.live.thinkingLevel`; the session applies model limits. */
+  thinkingLevel?: GeminiLiveThinkingLevel;
 }
 
 export interface ResolvedOpenAILiveConfig {
@@ -62,7 +76,6 @@ export interface ResolvedOpenAILiveConfig {
   modelId: string;
   apiKey: string;
   baseUrl: string;
-  responsesModelId: string;
 }
 
 /**
@@ -365,12 +378,34 @@ class ConfigModule implements Config {
       inputCapabilities: resolved.inputCapabilities,
     };
     if (resolved.providerType === 'klex-cloud') {
-      if (
-        resolveKlexCloudProtocol(resolved.settings, resolved.modelId) !==
-        'openai-live'
-      ) {
+      const protocol = resolveKlexCloudProtocol(
+        resolved.settings,
+        resolved.modelId,
+      );
+      if (protocol === 'gemini-live') {
+        const thinkingLevel = resolveGeminiLiveThinkingLevel(
+          resolved.providerOptions,
+        );
+        return {
+          kind: 'gemini-live',
+          model,
+          config: {
+            ...(reference.voiceId !== undefined && {
+              voiceId: reference.voiceId,
+            }),
+            modelId: resolved.modelId,
+            apiKey,
+            websocketUrl: geminiLiveGatewayWebSocketUrl(
+              klexCloudRealtimeBaseUrl(resolved.settings),
+            ),
+            headers: { Authorization: `Bearer ${apiKey}` },
+            ...(thinkingLevel !== undefined && { thinkingLevel }),
+          },
+        };
+      }
+      if (protocol !== 'openai-live') {
         throw new ConfigValidationError(
-          `Klex Cloud realtime speech requires a model on the 'openai-live' protocol, received '${resolved.modelId}'`,
+          `Klex Cloud realtime speech requires a model on the 'openai-live' or 'gemini-live' protocol, received '${resolved.modelId}'`,
           { code: 'type_mismatch' },
         );
       }
@@ -384,10 +419,6 @@ class ConfigModule implements Config {
           modelId: resolved.modelId,
           apiKey,
           baseUrl: klexCloudRealtimeBaseUrl(resolved.settings),
-          responsesModelId: resolveOpenAILiveResponsesModel(
-            resolved.providerOptions,
-            'klex-cloud',
-          ),
         },
       };
     }
@@ -395,6 +426,9 @@ class ConfigModule implements Config {
       const baseUrl =
         stringSetting(resolved.settings, 'baseUrl') ??
         'https://generativelanguage.googleapis.com';
+      const thinkingLevel = resolveGeminiLiveThinkingLevel(
+        resolved.providerOptions,
+      );
       return {
         kind: 'gemini-live',
         model,
@@ -405,6 +439,7 @@ class ConfigModule implements Config {
           modelId: resolved.modelId,
           apiKey,
           websocketUrl: geminiLiveWebSocketUrl(baseUrl, apiKey),
+          ...(thinkingLevel !== undefined && { thinkingLevel }),
         },
       };
     }
@@ -419,10 +454,6 @@ class ConfigModule implements Config {
           modelId: resolved.modelId,
           apiKey,
           baseUrl,
-          responsesModelId: resolveOpenAILiveResponsesModel(
-            resolved.providerOptions,
-            'openai',
-          ),
         },
       };
     }
@@ -668,6 +699,21 @@ function isRealtimeProviderType(type: string): boolean {
 }
 
 /**
+ * Klex Cloud wire protocol of a model. `gemini-live` comes only from the name
+ * rule: the persisted `protocols` setting does not accept it, so older
+ * releases keep reading configs written by this one.
+ */
+export type KlexCloudModelProtocol = KlexCloudProtocol | 'gemini-live';
+
+/** Gemini Live models the gateway prices; translate and transcribe are not. */
+export function isKlexCloudGeminiLiveModel(modelId: string): boolean {
+  return (
+    /^(?:google\/)?gemini-[\w.-]*(?:live|native-audio)/i.test(modelId) &&
+    !/translate|transcribe/i.test(modelId)
+  );
+}
+
+/**
  * Per-model Klex Cloud protocol: the `protocols` setting, then name rules,
  * then Responses. Never derived from discovery, which is lost on restart; a
  * model must not change wire format mid-session.
@@ -675,7 +721,7 @@ function isRealtimeProviderType(type: string): boolean {
 export function resolveKlexCloudProtocol(
   settings: Readonly<Record<string, unknown>>,
   modelId: string,
-): KlexCloudProtocol {
+): KlexCloudModelProtocol {
   const protocols = settings.protocols;
   const configured =
     typeof protocols === 'object' &&
@@ -688,6 +734,7 @@ export function resolveKlexCloudProtocol(
   );
   if (match) return match;
   if (/^(?:[^/]+\/)?gpt-live-/i.test(modelId)) return 'openai-live';
+  if (isKlexCloudGeminiLiveModel(modelId)) return 'gemini-live';
   if (/^(?:[^/]+\/)?gpt-audio-/i.test(modelId)) return 'chat-completions';
   if (/^(?:anthropic\/|claude-)/i.test(modelId)) return 'anthropic-messages';
   return 'responses';
@@ -707,46 +754,28 @@ export function klexCloudRealtimeBaseUrl(
   return root;
 }
 
-// Klex Cloud reads its own provider-options namespace first and accepts the
-// `openai` namespace written for `openai` providers. Its default is the
-// gateway's default delegation model.
-const OPENAI_LIVE_RESPONSES_DEFAULTS = {
-  openai: 'gpt-5.6-luna',
-  'klex-cloud': 'gpt-6-luna',
-} as const;
-
-function resolveOpenAILiveResponsesModel(
+function resolveGeminiLiveThinkingLevel(
   providerOptions:
     | Readonly<Record<string, Record<string, unknown>>>
     | undefined,
-  namespace: keyof typeof OPENAI_LIVE_RESPONSES_DEFAULTS,
-): string {
-  const namespaces =
-    namespace === 'openai' ? ['openai'] : [namespace, 'openai'];
-  let responsesModelId: unknown;
-  for (const name of namespaces) {
-    const live = providerOptions?.[name]?.live;
-    if (live === undefined) continue;
-    if (typeof live !== 'object' || live === null || Array.isArray(live)) {
-      throw new ConfigValidationError(
-        'OpenAI Live provider option must be an object',
-      );
-    }
-    responsesModelId = (live as Record<string, unknown>).responsesModelId;
-    if (responsesModelId !== undefined) break;
-  }
-  if (responsesModelId === undefined)
-    return OPENAI_LIVE_RESPONSES_DEFAULTS[namespace];
-  if (
-    typeof responsesModelId !== 'string' ||
-    responsesModelId.trim().length === 0 ||
-    responsesModelId !== responsesModelId.trim()
-  ) {
+): GeminiLiveThinkingLevel | undefined {
+  const live = providerOptions?.google?.live;
+  if (live === undefined) return undefined;
+  if (typeof live !== 'object' || live === null || Array.isArray(live)) {
     throw new ConfigValidationError(
-      'OpenAI Live responsesModelId must be a non-empty string without surrounding whitespace',
+      'Gemini Live provider option must be an object',
     );
   }
-  return responsesModelId;
+  const thinkingLevel = (live as Record<string, unknown>).thinkingLevel;
+  if (thinkingLevel === undefined) return undefined;
+  const normalized =
+    typeof thinkingLevel === 'string' ? thinkingLevel.toLowerCase() : '';
+  if (!GEMINI_LIVE_THINKING_LEVELS.some((level) => level === normalized)) {
+    throw new ConfigValidationError(
+      `Gemini Live thinkingLevel must be one of ${GEMINI_LIVE_THINKING_LEVELS.join(', ')}`,
+    );
+  }
+  return normalized as GeminiLiveThinkingLevel;
 }
 
 /**
@@ -763,16 +792,23 @@ function realtimeWebSocketUrl(endpointUrl: string, path: string): URL {
   return url;
 }
 
+const GEMINI_LIVE_PATH =
+  'ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent';
+
 export function geminiLiveWebSocketUrl(
   endpointUrl: string,
   apiKey: string,
 ): string {
-  const url = realtimeWebSocketUrl(
-    endpointUrl,
-    'ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent',
-  );
+  const url = realtimeWebSocketUrl(endpointUrl, GEMINI_LIVE_PATH);
   url.search = '';
   url.searchParams.set('key', apiKey);
+  return url.toString();
+}
+
+/** The gateway serves Gemini Live at Google's path below its API root. */
+export function geminiLiveGatewayWebSocketUrl(endpointUrl: string): string {
+  const url = realtimeWebSocketUrl(endpointUrl, GEMINI_LIVE_PATH);
+  url.search = '';
   return url.toString();
 }
 

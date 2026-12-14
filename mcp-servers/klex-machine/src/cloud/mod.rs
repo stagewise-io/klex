@@ -3,10 +3,13 @@
 
 pub mod auth;
 pub mod desktop_link;
+pub mod edit_ledger;
 pub mod enrollment;
 pub mod facts;
 pub mod http;
 pub mod identity;
+pub mod inspector;
+pub mod metrics;
 pub mod principal_router;
 pub mod proxy_daemon;
 pub mod runtime;

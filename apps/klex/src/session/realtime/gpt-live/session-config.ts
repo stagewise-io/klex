@@ -2,10 +2,7 @@ import type { ModelMessage } from 'ai';
 import { getEncoding } from 'js-tiktoken';
 
 import { serializeValue } from '@/session/chat/utils/history-view';
-import type {
-  InteractionToolDescriptor,
-  PreparedInferenceContext,
-} from '@/session/interaction';
+import type { PreparedInferenceContext } from '@/session/interaction';
 
 const tokenizer = getEncoding('o200k_base');
 
@@ -22,7 +19,8 @@ export const DEFAULT_MAX_HISTORY_TOKENS = GPT_LIVE_MAX_INITIAL_ITEM_TOKENS;
 
 export interface GPTLiveSessionConfigOptions {
   readonly modelId?: string;
-  readonly responsesModel: string;
+  /** Ignored legacy call-site option. Never sent to the provider. */
+  readonly responsesModel?: string;
   readonly frontendInstructions: string;
   readonly voice?: string;
   readonly maxFrontendInstructionTokens?: number;
@@ -42,14 +40,6 @@ interface GPTLiveInitialItem {
   ];
 }
 
-interface GPTLiveFunctionTool {
-  readonly type: 'function';
-  readonly name: string;
-  readonly description?: string;
-  readonly parameters: Readonly<Record<string, unknown>>;
-  readonly strict: false;
-}
-
 export interface GPTLiveSessionConfig {
   readonly model: string;
   readonly instructions: string;
@@ -59,12 +49,7 @@ export interface GPTLiveSessionConfig {
   };
   readonly input: readonly GPTLiveInitialItem[];
   readonly delegation: {
-    readonly type: 'responses';
-    readonly responses: {
-      readonly model: string;
-      readonly instructions: string;
-      readonly tools: readonly GPTLiveFunctionTool[];
-    };
+    readonly type: 'client';
   };
 }
 
@@ -112,8 +97,11 @@ export function buildGPTLiveSessionConfig(
   const projected = context.messages
     .map(toInitialItem)
     .filter((item): item is GPTLiveInitialItem => item !== undefined);
+  const startup = context.startupUserGreeting
+    ? toInitialItem({ role: 'user', content: context.startupUserGreeting })
+    : undefined;
   const input = retainNewestHistory(
-    projected,
+    startup ? [...projected, startup] : projected,
     Math.min(maxHistoryTokens, GPT_LIVE_MAX_INITIAL_ITEM_TOKENS),
   );
 
@@ -128,16 +116,10 @@ export function buildGPTLiveSessionConfig(
         },
       },
       input: input.items,
-      delegation: {
-        type: 'responses',
-        responses: {
-          model: options.responsesModel,
-          instructions: backendInstructions,
-          tools: toFunctionTools(context.tools),
-        },
-      },
+      delegation: { type: 'client' },
     },
-    omittedHistoryMessages: projected.length - input.items.length,
+    omittedHistoryMessages:
+      projected.length + (startup ? 1 : 0) - input.items.length,
   };
 }
 
@@ -298,20 +280,6 @@ export function truncateToTokenBudget(text: string, maxTokens: number): string {
 
 const TOKEN_PIECE_RUN = /\s+|\S+/gu;
 const MAX_TOKEN_PIECE_CODE_POINTS = 32;
-
-function toFunctionTools(
-  tools: readonly InteractionToolDescriptor[],
-): GPTLiveFunctionTool[] {
-  return tools.map((tool) => ({
-    type: 'function',
-    name: tool.name,
-    ...(tool.description === undefined
-      ? {}
-      : { description: tool.description }),
-    parameters: tool.inputSchema,
-    strict: false,
-  }));
-}
 
 function assertWithinTokenBudget(
   text: string,

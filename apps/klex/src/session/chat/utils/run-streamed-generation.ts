@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 
 import type { JSONObject, LanguageModelV4CallOptions } from '@ai-sdk/provider';
 import {
+  APICallError,
   EmptyResponseBodyError,
   type FinishReason,
   InvalidToolInputError,
@@ -22,6 +23,8 @@ import { toWellFormedDeep } from '@/shared-utilities/text';
 
 import type { ExtendedUIMessage } from '../message-types';
 import type { AgentTools } from '../tools';
+import { guardOutgoingMessages } from './outgoing-request-guard';
+import { boundToolInputErrorText } from './tool-call-input';
 import { toolsWithoutExecute } from './tools-without-execute';
 
 export type StreamedGenerationOutput = {
@@ -78,6 +81,38 @@ export interface RunStreamedGenerationParams {
    * must explicitly declare its base prompt.
    */
   basePrompt: string;
+  /**
+   * The model's context window in tokens. A request estimated well above
+   * it is not sent; it fails locally like a provider context overflow.
+   */
+  contextSize?: number;
+}
+
+/**
+ * Margin over the context window before a request is refused locally. The
+ * estimate is rough, so only a request that clearly cannot fit is refused.
+ */
+const CONTEXT_ESTIMATE_MARGIN = 1.2;
+
+/**
+ * Fails with a context-overflow error, without contacting the provider,
+ * when the estimated input clearly exceeds the context window. Compaction
+ * reacts to it as to a provider overflow.
+ */
+function assertFitsContext(estimatedTokens: number, contextSize: number): void {
+  if (
+    !(contextSize > 0) ||
+    estimatedTokens <= contextSize * CONTEXT_ESTIMATE_MARGIN
+  )
+    return;
+  throw new APICallError({
+    message: `Request not sent: its input (about ${estimatedTokens} tokens) exceeds the model's maximum context length of ${contextSize} tokens.`,
+    url: 'klex://context-preflight',
+    requestBodyValues: {},
+    statusCode: 400,
+    isRetryable: false,
+    data: { error: { code: 'context_length_exceeded' } },
+  });
 }
 
 /**
@@ -116,17 +151,51 @@ export async function runStreamedGeneration(
   // Capture the original so the classifier sees the real APICallError.
   let streamError: unknown;
 
+  // Extensions may rewrite model messages after conversion; recheck here.
+  const guard = guardOutgoingMessages(params.modelMessages);
+  const modelMessages = guard.messages;
+  const { repairedToolCallIds } = guard;
+  if (repairedToolCallIds.length > 0) {
+    params.logger.warn(
+      {
+        'event.name': 'generation.tool_call_repaired',
+        generationId: id,
+        sessionId: params.sessionId,
+        toolCallIds: repairedToolCallIds,
+      },
+      'Repaired replayed tool calls the provider would reject',
+    );
+  }
+  if (guard.omittedMedia.length > 0 || guard.shortenedTexts > 0) {
+    params.logger.warn(
+      {
+        'event.name': 'generation.request_guarded',
+        generationId: id,
+        sessionId: params.sessionId,
+        omittedMedia: guard.omittedMedia,
+        shortenedTexts: guard.shortenedTexts,
+      },
+      'Replaced unreadable media or shortened text the provider would reject',
+    );
+  }
+
+  const instructions = assembleInferenceInstructions(
+    params.basePrompt,
+    params.extensionSystemPromptParts ?? [],
+  );
+  if (params.contextSize !== undefined) {
+    assertFitsContext(
+      guard.estimatedTokens + Math.ceil(instructions.length / 4),
+      params.contextSize,
+    );
+  }
+
   const result = streamText({
     model: params.model,
     tools: toWellFormedDeep(toolsWithoutExecute(params.tools)),
     instructions: {
       role: 'system',
-      content: toWellFormedDeep(
-        assembleInferenceInstructions(
-          params.basePrompt,
-          params.extensionSystemPromptParts ?? [],
-        ),
-      ),
+      content: toWellFormedDeep(instructions),
     },
     telemetry: {
       isEnabled: true,
@@ -166,7 +235,7 @@ export async function runStreamedGeneration(
     }),
     maxRetries: 0,
     ...(params.reasoning !== undefined && { reasoning: params.reasoning }),
-    messages: toWellFormedDeep(params.modelMessages),
+    messages: toWellFormedDeep(modelMessages),
     ...(params.providerOptions !== undefined && {
       providerOptions: toWellFormedDeep(params.providerOptions),
     }),
@@ -183,8 +252,9 @@ export async function runStreamedGeneration(
       if (InvalidToolInputError.isInstance(error)) {
         // The SDK emits the typed error first, then a tool-error containing
         // error.toString(). Preserve both, or the second chunk hides the first.
-        toolInputErrors.set(error.toString(), error.message);
-        return error.message;
+        const errorText = boundToolInputErrorText(error.message);
+        toolInputErrors.set(error.toString(), errorText);
+        return errorText;
       }
       return (
         (typeof error === 'string' ? toolInputErrors.get(error) : undefined) ??

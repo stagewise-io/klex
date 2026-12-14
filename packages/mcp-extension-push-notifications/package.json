@@ -11,8 +11,7 @@
     "directory": "packages/mcp-extension-push-notifications"
   },
   "publishConfig": {
-    "access": "public",
-    "provenance": false
+    "access": "public"
   },
   "exports": {
     ".": {

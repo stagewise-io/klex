@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { createLogger } from '@stagewise/logger';
 
+import { type BotIssueReporter, createBotIssues } from '@/bot-issues';
 import { type KlexConfig, klexConfigSchema } from '@/config';
 import type { SqliteStoreDefinition } from '@/local-data';
 import { createLocalData } from '@/local-data';
@@ -64,7 +65,12 @@ function meta(
 }
 
 async function setup(
-  options: { maxBytes?: number; directory?: string; now?: () => Date } = {},
+  options: {
+    maxBytes?: number;
+    directory?: string;
+    now?: () => Date;
+    issues?: BotIssueReporter;
+  } = {},
 ) {
   const directory =
     options.directory ??
@@ -85,6 +91,7 @@ async function setup(
     dataDirectory: directory,
     config: { get: () => config },
     now: options.now,
+    issues: options.issues,
   });
   modules.push(history);
   await history.start();
@@ -1047,6 +1054,71 @@ describe('snapshot storage', () => {
     } finally {
       raw.close();
     }
+  });
+
+  it('resolves a history write failure only when the same operation succeeds', async () => {
+    const issues = { report: vi.fn(), resolve: vi.fn() };
+    const { history, directory } = await setup({ issues });
+    const raw = createClient({
+      url: `file:${join(directory, SESSION_HISTORY_RELATIVE_PATH)}`,
+    });
+    try {
+      const ending = history.openRecorder(meta({ instanceId: 'ending' }));
+      ending.scheduleSync(() => [message('first')]);
+      await history.flush();
+      await raw.execute(
+        "CREATE TRIGGER reject_end BEFORE UPDATE OF ended_at ON sessions BEGIN SELECT RAISE(FAIL, 'injected'); END",
+      );
+      await ending.end('failed');
+      expect(issues.report).toHaveBeenCalledWith(
+        expect.objectContaining({
+          kind: 'history_write_failed',
+          scope: 'session-history:end',
+        }),
+      );
+      issues.resolve.mockClear();
+      const other = history.openRecorder(meta({ instanceId: 'other' }));
+      other.scheduleSync(() => [message('second')]);
+      await history.flush();
+      expect(issues.resolve).toHaveBeenCalledWith('session-history:sync');
+      expect(issues.resolve).not.toHaveBeenCalledWith('session-history:end');
+    } finally {
+      raw.close();
+    }
+  });
+
+  it('commits writes cleanly when a bot issue sink throws on resolve', async () => {
+    const record = vi.fn();
+    const issues = createBotIssues({
+      logging: createLogger({ name: 'test', console: false }),
+      exportMessages: () => false,
+      sinks: [
+        {
+          record,
+          resolve: () => {
+            throw new Error('sink down');
+          },
+        },
+      ],
+    });
+    for (const operation of ['sync', 'end'])
+      issues.report({
+        kind: 'history_write_failed',
+        severity: 'degraded',
+        component: 'session-history',
+        scope: `session-history:${operation}`,
+        error: new Error('earlier failure'),
+      });
+    record.mockClear();
+    const { history } = await setup({ issues });
+    const recorder = history.openRecorder(meta());
+    recorder.scheduleSync(() => [message('kept')]);
+    await history.flush();
+    await expect(recorder.end('completed')).resolves.toBeUndefined();
+    expect(
+      (await history.getMessages(recorder.instanceId, { limit: 10 }))?.messages,
+    ).toHaveLength(1);
+    expect(record).not.toHaveBeenCalled();
   });
 
   it.each(['missing', 'corrupt'])(

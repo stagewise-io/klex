@@ -55,7 +55,7 @@ class AutoUpdateModule implements AutoUpdate {
       reason: 'update',
       timeoutMs: this.deps.drainTimeoutMs ?? AUTO_UPDATE_DRAIN_TIMEOUT_MS,
       // No outside deadline: a live call may finish before the restart.
-      pauseWhileLeased: true,
+      pauseWhileCalling: true,
     });
     return this.drainPromise;
   }

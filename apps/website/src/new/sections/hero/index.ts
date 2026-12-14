@@ -1,11 +1,11 @@
 import './hero.css';
 
-import { scroll } from 'motion';
-
 import { buttonVariants } from '@stagewise/ui';
+import { flushSync } from 'react-dom';
 
 import { html } from '@/i18n';
 
+import { testimonialsMarkup } from '../testimonials/markup';
 import { playHeroIntro } from './intro';
 import { mountHeroTeam } from './team';
 
@@ -16,33 +16,46 @@ export const heroMarkup = `
         <p class="new-description">${html('Klex Bots work with their own identities and computers in the tools your team already uses.')}</p>
         <a class="new-hero-cta ${buttonVariants({ size: 'lg' })}" data-slot="button" href="https://cloud.klex.bot">${html('Create a Klex Bot')}</a>
         <div class="new-hero-mount"></div>
-        <a class="new-hero-next ${buttonVariants({ variant: 'outline', size: 'lg' })}" data-slot="button" href="#how-it-works">${html('How Klex Bots work together')} <span aria-hidden="true">↓</span></a>
+        ${testimonialsMarkup}
       </section>
 `;
 
 export function mountHero() {
   const hero = document.querySelector<HTMLElement>('.new-hero');
   const host = document.querySelector<HTMLDivElement>('.new-hero-mount');
-  const next = hero?.querySelector<HTMLAnchorElement>('.new-hero-next');
-  if (!hero || !host || !next)
-    throw new Error('The hero container is missing.');
+  if (!hero || !host) throw new Error('The hero container is missing.');
 
   let startTeam = () => {};
   const entrance = new Promise<void>((resolve) => {
     startTeam = resolve;
   });
-  const disposeTeam = mountHeroTeam(host, entrance);
+  let disposed = false;
+  let disposeTeam = () => {};
+  let disposeTestimonials = () => {};
+  const mountTeam = () => {
+    disposeTeam = mountHeroTeam(host, entrance);
+  };
+  // The team stands above the testimonials, so without prerendered cards it
+  // waits for them instead of jumping up once they arrive.
+  const prerendered = !!hero.querySelector('.new-testimonials-mount')
+    ?.firstChild;
+  if (prerendered) mountTeam();
+  import('../testimonials')
+    .then(({ mountTestimonials }) => {
+      if (disposed) return;
+      flushSync(() => {
+        disposeTestimonials = mountTestimonials();
+      });
+    })
+    .catch((error) => console.error('Could not load the testimonials', error))
+    .finally(() => {
+      if (!disposed && !prerendered) mountTeam();
+    });
   const disposeIntro = playHeroIntro(hero, startTeam);
-  const disposeScroll = scroll(
-    (progress: number) => {
-      next.style.setProperty('--hero-next-opacity', String(1 - progress));
-      next.inert = progress === 1;
-    },
-    { target: hero, offset: ['end 85%', 'end 77%'] },
-  );
   return () => {
-    disposeScroll();
+    disposed = true;
     disposeIntro();
     disposeTeam();
+    disposeTestimonials();
   };
 }

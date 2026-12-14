@@ -490,7 +490,7 @@ const BASIC_OTEL_FIELDS = new Set([
 
 /** Credential-bearing field names. Redacted at every level. */
 const CREDENTIAL_LOG_FIELD_PATTERN =
-  /(?:api[_-]?key|authorization|cookie|credentials?|password|secret|(?:^|[._-])(?:access|auth|refresh)?[_-]?token(?:$|[._-])|headers?)/i;
+  /(?:api[_-]?key|authorization|client[_-]?assertion|cookie|credentials?|password|secret|(?:^|[._-])(?:access|auth|refresh)?[_-]?token(?:$|[._-])|headers?)/i;
 /** Host/person-identifying field names. Redacted below `debug`. */
 const PRIVACY_LOG_FIELD_PATTERN =
   /(?:^|[._-])(?:host(?:name)?|user(?:name)?|home|mac|ip|email|phone)(?:$|[._-])/i;
@@ -516,7 +516,11 @@ function isSensitiveAdvancedField(key: string): boolean {
   );
 }
 
-function scrubCredentials(value: string): string {
+/**
+ * Masks bearer tokens, API keys, signed query parameters, quoted credential
+ * keys and URL userinfo in free text.
+ */
+export function scrubCredentials(value: string): string {
   return (
     value
       .replace(/bearer\s+[a-z0-9._~+/=-]+/gi, 'Bearer [REDACTED]')
@@ -524,12 +528,17 @@ function scrubCredentials(value: string): string {
       .replace(/([?&](?:key|sig|signature)=)[^&\s"']+/gi, '$1[REDACTED]')
       // Quoted credential keys, also inside escaped JSON such as `responseBody`.
       .replace(
-        /(\\?["'][a-z_.-]*(?:api[_-]?key|secret|password|token|authorization|cookie|credentials?)\\?["']\s*:\s*\\?["'])[^"'\\]*/gi,
+        /(\\?["'][a-z_.-]*(?:api[_-]?key|secret|password|token|authorization|cookie|credentials?|client[_-]?assertion)\\?["']\s*:\s*\\?["'])[^"'\\]*/gi,
         '$1[REDACTED]',
       )
       .replace(
-        /(?:api[_-]?key|token|secret|password)[=:]\s*[^\s,;&]+/gi,
+        /(?:api[_-]?key|token|secret|password|client[_-]?assertion)[=:]\s*[^\s,;&]+/gi,
         '[REDACTED]',
+      )
+      // Unquoted header form; the scheme word (`Basic`) is not the secret.
+      .replace(
+        /\b(authorization\s*[=:]\s*)(?:[a-z-]+\s+)?[^\s,;&"']+/gi,
+        '$1[REDACTED]',
       )
       .replace(/(\b[a-z][a-z0-9+.-]*:\/\/)[^\s/@]+@/gi, '$1[REDACTED]@')
   );
@@ -664,6 +673,40 @@ function errorType(value: unknown): string | undefined {
   return undefined;
 }
 
+/**
+ * Bot issue records carry `klex.issue.*` fields that the reporter has already
+ * projected for the active telemetry level. They are exported at every level,
+ * so a failing bot is diagnosable even at `basic`.
+ */
+export const BOT_ISSUE_EVENT_NAME = 'klex.bot_issue';
+const BOT_ISSUE_EVENT_NAMES = new Set([
+  BOT_ISSUE_EVENT_NAME,
+  'klex.bot_issue_resolved',
+]);
+// Stops at quotes and backslashes so URLs inside JSON-valued fields are
+// removed without breaking the JSON.
+const BOT_ISSUE_URL_PATTERN = /(?:https?|file):\/\/[^\s"'\\]+/gi;
+const BOT_ISSUE_FIELD_PREFIX = 'klex.issue.';
+const BOT_ISSUE_FIELD_MAX_LENGTH = 8_192;
+
+function sanitizeBotIssueValue(
+  value: unknown,
+  level: Exclude<TelemetryLogLevel, 'no'>,
+): unknown {
+  if (typeof value === 'string') {
+    const credentialFree = scrubCredentials(value);
+    const scrubbed =
+      level === 'debug'
+        ? credentialFree
+        : credentialFree.replace(BOT_ISSUE_URL_PATTERN, '[URL_REDACTED]');
+    return scrubbed.length <= BOT_ISSUE_FIELD_MAX_LENGTH
+      ? scrubbed
+      : headText(scrubbed, BOT_ISSUE_FIELD_MAX_LENGTH);
+  }
+  if (typeof value === 'number' || typeof value === 'boolean') return value;
+  return undefined;
+}
+
 function sanitizeOtelRecord(
   record: ILogObj,
   metadataProperty: string,
@@ -706,7 +749,13 @@ function sanitizeOtelRecord(
   fields['logger.name'] ??=
     typeof loggerName === 'string' ? loggerName : 'klex';
 
+  const botIssue = BOT_ISSUE_EVENT_NAMES.has(String(fields['event.name']));
   for (const [key, value] of Object.entries(fields)) {
+    if (botIssue && key.startsWith(BOT_ISSUE_FIELD_PREFIX)) {
+      const sanitized = sanitizeBotIssueValue(value, level);
+      if (sanitized !== undefined) output[key] = sanitized;
+      continue;
+    }
     if (key === 'error') {
       const type = errorType(value);
       if (type && !('error.type' in fields)) output['error.type'] = type;
@@ -872,4 +921,69 @@ export function attachOtelTransport(
       gatedTransport.minLevel = transportMinLevel();
     },
   };
+}
+
+/** One record of the local diagnostics log, scrubbed like a `debug` export. */
+export interface DiagnosticLogEntry {
+  time: string;
+  level: string;
+  logger: string;
+  message: string | null;
+  fields: Record<string, unknown>;
+}
+
+const DIAGNOSTIC_MESSAGE_KEY = '\u0000message';
+
+/**
+ * Hands every record at `minLevel` and above to `write`, with the credential
+ * scrubbing of the `debug` telemetry level: credential fields are redacted and
+ * free text loses tokens, keys and URL userinfo. Returns a detach function.
+ */
+export function attachDiagnosticLogTransport(
+  logger: RootLogger,
+  write: (entry: DiagnosticLogEntry) => void,
+  minLevel: LogLevel = 'DEBUG',
+): () => void {
+  const metadataProperty = logger.settings.meta?.property ?? '_logMeta';
+  const threshold = levelId(minLevel);
+  return logger.attachTransport((record) => {
+    const source = record as Record<string, unknown>;
+    const metadata = source[metadataProperty] as
+      | {
+          date?: Date;
+          logLevelId?: number;
+          logLevelName?: string;
+          name?: string;
+        }
+      | undefined;
+    if ((metadata?.logLevelId ?? 0) < threshold) return;
+    try {
+      const {
+        [metadataProperty]: _metadata,
+        [DIAGNOSTIC_MESSAGE_KEY]: message,
+        ...fields
+      } = sanitizeOtelRecord(
+        record,
+        metadataProperty,
+        DIAGNOSTIC_MESSAGE_KEY,
+        'debug',
+      ) as Record<string, unknown>;
+      // A name derived from the message would carry the unscrubbed text.
+      const rawMessage = extractMessage(source);
+      if (
+        typeof message === 'string' &&
+        fields['event.name'] === eventName(metadata?.name, rawMessage)
+      )
+        fields['event.name'] = eventName(metadata?.name, message);
+      write({
+        time: (metadata?.date ?? new Date()).toISOString(),
+        level: metadata?.logLevelName ?? 'INFO',
+        logger: metadata?.name ?? 'klex',
+        message: typeof message === 'string' ? message : null,
+        fields,
+      });
+    } catch {
+      // A diagnostics sink must never disrupt application logging.
+    }
+  });
 }

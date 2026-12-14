@@ -30,6 +30,8 @@ Bei einer vom Installer verwalteten Installation kann die interaktive Anwendung 
 
 Automatische Updates sind standardmäßig ausgeschaltet. Um sie für eine verwaltete Installation einzuschalten, starte Klex mit `--auto-update` oder setze `KLEX_AUTO_UPDATE=1`. Mit `--no-auto-update` kannst du die Umgebungsvariable überschreiben und automatische Updates ausschalten. Das funktioniert im interaktiven und im Headless-Modus. Andere Installationstypen verwenden diesen Updater nicht.
 
+Um die Update-Prüfung in der interaktiven Anwendung auszuschalten, starte Klex mit `--no-update-check` oder setze `KLEX_NO_UPDATE_CHECK=1`. Die explizite Option `--update-check` hat Vorrang vor der Umgebungsvariable. Klex startet nicht, wenn die Prüfung ausgeschaltet und automatische Updates eingeschaltet sind.
+
 Klex prüft vor dem Start des Bots und während des Betriebs regelmäßig auf Updates. Nach der Installation eines Updates im laufenden Betrieb pausiert Klex neue Arbeit und wartet vor dem Neustart auf laufende Arbeit. Dafür stehen zehn Minuten Beschäftigungszeit zur Verfügung. Während eines aktiven Echtzeitanrufs pausiert der Timer. Arbeit kann unterbrochen werden, wenn sie nicht rechtzeitig abgeschlossen ist. Überwache die Logs und prüfe den Bot nach einem Update, statt anzunehmen, dass alle Aufgaben abgeschlossen wurden.
 
 <a id="protect-self-hosted-data"></a>

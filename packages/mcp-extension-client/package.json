@@ -11,8 +11,7 @@
     "directory": "packages/mcp-extension-client"
   },
   "publishConfig": {
-    "access": "public",
-    "provenance": false
+    "access": "public"
   },
   "exports": {
     ".": {

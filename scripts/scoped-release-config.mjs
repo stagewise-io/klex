@@ -31,7 +31,12 @@ export function createScopedReleaseConfig({
       ...(mcpExtension
         ? [[extensionReleasePlugin, { pkgRoot: packageRoot, tagFormat }]]
         : []),
-      '@semantic-release/github',
+      // Scoped tags span hundreds of unrelated commits, so commenting on and
+      // labelling every associated PR and issue outlasts the release job.
+      [
+        '@semantic-release/github',
+        { successComment: false, releasedLabels: false },
+      ],
     ],
   };
 }

@@ -33,6 +33,14 @@ pub trait Pty: Send + Sync {
     fn resize(&self, cols: u16, rows: u16) -> Result<(), String>;
     /// node-pty's default `kill()`.
     fn hangup(&self);
+    /// Output bytes the terminal holds that the reader has not consumed yet,
+    /// when the platform can tell.
+    fn pending_output(&self) -> Option<usize> {
+        None
+    }
+    /// Closes the terminal side held since spawn, so the reader reaches EOF
+    /// once it has read everything the shell wrote.
+    fn release_terminal(&self) {}
 }
 
 pub trait Child: Send {

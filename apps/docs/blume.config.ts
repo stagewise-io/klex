@@ -95,19 +95,10 @@ export default defineConfig({
             items: [
               '/guides/building-your-team/when-to-add-another-bot',
               '/guides/building-your-team/bot-templates',
+              '/guides/building-your-team/software-engineer',
               '/guides/building-your-team/bot-identities',
               '/guides/building-your-team/bot-collaboration',
               '/guides/building-your-team/parallelize',
-            ],
-          },
-          {
-            label: 'Get inspired',
-            items: [
-              '/guides/inspiration/it-security',
-              '/guides/inspiration/marketing',
-              '/guides/inspiration/software-engineer',
-              '/guides/inspiration/sales-customer-success',
-              '/guides/inspiration/operations',
             ],
           },
           {
@@ -229,7 +220,14 @@ export default defineConfig({
         (slug) => [`/guides/${slug}`, `/guides/building-your-team/${slug}`],
       ),
       ['/bot/guides/parallelize', '/guides/building-your-team/parallelize'],
-      ['/guides/software-engineer', '/guides/inspiration/software-engineer'],
+      [
+        '/guides/software-engineer',
+        '/guides/building-your-team/software-engineer',
+      ],
+      [
+        '/guides/inspiration/software-engineer',
+        '/guides/building-your-team/software-engineer',
+      ],
       ...['how-bots-work', 'memory', 'agent-skills'].map((slug) => [
         `/bot/concepts/${slug}`,
         `/guides/understanding-klex/${slug}`,
@@ -310,7 +308,7 @@ export default defineConfig({
       from: `${locale}/templates/software-engineer`,
       to: locale
         ? `${locale}/guides/software-engineer`
-        : '/guides/inspiration/software-engineer',
+        : '/guides/building-your-team/software-engineer',
     })),
     // Use cases are being reworked; keep the old route usable in the meantime.
     { from: '/bot/use-cases', to: '/guides', status: 302 },

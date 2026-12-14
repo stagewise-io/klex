@@ -19,6 +19,7 @@ import type { ExtendedUIMessage } from '../message-types';
 import { createDataPartDispatcher, renderBlockSegments } from './history-view';
 import { contextBlock } from './history-view/context-block';
 import { projectSandboxToolMedia } from './project-sandbox-media';
+import { repairReplayedToolCalls } from './tool-call-input';
 
 /**
  * Converts UI messages into the format expected by the model.
@@ -60,22 +61,24 @@ export const convertToModelMessagesExtended = async (
   }
 
   if (lastUserMsgIdx === -1) {
-    return projectRecallResults(
-      projectSandboxToolMedia(
-        await convertToModelMessages<ExtendedUIMessage>(
-          materializeExtensionParts(
-            materializeMemories(
-              materializeSkills(materialized),
-              onMemoryMetrics,
+    return repairReplayedToolCalls(
+      projectRecallResults(
+        projectSandboxToolMedia(
+          await convertToModelMessages<ExtendedUIMessage>(
+            materializeExtensionParts(
+              materializeMemories(
+                materializeSkills(materialized),
+                onMemoryMetrics,
+              ),
+              transformers,
             ),
-            transformers,
+            {
+              convertDataPart: convertCoreDataPart,
+            },
           ),
-          {
-            convertDataPart: convertCoreDataPart,
-          },
         ),
       ),
-    );
+    ).messages;
   }
 
   // Determine whether the last user message's signal part is needed.
@@ -110,19 +113,21 @@ export const convertToModelMessagesExtended = async (
     return [msg];
   });
 
-  return projectRecallResults(
-    projectSandboxToolMedia(
-      await convertToModelMessages<ExtendedUIMessage>(
-        materializeExtensionParts(
-          materializeMemories(materializeSkills(filtered), onMemoryMetrics),
-          transformers,
+  return repairReplayedToolCalls(
+    projectRecallResults(
+      projectSandboxToolMedia(
+        await convertToModelMessages<ExtendedUIMessage>(
+          materializeExtensionParts(
+            materializeMemories(materializeSkills(filtered), onMemoryMetrics),
+            transformers,
+          ),
+          {
+            convertDataPart: convertCoreDataPart,
+          },
         ),
-        {
-          convertDataPart: convertCoreDataPart,
-        },
       ),
     ),
-  );
+  ).messages;
 };
 
 function projectRecallResults(messages: ModelMessage[]): ModelMessage[] {

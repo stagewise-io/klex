@@ -20,6 +20,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { ModuleLogger } from '@stagewise/logger';
 
+import {
+  DESCRIPTION_CASES,
+  descriptionCaseFile,
+} from './skill-description.fixture';
 import { createSkillDocumentStore } from './skill-files';
 
 vi.mock('node:fs/promises', async (importOriginal) => {
@@ -229,5 +233,79 @@ describe('skill store', () => {
       /root is not a plain directory/,
     );
     expect(await readdir(outside)).toEqual([]);
+  });
+});
+
+async function writeSkillFolder(
+  dir: string,
+  name: string,
+  content: string,
+): Promise<void> {
+  await mkdir(join(dir, name), { recursive: true });
+  await writeFile(join(dir, name, 'SKILL.md'), content);
+}
+
+const descriptionCases = DESCRIPTION_CASES.map((c) => [c.id, c] as const);
+
+describe('skill store with YAML descriptions', () => {
+  it.each(descriptionCases)(
+    'loads %s with the full description',
+    async (_, c) => {
+      const dir = await root();
+      await writeSkillFolder(dir, c.id, descriptionCaseFile(c));
+
+      const store = createSkillDocumentStore(dir, logger);
+      await store.start();
+
+      expect(store.get(c.id)?.description).toBe(c.description);
+    },
+  );
+
+  it.each(descriptionCases)(
+    'keeps the description of %s when only the body is edited',
+    async (_, c) => {
+      const dir = await root();
+      await writeSkillFolder(dir, c.id, descriptionCaseFile(c));
+      const first = createSkillDocumentStore(dir, logger);
+      await first.start();
+      const loaded = first.get(c.id);
+      if (!loaded) throw new Error(`${c.id} did not load`);
+
+      await first.write({ ...loaded, body: '# PDF tools\n\nNew body.' });
+
+      const second = createSkillDocumentStore(dir, logger);
+      await second.start();
+      expect(second.get(c.id)?.description).toBe(c.description);
+    },
+  );
+
+  it('says why a skill was skipped', async () => {
+    const dir = await root();
+    await writeSkillFolder(
+      dir,
+      'too-long',
+      `---\nname: too-long\ndescription: ${'x'.repeat(301)}\n---\n\nBody\n`,
+    );
+    await writeSkillFolder(
+      dir,
+      'wrong-folder',
+      '---\nname: other-name\ndescription: d\n---\n\nBody\n',
+    );
+
+    const store = createSkillDocumentStore(dir, logger);
+    await store.start();
+
+    expect(store.list()).toEqual([]);
+    expect(logger.warn).toHaveBeenCalledWith(
+      { skill: 'too-long', reason: 'description too long' },
+      'Skipping malformed skill',
+    );
+    expect(logger.warn).toHaveBeenCalledWith(
+      {
+        skill: 'wrong-folder',
+        reason: 'name "other-name" does not match folder "wrong-folder"',
+      },
+      'Skipping malformed skill',
+    );
   });
 });

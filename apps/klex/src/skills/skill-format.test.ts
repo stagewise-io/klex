@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  DESCRIPTION_CASES,
+  descriptionCaseFile,
+} from './skill-description.fixture';
+import {
   isValidSkillName,
   parseSkill,
   serializeSkill,
@@ -83,5 +87,71 @@ describe('SKILL.md format', () => {
     expect(validateSkill({ ...valid, body: 'x'.repeat(4_001) })).toMatch(
       /body/,
     );
+  });
+});
+
+describe('SKILL.md front matter is read as YAML', () => {
+  it.each(DESCRIPTION_CASES.map((c) => [c.id, c] as const))(
+    'reads %s',
+    (_, c) => {
+      const skill = parseSkill(descriptionCaseFile(c));
+      expect({ name: skill?.name, description: skill?.description }).toEqual({
+        name: c.id,
+        description: c.description,
+      });
+    },
+  );
+
+  it.each([
+    [
+      'text starting with [',
+      'description: [draft] Use for PDFs',
+      '[draft] Use for PDFs',
+    ],
+    ['text that looks like a list', 'description: [draft]', '[draft]'],
+    [
+      'text starting with @',
+      'description: @team PDF helper',
+      '@team PDF helper',
+    ],
+    [
+      'text starting with a backtick',
+      'description: `pdf` helper for tables',
+      '`pdf` helper for tables',
+    ],
+    [
+      'text starting with *',
+      'description: *Important* PDF helper',
+      '*Important* PDF helper',
+    ],
+    ['yes', 'description: yes', 'yes'],
+    ['123', 'description: 123', '123'],
+    ['null', 'description: null', 'null'],
+    [
+      'a second colon on one line',
+      'description: Use when: the user mentions PDFs.',
+      'Use when: the user mentions PDFs.',
+    ],
+    [
+      'the same key twice (last wins)',
+      'description: first\ndescription: second',
+      'second',
+    ],
+    ['a tab after the colon', 'description:\tTabbed text', 'Tabbed text'],
+    ['double spaces', 'description: Use  for  PDFs', 'Use  for  PDFs'],
+  ])('still reads %s the way it did before YAML', (_, front, want) => {
+    const content = `---\nname: guard\n${front}\n---\n\nBody.\n`;
+    expect(parseSkill(content)?.description).toBe(want);
+  });
+
+  it('keeps names like true and 123 as text', () => {
+    for (const name of ['true', '123', 'null-skill']) {
+      const skill = {
+        name,
+        description: 'Use when "core" changes: ask',
+        body: 'Body.',
+      };
+      expect(parseSkill(serializeSkill(skill))).toEqual(skill);
+    }
   });
 });

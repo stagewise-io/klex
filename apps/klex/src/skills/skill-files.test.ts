@@ -293,11 +293,6 @@ describe('skill store with YAML descriptions', () => {
     );
     await writeSkillFolder(
       dir,
-      'damaged',
-      '---\nname: "damaged"\ndescription: ">"\n---\n\nBody\n',
-    );
-    await writeSkillFolder(
-      dir,
       'spaced',
       '---\nname: " spaced "\ndescription: d\n---\n\nBody\n',
     );
@@ -318,10 +313,6 @@ describe('skill store with YAML descriptions', () => {
       'Skipping malformed skill',
     );
     expect(logger.warn).toHaveBeenCalledWith(
-      { skill: 'damaged', reason: 'unsupported description ">"' },
-      'Skipping malformed skill',
-    );
-    expect(logger.warn).toHaveBeenCalledWith(
       {
         skill: 'spaced',
         reason: 'name " spaced " does not match folder "spaced"',
@@ -334,9 +325,6 @@ describe('skill store with YAML descriptions', () => {
     const dir = await root();
     const first = createSkillDocumentStore(dir, logger);
     await first.start();
-    await expect(
-      first.write({ name: 'bare', description: '>', body: 'Body' }),
-    ).rejects.toThrow(/unsupported description/);
     const quoted = {
       name: 'quotes',
       description: '> # blockquote helper',
@@ -347,5 +335,30 @@ describe('skill store with YAML descriptions', () => {
     const second = createSkillDocumentStore(dir, logger);
     await second.start();
     expect(second.get('quotes')).toEqual(quoted);
+  });
+
+  it('loads a description damaged to ">", warns, and lets it be repaired', async () => {
+    const dir = await root();
+    await writeSkillFolder(
+      dir,
+      'damaged',
+      '---\nname: "damaged"\ndescription: ">"\n---\n\nBody\n',
+    );
+    const first = createSkillDocumentStore(dir, logger);
+    await first.start();
+    expect(first.get('damaged')?.description).toBe('>');
+    expect(logger.warn).toHaveBeenCalledWith(
+      { skill: 'damaged', description: '>' },
+      'Skill description is only a YAML block symbol; rewrite it',
+    );
+
+    await first.write({
+      name: 'damaged',
+      description: 'Fixed text',
+      body: 'Body',
+    });
+    const second = createSkillDocumentStore(dir, logger);
+    await second.start();
+    expect(second.get('damaged')?.description).toBe('Fixed text');
   });
 });

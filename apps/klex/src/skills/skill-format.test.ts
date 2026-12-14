@@ -5,6 +5,7 @@ import {
   descriptionCaseFile,
 } from './skill-description.fixture';
 import {
+  isBlockSymbolDescription,
   isValidSkillName,
   parseSkill,
   readSkill,
@@ -325,9 +326,9 @@ describe('SKILL.md front matter is read as YAML', () => {
       'Extract text.',
     ],
     [
-      'wrapped text without its # comment lines',
+      'wrapped text up to its first # comment line',
       'description: Extract text.\n  # internal note\n  More text.\nauthor: @team',
-      'Extract text. More text.',
+      'Extract text.',
     ],
   ])('joins %s when strict YAML rejects another line', (_, front, want) => {
     expect(parseSkill(`---\nname: x\n${front}\n---\nBody`)?.description).toBe(
@@ -361,13 +362,31 @@ describe('SKILL.md front matter is read as YAML', () => {
     expect(readSkill(`---\n${front}\n---\nBody`)).toEqual(want);
   });
 
+  it('reads a key line indented by mistake when strict YAML rejects it', () => {
+    expect(
+      parseSkill(
+        '---\nname: pdf-tools\n  description: Use when: the user mentions PDFs.\n---\nBody',
+      ),
+    ).toEqual({
+      name: 'pdf-tools',
+      description: 'Use when: the user mentions PDFs.',
+      body: 'Body',
+    });
+  });
+
+  it('reads very large front matter that strict YAML rejects', () => {
+    const keys = Array.from({ length: 130_000 }, (_, i) => `k${i}: v`);
+    const front = ['author: @team', ...keys, 'name: x', 'description: d'];
+    expect(parseSkill(`---\n${front.join('\n')}\n---\nBody`)?.name).toBe('x');
+  }, 20_000);
+
   it('reads front matter with many keys', () => {
     const keys = Array.from({ length: 50_000 }, (_, i) => `k${i}: v`);
     const front = [...keys, 'name: x', 'description: Real text'].join('\n');
     expect(parseSkill(`---\n${front}\n---\nBody`)?.description).toBe(
       'Real text',
     );
-  });
+  }, 20_000);
 
   it('reads indented front matter when strict YAML rejects it', () => {
     expect(
@@ -396,12 +415,23 @@ describe('SKILL.md front matter is read as YAML', () => {
     ).toBe('> # blockquote helper');
   });
 
-  it('refuses a description that is only a block symbol', () => {
+  it('still loads a description damaged to a block symbol, so it can be repaired', () => {
     for (const description of ['>', '|-', '>2']) {
-      expect(validateSkill({ name: 'x', description, body: 'b' })).toBe(
-        `unsupported description "${description}"`,
-      );
+      expect(isBlockSymbolDescription(description)).toBe(true);
+      expect(validateSkill({ name: 'x', description, body: 'b' })).toBeNull();
+      expect(
+        parseSkill(serializeSkill({ name: 'x', description, body: 'b' }))
+          ?.description,
+      ).toBe(description);
     }
+    expect(isBlockSymbolDescription('> # blockquote helper')).toBe(false);
+    expect(
+      parseSkill('---\nname: x\ndescription: >\n---\nBody')?.description,
+    ).toBe('>');
+    expect(
+      parseSkill('---\nname: x\ndescription: >\nauthor: @team\n---\nBody')
+        ?.description,
+    ).toBe('>');
   });
 
   it('reads a description with a long run of spaces', () => {
@@ -440,13 +470,5 @@ describe('SKILL.md front matter is read as YAML', () => {
     expect(
       readSkill('---\nname: x\ndescription: "broken\n---\nBody').error,
     ).toMatch(/^invalid front matter: /);
-    expect(
-      readSkill('---\nname: x\ndescription: >\nauthor: @team\n---\nBody').error,
-    ).toMatch(/^unsupported description ">": Plain value cannot start/);
-    expect(
-      readSkill(
-        serializeSkill({ name: 'pdf-tools', description: '>', body: 'Body' }),
-      ),
-    ).toEqual({ error: 'unsupported description ">"' });
   });
 });

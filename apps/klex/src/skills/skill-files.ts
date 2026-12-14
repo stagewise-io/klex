@@ -15,6 +15,7 @@ import { join, resolve, sep } from 'node:path';
 import type { ModuleLogger } from '@stagewise/logger';
 
 import {
+  isBlockSymbolDescription,
   isValidSkillName,
   readSkill,
   type SkillDocument,
@@ -222,6 +223,12 @@ class SkillDocumentStoreModule implements SkillDocumentStore {
           'Skipping malformed skill',
         );
         continue;
+      }
+      if (isBlockSymbolDescription(skill.description)) {
+        this.logger.warn(
+          { skill: entry.name, description: skill.description },
+          'Skill description is only a YAML block symbol; rewrite it',
+        );
       }
       this.skills.set(skill.name, skill);
       await this.loadReferences(skill.name);

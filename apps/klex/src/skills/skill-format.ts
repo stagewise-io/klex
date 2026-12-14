@@ -1,7 +1,9 @@
 import {
   type Document,
   isAlias,
+  isCollection,
   isMap,
+  isNode,
   isScalar,
   parseDocument,
   Scalar,
@@ -138,11 +140,11 @@ export function readSkill(content: string): SkillReadResult {
       const description = joinLines(
         scalarText(front, document, 'description') ?? '',
       );
-      if (name && description) {
-        if (BLOCK_SYMBOL.test(description))
-          return { error: `unsupported description "${description}"` };
-        return { skill: { name, description, body } };
-      }
+      if (!name || !description)
+        return { error: 'missing name or description' };
+      if (BLOCK_SYMBOL.test(description))
+        return { error: `unsupported description "${description}"` };
+      return { skill: { name, description, body } };
     }
   } catch (error) {
     yamlError = errorSuffix(
@@ -176,10 +178,13 @@ function joinLines(text: string): string {
 
 /**
  * A top-level text value. A block value (`>`, `|`) loses only its trailing
- * line breaks. An unquoted value in a block mapping is its source text, from
+ * line breaks. An unquoted value in a block mapping is its source text: from
  * the key's colon (or the value's first line) to the end of the line where
- * YAML ends it, so a ` #` tail, tag or anchor is kept as the line reader
- * kept it. Quoted, aliased and flow-mapping values are YAML's.
+ * YAML ends it, plus, for the description, any deeper-indented `#` lines after it. This keeps
+ * one-line values exactly as the pre-YAML line reader read them (a ` #` tail,
+ * tag or anchor included), so existing skills keep loading unchanged, and a
+ * wrapped `#123` is not cut. Quoted, aliased and flow-mapping values are
+ * YAML's.
  */
 function scalarText(
   front: string,
@@ -191,30 +196,63 @@ function scalarText(
   const pair = map.items.find(
     (item) => isScalar(item.key) && item.key.value === key,
   );
-  const node = isAlias(pair?.value)
-    ? pair.value.resolve(document)
-    : pair?.value;
+  if (!pair) return undefined;
+  const node = isAlias(pair.value) ? pair.value.resolve(document) : pair.value;
+  const keyRange = isScalar(pair.key) ? pair.key.range : undefined;
+  const range = isNode(node) ? node.range : undefined;
+  const asWritten = !map.flow && node === pair.value;
+  if (isCollection(node)) {
+    // `description: [draft]` is a YAML list, but the line reader read it as
+    // text. Keep that for a flow list or map written on the key's line.
+    if (!asWritten || !node.flow || !keyRange || !range) return undefined;
+    const colon = front.indexOf(':', keyRange[1]);
+    if (front.slice(colon, range[1]).includes('\n')) return undefined;
+    return front.slice(colon + 1, lineEnd(front, range[1])).trim();
+  }
   if (!isScalar(node) || typeof node.value !== 'string') return undefined;
   if (node.type === Scalar.BLOCK_FOLDED || node.type === Scalar.BLOCK_LITERAL)
     return withoutTrailingLineBreaks(node.value);
-  const keyEnd = isScalar(pair?.key) ? pair.key.range?.[1] : undefined;
-  if (
-    map.flow ||
-    node !== pair?.value ||
-    node.type !== Scalar.PLAIN ||
-    !node.range ||
-    keyEnd === undefined
-  )
+  if (!asWritten || node.type !== Scalar.PLAIN || !keyRange || !range)
     return node.value;
+  const [keyStart, keyEnd] = keyRange;
+  const keyIndent = keyStart - (front.lastIndexOf('\n', keyStart - 1) + 1);
   const colon = front.indexOf(':', keyEnd);
-  const [start, end] = node.range;
+  const [start, end] = range;
   const sameLine = !front.slice(colon, start).includes('\n');
-  const newline = front.indexOf('\n', end);
   const raw = front.slice(
     sameLine ? colon + 1 : start,
-    newline === -1 ? front.length : newline,
+    key === 'description'
+      ? endOfIndentedComments(front, lineEnd(front, end), keyIndent)
+      : lineEnd(front, end),
   );
   return joinLines(raw) || node.value;
+}
+
+function lineEnd(text: string, from: number): number {
+  const newline = text.indexOf('\n', from);
+  return newline === -1 ? text.length : newline;
+}
+
+/**
+ * Extends `end` over the following blank lines and lines indented deeper than
+ * the key that start with `#`. After a plain value YAML parses such lines as
+ * comments, but under a description they are text such as `#123 or a bug`.
+ */
+function endOfIndentedComments(
+  text: string,
+  end: number,
+  keyIndent: number,
+): number {
+  let stop = end;
+  while (stop < text.length) {
+    const next = lineEnd(text, stop + 1);
+    const line = text.slice(stop + 1, next);
+    const trimmed = line.trim();
+    if (trimmed && !(indentOf(line) > keyIndent && trimmed.startsWith('#')))
+      break;
+    stop = next;
+  }
+  return stop;
 }
 
 function withoutTrailingLineBreaks(text: string): string {
@@ -230,8 +268,8 @@ function indentOf(line: string): number {
 /**
  * The line-by-line reader, kept for files that strict YAML rejects. Lines at
  * the front matter's base indent are keys. Deeper lines under an unquoted
- * `description:` (a `>`/`|` block, or wrapped text without `#` comment lines)
- * are joined into it. `bareBlockHeader` marks an unquoted `>`/`|` header with
+ * `description:` (a `>`/`|` block or wrapped text, `#` lines included, as in
+ * the YAML path) are joined into it. `bareBlockHeader` marks an unquoted `>`/`|` header with
  * nothing under it.
  */
 function readLineFields(
@@ -270,15 +308,12 @@ function readLineFields(
   const quoted =
     descriptionRaw.startsWith('"') || descriptionRaw.startsWith("'");
   const header = !quoted && BLOCK_HEADER.test(descriptionRaw);
-  const tail = header
-    ? continued
-    : continued.filter((line) => !line.startsWith('#'));
-  if (tail.length > 0)
+  if (continued.length > 0)
     fields.set(
       'description',
-      joinLines([header ? '' : description, ...tail].join('\n')),
+      joinLines([header ? '' : description, ...continued].join('\n')),
     );
-  return { fields, bareBlockHeader: header && tail.length === 0 };
+  return { fields, bareBlockHeader: header && continued.length === 0 };
 }
 
 function parseScalar(raw: string): string | null {

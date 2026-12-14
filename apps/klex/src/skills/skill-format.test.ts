@@ -268,6 +268,25 @@ describe('SKILL.md front matter is read as YAML', () => {
       'base: &d Real text\nname: pdf-tools\ndescription: *d',
       { name: 'pdf-tools', description: 'Real text' },
     ],
+    [
+      'a wrapped line starts with #',
+      'name: pdf-tools\ndescription: Triage issues. Use when the user mentions issue\n  #123 or a bug report.',
+      {
+        name: 'pdf-tools',
+        description:
+          'Triage issues. Use when the user mentions issue #123 or a bug report.',
+      },
+    ],
+    [
+      'a top-level comment follows the description',
+      'name: pdf-tools\ndescription: Real text\n# section\nlicense: MIT',
+      { name: 'pdf-tools', description: 'Real text' },
+    ],
+    [
+      'an indented comment follows the name',
+      'name: pdf-tools\n  # main skill\ndescription: Real text',
+      { name: 'pdf-tools', description: 'Real text' },
+    ],
   ])('reads each value from its own key when %s', (_, front, want) => {
     const skill = parseSkill(`---\n${front}\n---\nBody`);
     expect({ name: skill?.name, description: skill?.description }).toEqual(
@@ -297,9 +316,9 @@ describe('SKILL.md front matter is read as YAML', () => {
       'Extract text.',
     ],
     [
-      'wrapped text without its # comment lines',
+      'wrapped text with its # lines',
       'description: Extract text.\n  # internal note\n  More text.\nauthor: @team',
-      'Extract text. More text.',
+      'Extract text. # internal note More text.',
     ],
   ])('joins %s when strict YAML rejects another line', (_, front, want) => {
     expect(parseSkill(`---\nname: x\n${front}\n---\nBody`)?.description).toBe(
@@ -352,6 +371,16 @@ describe('SKILL.md front matter is read as YAML', () => {
     );
     expect(oneLine?.description).toBe(`a${spaces}b`);
     expect(block?.description).toBe('a b');
+  });
+
+  it.each([
+    ['a list', 'description:\n  - Extract PDFs\n  - Use when asked'],
+    ['a map', 'description:\n  en: Extract PDFs'],
+    ['missing next to a quoted field with a comment', 'version: "1.0" # bump'],
+  ])('refuses a description that is %s', (_, front) => {
+    expect(readSkill(`---\nname: x\n${front}\n---\nBody`)).toEqual({
+      error: 'missing name or description',
+    });
   });
 
   it('says why a file is not a skill', () => {

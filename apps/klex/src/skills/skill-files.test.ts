@@ -296,6 +296,11 @@ describe('skill store with YAML descriptions', () => {
       'damaged',
       '---\nname: "damaged"\ndescription: ">"\n---\n\nBody\n',
     );
+    await writeSkillFolder(
+      dir,
+      'spaced',
+      '---\nname: " spaced "\ndescription: d\n---\n\nBody\n',
+    );
 
     const store = createSkillDocumentStore(dir, logger);
     await store.start();
@@ -314,6 +319,13 @@ describe('skill store with YAML descriptions', () => {
     );
     expect(logger.warn).toHaveBeenCalledWith(
       { skill: 'damaged', reason: 'unsupported description ">"' },
+      'Skipping malformed skill',
+    );
+    expect(logger.warn).toHaveBeenCalledWith(
+      {
+        skill: 'spaced',
+        reason: 'name " spaced " does not match folder "spaced"',
+      },
       'Skipping malformed skill',
     );
   });

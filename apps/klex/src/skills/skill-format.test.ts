@@ -169,12 +169,36 @@ describe('SKILL.md front matter is read as YAML', () => {
     }
   });
 
-  it('trims a name written as a YAML block', () => {
+  it.each([
+    ['plain', 'name: pdf-tools', 'pdf-tools'],
+    ['plain with spaces after it', 'name: pdf-tools   ', 'pdf-tools'],
+    ['double-quoted', 'name: "pdf-tools"', 'pdf-tools'],
+    ['single-quoted', "name: 'pdf-tools'", 'pdf-tools'],
+    ['quoted with spaces inside', 'name: " pdf-tools "', ' pdf-tools '],
+    ['quoted with a space at the end', 'name: "pdf-tools "', 'pdf-tools '],
+    ['quoted with a tab inside', 'name: "pdf-tools\\t"', 'pdf-tools\t'],
+    [
+      'plain with a # after a space',
+      'name: pdf-tools # team',
+      'pdf-tools # team',
+    ],
+    ['plain with an anchor', 'name: &n pdf-tools', '&n pdf-tools'],
+    ['a > block', 'name: >\n  pdf-tools', 'pdf-tools'],
+    ['a | block', 'name: |\n  pdf-tools', 'pdf-tools'],
+    ['a |+ block', 'name: |+\n  pdf-tools\n', 'pdf-tools'],
+  ])('reads a %s name as written', (_, nameLine, want) => {
     expect(
-      parseSkill(
-        '---\nname: >\n  pdf-tools\ndescription: PDF helper\n---\nBody',
-      )?.name,
-    ).toBe('pdf-tools');
+      parseSkill(`---\n${nameLine}\ndescription: PDF helper\n---\nBody`)?.name,
+    ).toBe(want);
+  });
+
+  it('keeps rejecting names that are only valid after trimming', () => {
+    for (const nameLine of ['name: " pdf-tools "', 'name: pdf-tools # team']) {
+      const skill = parseSkill(
+        `---\n${nameLine}\ndescription: PDF helper\n---\nBody`,
+      );
+      expect(skill && validateSkill(skill)).toMatch(/^invalid name/);
+    }
   });
 
   it('says why a file is not a skill', () => {

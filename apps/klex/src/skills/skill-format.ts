@@ -1,4 +1,4 @@
-import { isScalar, parseDocument, Scalar } from 'yaml';
+import { type Document, isScalar, parseDocument, Scalar } from 'yaml';
 
 import {
   MAX_BODY_LENGTH,
@@ -103,8 +103,8 @@ export function parseSkill(content: string): SkillDocument | null {
 /**
  * Reads a `SKILL.md`. The front matter is YAML. Only the top-level `name`
  * and `description` are used, and a multi-line description becomes one line.
- * A one-line unquoted description is kept exactly as written, so text such
- * as `Fix #123` is not cut at YAML's ` #` comment marker. Files that only the
+ * One-line unquoted values are kept exactly as written, so text such as
+ * `Fix #123` is not cut at YAML's ` #` comment marker. Files that only the
  * old line reader accepts (such as `description: Use when: x`) still load
  * through it. A description that is only a block symbol like `>` is refused.
  */
@@ -121,24 +121,11 @@ export function readSkill(content: string): SkillReadResult {
     if (firstError) {
       yamlError = `: ${firstError.message.split('\n')[0]}`;
     } else {
-      const name = document.get('name');
-      const node = document.get('description', true);
-      if (
-        typeof name === 'string' &&
-        name.trim() &&
-        isScalar(node) &&
-        typeof node.value === 'string' &&
-        node.value.trim()
-      ) {
-        const oneLinePlain =
-          node.type === Scalar.PLAIN &&
-          node.range &&
-          !front.slice(node.range[0], node.range[1]).includes('\n');
-        const description =
-          (oneLinePlain && topLevelLineValue(front, 'description')) ||
-          node.value;
+      const name = scalarText(front, document, 'name');
+      const description = scalarText(front, document, 'description');
+      if (name && description?.trim()) {
         return toSkill(
-          name.trim(),
+          name,
           description.trim().replace(LINE_BREAKS, ' '),
           body,
           '',
@@ -167,6 +154,27 @@ function toSkill(
   if (BLOCK_HEADER.test(description))
     return { error: `unsupported description "${description}"${yamlError}` };
   return { skill: { name, description, body } };
+}
+
+/**
+ * A top-level text value. A one-line unquoted value is the text after `key:`
+ * exactly as written, as the line reader read it. A block value (`>`, `|`)
+ * loses only its trailing line breaks. Quoted and wrapped values are YAML's.
+ */
+function scalarText(
+  front: string,
+  document: Document,
+  key: string,
+): string | undefined {
+  const node = document.get(key, true);
+  if (!isScalar(node) || typeof node.value !== 'string') return undefined;
+  if (node.type === Scalar.BLOCK_FOLDED || node.type === Scalar.BLOCK_LITERAL)
+    return node.value.replace(/[\r\n]+$/, '');
+  const oneLinePlain =
+    node.type === Scalar.PLAIN &&
+    node.range &&
+    !front.slice(node.range[0], node.range[1]).includes('\n');
+  return (oneLinePlain && topLevelLineValue(front, key)) || node.value;
 }
 
 /** The text after `key:` on its top-level line, exactly as written. */

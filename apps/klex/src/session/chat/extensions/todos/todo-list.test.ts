@@ -57,6 +57,40 @@ describe('TodoList', () => {
     });
   });
 
+  it('counts only semantic create, update and delete writes as revisions', async () => {
+    const { todoList } = createBoundList();
+    expect(todoList.getRevision()).toBe(0);
+
+    const { todo } = await todoList.create({
+      description: 'Ship it',
+      reminderTime: null,
+    });
+    expect(todoList.getRevision()).toBe(1);
+
+    await todoList.update(todo.id, { description: 'Ship it' });
+    await todoList.update('none', { description: 'Other' });
+    expect(todoList.getRevision()).toBe(1);
+
+    await todoList.update(todo.id, { title: 'Ship' });
+    expect(todoList.getRevision()).toBe(2);
+
+    await todoList.mutate((todos) => {
+      const current = todos[0];
+      if (current) current.reminderTime = '2099-01-01T00:00:00Z';
+    });
+    expect(todoList.getRevision()).toBe(2);
+
+    await todoList.delete('none');
+    expect(todoList.getRevision()).toBe(2);
+    await todoList.delete(todo.id);
+    expect(todoList.getRevision()).toBe(3);
+
+    await expect(
+      todoList.create({ description: '', reminderTime: null }),
+    ).rejects.toThrow(TodoListError);
+    expect(todoList.getRevision()).toBe(3);
+  });
+
   it('reports unknown IDs without writing a change', async () => {
     const { todoList } = createBoundList();
     expect(await todoList.update('zzzz', { description: 'x' })).toEqual({

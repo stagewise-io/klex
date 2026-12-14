@@ -708,6 +708,10 @@ class ApplicationModule implements Application {
       });
     });
 
+    // Sessions and the admin API share the agent-wide todos file.
+    const todoList = createTodoList();
+    const todosExt = createTodosExt({ todoList });
+
     /** Shared deps captured by every session created through the factory. */
     const sharedSessionDeps = {
       logging,
@@ -719,6 +723,7 @@ class ApplicationModule implements Application {
       productAnalytics,
       sessionHistory,
       issues: botIssues,
+      getTodoRevision: () => todoList.getRevision(),
     };
 
     /**
@@ -763,9 +768,6 @@ class ApplicationModule implements Application {
       activities,
       skills: skillRegistry,
     });
-    // Sessions and the admin API share the agent-wide todos file.
-    const todoList = createTodoList();
-    const todosExt = createTodosExt({ todoList });
 
     const interaction = createInteraction();
 

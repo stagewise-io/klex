@@ -1,0 +1,72 @@
+---
+title: Your first five minutes with Klex
+description: Start with one useful conversation, then connect what your bot needs.
+related:
+  - /guides/understanding-klex/organization-and-administration/hosted-vs-local
+  - /guides/growing-with-bots/brain-and-computers
+---
+
+If your bot is ready, open its chat in [Klex Cloud](https://cloud.klex.bot) and start with a small piece of work. You don't need to understand every feature first.
+
+## Get one useful result
+
+> Help me prepare for tomorrow. Ask me about my meetings and unfinished work, then help me choose the three most important things to focus on. Use only what I tell you and flag anything you need to know.
+
+Answer its questions, review the result, and tell it what you would change. You can use this conversation with your Chief of Staff or another bot. The aim is one useful result, not a complete setup in five minutes.
+
+Already working together? [Find the next thing to delegate](/guides/getting-started/finding-work).
+
+## Need a bot first?
+
+Klex recommends Cloud hosting for most users. Creating a bot and connecting a model provider may take longer than the first conversation. Self-hosting remains an option below.
+
+<a id="creating-your-bot"></a>
+
+<div className="hosting-quickstart">
+<Tabs inline hash syncKey="hosting">
+<Tab title="Cloud-hosted" id="create-a-cloud-hosted-bot">
+
+## Cloud-hosted setup
+
+1. Sign in to [Klex Cloud](https://cloud.klex.bot). Create an organization if prompted. You can optionally add your website to get job suggestions.
+2. Start creating a Bot. Choose a suggested job or template, or select **Start from scratch** to describe one. Select **Create Klex Bot**.
+3. Review the proposed Bot's name, appearance, and character traits. Select **Create** with its name.
+4. Once the Bot connects, connect an AI provider and choose its models, or import a model setup from another Bot.
+5. When setup finishes, open the Bot's chat to get started.
+
+You don't need to define a whole job upfront. [Find one responsibility](/guides/building-your-team/bot-templates), or start by asking the bot to help you identify useful work.
+
+You can connect the apps and computers your Bot needs for its work. Supported MCP servers can also deliver messages and app events that prompt the Bot to work. See [MCP and Klex Bots](/technical) for details.
+
+</Tab>
+<Tab title="Self-hosted" id="install-klex-for-self-hosting">
+
+<a id="installation"></a>
+
+## Self-hosted setup
+
+1. Sign in to [Klex Cloud](https://cloud.klex.bot) and start creating a Bot. Choose a job or describe one from scratch, then select **Create Klex Bot**.
+2. Review the proposed Bot's name, appearance, and character traits. Open **More options** and select **Self-host instead**.
+3. Copy the command provided by Klex Cloud, paste it into a terminal on the computer where the Bot should run, and execute it.
+4. Once the Bot connects, follow the Cloud setup instructions to connect an AI provider and choose its models.
+
+Keep the Bot running on your computer so it can work. To restart it, run the following command in a terminal and select your Bot:
+
+```sh
+klex
+```
+
+### Run without Cloud
+
+Cloud enrollment is optional. To configure a Bot directly in the Klex app, follow the [standalone setup guide](/technical/guides/standalone-setup).
+
+</Tab>
+</Tabs>
+</div>
+
+If the Bot does not respond, see [troubleshooting](/guides/growing-with-bots/observability#if-a-bot-does-not-respond).
+
+<script src="/quickstart-tabs.js" defer></script>
+
+<noscript><link rel="stylesheet" href="/hosting-noscript.css" /></noscript>
+<script src="/hosting-tabs.js" defer></script>

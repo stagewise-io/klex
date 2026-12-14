@@ -8,6 +8,28 @@ pnpm --filter docs run doctor
 pnpm --filter docs run build
 ```
 
+## English content structure
+
+English content lives in two folders that mirror the docs tabs:
+
+- `docs/guides/index.mdx`: the introduction and docs entry page.
+- `docs/guides/getting-started/`
+- `docs/guides/working-with-bots/`
+- `docs/guides/growing-with-bots/`
+- `docs/guides/building-your-team/`
+- `docs/guides/inspiration/`
+- `docs/guides/understanding-klex/`: reference material, including tools,
+  security, privacy, hosting, and administration.
+- `docs/technical/`: Technical Deep-Dive content.
+
+Edit the MDX files directly. Sidebar order is configured in `blume.config.ts`,
+not inferred from filenames. Published English URLs from the previous structure
+redirect to their new locations. The previous `/guides` team overview now lives
+at `/guides/building-your-team/when-to-add-another-bot`; `/guides` is the introduction.
+
+Locale folders retain their existing structure until translations are migrated.
+Do not move them as part of an English-only edit.
+
 ## Optional PostHog analytics
 
 Copy `apps/docs/.env.example` to `apps/docs/.env` for local configuration, or set

@@ -33,7 +33,15 @@ test('legacy paths serve current pages with their fragments intact', async () =>
   const cwd = await mkdtemp(join(tmpdir(), 'klex-legacy-alias-'));
   try {
     for (const locale of locales) {
-      for (const [source] of routes) {
+      for (const [route] of routes) {
+        const source =
+          !locale && route === 'bot/concepts/cognitive-architecture'
+            ? 'technical/concepts/cognitive-architecture'
+            : !locale && route === 'bot/concepts/soul'
+              ? 'guides/understanding-klex/organization-and-administration/soul'
+              : !locale && route === 'bot/quickstart'
+                ? 'guides/getting-started/quickstart'
+                : route;
         const file = join(cwd, 'dist', locale, source, 'index.html');
         await mkdir(dirname(file), { recursive: true });
         await writeFile(
@@ -48,13 +56,27 @@ test('legacy paths serve current pages with their fragments intact', async () =>
     }
     execFileSync(process.execPath, [script], { cwd });
     for (const locale of locales) {
-      for (const [source, target] of routes) {
+      for (const [route, target] of routes) {
+        const source =
+          !locale && route === 'bot/concepts/cognitive-architecture'
+            ? 'technical/concepts/cognitive-architecture'
+            : !locale && route === 'bot/concepts/soul'
+              ? 'guides/understanding-klex/organization-and-administration/soul'
+              : !locale && route === 'bot/quickstart'
+                ? 'guides/getting-started/quickstart'
+                : route;
         const base = join(cwd, 'dist', locale);
         assert.equal(
           await readFile(join(base, target, 'index.html'), 'utf8'),
           await readFile(join(base, source, 'index.html'), 'utf8'),
-          (locale || 'en') + ': ' + target,
+          `${locale || 'en'}: ${target}`,
         );
+        if (!locale && route === 'bot/concepts/cognitive-architecture') {
+          assert.equal(
+            await readFile(join(base, route, 'index.html'), 'utf8'),
+            await readFile(join(base, source, 'index.html'), 'utf8'),
+          );
+        }
       }
     }
   } finally {

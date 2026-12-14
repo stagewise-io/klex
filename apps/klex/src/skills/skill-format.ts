@@ -41,11 +41,16 @@ export function parseSkillId(
   return { namespace, name };
 }
 
+/** A bare YAML block symbol such as `>`, `|-` or `>2`: never a real description. */
+const BLOCK_SYMBOL = /^[>|][1-9+-]*$/;
+
 /** Null when valid, otherwise the reason. */
 export function validateSkill(skill: SkillDocument): string | null {
   if (!isValidSkillName(skill.name)) return `invalid name "${skill.name}"`;
   const description = skill.description.trim();
   if (!description) return 'empty description';
+  if (BLOCK_SYMBOL.test(description))
+    return `unsupported description "${description}"`;
   if (/[\n\r\u0085\u2028\u2029]/u.test(description))
     return 'multi-line description';
   if (description.length > MAX_DESCRIPTION_LENGTH)
@@ -85,7 +90,7 @@ export function serializeSkill(skill: SkillDocument): string {
 
 const FRONTMATTER = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?([\s\S]*)$/;
 
-/** A YAML block symbol such as `>`, `|-` or `>2`, maybe followed by a comment. */
+/** An unquoted block symbol line value, maybe followed by a comment: `> # note`. */
 const BLOCK_HEADER = /^[>|][1-9+-]*\s*(#.*)?$/;
 
 const LINE_BREAKS = /[\n\r\u0085\u2028\u2029]+/u;
@@ -103,10 +108,11 @@ export function parseSkill(content: string): SkillDocument | null {
 /**
  * Reads a `SKILL.md`. The front matter is YAML. Only the top-level `name`
  * and `description` are used, and a multi-line description becomes one line.
- * One-line unquoted values are kept exactly as written, so text such as
- * `Fix #123` is not cut at YAML's ` #` comment marker. Files that only the
- * old line reader accepts (such as `description: Use when: x`) still load
- * through it. A description that is only a block symbol like `>` is refused.
+ * A one-line unquoted value keeps any ` #\u2026` text after it, so `Fix #123` is
+ * not cut at YAML's comment marker. Files that strict YAML rejects (such as
+ * `description: Use when: x`) are read line by line, as before, and an
+ * indented block or wrapped description is joined. A description that is
+ * only a block symbol like `>` is refused.
  */
 export function readSkill(content: string): SkillReadResult {
   const match = FRONTMATTER.exec(content.replace(/^\uFEFF/, ''));
@@ -122,9 +128,13 @@ export function readSkill(content: string): SkillReadResult {
       yamlError = errorSuffix(firstError.message);
     } else {
       const name = scalarText(front, document, 'name');
-      const description = scalarText(front, document, 'description');
-      if (name && description?.trim()) {
-        return toSkill(name, joinLines(description), body, '');
+      const description = joinLines(
+        scalarText(front, document, 'description') ?? '',
+      );
+      if (name && description) {
+        if (BLOCK_SYMBOL.test(description))
+          return { error: `unsupported description "${description}"` };
+        return { skill: { name, description, body } };
       }
     }
   } catch (error) {
@@ -138,15 +148,6 @@ export function readSkill(content: string): SkillReadResult {
   const name = fields.get('name');
   const description = fields.get('description');
   if (!name || !description) return { error: 'missing name or description' };
-  return toSkill(name, description, body, yamlError);
-}
-
-function toSkill(
-  name: string,
-  description: string,
-  body: string,
-  yamlError: string,
-): SkillReadResult {
   if (BLOCK_HEADER.test(description))
     return { error: `unsupported description "${description}"${yamlError}` };
   return { skill: { name, description, body } };
@@ -167,33 +168,30 @@ function joinLines(text: string): string {
 }
 
 /**
- * A top-level text value. A one-line unquoted value is the text after the
- * key's colon exactly as written, as the line reader read it, taken from the
- * line YAML parsed the key on. A block value (`>`, `|`) loses only its
- * trailing line breaks. Quoted and wrapped values are YAML's.
+ * A top-level text value. In a block mapping, a one-line unquoted value also
+ * keeps the ` #…` text after it on its own line, as the line reader did. A
+ * block value (`>`, `|`) loses only its trailing line breaks. Other values
+ * are YAML's.
  */
 function scalarText(
   front: string,
   document: Document,
   key: string,
 ): string | undefined {
-  if (!isMap(document.contents)) return undefined;
-  const pair = document.contents.items.find(
+  const map = document.contents;
+  if (!isMap(map)) return undefined;
+  const node = map.items.find(
     (item) => isScalar(item.key) && item.key.value === key,
-  );
-  const node = pair?.value;
+  )?.value;
   if (!isScalar(node) || typeof node.value !== 'string') return undefined;
   if (node.type === Scalar.BLOCK_FOLDED || node.type === Scalar.BLOCK_LITERAL)
     return withoutTrailingLineBreaks(node.value);
-  const keyEnd = isScalar(pair?.key) ? pair.key.range?.[1] : undefined;
-  if (node.type !== Scalar.PLAIN || keyEnd === undefined || !node.range)
-    return node.value;
-  const lineEnd = front.indexOf('\n', keyEnd);
-  const keyLineEnd = lineEnd === -1 ? front.length : lineEnd;
-  if (node.range[0] < keyEnd || node.range[1] > keyLineEnd) return node.value;
-  const afterKey = front.slice(keyEnd, keyLineEnd);
-  const raw = afterKey.slice(afterKey.indexOf(':') + 1).trim();
-  return raw || node.value;
+  if (map.flow || node.type !== Scalar.PLAIN || !node.range) return node.value;
+  const [start, end] = node.range;
+  const newline = front.indexOf('\n', start);
+  const lineEnd = newline === -1 ? front.length : newline;
+  if (end > lineEnd) return node.value;
+  return front.slice(start, lineEnd).trim() || node.value;
 }
 
 function withoutTrailingLineBreaks(text: string): string {
@@ -202,17 +200,38 @@ function withoutTrailingLineBreaks(text: string): string {
   return text.slice(0, end);
 }
 
-/** The old line-by-line reader, kept for files that strict YAML rejects. */
+/**
+ * The line-by-line reader, kept for files that strict YAML rejects. Only
+ * top-level lines are keys. Indented lines under an unquoted `description:`
+ * (a `>`/`|` block or wrapped text) are joined into it.
+ */
 function readLineFields(front: string): Map<string, string> | null {
   const fields = new Map<string, string>();
+  const continued: string[] = [];
+  let inDescription = false;
   for (const line of front.split(/\r?\n/)) {
+    if (!line.trim()) continue;
+    if (/^\s/.test(line)) {
+      if (inDescription) continued.push(line);
+      continue;
+    }
+    inDescription = false;
     const separator = line.indexOf(':');
-    if (separator <= 0 || /^\s/.test(line)) continue;
+    if (separator <= 0) continue;
     const key = line.slice(0, separator).trim();
     const raw = line.slice(separator + 1).trim();
     const value = parseScalar(raw);
     if (value === null) return null;
     fields.set(key, value);
+    if (key === 'description') {
+      continued.length = 0;
+      inDescription = !raw.startsWith('"') && !raw.startsWith("'");
+    }
+  }
+  const description = fields.get('description');
+  if (description !== undefined && continued.length > 0) {
+    const head = BLOCK_HEADER.test(description) ? '' : description;
+    fields.set('description', joinLines([head, ...continued].join('\n')));
   }
   return fields;
 }

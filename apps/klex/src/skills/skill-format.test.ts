@@ -182,11 +182,11 @@ describe('SKILL.md front matter is read as YAML', () => {
       'name: pdf-tools # team',
       'pdf-tools # team',
     ],
-    ['plain with an anchor', 'name: &n pdf-tools', '&n pdf-tools'],
+    ['plain with an anchor', 'name: &n pdf-tools', 'pdf-tools'],
     ['a > block', 'name: >\n  pdf-tools', 'pdf-tools'],
     ['a | block', 'name: |\n  pdf-tools', 'pdf-tools'],
     ['a |+ block', 'name: |+\n  pdf-tools\n', 'pdf-tools'],
-  ])('reads a %s name as written', (_, nameLine, want) => {
+  ])('reads a %s name', (_, nameLine, want) => {
     expect(
       parseSkill(`---\n${nameLine}\ndescription: PDF helper\n---\nBody`)?.name,
     ).toBe(want);
@@ -235,6 +235,16 @@ describe('SKILL.md front matter is read as YAML', () => {
       'name:\n  pdf-tools\ndescription: Real text',
       { name: 'pdf-tools', description: 'Real text' },
     ],
+    [
+      'the front matter is a one-line flow mapping',
+      '{name: pdf-tools, description: Real text}',
+      { name: 'pdf-tools', description: 'Real text' },
+    ],
+    [
+      'the description has a tag and a comment',
+      'name: pdf-tools\ndescription: !!str Real text # kept',
+      { name: 'pdf-tools', description: 'Real text # kept' },
+    ],
   ])('reads each value from its own key when %s', (_, front, want) => {
     const skill = parseSkill(`---\n${front}\n---\nBody`);
     expect({ name: skill?.name, description: skill?.description }).toEqual(
@@ -242,8 +252,53 @@ describe('SKILL.md front matter is read as YAML', () => {
     );
   });
 
+  it.each([
+    [
+      'a > block',
+      'description: >\n  Extract text\n  and tables.\nauthor: @team',
+      'Extract text and tables.',
+    ],
+    [
+      'a > block with a comment',
+      'description: > # note\n  Extract text.\nauthor: @team',
+      'Extract text.',
+    ],
+    [
+      'wrapped text',
+      'description: Extract text\n  and tables.\nauthor: @team',
+      'Extract text and tables.',
+    ],
+    [
+      'a | block next to a nested description',
+      'description: |\n  Extract text.\nmetadata:\n  description: nested\nauthor: @team',
+      'Extract text.',
+    ],
+  ])('joins %s when strict YAML rejects another line', (_, front, want) => {
+    expect(parseSkill(`---\nname: x\n${front}\n---\nBody`)?.description).toBe(
+      want,
+    );
+  });
+
+  it('reads a quoted description that starts with a block symbol', () => {
+    const skill = {
+      name: 'quotes',
+      description: '> # blockquote helper',
+      body: 'Body',
+    };
+    expect(validateSkill(skill)).toBeNull();
+    expect(parseSkill(serializeSkill(skill))).toEqual(skill);
+  });
+
+  it('refuses a description that is only a block symbol', () => {
+    for (const description of ['>', '|-', '>2']) {
+      expect(validateSkill({ name: 'x', description, body: 'b' })).toBe(
+        `unsupported description "${description}"`,
+      );
+    }
+  });
+
   it('reads a description with a long run of spaces quickly', () => {
-    const spaces = ' '.repeat(100_000);
+    const spaces = ' '.repeat(200_000);
     const started = performance.now();
     const oneLine = parseSkill(
       `---\nname: x\ndescription: a${spaces}b\n---\nB`,
@@ -253,7 +308,7 @@ describe('SKILL.md front matter is read as YAML', () => {
     );
     expect(oneLine?.description).toBe(`a${spaces}b`);
     expect(block?.description).toBe('a b');
-    expect(performance.now() - started).toBeLessThan(1_000);
+    expect(performance.now() - started).toBeLessThan(2_000);
   });
 
   it('says why a file is not a skill', () => {
@@ -267,10 +322,8 @@ describe('SKILL.md front matter is read as YAML', () => {
       readSkill('---\nname: x\ndescription: "broken\n---\nBody').error,
     ).toMatch(/^invalid front matter: /);
     expect(
-      readSkill(
-        '---\nname: x\ndescription: >\n  First.\ndescription: >\n  Second.\n---\nBody',
-      ).error,
-    ).toMatch(/^unsupported description ">": /);
+      readSkill('---\nname: x\ndescription: >\nauthor: @team\n---\nBody').error,
+    ).toMatch(/^unsupported description ">": Plain value cannot start/);
     expect(
       readSkill(
         serializeSkill({ name: 'pdf-tools', description: '>', body: 'Body' }),

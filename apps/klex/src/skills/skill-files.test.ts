@@ -329,4 +329,23 @@ describe('skill store with YAML descriptions', () => {
       'Skipping malformed skill',
     );
   });
+
+  it('saves and reloads the same descriptions it accepts', async () => {
+    const dir = await root();
+    const first = createSkillDocumentStore(dir, logger);
+    await first.start();
+    await expect(
+      first.write({ name: 'bare', description: '>', body: 'Body' }),
+    ).rejects.toThrow(/unsupported description/);
+    const quoted = {
+      name: 'quotes',
+      description: '> # blockquote helper',
+      body: 'Body',
+    };
+    await first.write(quoted);
+
+    const second = createSkillDocumentStore(dir, logger);
+    await second.start();
+    expect(second.get('quotes')).toEqual(quoted);
+  });
 });

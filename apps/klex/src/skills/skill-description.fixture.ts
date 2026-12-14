@@ -166,7 +166,7 @@ export const DESCRIPTION_CASES: DescriptionCase[] = [
   {
     id: 'f2-anchor',
     front: `description: &d ${SHORT}`,
-    description: `&d ${SHORT}`,
+    description: SHORT,
   },
   {
     id: 'f3-quoted-key',

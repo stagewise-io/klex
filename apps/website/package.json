@@ -10,6 +10,7 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:i18n-browser": "node scripts/i18n-browser.mjs",
+    "test:forced-colors-browser": "node scripts/forced-colors-browser.mjs",
     "test:legal": "vitest run src/legal",
     "test:legal-browser": "node scripts/legal-browser.mjs",
     "test:legal-nginx": "node scripts/legal-nginx.mjs"

@@ -49,6 +49,13 @@ button:focus-visible {
   border-radius: 6px;
 }
 
+@media (forced-colors: active) {
+  [data-slot="button"]:focus-visible {
+    outline: 2px solid CanvasText;
+    outline-offset: 3px;
+  }
+}
+
 .new-skip-link {
   position: fixed;
   top: -4rem;

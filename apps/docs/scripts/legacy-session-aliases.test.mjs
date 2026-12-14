@@ -71,7 +71,7 @@ test('legacy paths serve current pages with their fragments intact', async () =>
           await readFile(join(base, source, 'index.html'), 'utf8'),
           `${locale || 'en'}: ${target}`,
         );
-        if (!locale && route === 'bot/concepts/cognitive-architecture') {
+        if (!locale) {
           assert.equal(
             await readFile(join(base, route, 'index.html'), 'utf8'),
             await readFile(join(base, source, 'index.html'), 'utf8'),

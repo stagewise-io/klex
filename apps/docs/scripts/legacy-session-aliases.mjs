@@ -42,6 +42,17 @@ for (const locale of locales) {
     ),
     join(soul, 'index.html'),
   );
+  if (!locale) {
+    const previous = join(base, 'bot/concepts/soul');
+    await mkdir(previous, { recursive: true });
+    await copyFile(
+      join(
+        base,
+        'guides/understanding-klex/organization-and-administration/soul/index.html',
+      ),
+      join(previous, 'index.html'),
+    );
+  }
   const quickstart = join(base, 'quickstart');
   await mkdir(quickstart, { recursive: true });
   await copyFile(
@@ -53,4 +64,12 @@ for (const locale of locales) {
     ),
     join(quickstart, 'index.html'),
   );
+  if (!locale) {
+    const previous = join(base, 'bot/quickstart');
+    await mkdir(previous, { recursive: true });
+    await copyFile(
+      join(base, 'guides/getting-started/quickstart/index.html'),
+      join(previous, 'index.html'),
+    );
+  }
 }

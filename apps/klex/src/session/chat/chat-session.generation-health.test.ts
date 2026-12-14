@@ -175,20 +175,29 @@ describe('ChatSession generation health persistence', () => {
     await session.close();
   });
 
-  it('keeps a todo-stalled turn alive without retry, failure or issue', async () => {
-    const issues = { report: vi.fn(), resolve: vi.fn() };
-    const getTodoRevision = vi.fn(() => 3);
-    const { session } = await setup(
-      { ...success, stopReason: 'todo_progress_stalled', stepCount: 500 },
-      { issues: issues as never, getTodoRevision },
-    );
-    await expect(session.waitForIdle(1000)).resolves.toBe(true);
-    expect(createTurn).toHaveBeenCalledTimes(1);
-    expect(createTurn.mock.calls[0]?.[0]).toMatchObject({ getTodoRevision });
-    expect(issues.report).not.toHaveBeenCalled();
-    expect(issues.resolve).not.toHaveBeenCalled();
-    const record = (await history.listSessions({ limit: 10 })).sessions[0];
-    expect(record).toMatchObject({ live: true, generationError: null });
-    await session.close();
-  });
+  it.each([false, true])(
+    'keeps a todo-stalled turn alive without retry, failure or issue (last step failed: %s)',
+    async (lastStepFailed) => {
+      const issues = { report: vi.fn(), resolve: vi.fn() };
+      const getTodoRevision = vi.fn(() => 3);
+      const { session } = await setup(
+        {
+          ...success,
+          stopReason: 'todo_progress_stalled',
+          stepCount: 500,
+          completeFailure: lastStepFailed,
+          ...(lastStepFailed && { generationFailure: failure }),
+        },
+        { issues: issues as never, getTodoRevision },
+      );
+      await expect(session.waitForIdle(1000)).resolves.toBe(true);
+      expect(createTurn).toHaveBeenCalledTimes(1);
+      expect(createTurn.mock.calls[0]?.[0]).toMatchObject({ getTodoRevision });
+      expect(issues.report).not.toHaveBeenCalled();
+      expect(issues.resolve).not.toHaveBeenCalled();
+      const record = (await history.listSessions({ limit: 10 })).sessions[0];
+      expect(record).toMatchObject({ live: true, generationError: null });
+      await session.close();
+    },
+  );
 });

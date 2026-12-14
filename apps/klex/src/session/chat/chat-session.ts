@@ -2115,6 +2115,8 @@ class ChatSessionModule implements AgentSession {
         // between, the session files a bot issue and waits for input. New
         // input starts a normal (check-retry) turn instead of the note.
         if (isRunawayStop(turnResult.stopReason)) {
+          // Input queued during the awaits above must count as new input.
+          this.flushPendingImmediate();
           const repeated =
             runawayInputSeq !== null && !this.hasInputSince(runawayInputSeq);
           this.deps.logger.warn(

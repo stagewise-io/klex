@@ -103,7 +103,13 @@ import {
   validateInstinctClassificationRequest,
 } from './instinct';
 import type { ExtendedUIMessage } from './message-types';
-import { createTurn, type Turn, type TurnResult } from './turn';
+import {
+  createTurn,
+  isRunawayStop,
+  type Turn,
+  type TurnResult,
+  type TurnStopReason,
+} from './turn';
 import { BackoffManager } from './utils/backoff-manager';
 import {
   createHistoryView,
@@ -1850,6 +1856,10 @@ class ChatSessionModule implements AgentSession {
     // input no clean step consumed. A backoff retry reviews history anyway.
     let checkRetryAllowed = false;
     let afterTurn = false;
+    // A runaway stop is re-triggered once with a note. A repeat stop with no
+    // new input since files a bot issue instead; new input resets the streak.
+    let runawayRetrigger: TurnStopReason | null = null;
+    let runawayInputSeq: number | null = null;
 
     try {
       while (true) {
@@ -1871,6 +1881,13 @@ class ChatSessionModule implements AgentSession {
         const hasUnconsumedInput =
           this.appendedInputSeq > this.consumedInputSeq;
         const needsCheckRetry = checkRetryAllowed && hasUnconsumedInput;
+        if (
+          runawayInputSeq !== null &&
+          (hasUnconsumedInput || this.hasInputSince(runawayInputSeq))
+        ) {
+          runawayRetrigger = null;
+          runawayInputSeq = null;
+        }
         if (afterTurn) {
           const watermark = {
             'klex.session.appended_input_seq': this.appendedInputSeq,
@@ -1899,7 +1916,8 @@ class ChatSessionModule implements AgentSession {
           this.sessionInbox.isEmpty() &&
           !this.hasPendingInput &&
           !needsBackoffRetry &&
-          !hasUnconsumedInput
+          !hasUnconsumedInput &&
+          runawayRetrigger === null
         ) {
           this.setRuntimeState('idle');
           this.extensionHandler.runIdleHooks(this.messages);
@@ -1956,6 +1974,9 @@ class ChatSessionModule implements AgentSession {
           config: this.deps.config,
           forceContinue: needsBackoffRetry,
           forceCheck: needsCheckRetry,
+          ...(runawayRetrigger !== null && {
+            runawayStopReason: runawayRetrigger,
+          }),
           beginStepInputWindow: () => {
             // Queued input is counted only once flushed, so this snapshot
             // covers exactly the input in history when the step starts.
@@ -1974,6 +1995,7 @@ class ChatSessionModule implements AgentSession {
           }),
         });
         this.currentTurn = turn;
+        runawayRetrigger = null;
 
         let turnResult: TurnResult;
         try {
@@ -2087,29 +2109,51 @@ class ChatSessionModule implements AgentSession {
           continue;
         }
 
-        // Todo progress stalled: the turn ran a long loop without changing
-        // the todo list. Re-running it would repeat the same loop, so
-        // neither retry nor record a success. The session stays alive for
-        // the next inbox input, and a check-retry turn reviews immediate
-        // input from this turn.
-        if (turnResult.stopReason === 'todo_progress_stalled') {
+        // Runaway stop: the turn was cut off mid-work. A plain retry would
+        // repeat the same loop, so the next turn carries a note asking for a
+        // new approach. If that turn runs away too, with no new input in
+        // between, the session files a bot issue and waits for input. New
+        // input starts a normal (check-retry) turn instead of the note.
+        if (isRunawayStop(turnResult.stopReason)) {
+          const repeated =
+            runawayInputSeq !== null && !this.hasInputSince(runawayInputSeq);
           this.deps.logger.warn(
             {
               'event.name': 'operation.failed',
               'klex.session.id': this.sessionId,
               'klex.operation.name': 'session_turn',
-              'klex.failure.reason': 'todo_progress_stalled',
+              'klex.failure.reason': turnResult.stopReason,
               'klex.turn.stop_reason': turnResult.stopReason,
+              'klex.turn.runaway_retrigger': !repeated,
             },
-            'Session turn stalled without todo progress; not retrying',
+            repeated
+              ? 'Re-triggered session turn stopped again; waiting for input'
+              : 'Session turn stopped as runaway; re-triggering with a note',
           );
-          this.sessionSpan.addEvent('session.turn_todo_progress_stalled', {
+          this.sessionSpan.addEvent('session.turn_runaway_stop', {
             'turn.steps': turnResult.stepCount,
+            'turn.stop_reason': turnResult.stopReason,
+            'klex.turn.runaway_retrigger': !repeated,
           });
+          if (repeated) {
+            runawayInputSeq = null;
+            this.reportIssue({
+              kind: 'turn_failed',
+              severity: 'degraded',
+              component: 'chat-session',
+              category: turnResult.stopReason,
+              detail: `Turn stopped twice without progress (${turnResult.stopReason})`,
+              context: { stopReason: turnResult.stopReason },
+            });
+          } else {
+            runawayRetrigger = turnResult.stopReason;
+            runawayInputSeq = this.appendedInputSeq;
+          }
           needsBackoffRetry = false;
           checkRetryAllowed = true;
           continue;
         }
+        runawayInputSeq = null;
 
         // Track success/failure for backoff.
         if (turnResult.completeFailure) {
@@ -2251,6 +2295,15 @@ class ChatSessionModule implements AgentSession {
       this.loopActive = false;
       this.applyCheckpointIfIdle();
     }
+  }
+
+  /** Whether any inbox input arrived after history held `inputSeq` inputs. */
+  private hasInputSince(inputSeq: number): boolean {
+    return (
+      this.appendedInputSeq !== inputSeq ||
+      this.hasPendingInput ||
+      !this.sessionInbox.isEmpty()
+    );
   }
 
   /**

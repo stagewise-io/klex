@@ -37,6 +37,19 @@ export type TurnStopReason =
   | 'yielded'
   | 'fatal';
 
+/**
+ * Stop reasons for a turn the runtime cut off because it kept running
+ * without finishing. The session re-triggers such a turn once with a
+ * `data-turnStopped` note.
+ */
+const RUNAWAY_STOP_REASONS: ReadonlySet<TurnStopReason> = new Set([
+  'todo_progress_stalled',
+]);
+
+export function isRunawayStop(reason: TurnStopReason): boolean {
+  return RUNAWAY_STOP_REASONS.has(reason);
+}
+
 export interface TurnDependencies {
   logger: ModuleLogger;
   sessionId: string;
@@ -67,6 +80,11 @@ export interface TurnDependencies {
    * review new input that arrived during the previous turn.
    */
   forceCheck?: boolean;
+  /**
+   * Set when the previous turn ended on this runaway stop reason. The turn
+   * appends a `data-turnStopped` user message before its first step.
+   */
+  runawayStopReason?: TurnStopReason;
   /**
    * Snapshot input available before a step starts. The returned callback marks
    * only that input consumed when the step succeeds cleanly.
@@ -238,6 +256,20 @@ class TurnModule implements Turn {
 
         let todoRevision = this.deps.getTodoRevision?.();
         let stepsWithoutTodoProgress = 0;
+
+        const runawayStopReason = this.deps.runawayStopReason;
+        if (runawayStopReason) {
+          this.deps.messages.push({
+            id: randomUUID(),
+            role: 'user',
+            parts: [
+              { type: 'data-turnStopped', data: { reason: runawayStopReason } },
+            ],
+          });
+          turnSpan.addEvent('turn.runaway_note_injected', {
+            'turn.runawayStopReason': runawayStopReason,
+          });
+        }
 
         while (stepResult.shouldContinue) {
           if (stepsWithoutTodoProgress >= MAX_STEPS_WITHOUT_TODO_PROGRESS) {

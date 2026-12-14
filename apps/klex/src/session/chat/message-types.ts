@@ -34,6 +34,12 @@ export type ContinueDataUIPart = Record<string, never>;
 export type CheckDataUIPart = Record<string, never>;
 
 /**
+ * Custom data part that re-triggers a turn the runtime cut off as runaway.
+ * The converter turns this into a short note asking for a new approach.
+ */
+export type TurnStoppedDataUIPart = { reason: string };
+
+/**
  * Core custom data part types. Only types that are fundamental to the
  * session itself live here — extension-defined data parts are NOT
  * registered centrally. Extensions define their own part types locally
@@ -46,6 +52,7 @@ export type CustomUIDataParts = {
   context: ContextDataUIPart;
   continue: ContinueDataUIPart;
   check: CheckDataUIPart;
+  turnStopped: TurnStoppedDataUIPart;
 };
 
 export type ExtendedUIMessage = UIMessage<

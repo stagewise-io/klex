@@ -15,6 +15,7 @@ import {
 } from '../test-helpers';
 import {
   createTurn,
+  isRunawayStop,
   MAX_STEPS_WITHOUT_TODO_PROGRESS,
   type TurnDependencies,
 } from './turn';
@@ -870,6 +871,67 @@ describe('Turn — forceCheck (check-retry)', () => {
       (m) => m.role === 'user' && m.parts.some((p) => p.type === 'data-check'),
     );
     expect(checkMsg).toBeUndefined();
+  });
+});
+
+describe('Turn — runaway re-trigger note', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('appends a turnStopped note before the first step, even after tool calls', async () => {
+    const messages: ExtendedUIMessage[] = [
+      {
+        id: 'a1',
+        role: 'assistant',
+        parts: [
+          {
+            type: 'tool-someTool' as never,
+            toolCallId: 'call-1',
+            state: 'output-available',
+            input: {},
+            output: {},
+          } as never,
+        ],
+      },
+    ] as ExtendedUIMessage[];
+    let seenAtFirstStep: ExtendedUIMessage | undefined;
+    vi.mocked(createStep).mockImplementationOnce(() => {
+      seenAtFirstStep = messages.at(-1);
+      return makeMockStep() as never;
+    });
+
+    await createTurn(
+      makeDeps({ messages, runawayStopReason: 'todo_progress_stalled' }),
+    ).run();
+
+    expect(seenAtFirstStep).toMatchObject({
+      role: 'user',
+      parts: [
+        { type: 'data-turnStopped', data: { reason: 'todo_progress_stalled' } },
+      ],
+    });
+  });
+
+  it('adds no note without a runaway stop reason', async () => {
+    vi.mocked(createStep).mockReturnValueOnce(makeMockStep() as never);
+    const messages: ExtendedUIMessage[] = [];
+
+    await createTurn(makeDeps({ messages })).run();
+
+    expect(messages).toEqual([]);
+  });
+
+  it('classifies only runaway stop reasons', () => {
+    expect(isRunawayStop('todo_progress_stalled')).toBe(true);
+    for (const reason of [
+      'completed',
+      'failure_budget_exhausted',
+      'yielded',
+      'fatal',
+    ] as const) {
+      expect(isRunawayStop(reason)).toBe(false);
+    }
   });
 });
 

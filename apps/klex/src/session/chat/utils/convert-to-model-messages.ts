@@ -35,14 +35,14 @@ import { repairReplayedToolCalls } from './tool-call-input';
  *
  * Custom data parts are converted using built-in transformers for the
  * core types (`data-context`, `data-continue`,
- * `data-check`) and extension-registered transformers for any additional
+ * `data-check`, `data-turnStopped`) and extension-registered transformers for any additional
  * types. Core type transformers cannot be overridden by extensions — the
  * built-in conversion always applies.
  * Parts whose type has no registered transformer are dropped (the AI
  * SDK's `convertDataPart` returns `undefined`).
  *
  * @param transformers Merged data-part transformers from extensions.
- *   Core types (`context`, `continue`, `check`) are always
+ *   Core types (`context`, `continue`, `check`, `turnStopped`) are always
  *   handled by built-in transformers and are ignored if present here.
  */
 export const convertToModelMessagesExtended = async (
@@ -151,7 +151,7 @@ function projectRecallResults(messages: ModelMessage[]): ModelMessage[] {
 // ---------------------------------------------------------------------------
 // Built-in core data part transformers
 //
-// `context`, `continue`, and `check` are core session concepts defined
+// `context`, `continue`, `check`, and `turnStopped` are core session concepts defined
 // in `message-types.ts`. Their transformations are non-negotiable — if
 // they were missing, MCP context events, continuation signals, and
 // check-retry prompts would be silently dropped. Extensions cannot
@@ -169,7 +169,8 @@ function materializeExtensionParts(
       const occurrence = dispatcher.consume(part);
       if (!part.type.startsWith('data-')) return [part];
       const key = part.type.slice(5);
-      if (['context', 'continue', 'check'].includes(key)) return [part];
+      if (['context', 'continue', 'check', 'turnStopped'].includes(key))
+        return [part];
       const transform = transformers[key];
       if (!transform) return [part];
       return dispatcher
@@ -233,6 +234,9 @@ function convertCheckPart(): TextPart[] {
   ];
 }
 
+export const TURN_STOPPED_NOTE =
+  'turn stopped: no progress; change approach or post status on the work item';
+
 /**
  * Handles core signals after multipart context/extension materialization.
  * Unknown parts are deliberately omitted by the SDK.
@@ -242,5 +246,7 @@ function convertCoreDataPart(
 ): TextPart | FilePart | undefined {
   if (part.type === 'data-continue') return convertContinuePart()[0];
   if (part.type === 'data-check') return convertCheckPart()[0];
+  if (part.type === 'data-turnStopped')
+    return { type: 'text', text: TURN_STOPPED_NOTE };
   return undefined;
 }

@@ -6,7 +6,10 @@ import type { ContextDataUIPart } from '@/session/inbox';
 
 import type { DataPartTransformers } from '../extensions/extension-api';
 import type { ExtendedUIMessage } from '../message-types';
-import { convertToModelMessagesExtended } from './convert-to-model-messages';
+import {
+  convertToModelMessagesExtended,
+  TURN_STOPPED_NOTE,
+} from './convert-to-model-messages';
 import { dataBlock } from './history-view';
 
 // --- mocks ---
@@ -198,6 +201,37 @@ describe('convertToModelMessagesExtended', () => {
       expect(JSON.stringify(rendered)).toContain('# skill\\n');
     },
   );
+  it('renders the turnStopped note after tool calls', async () => {
+    const actual = await vi.importActual<typeof import('ai')>('ai');
+    vi.mocked(convertToModelMessages).mockImplementationOnce(
+      actual.convertToModelMessages,
+    );
+    const result = await convertToModelMessagesExtended(
+      [
+        makeMessage(
+          [
+            {
+              type: 'tool-runInSandbox',
+              toolCallId: 'call-1',
+              state: 'output-available',
+              input: {},
+              output: 'ok',
+            } as never,
+          ],
+          'assistant',
+        ),
+        makeMessage([
+          { type: 'data-turnStopped', data: { reason: 'todo_progress_stalled' } },
+        ]),
+      ],
+      makeTransformers(),
+    );
+    expect(result.at(-1)).toEqual({
+      role: 'user',
+      content: [{ type: 'text', text: TURN_STOPPED_NOTE }],
+    });
+  });
+
   it('delegates to convertToModelMessages with the messages and transformers', async () => {
     const messages = [makeMessage([{ type: 'text', text: 'hello' }])];
     const transformers = makeTransformers();

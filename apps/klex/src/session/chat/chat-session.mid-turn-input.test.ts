@@ -155,11 +155,23 @@ describe('ChatSession mid-turn input', () => {
         send('start');
         await expect(session.waitForIdle(1_000)).resolves.toBe(true);
         const retry = arrival !== 'consumed';
-        expect(createTurn).toHaveBeenCalledTimes(retry ? 2 : 1);
+        const runawayRetrigger = !retry && ending === 'todo_progress_stalled';
+        expect(createTurn).toHaveBeenCalledTimes(
+          retry || runawayRetrigger ? 2 : 1,
+        );
         if (retry)
           expect(createTurn.mock.calls[1]?.[0]).toMatchObject({
             forceCheck: true,
           });
+        if (runawayRetrigger)
+          expect(createTurn.mock.calls[1]?.[0]).toMatchObject({
+            forceCheck: false,
+            runawayStopReason: 'todo_progress_stalled',
+          });
+        if (retry)
+          expect(
+            createTurn.mock.calls[1]?.[0].runawayStopReason,
+          ).toBeUndefined();
       } finally {
         await session.close();
         createTurn.mockReset();

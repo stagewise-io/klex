@@ -145,14 +145,17 @@ describe('SKILL.md front matter is read as YAML', () => {
       'description: Fix #123 bugs in PDF exports',
       'Fix #123 bugs in PDF exports',
     ],
-    [
-      'a top-level description next to a nested one',
-      'description: @team PDF helper\nmetadata:\n  description: internal only',
-      '@team PDF helper',
-    ],
   ])('still reads %s the way it did before YAML', (_, front, want) => {
     const content = `---\nname: guard\n${front}\n---\n\nBody.\n`;
     expect(parseSkill(content)?.description).toBe(want);
+  });
+
+  it('ignores a nested description when strict YAML rejects the file', () => {
+    expect(
+      parseSkill(
+        '---\nname: x\ndescription: @team PDF helper\nmetadata:\n  description: internal only\n---\nBody',
+      )?.description,
+    ).toBe('@team PDF helper');
   });
 
   it('keeps names like true and 123 as text', () => {

@@ -2012,11 +2012,12 @@ class ChatSessionModule implements AgentSession {
         }
 
         // Persist only the final turn outcome, never a recovered model attempt.
-        if (turnResult.fatalError || turnResult.completeFailure) {
+        // A todo progress stall is neither a failure nor an issue, even when
+        // its last step failed.
+        const stalled = turnResult.stopReason === 'todo_progress_stalled';
+        if (turnResult.fatalError || (turnResult.completeFailure && !stalled)) {
           const countsTowardBackoff =
-            !turnResult.fatalError &&
-            !turnResult.requestRejected &&
-            turnResult.stopReason !== 'todo_progress_stalled';
+            !turnResult.fatalError && !turnResult.requestRejected;
           const failures =
             turnResult.fatalError || countsTowardBackoff
               ? this.backoffManager.getConsecutiveFailures() + 1

@@ -115,13 +115,15 @@ export function parseSkill(content: string): SkillDocument | null {
 }
 
 /**
- * Reads a `SKILL.md`. The front matter is YAML. Only the top-level `name`
- * and `description` are used, and a multi-line description becomes one line.
- * An unquoted value keeps its source text, so `Fix #123` is not cut at YAML's
- * ` #` comment marker and one-line values read as they did before YAML.
- * Files that strict YAML rejects (such as `description: Use when: x`) are
- * read line by line, and an indented block or wrapped description is joined.
- * A description that is only a block symbol like `>` is refused.
+ * Reads a `SKILL.md`. Only the top-level `name` and `description` are used,
+ * and a multi-line description becomes one line.
+ *
+ * When the front matter is valid YAML, YAML's values are used, except that an
+ * unquoted value written on the key's own line is read exactly as the pre-YAML
+ * line reader read it (a ` #` tail, tag, anchor or `[flow]` text included), so
+ * skills that loaded before keep loading unchanged. When strict YAML rejects
+ * the front matter (for example `description: Use when: x`), the line reader
+ * is used. A description that is only a block symbol like `>` is refused.
  */
 export function readSkill(content: string): SkillReadResult {
   const match = FRONTMATTER.exec(content.replace(/^\uFEFF/, ''));
@@ -129,16 +131,18 @@ export function readSkill(content: string): SkillReadResult {
   const front = match[1] ?? '';
   const body = (match[2] ?? '').trim();
 
-  let yamlError = '';
+  let yamlError: string;
   try {
-    const document = parseDocument(front, { schema: 'failsafe' });
+    const document = parseDocument(front, {
+      schema: 'failsafe',
+      // The unique-key check is quadratic; duplicates resolve last-wins below.
+      uniqueKeys: false,
+    });
     const [firstError] = document.errors;
-    if (firstError) {
-      yamlError = errorSuffix(firstError.message);
-    } else {
-      const name = scalarText(front, document, 'name');
+    if (!firstError) {
+      const name = yamlText(front, document, 'name');
       const description = joinLines(
-        scalarText(front, document, 'description') ?? '',
+        yamlText(front, document, 'description') ?? '',
       );
       if (!name || !description)
         return { error: 'missing name or description' };
@@ -146,18 +150,19 @@ export function readSkill(content: string): SkillReadResult {
         return { error: `unsupported description "${description}"` };
       return { skill: { name, description, body } };
     }
+    yamlError = errorSuffix(firstError.message);
   } catch (error) {
     yamlError = errorSuffix(
       error instanceof Error ? error.message : String(error),
     );
   }
 
-  const lines = readLineFields(front);
-  if (!lines) return { error: `invalid front matter${yamlError}` };
-  const name = lines.fields.get('name');
-  const description = lines.fields.get('description');
+  const fields = readLineFields(front);
+  if (!fields) return { error: `invalid front matter${yamlError}` };
+  const name = fields.name?.text;
+  const description = fields.description?.text;
   if (!name || !description) return { error: 'missing name or description' };
-  if (lines.bareBlockHeader || BLOCK_SYMBOL.test(description))
+  if (fields.description?.bareHeader || BLOCK_SYMBOL.test(description))
     return { error: `unsupported description "${description}"${yamlError}` };
   return { skill: { name, description, body } };
 }
@@ -176,83 +181,53 @@ function joinLines(text: string): string {
     .join(' ');
 }
 
-/**
- * A top-level text value. A block value (`>`, `|`) loses only its trailing
- * line breaks. An unquoted value in a block mapping is its source text: from
- * the key's colon (or the value's first line) to the end of the line where
- * YAML ends it, plus, for the description, any deeper-indented `#` lines after it. This keeps
- * one-line values exactly as the pre-YAML line reader read them (a ` #` tail,
- * tag or anchor included), so existing skills keep loading unchanged, and a
- * wrapped `#123` is not cut. Quoted, aliased and flow-mapping values are
- * YAML's.
- */
-function scalarText(
-  front: string,
-  document: Document,
-  key: string,
-): string | undefined {
-  const map = document.contents;
-  if (!isMap(map)) return undefined;
-  const pair = map.items.find(
-    (item) => isScalar(item.key) && item.key.value === key,
-  );
-  if (!pair) return undefined;
-  const node = isAlias(pair.value) ? pair.value.resolve(document) : pair.value;
-  const keyRange = isScalar(pair.key) ? pair.key.range : undefined;
-  const range = isNode(node) ? node.range : undefined;
-  const asWritten = !map.flow && node === pair.value;
-  if (isCollection(node)) {
-    // `description: [draft]` is a YAML list, but the line reader read it as
-    // text. Keep that for a flow list or map written on the key's line.
-    if (!asWritten || !node.flow || !keyRange || !range) return undefined;
-    const colon = front.indexOf(':', keyRange[1]);
-    if (front.slice(colon, range[1]).includes('\n')) return undefined;
-    return front.slice(colon + 1, lineEnd(front, range[1])).trim();
-  }
-  if (!isScalar(node) || typeof node.value !== 'string') return undefined;
-  if (node.type === Scalar.BLOCK_FOLDED || node.type === Scalar.BLOCK_LITERAL)
-    return withoutTrailingLineBreaks(node.value);
-  if (!asWritten || node.type !== Scalar.PLAIN || !keyRange || !range)
-    return node.value;
-  const [keyStart, keyEnd] = keyRange;
-  const keyIndent = keyStart - (front.lastIndexOf('\n', keyStart - 1) + 1);
-  const colon = front.indexOf(':', keyEnd);
-  const [start, end] = range;
-  const sameLine = !front.slice(colon, start).includes('\n');
-  const raw = front.slice(
-    sameLine ? colon + 1 : start,
-    key === 'description'
-      ? endOfIndentedComments(front, lineEnd(front, end), keyIndent)
-      : lineEnd(front, end),
-  );
-  return joinLines(raw) || node.value;
-}
-
 function lineEnd(text: string, from: number): number {
   const newline = text.indexOf('\n', from);
   return newline === -1 ? text.length : newline;
 }
 
 /**
- * Extends `end` over the following blank lines and lines indented deeper than
- * the key that start with `#`. After a plain value YAML parses such lines as
- * comments, but under a description they are text such as `#123 or a bug`.
+ * A top-level text value from valid YAML; the last one wins for a duplicate
+ * key. An unquoted value is its source text up to the end of the line where
+ * YAML ends it, so a ` #` tail on that line stays text, while whole `#`
+ * lines are comments. On the key's line it starts right after the colon, as
+ * the pre-YAML line reader read it. A `[flow]` value on the key's line is its
+ * text as written. A block value (`>`, `|`) loses its trailing line breaks,
+ * and quoted values and aliases are YAML's.
  */
-function endOfIndentedComments(
-  text: string,
-  end: number,
-  keyIndent: number,
-): number {
-  let stop = end;
-  while (stop < text.length) {
-    const next = lineEnd(text, stop + 1);
-    const line = text.slice(stop + 1, next);
-    const trimmed = line.trim();
-    if (trimmed && !(indentOf(line) > keyIndent && trimmed.startsWith('#')))
-      break;
-    stop = next;
+function yamlText(
+  front: string,
+  document: Document,
+  key: string,
+): string | undefined {
+  const map = document.contents;
+  if (!isMap(map)) return undefined;
+  const pair = map.items.findLast(
+    (item) => isScalar(item.key) && item.key.value === key,
+  );
+  if (!pair) return undefined;
+  const value = pair.value;
+  const keyRange = isScalar(pair.key) ? pair.key.range : undefined;
+  const range = isNode(value) ? value.range : undefined;
+  if (!map.flow && keyRange && range && !isAlias(value)) {
+    const colon = front.indexOf(':', keyRange[1]);
+    const end = lineEnd(front, range[1]);
+    if (isScalar(value) && value.type === Scalar.PLAIN) {
+      const onKeyLine = !front.slice(colon, range[0]).includes('\n');
+      return joinLines(front.slice(onKeyLine ? colon + 1 : range[0], end));
+    }
+    if (
+      isCollection(value) &&
+      value.flow &&
+      !front.slice(colon, range[1]).includes('\n')
+    )
+      return front.slice(colon + 1, end).trim();
   }
-  return stop;
+  const node = isAlias(value) ? value.resolve(document) : value;
+  if (!isScalar(node) || typeof node.value !== 'string') return undefined;
+  if (node.type === Scalar.BLOCK_FOLDED || node.type === Scalar.BLOCK_LITERAL)
+    return withoutTrailingLineBreaks(node.value);
+  return node.value;
 }
 
 function withoutTrailingLineBreaks(text: string): string {
@@ -265,55 +240,69 @@ function indentOf(line: string): number {
   return line.length - line.trimStart().length;
 }
 
+interface LineField {
+  text: string;
+  /** An unquoted `>`/`|` header with nothing indented under it. */
+  bareHeader: boolean;
+}
+
 /**
- * The line-by-line reader, kept for files that strict YAML rejects. Lines at
- * the front matter's base indent are keys. Deeper lines under an unquoted
- * `description:` (a `>`/`|` block or wrapped text, `#` lines included, as in
- * the YAML path) are joined into it. `bareBlockHeader` marks an unquoted `>`/`|` header with
- * nothing under it.
+ * The line reader, used only when strict YAML rejects the front matter. It
+ * reads `name` and `description` from lines at the front matter's base
+ * indent and ignores other keys. Deeper lines under an unquoted value are
+ * joined as YAML would join them: all of them after a `>`/`|` header, and the
+ * ones that are not `#` comments after one-line text. Under an empty value
+ * they are left out, as before.
  */
 function readLineFields(
   front: string,
-): { fields: Map<string, string>; bareBlockHeader: boolean } | null {
+): { name?: LineField; description?: LineField } | null {
   const lines = front.split(/\r?\n/).filter((line) => line.trim());
   const keyLines = lines.filter((line) => !line.trimStart().startsWith('#'));
   const baseIndent = keyLines.length ? Math.min(...keyLines.map(indentOf)) : 0;
-  const fields = new Map<string, string>();
-  let descriptionRaw: string | undefined;
-  let continued: string[] = [];
-  let inDescription = false;
+  const found = new Map<
+    string,
+    { raw: string; value: string; deeper: string[] }
+  >();
+  let current: { raw: string; value: string; deeper: string[] } | undefined;
   for (const line of lines) {
     if (indentOf(line) > baseIndent) {
-      if (inDescription) continued.push(line.trim());
+      current?.deeper.push(line.trim());
       continue;
     }
-    inDescription = false;
+    current = undefined;
     const text = line.trim();
     const separator = text.indexOf(':');
     if (separator <= 0) continue;
     const key = text.slice(0, separator).trim();
+    if (key !== 'name' && key !== 'description') continue;
     const raw = text.slice(separator + 1).trim();
     const value = parseScalar(raw);
     if (value === null) return null;
-    fields.set(key, value);
-    if (key === 'description') {
-      descriptionRaw = raw;
-      continued = [];
-      inDescription = !raw.startsWith('"') && !raw.startsWith("'");
-    }
+    current = { raw, value, deeper: [] };
+    found.set(key, current);
   }
-  const description = fields.get('description');
-  if (description === undefined || descriptionRaw === undefined)
-    return { fields, bareBlockHeader: false };
-  const quoted =
-    descriptionRaw.startsWith('"') || descriptionRaw.startsWith("'");
-  const header = !quoted && BLOCK_HEADER.test(descriptionRaw);
-  if (continued.length > 0)
-    fields.set(
-      'description',
-      joinLines([header ? '' : description, ...continued].join('\n')),
-    );
-  return { fields, bareBlockHeader: header && continued.length === 0 };
+  const resolve = (
+    field: { raw: string; value: string; deeper: string[] } | undefined,
+  ): LineField | undefined => {
+    if (!field) return undefined;
+    const quoted = field.raw.startsWith('"') || field.raw.startsWith("'");
+    if (!quoted && BLOCK_HEADER.test(field.raw))
+      return field.deeper.length > 0
+        ? { text: joinLines(field.deeper.join('\n')), bareHeader: false }
+        : { text: field.value, bareHeader: true };
+    const tail = field.deeper.filter((line) => !line.startsWith('#'));
+    if (quoted || !field.value || tail.length === 0)
+      return { text: field.value, bareHeader: false };
+    return {
+      text: joinLines([field.value, ...tail].join('\n')),
+      bareHeader: false,
+    };
+  };
+  return {
+    name: resolve(found.get('name')),
+    description: resolve(found.get('description')),
+  };
 }
 
 function parseScalar(raw: string): string | null {

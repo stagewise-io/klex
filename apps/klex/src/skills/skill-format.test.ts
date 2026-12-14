@@ -269,18 +269,27 @@ describe('SKILL.md front matter is read as YAML', () => {
       { name: 'pdf-tools', description: 'Real text' },
     ],
     [
-      'a wrapped line starts with #',
+      'a wrapped line starts with # (a YAML comment, as before)',
       'name: pdf-tools\ndescription: Triage issues. Use when the user mentions issue\n  #123 or a bug report.',
       {
         name: 'pdf-tools',
-        description:
-          'Triage issues. Use when the user mentions issue #123 or a bug report.',
+        description: 'Triage issues. Use when the user mentions issue',
       },
     ],
     [
       'a top-level comment follows the description',
       'name: pdf-tools\ndescription: Real text\n# section\nlicense: MIT',
       { name: 'pdf-tools', description: 'Real text' },
+    ],
+    [
+      'an indented comment follows the description',
+      'name: pdf-tools\ndescription: Real text\n  # TODO: shorten\nlicense: MIT',
+      { name: 'pdf-tools', description: 'Real text' },
+    ],
+    [
+      'a key is written twice (the last one wins)',
+      'name: pdf-tools\ndescription: First\ndescription: >\n  Second text',
+      { name: 'pdf-tools', description: 'Second text' },
     ],
     [
       'an indented comment follows the name',
@@ -316,13 +325,47 @@ describe('SKILL.md front matter is read as YAML', () => {
       'Extract text.',
     ],
     [
-      'wrapped text with its # lines',
+      'wrapped text without its # comment lines',
       'description: Extract text.\n  # internal note\n  More text.\nauthor: @team',
-      'Extract text. # internal note More text.',
+      'Extract text. More text.',
     ],
   ])('joins %s when strict YAML rejects another line', (_, front, want) => {
     expect(parseSkill(`---\nname: x\n${front}\n---\nBody`)?.description).toBe(
       want,
+    );
+  });
+
+  it.each([
+    [
+      'a list under an empty description',
+      'name: x\ndescription:\n  - Extract PDFs\n  - Use when asked\nauthor: @team',
+      { error: 'missing name or description' },
+    ],
+    [
+      'a name written as a block',
+      'name: >\n  x\ndescription: Use when: y',
+      { skill: { name: 'x', description: 'Use when: y', body: 'Body' } },
+    ],
+    [
+      'a quoted field with a comment',
+      'name: x\ndescription: Extract text\n  Use when: the user asks.\nversion: "1.0" # bump',
+      {
+        skill: {
+          name: 'x',
+          description: 'Extract text Use when: the user asks.',
+          body: 'Body',
+        },
+      },
+    ],
+  ])('reads the line reader fallback with %s', (_, front, want) => {
+    expect(readSkill(`---\n${front}\n---\nBody`)).toEqual(want);
+  });
+
+  it('reads front matter with many keys', () => {
+    const keys = Array.from({ length: 50_000 }, (_, i) => `k${i}: v`);
+    const front = [...keys, 'name: x', 'description: Real text'].join('\n');
+    expect(parseSkill(`---\n${front}\n---\nBody`)?.description).toBe(
+      'Real text',
     );
   });
 
@@ -377,6 +420,10 @@ describe('SKILL.md front matter is read as YAML', () => {
     ['a list', 'description:\n  - Extract PDFs\n  - Use when asked'],
     ['a map', 'description:\n  en: Extract PDFs'],
     ['missing next to a quoted field with a comment', 'version: "1.0" # bump'],
+    [
+      'empty with only a comment under it',
+      'description:\n  # TODO\nlicense: MIT',
+    ],
   ])('refuses a description that is %s', (_, front) => {
     expect(readSkill(`---\nname: x\n${front}\n---\nBody`)).toEqual({
       error: 'missing name or description',

@@ -74,7 +74,7 @@ const leaseRequest = () => ({
 
 describe('ChatSession mid-turn input', () => {
   it.each(
-    ['completed', 'rejected', 'step_cap_reached'].flatMap((ending) =>
+    ['completed', 'rejected', 'todo_progress_stalled'].flatMap((ending) =>
       [
         'consumed',
         'unconsumed',
@@ -142,8 +142,8 @@ describe('ChatSession mid-turn input', () => {
                   completeFailure: ending === 'rejected',
                   requestRejected: ending === 'rejected',
                   stopReason:
-                    ending === 'step_cap_reached'
-                      ? 'step_cap_reached'
+                    ending === 'todo_progress_stalled'
+                      ? 'todo_progress_stalled'
                       : 'completed',
                 };
               },

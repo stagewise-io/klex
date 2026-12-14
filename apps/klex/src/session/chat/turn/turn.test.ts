@@ -13,7 +13,11 @@ import {
   makeInbox,
   makeModelResolver,
 } from '../test-helpers';
-import { createTurn, MAX_STEPS_PER_TURN, type TurnDependencies } from './turn';
+import {
+  createTurn,
+  MAX_STEPS_WITHOUT_TODO_PROGRESS,
+  type TurnDependencies,
+} from './turn';
 
 // --- mocks (hoisted by vitest) ---
 
@@ -143,7 +147,7 @@ describe('Turn — step input consumption', () => {
     expect(inputSeq).toBe(2);
   });
 
-  it('does not consume input when salvaged steps exhaust the step cap', async () => {
+  it('does not consume input when salvaged steps stall without todo progress', async () => {
     const markConsumed = vi.fn();
     vi.mocked(createStep).mockReturnValue(
       makeMockStep({ shouldContinue: true, forceNextStep: true }),
@@ -151,7 +155,7 @@ describe('Turn — step input consumption', () => {
     const result = await createTurn(
       makeDeps({ beginStepInputWindow: () => markConsumed }),
     ).run();
-    expect(result.stopReason).toBe('step_cap_reached');
+    expect(result.stopReason).toBe('todo_progress_stalled');
     expect(markConsumed).not.toHaveBeenCalled();
   });
 });
@@ -869,7 +873,7 @@ describe('Turn — forceCheck (check-retry)', () => {
   });
 });
 
-describe('Turn — failure budget and step cap', () => {
+describe('Turn — failure budget and todo progress stall', () => {
   beforeEach(() => {
     vi.clearAllMocks();
   });
@@ -1026,17 +1030,72 @@ describe('Turn — failure budget and step cap', () => {
     expect(result.requestRejected).toBe(false);
   });
 
-  it('stops at MAX_STEPS_PER_TURN', async () => {
+  it('stops after MAX_STEPS_WITHOUT_TODO_PROGRESS steps without a todo revision', async () => {
     vi.mocked(createStep).mockImplementation(
       () => makeMockStep({ shouldContinue: true }) as never,
     );
 
-    const turn = createTurn(makeDeps());
+    const turn = createTurn(makeDeps({ getTodoRevision: () => 7 }));
     const result = await turn.run();
 
-    expect(createStep).toHaveBeenCalledTimes(MAX_STEPS_PER_TURN);
-    expect(result.stepCount).toBe(MAX_STEPS_PER_TURN);
-    expect(result.stopReason).toBe('step_cap_reached');
+    expect(createStep).toHaveBeenCalledTimes(MAX_STEPS_WITHOUT_TODO_PROGRESS);
+    expect(result.stepCount).toBe(MAX_STEPS_WITHOUT_TODO_PROGRESS);
+    expect(result.stopReason).toBe('todo_progress_stalled');
     expect(result.completeFailure).toBe(false);
+  });
+
+  it('stalls after MAX_STEPS_WITHOUT_TODO_PROGRESS steps without a revision source', async () => {
+    vi.mocked(createStep).mockImplementation(
+      () => makeMockStep({ shouldContinue: true }) as never,
+    );
+
+    const result = await createTurn(makeDeps()).run();
+
+    expect(result.stepCount).toBe(MAX_STEPS_WITHOUT_TODO_PROGRESS);
+    expect(result.stopReason).toBe('todo_progress_stalled');
+  });
+
+  it('has no absolute step cap while the todo list keeps changing', async () => {
+    const totalSteps = MAX_STEPS_WITHOUT_TODO_PROGRESS * 3;
+    let revision = 0;
+    let steps = 0;
+    vi.mocked(createStep).mockImplementation(() => {
+      const step = makeMockStep();
+      step.run.mockImplementation(async () => {
+        steps++;
+        if (steps % (MAX_STEPS_WITHOUT_TODO_PROGRESS - 1) === 0) revision++;
+        return { ...NOOP_RESULT, shouldContinue: steps < totalSteps };
+      });
+      return step as never;
+    });
+
+    const result = await createTurn(
+      makeDeps({ getTodoRevision: () => revision }),
+    ).run();
+
+    expect(result.stepCount).toBe(totalSteps);
+    expect(result.stopReason).toBe('completed');
+  });
+
+  it('counts stalled steps from the last todo revision', async () => {
+    const revisionAtStep = 100;
+    let steps = 0;
+    vi.mocked(createStep).mockImplementation(() => {
+      const step = makeMockStep();
+      step.run.mockImplementation(async () => {
+        steps++;
+        return { ...NOOP_RESULT, shouldContinue: true };
+      });
+      return step as never;
+    });
+
+    const result = await createTurn(
+      makeDeps({ getTodoRevision: () => (steps >= revisionAtStep ? 1 : 0) }),
+    ).run();
+
+    expect(result.stepCount).toBe(
+      revisionAtStep + MAX_STEPS_WITHOUT_TODO_PROGRESS,
+    );
+    expect(result.stopReason).toBe('todo_progress_stalled');
   });
 });

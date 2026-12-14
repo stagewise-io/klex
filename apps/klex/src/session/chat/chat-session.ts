@@ -239,6 +239,8 @@ export interface ChatSessionDependencies {
   sessionHistory?: SessionHistory;
   /** Receives failures that must reach alerting with their root cause. */
   issues?: BotIssueReporter;
+  /** Agent-wide todo-list revision; turns stop only after a long stall in it. */
+  getTodoRevision?: () => number;
   /** Optional overrides for bounded conversation epoch rollover (primarily for tests). */
   conversationEpochOptions?: ConversationEpochOptions;
 }
@@ -443,6 +445,7 @@ class ChatSessionModule implements AgentSession {
       parentSpanContext?: SpanContext;
       sessionHistory?: SessionHistory;
       issues?: BotIssueReporter;
+      getTodoRevision?: () => number;
       conversationEpochOptions?: ConversationEpochOptions;
     },
   ) {
@@ -1966,6 +1969,9 @@ class ChatSessionModule implements AgentSession {
           shouldYieldGenerationLane: () => this._status === 'terminated',
           basePrompt: this.deps.basePrompt,
           instinctRunner: this.instinctRunner,
+          ...(this.deps.getTodoRevision !== undefined && {
+            getTodoRevision: this.deps.getTodoRevision,
+          }),
         });
         this.currentTurn = turn;
 
@@ -2010,7 +2016,7 @@ class ChatSessionModule implements AgentSession {
           const countsTowardBackoff =
             !turnResult.fatalError &&
             !turnResult.requestRejected &&
-            turnResult.stopReason !== 'step_cap_reached';
+            turnResult.stopReason !== 'todo_progress_stalled';
           const failures =
             turnResult.fatalError || countsTowardBackoff
               ? this.backoffManager.getConsecutiveFailures() + 1
@@ -2080,22 +2086,23 @@ class ChatSessionModule implements AgentSession {
           continue;
         }
 
-        // Step cap reached: the turn was cut off mid-work. Re-running it
-        // would repeat the same runaway loop, so neither retry nor record
-        // a success. The session stays alive for the next inbox input, and
-        // a check-retry turn reviews immediate input from this turn.
-        if (turnResult.stopReason === 'step_cap_reached') {
+        // Todo progress stalled: the turn ran a long loop without changing
+        // the todo list. Re-running it would repeat the same loop, so
+        // neither retry nor record a success. The session stays alive for
+        // the next inbox input, and a check-retry turn reviews immediate
+        // input from this turn.
+        if (turnResult.stopReason === 'todo_progress_stalled') {
           this.deps.logger.warn(
             {
               'event.name': 'operation.failed',
               'klex.session.id': this.sessionId,
               'klex.operation.name': 'session_turn',
-              'klex.failure.reason': 'step_cap_reached',
+              'klex.failure.reason': 'todo_progress_stalled',
               'klex.turn.stop_reason': turnResult.stopReason,
             },
-            'Session turn hit the step cap; not retrying',
+            'Session turn stalled without todo progress; not retrying',
           );
-          this.sessionSpan.addEvent('session.turn_step_cap_reached', {
+          this.sessionSpan.addEvent('session.turn_todo_progress_stalled', {
             'turn.steps': turnResult.stepCount,
           });
           needsBackoffRetry = false;
@@ -2736,6 +2743,9 @@ export function createChatSession(
     parentSpanContext: deps.parentSpanContext,
     sessionHistory: deps.sessionHistory,
     issues: deps.issues,
+    ...(deps.getTodoRevision !== undefined && {
+      getTodoRevision: deps.getTodoRevision,
+    }),
     ...(deps.conversationEpochOptions !== undefined && {
       conversationEpochOptions: deps.conversationEpochOptions,
     }),

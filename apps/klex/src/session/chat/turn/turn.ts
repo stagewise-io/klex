@@ -23,17 +23,17 @@ import { tracer } from '../utils/tracing';
 import { extractUsage } from '../utils/usage';
 
 /**
- * Hard upper bound on steps per turn. Exists purely to guarantee that a
- * turn terminates, even for pathological tool loops or step results that
- * keep requesting continuation. Generous enough for long tool chains.
+ * Consecutive steps a turn may run without a todo-list revision. Turns have
+ * no absolute step cap: long work continues as long as the todo list keeps
+ * changing. Only a loop that stops making visible progress is cut off.
  */
-export const MAX_STEPS_PER_TURN = 200;
+export const MAX_STEPS_WITHOUT_TODO_PROGRESS = 500;
 
 /** Why a turn's step loop ended. Exposed for observability. */
 export type TurnStopReason =
   | 'completed'
   | 'failure_budget_exhausted'
-  | 'step_cap_reached'
+  | 'todo_progress_stalled'
   | 'yielded'
   | 'fatal';
 
@@ -92,6 +92,11 @@ export interface TurnDependencies {
   basePrompt: string;
   /** Session-scoped instinct runner forwarded to each step. */
   instinctRunner?: InstinctRunner;
+  /**
+   * Revision of the agent-wide todo list. Any change resets the stall
+   * counter. Without it, no step counts as progress.
+   */
+  getTodoRevision?: () => number;
 }
 
 export interface TurnResult {
@@ -231,16 +236,21 @@ class TurnModule implements Turn {
         let needsContinue = this.deps.forceContinue ?? false;
         let needsCheck = this.deps.forceCheck ?? false;
 
+        let todoRevision = this.deps.getTodoRevision?.();
+        let stepsWithoutTodoProgress = 0;
+
         while (stepResult.shouldContinue) {
-          if (stepCount >= MAX_STEPS_PER_TURN) {
-            stopReason = 'step_cap_reached';
-            turnSpan.addEvent('turn.step_cap_reached', {
+          if (stepsWithoutTodoProgress >= MAX_STEPS_WITHOUT_TODO_PROGRESS) {
+            stopReason = 'todo_progress_stalled';
+            turnSpan.addEvent('turn.todo_progress_stalled', {
               'turn.steps': stepCount,
-              'turn.maxSteps': MAX_STEPS_PER_TURN,
+              'turn.stepsWithoutTodoProgress': stepsWithoutTodoProgress,
+              'turn.maxStepsWithoutTodoProgress':
+                MAX_STEPS_WITHOUT_TODO_PROGRESS,
             });
             this.deps.logger.error(
-              { turnId: this.id, stepCount },
-              'Turn stopped: step cap reached',
+              { turnId: this.id, stepCount, stepsWithoutTodoProgress },
+              'Turn stopped: no todo progress',
             );
             break;
           }
@@ -337,6 +347,13 @@ class TurnModule implements Turn {
 
           stepCount++;
           totalStepCount = stepCount;
+          const nextTodoRevision = this.deps.getTodoRevision?.();
+          if (nextTodoRevision !== todoRevision) {
+            todoRevision = nextTodoRevision;
+            stepsWithoutTodoProgress = 0;
+          } else {
+            stepsWithoutTodoProgress++;
+          }
 
           if (stepResult.generation?.usage) {
             lastUsage = extractUsage(stepResult.generation.usage);

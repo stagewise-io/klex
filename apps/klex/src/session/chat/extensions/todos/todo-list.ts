@@ -71,6 +71,12 @@ export interface TodoListHub extends TodoList {
   attach(listener: TodoListListener): () => void;
   start(): Promise<void>;
   getTodos(): readonly Todo[];
+  /**
+   * Counts committed create, update and delete writes that changed the
+   * list. Runtime writes through `mutate`, such as reminder delivery, and
+   * no-op writes do not count. Starts at 0 for each process.
+   */
+  getRevision(): number;
   /** Applies a write that is not one of the public operations. */
   mutate(mutate: (todos: Todo[]) => void): Promise<readonly Todo[]>;
 }
@@ -113,6 +119,7 @@ class TodoListModule implements TodoListHub {
   private store: TodosStore | null = null;
   private dataDirectory: string | null = null;
   private readonly listeners = new Set<TodoListListener>();
+  private revision = 0;
 
   bind(dataDirectory: string): void {
     if (this.dataDirectory === dataDirectory) return;
@@ -149,8 +156,25 @@ class TodoListModule implements TodoListHub {
     return [...this.getTodos()];
   }
 
-  async mutate(mutate: (todos: Todo[]) => void): Promise<readonly Todo[]> {
-    const todos = await this.requireStore().update(mutate);
+  getRevision(): number {
+    return this.revision;
+  }
+
+  mutate(mutate: (todos: Todo[]) => void): Promise<readonly Todo[]> {
+    return this.write(mutate, false);
+  }
+
+  private async write(
+    mutate: (todos: Todo[]) => void,
+    countsAsRevision: boolean,
+  ): Promise<readonly Todo[]> {
+    let changed = false;
+    const todos = await this.requireStore().update((current) => {
+      const before = countsAsRevision ? JSON.stringify(current) : '';
+      mutate(current);
+      changed = countsAsRevision && JSON.stringify(current) !== before;
+    });
+    if (changed) this.revision++;
     for (const listener of [...this.listeners]) listener(todos);
     return todos;
   }
@@ -159,7 +183,7 @@ class TodoListModule implements TodoListHub {
     assertDescription(input.description);
     if (input.title !== undefined) assertTitle(input.title);
     let id = '';
-    const todos = await this.mutate((current) => {
+    const todos = await this.write((current) => {
       if (current.length >= MAX_TODOS) {
         throw new TodoListError(
           'todo_limit_reached',
@@ -187,7 +211,7 @@ class TodoListModule implements TodoListHub {
         );
       }
       current.splice(index + 1, 0, todo);
-    });
+    }, true);
     const todo = todos.find((candidate) => candidate.id === id);
     if (!todo) throw new Error(`Created todo ${id} is missing`);
     return { todo, todos: [...todos] };
@@ -200,7 +224,7 @@ class TodoListModule implements TodoListHub {
     if (patch.description !== undefined) assertDescription(patch.description);
     if (patch.title !== undefined) assertTitle(patch.title);
     let found = false;
-    const todos = await this.mutate((current) => {
+    const todos = await this.write((current) => {
       const todo = current.find((candidate) => candidate.id === id);
       if (!todo) return;
       found = true;
@@ -208,7 +232,7 @@ class TodoListModule implements TodoListHub {
       if (patch.title !== undefined) todo.title = patch.title;
       if (patch.reminderTime !== undefined)
         todo.reminderTime = patch.reminderTime;
-    });
+    }, true);
     return {
       todo: found ? (todos.find((todo) => todo.id === id) ?? null) : null,
       todos: [...todos],
@@ -217,12 +241,12 @@ class TodoListModule implements TodoListHub {
 
   async delete(id: string): Promise<{ deleted: boolean; todos: Todo[] }> {
     let deleted = false;
-    const todos = await this.mutate((current) => {
+    const todos = await this.write((current) => {
       const index = current.findIndex((todo) => todo.id === id);
       if (index === -1) return;
       current.splice(index, 1);
       deleted = true;
-    });
+    }, true);
     return { deleted, todos: [...todos] };
   }
 

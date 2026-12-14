@@ -213,6 +213,24 @@ describe('ChatSession runaway stop', () => {
     expect(turnDeps(1).runawayStopReason).toBeUndefined();
   });
 
+  it('re-triggers a stall whose last step was an unsalvaged rejection', async () => {
+    const { session, send, runawayIssues } = await startSession();
+    close = () => session.close();
+    const rejectedStall: TurnResult = {
+      ...stalled,
+      completeFailure: true,
+      requestRejected: true,
+    };
+    queueTurns(rejectedStall, rejectedStall);
+
+    send('work');
+    await expect(session.waitForIdle(1_000)).resolves.toBe(true);
+
+    expect(createTurn).toHaveBeenCalledTimes(2);
+    expect(turnDeps(1).runawayStopReason).toBe('todo_progress_stalled');
+    expect(runawayIssues()).toHaveLength(1);
+  });
+
   it('backs off instead of re-triggering after failure_budget_exhausted', async () => {
     const { session, send, runawayIssues } = await startSession();
     close = () => session.close();

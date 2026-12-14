@@ -235,6 +235,31 @@ describe('convertToModelMessagesExtended', () => {
     });
   });
 
+  it('drops an older turnStopped note once newer user input exists', async () => {
+    const actual = await vi.importActual<typeof import('ai')>('ai');
+    vi.mocked(convertToModelMessages).mockImplementationOnce(
+      actual.convertToModelMessages,
+    );
+    const result = await convertToModelMessagesExtended(
+      [
+        makeMessage([
+          {
+            type: 'data-turnStopped',
+            data: { reason: 'todo_progress_stalled' },
+          },
+        ]),
+        makeMessage([{ type: 'text', text: 'status posted' }], 'assistant'),
+        makeMessage([{ type: 'text', text: 'next task' }]),
+      ],
+      makeTransformers(),
+    );
+    expect(JSON.stringify(result)).not.toContain(TURN_STOPPED_NOTE);
+    expect(result.map((message) => message.role)).toEqual([
+      'assistant',
+      'user',
+    ]);
+  });
+
   it('delegates to convertToModelMessages with the messages and transformers', async () => {
     const messages = [makeMessage([{ type: 'text', text: 'hello' }])];
     const transformers = makeTransformers();

@@ -29,6 +29,7 @@ import { repairReplayedToolCalls } from './tool-call-input';
  * explicit prompt to continue a text-only response. In all other cases
  * (user message, assistant with tool calls, or no preceding message),
  * Continue is redundant noise and is stripped from ALL user messages.
+ * `data-turnStopped` is kept only in the last user message.
  *
  * Messages that become empty after stripping are dropped entirely to
  * avoid sending empty user messages to the model API.
@@ -98,15 +99,16 @@ export const convertToModelMessagesExtended = async (
     // - Last user message: strip if the signal is not needed.
     // - Older user messages: always strip (only the most recent matters).
     const shouldStripSignals = i === lastUserMsgIdx ? !signalNeeded : true;
+    // The stop note stays while it is the latest user input, also after
+    // tool calls, and drops out of later prompts.
+    const shouldStripNote = i !== lastUserMsgIdx;
+    const strip = (p: ExtendedUIMessage['parts'][number]) =>
+      (shouldStripSignals &&
+        (p.type === 'data-continue' || p.type === 'data-check')) ||
+      (shouldStripNote && p.type === 'data-turnStopped');
 
-    if (
-      shouldStripSignals &&
-      (msg.parts.some((p) => p.type === 'data-continue') ||
-        msg.parts.some((p) => p.type === 'data-check'))
-    ) {
-      const parts = msg.parts.filter(
-        (p) => p.type !== 'data-continue' && p.type !== 'data-check',
-      );
+    if (msg.parts.some(strip)) {
+      const parts = msg.parts.filter((p) => !strip(p));
       return parts.length > 0 ? [{ ...msg, parts }] : [];
     }
 

@@ -2034,8 +2034,8 @@ class ChatSessionModule implements AgentSession {
         }
 
         // Persist only the final turn outcome, never a recovered model attempt.
-        // A todo progress stall is neither a failure nor an issue, even when
-        // its last step failed.
+        // A todo progress stall is not a generation failure, even when its
+        // last step failed. Repeated runaway stops are reported below.
         const stalled = turnResult.stopReason === 'todo_progress_stalled';
         if (turnResult.fatalError || (turnResult.completeFailure && !stalled)) {
           const countsTowardBackoff =

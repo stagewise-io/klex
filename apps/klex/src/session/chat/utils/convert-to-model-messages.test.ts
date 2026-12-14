@@ -221,7 +221,10 @@ describe('convertToModelMessagesExtended', () => {
           'assistant',
         ),
         makeMessage([
-          { type: 'data-turnStopped', data: { reason: 'todo_progress_stalled' } },
+          {
+            type: 'data-turnStopped',
+            data: { reason: 'todo_progress_stalled' },
+          },
         ]),
       ],
       makeTransformers(),

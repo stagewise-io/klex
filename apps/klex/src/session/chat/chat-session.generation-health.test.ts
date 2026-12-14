@@ -176,7 +176,7 @@ describe('ChatSession generation health persistence', () => {
   });
 
   it.each([false, true])(
-    'keeps a todo-stalled turn alive without retry, failure or issue (last step failed: %s)',
+    'retries a todo-stalled turn once, then reports a degraded issue without a generation failure (last step failed: %s)',
     async (lastStepFailed) => {
       const issues = { report: vi.fn(), resolve: vi.fn() };
       const getTodoRevision = vi.fn(() => 3);
@@ -191,9 +191,20 @@ describe('ChatSession generation health persistence', () => {
         { issues: issues as never, getTodoRevision },
       );
       await expect(session.waitForIdle(1000)).resolves.toBe(true);
-      expect(createTurn).toHaveBeenCalledTimes(1);
+      expect(createTurn).toHaveBeenCalledTimes(2);
       expect(createTurn.mock.calls[0]?.[0]).toMatchObject({ getTodoRevision });
-      expect(issues.report).not.toHaveBeenCalled();
+      expect(createTurn.mock.calls[1]?.[0]).toMatchObject({
+        runawayStopReason: 'todo_progress_stalled',
+        forceContinue: false,
+      });
+      expect(issues.report).toHaveBeenCalledTimes(1);
+      expect(issues.report).toHaveBeenCalledWith(
+        expect.objectContaining({
+          kind: 'turn_failed',
+          severity: 'degraded',
+          category: 'todo_progress_stalled',
+        }),
+      );
       expect(issues.resolve).not.toHaveBeenCalled();
       const record = (await history.listSessions({ limit: 10 })).sessions[0];
       expect(record).toMatchObject({ live: true, generationError: null });

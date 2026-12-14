@@ -105,7 +105,9 @@ async function startSession() {
   const runawayIssues = () =>
     vi
       .mocked(issues.report)
-      .mock.calls.filter(([report]) => report.category === 'todo_progress_stalled');
+      .mock.calls.filter(
+        ([report]) => report.category === 'todo_progress_stalled',
+      );
   return { session, send, runawayIssues };
 }
 

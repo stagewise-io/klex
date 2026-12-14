@@ -193,7 +193,7 @@ describe('skill store', () => {
       'garbage',
     );
     expect(logger.warn).toHaveBeenCalledWith(
-      { skill: 'corrupt' },
+      { skill: 'corrupt', reason: 'missing front matter' },
       'Skipping malformed skill',
     );
   });

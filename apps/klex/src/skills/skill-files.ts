@@ -16,7 +16,7 @@ import type { ModuleLogger } from '@stagewise/logger';
 
 import {
   isValidSkillName,
-  parseSkill,
+  readSkill,
   type SkillDocument,
   serializeSkill,
   validateReference,
@@ -214,9 +214,13 @@ class SkillDocumentStoreModule implements SkillDocumentStore {
         );
         continue;
       }
-      const skill = parseSkill(content);
-      if (!skill || skill.name !== entry.name || validateSkill(skill)) {
-        this.logger.warn({ skill: entry.name }, 'Skipping malformed skill');
+      const { skill, error } = readSkill(content);
+      const reason = skill ? skillProblem(skill, entry.name) : error;
+      if (!skill || reason) {
+        this.logger.warn(
+          { skill: entry.name, reason },
+          'Skipping malformed skill',
+        );
         continue;
       }
       this.skills.set(skill.name, skill);
@@ -333,4 +337,10 @@ export function createSkillDocumentStore(
   logger: ModuleLogger,
 ): SkillDocumentStore {
   return new SkillDocumentStoreModule(root, logger);
+}
+
+function skillProblem(skill: SkillDocument, folder: string): string | null {
+  if (skill.name !== folder)
+    return `name "${skill.name}" does not match folder "${folder}"`;
+  return validateSkill(skill);
 }

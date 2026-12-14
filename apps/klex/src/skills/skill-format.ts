@@ -1,3 +1,5 @@
+import { parse } from 'yaml';
+
 import {
   MAX_BODY_LENGTH,
   MAX_DESCRIPTION_LENGTH,
@@ -83,12 +85,73 @@ export function serializeSkill(skill: SkillDocument): string {
 
 const FRONTMATTER = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?([\s\S]*)$/;
 
-/** Parses a `SKILL.md` with single-line `name` and `description`. */
+/** A YAML block symbol such as `>`, `|-` or `>2`, maybe followed by a comment. */
+const BLOCK_HEADER = /^[>|][1-9+-]*\s*(#.*)?$/;
+
+const LINE_BREAKS = /\s*[\n\r\u0085\u2028\u2029]+\s*/gu;
+
+/** A readable skill, or the reason the file is not one. */
+export type SkillReadResult =
+  | { skill: SkillDocument; error?: undefined }
+  | { skill?: undefined; error: string };
+
+/** Parses a `SKILL.md`; null when it is not a readable skill. */
 export function parseSkill(content: string): SkillDocument | null {
+  return readSkill(content).skill ?? null;
+}
+
+/**
+ * Reads a `SKILL.md`. The front matter is YAML. Only the top-level `name`
+ * and `description` are used, and a multi-line description becomes one line.
+ * Files that only the old line reader accepts (such as
+ * `description: Use when: x`) still load through it, except a bare block
+ * symbol like `>`, which it would wrongly keep as the description.
+ */
+export function readSkill(content: string): SkillReadResult {
   const match = FRONTMATTER.exec(content.replace(/^\uFEFF/, ''));
-  if (!match) return null;
+  if (!match) return { error: 'missing front matter' };
+  const front = match[1] ?? '';
+  const body = (match[2] ?? '').trim();
+
+  let yamlError = '';
+  try {
+    const data: unknown = parse(front, { schema: 'failsafe' });
+    if (data && typeof data === 'object' && !Array.isArray(data)) {
+      const { name, description } = data as Record<string, unknown>;
+      if (
+        typeof name === 'string' &&
+        name &&
+        typeof description === 'string' &&
+        description.trim()
+      ) {
+        return {
+          skill: {
+            name,
+            description: description.trim().replace(LINE_BREAKS, ' '),
+            body,
+          },
+        };
+      }
+    }
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    yamlError = `: ${message.split('\n')[0]}`;
+  }
+
+  const fields = readLineFields(front);
+  if (!fields) return { error: `invalid front matter${yamlError}` };
+  const name = fields.get('name');
+  const description = fields.get('description');
+  if (!name || !description) return { error: 'missing name or description' };
+  if (BLOCK_HEADER.test(description))
+    return { error: `unsupported description "${description}"${yamlError}` };
+  return { skill: { name, description, body } };
+}
+
+/** The old line-by-line reader, kept for files that strict YAML rejects. */
+function readLineFields(front: string): Map<string, string> | null {
   const fields = new Map<string, string>();
-  for (const line of (match[1] ?? '').split(/\r?\n/)) {
+  for (const line of front.split(/\r?\n/)) {
     const separator = line.indexOf(':');
     if (separator <= 0) continue;
     const key = line.slice(0, separator).trim();
@@ -97,10 +160,7 @@ export function parseSkill(content: string): SkillDocument | null {
     if (value === null) return null;
     fields.set(key, value);
   }
-  const name = fields.get('name');
-  const description = fields.get('description');
-  if (!name || !description) return null;
-  return { name, description, body: (match[2] ?? '').trim() };
+  return fields;
 }
 
 function parseScalar(raw: string): string | null {

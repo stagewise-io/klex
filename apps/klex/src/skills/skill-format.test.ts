@@ -7,6 +7,7 @@ import {
 import {
   isValidSkillName,
   parseSkill,
+  readSkill,
   serializeSkill,
   validateSkill,
 } from './skill-format';
@@ -153,5 +154,22 @@ describe('SKILL.md front matter is read as YAML', () => {
       };
       expect(parseSkill(serializeSkill(skill))).toEqual(skill);
     }
+  });
+
+  it('says why a file is not a skill', () => {
+    expect(readSkill('no front matter here')).toEqual({
+      error: 'missing front matter',
+    });
+    expect(readSkill('---\nname: x\n---\nBody')).toEqual({
+      error: 'missing name or description',
+    });
+    expect(
+      readSkill('---\nname: x\ndescription: "broken\n---\nBody').error,
+    ).toMatch(/^invalid front matter: /);
+    expect(
+      readSkill(
+        '---\nname: x\ndescription: >\n  First.\ndescription: >\n  Second.\n---\nBody',
+      ).error,
+    ).toMatch(/^unsupported description ">": /);
   });
 });

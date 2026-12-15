@@ -51,6 +51,16 @@ describe('extractPlanLimit', () => {
     );
   });
 
+  it('trusts a structured code over a plan code named in the text', () => {
+    const body = JSON.stringify({
+      error: {
+        code: 'insufficient_credits',
+        message: 'not usage_limit_reached',
+      },
+    });
+    expect(extractPlanLimit(gatewayError(402, body))).toBeNull();
+  });
+
   it('follows wrapped causes', () => {
     const wrapped = new NoOutputGeneratedError({
       cause: gatewayError(403, openAiBody('model_not_in_plan')),
@@ -79,6 +89,7 @@ describe('parseAllowanceResetAt', () => {
     expect(parseAllowanceResetAt(String(at / 1000))).toBe(at);
     expect(parseAllowanceResetAt(String(at))).toBe(at);
     expect(parseAllowanceResetAt('soon')).toBeNull();
+    expect(parseAllowanceResetAt('9'.repeat(30))).toBeNull();
     expect(parseAllowanceResetAt(undefined)).toBeNull();
   });
 });

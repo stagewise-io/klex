@@ -43,25 +43,29 @@ function record(value: unknown): Record<string, unknown> | null {
     : null;
 }
 
-/** Reads `error.code`, `error.type` or `code` from a parsed error envelope. */
-function codeFromEnvelope(value: unknown): PlanLimitCode | null {
+/**
+ * Reads `error.code` or `code` from a parsed error envelope, falling back to
+ * `error.type`. Returns `undefined` when the envelope has no structured code,
+ * and null when it has one that is not a plan code.
+ */
+function codeFromEnvelope(value: unknown): PlanLimitCode | null | undefined {
   const body = record(value);
-  if (!body) return null;
+  if (!body) return undefined;
   const inner = record(body.error);
-  for (const candidate of [inner?.code, inner?.type, body.code]) {
-    if (isPlanLimitCode(candidate)) return candidate;
-  }
-  return null;
+  const code = inner?.code ?? body.code;
+  if (typeof code === 'string' && code.length > 0)
+    return isPlanLimitCode(code) ? code : null;
+  return isPlanLimitCode(inner?.type) ? inner.type : undefined;
 }
 
 function codeFromApiError(error: APICallError): PlanLimitCode | null {
   const fromData = codeFromEnvelope(error.data);
-  if (fromData) return fromData;
+  if (fromData !== undefined) return fromData;
   const body = error.responseBody;
   if (typeof body !== 'string' || body.length === 0) return null;
   try {
     const fromBody = codeFromEnvelope(JSON.parse(body));
-    if (fromBody) return fromBody;
+    if (fromBody !== undefined) return fromBody;
   } catch {
     // Not JSON; the envelopes that drop the code still name it in text.
   }
@@ -77,7 +81,8 @@ export function parseAllowanceResetAt(
   if (/^\d+(\.\d+)?$/.test(raw)) {
     const numeric = Number(raw);
     // Seconds unless the value is clearly already milliseconds.
-    return numeric < 1e12 ? numeric * 1000 : numeric;
+    const ms = numeric < 1e12 ? numeric * 1000 : numeric;
+    return Number.isNaN(new Date(ms).getTime()) ? null : ms;
   }
   const parsed = Date.parse(raw);
   return Number.isNaN(parsed) ? null : parsed;

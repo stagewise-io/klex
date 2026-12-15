@@ -8,6 +8,7 @@ import type { PlanLimit, PlanLimitCode } from '@/utils/llm';
 export const PLAN_LIMIT_RECHECK_MS = 15 * 60 * 1000;
 /** Shortest skip, so a stale or missing reset time cannot cause a retry loop. */
 const MIN_BLOCK_MS = 60 * 1000;
+const UNKNOWN_RESET_KEY = 'unknown';
 
 export const INFERENCE_DOWNGRADED_ISSUE_SCOPE = 'inference-plan:downgraded';
 
@@ -92,7 +93,7 @@ class PlanLimitsModule implements PlanLimits {
     });
 
     if (limit.code === 'allowance_exhausted') {
-      const key = String(limit.resetAt ?? 'unknown');
+      const key = String(limit.resetAt ?? UNKNOWN_RESET_KEY);
       if (!this.deliveredNotices.has(key) && this.pendingNotice?.key !== key) {
         this.pendingNotice = { key, text: noticeText(limit.resetAt) };
       }
@@ -116,21 +117,22 @@ class PlanLimitsModule implements PlanLimits {
     });
   }
 
+  // Blocks stay recorded after they lapse and leave only when the refused
+  // model answers again, so a lapsed skip does not count as a recovery.
   recordSuccess(model: PlanLimitModelRef): void {
-    this.blocks.delete(modelKey(model));
-    if (this.downgradedReported && this.activeBlockCount() === 0) {
+    if (!this.blocks.delete(modelKey(model)) || this.blocks.size > 0) return;
+    // Without a reset time the period is unknown; recovery ends it.
+    this.deliveredNotices.delete(UNKNOWN_RESET_KEY);
+    this.pendingNotice = null;
+    if (this.downgradedReported) {
       this.downgradedReported = false;
       this.deps.issues?.resolve(INFERENCE_DOWNGRADED_ISSUE_SCOPE);
     }
   }
 
   isBlocked(model: PlanLimitModelRef): boolean {
-    const key = modelKey(model);
-    const block = this.blocks.get(key);
-    if (!block) return false;
-    if (block.until > this.now()) return true;
-    this.blocks.delete(key);
-    return false;
+    const block = this.blocks.get(modelKey(model));
+    return block !== undefined && block.until > this.now();
   }
 
   downgradeNotice(): PlanNotice | null {
@@ -142,19 +144,13 @@ class PlanLimitsModule implements PlanLimits {
     if (this.pendingNotice?.key === key) this.pendingNotice = null;
   }
 
-  private activeBlockCount(): number {
-    const now = this.now();
-    for (const [key, block] of this.blocks) {
-      if (block.until <= now) this.blocks.delete(key);
-    }
-    return this.blocks.size;
-  }
-
   earliestResetAt(): number | null {
+    const now = this.now();
     let earliest: number | null = null;
     for (const block of this.blocks.values()) {
       if (
         block.resetAt !== null &&
+        block.resetAt > now &&
         (earliest === null || block.resetAt < earliest)
       )
         earliest = block.resetAt;

@@ -81,6 +81,23 @@ describe('PlanLimits', () => {
     expect(limits.downgradeNotice()).not.toBeNull();
   });
 
+  it('offers the notice again after a recovery when no reset time was sent', () => {
+    const { limits, advance } = setup();
+    limits.record(premium, { code: 'allowance_exhausted', resetAt: null });
+    limits.confirmDowngradeNotice(limits.downgradeNotice()?.key ?? '');
+
+    // A lapsed skip alone is not a recovery.
+    advance(PLAN_LIMIT_RECHECK_MS);
+    limits.recordSuccess(auto);
+    limits.record(premium, { code: 'allowance_exhausted', resetAt: null });
+    expect(limits.downgradeNotice()).toBeNull();
+
+    advance(PLAN_LIMIT_RECHECK_MS);
+    limits.recordSuccess(premium);
+    limits.record(premium, { code: 'allowance_exhausted', resetAt: null });
+    expect(limits.downgradeNotice()).not.toBeNull();
+  });
+
   it('reports the downgraded issue and resolves it once nothing is skipped', () => {
     const { limits, issues, advance } = setup();
     limits.record(premium, { code: 'allowance_exhausted', resetAt: null });

@@ -9,11 +9,6 @@ export const PLAN_LIMIT_RECHECK_MS = 15 * 60 * 1000;
 /** Shortest skip, so a stale or missing reset time cannot cause a retry loop. */
 const MIN_BLOCK_MS = 60 * 1000;
 const UNKNOWN_RESET_KEY = 'unknown';
-/**
- * A lapsed block not rechecked within this long belongs to a model that is no
- * longer tried, such as one removed from the configuration.
- */
-const STALE_BLOCK_MS = 60 * 60 * 1000;
 
 export const INFERENCE_DOWNGRADED_ISSUE_SCOPE = 'inference-plan:downgraded';
 
@@ -125,15 +120,7 @@ class PlanLimitsModule implements PlanLimits {
   // Blocks stay recorded after they lapse and leave only when the refused
   // model answers again, so a lapsed skip does not count as a recovery.
   recordSuccess(model: PlanLimitModelRef): void {
-    const cleared = this.blocks.delete(modelKey(model));
-    const staleBefore = this.now() - STALE_BLOCK_MS;
-    let pruned = false;
-    for (const [key, block] of this.blocks) {
-      if (block.until > staleBefore) continue;
-      this.blocks.delete(key);
-      pruned = true;
-    }
-    if (!(cleared || pruned) || this.blocks.size > 0) return;
+    if (!this.blocks.delete(modelKey(model)) || this.blocks.size > 0) return;
     // Without a reset time the period is unknown; recovery ends it.
     this.deliveredNotices.delete(UNKNOWN_RESET_KEY);
     this.pendingNotice = null;

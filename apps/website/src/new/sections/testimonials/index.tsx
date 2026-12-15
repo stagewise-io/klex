@@ -41,7 +41,6 @@ const allTestimonials: {
   },
   {
     bot: 'miss-minevas',
-    hidden: true, // Off the carousel for now; delete this line to show it again.
     company: 'Miss Mineva’s',
     logo: { src: '/customers/miss-minevas-logo.webp', width: 360, height: 59 },
     person: 'Minever Zevker',

@@ -10,6 +10,9 @@ test('renders the landing copy and content islands without browser globals', () 
   expect(html).toContain('AI teammates for your business.');
   expect(html).toContain('What can Klex Bots do?');
   expect(html).toContain('bento-cell');
+  expect(html).toContain('Miss Mineva’s');
+  expect(html).toContain('Minever Zevker');
+  expect(html).toContain('Our bots work our Shopify store with us:');
   expect(html).toContain('class="new-hero-actions"');
   expect(html).toContain('class="new-hero-producthunt"');
   expect(html).toContain(

@@ -1,0 +1,54 @@
+---
+title: Admin API access and activity
+description: Access a self-hosted Bot's Admin API and review available activity data.
+---
+
+Use a Bot's Admin API to inspect activity and manage its configuration. The local listener described below is optional and intended for self-hosted Bots.
+
+## Review activity with the Admin API
+
+Administrators using the Admin API can:
+
+- List persisted session instances with `GET /v1/sessions`, then retrieve a session's messages with `GET /v1/sessions/{instanceId}/messages`. Follow `nextCursor` to retrieve older pages. Some older messages may have been trimmed; check `trimmedMessageCount`.
+- Inspect live session activity with `GET /v1/introspect/sessions`. Session information can include `childSessions`, such as active memory-retrieval, memory-writer, or consultation sessions. Terminated children are omitted, so this is not a complete history.
+- Query recorded model-call usage with `GET /v1/usage`. Results can be grouped by model or provider and aggregated over time. Token totals may be incomplete when a provider does not report usage; check `tokenUsageUnreportedCount`.
+
+Use `GET /v1/openapi.json` for the API's available routes and query parameters. Session messages and tool outputs can contain sensitive information; limit who can access and retain them.
+
+## Manage to-dos
+
+Administrators can list and create to-dos through `GET` and `POST /v1/todos`, and update or delete one through `PATCH` or `DELETE /v1/todos/{id}`. The list is shared across the Bot’s sessions; changes appear on its next step. A reminder time must be in the future and include a UTC offset or `Z`. Check the Bot’s OpenAPI document for route availability.
+
+## Access the API
+
+<Tabs syncKey="hosting" hash={false}>
+<Tab title="Cloud-hosted">
+
+Use the Klex Cloud dashboard to review a Bot's activity and chat. The local listener below is for self-hosted Bots.
+
+</Tab>
+<Tab title="Self-hosted">
+
+<a id="access-the-local-admin-api"></a>
+
+The self-hosted app does not expose a local Admin API port by default. Its optional listener is bound to `127.0.0.1` and has **no authentication**. Anyone who can reach it, including other local users and processes, can access sensitive Bot data and use management routes. Enable it only where those users and processes are trusted; do not expose or forward it to an untrusted network.
+
+For example, to start an existing headless Bot with the local listener enabled:
+
+```sh
+klex --headless --data-dir /path/to/bot --dangerous-local-admin-api-port 2706
+```
+
+Replace the path and port with your own. From the same computer, you can inspect the available routes:
+
+```sh
+curl http://127.0.0.1:2706/v1/openapi.json
+```
+
+You can set the port with `KLEX_DANGEROUS_LOCAL_ADMIN_API_PORT` instead; the command-line option takes precedence. When finished, stop the Bot and restart it without the option or environment variable to disable the listener.
+
+</Tab>
+</Tabs>
+
+<noscript><link rel="stylesheet" href="/hosting-noscript.css" /></noscript>
+<script src="/hosting-tabs.js" defer></script>

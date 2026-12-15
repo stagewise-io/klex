@@ -160,6 +160,7 @@ export default defineConfig({
             label: 'Deployment and maintenance',
             items: [
               '/technical/guides/standalone-setup',
+              '/technical/guides/admin-api',
               '/technical/reliability/updates',
               '/technical/cloud/self-hosting',
             ],

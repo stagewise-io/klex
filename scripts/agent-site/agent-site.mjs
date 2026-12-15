@@ -565,7 +565,7 @@ class AgentBuild {
       },
     ];
     if (this.kind === 'docs') {
-      // The deployment needs HTTP redirects for the moved template and its mirrors.
+      // Use HTTP redirects for moved English pages and localized template mirrors.
       const redirects = JSON.parse(
         await readFile(
           resolve(this.directory, 'dist/blume-redirects.json'),
@@ -577,6 +577,7 @@ class AgentBuild {
       );
       for (const redirect of redirects) {
         if (
+          !/^\/(?:bot|cloud)\//.test(redirect.from) &&
           !/^\/(?:ar\/|de\/|es\/|fr\/|hi\/|ja\/|ko\/|pt\/|ru\/|uk\/|zh\/)?templates\/software-engineer(?:\.mdx?)?$/.test(
             redirect.from,
           )

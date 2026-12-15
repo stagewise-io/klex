@@ -113,16 +113,22 @@ it('filters docs aggregates and removes Markdown mirrors without removing HTML p
       agents: ['/bot/quickstart'],
       markdown: ['/bot/concepts/how-bots-work'],
     });
-    await save(
-      'dist/blume-redirects.json',
-      ['', '/de'].flatMap((prefix) =>
+    await save('dist/blume-redirects.json', [
+      ...['', '/de'].flatMap((prefix) =>
         ['', '.md', '.mdx'].map((suffix) => ({
           from: `${prefix}/templates/software-engineer${suffix}`,
           to: `${prefix}/guides/software-engineer${suffix}`,
           status: 301,
         })),
       ),
-    );
+      ...['/bot/guides/observability', '/cloud/setup'].flatMap((from) =>
+        ['', '.md', '.mdx'].map((suffix) => ({
+          from: from + suffix,
+          to: '/guides/new-location' + suffix,
+          status: 301,
+        })),
+      ),
+    ]);
     await save('dist/agent-readability.json', {
       description: 'Docs',
       artifacts: {},
@@ -180,6 +186,23 @@ it('filters docs aggregates and removes Markdown mirrors without removing HTML p
         (route) => route.dest === '/bot/concepts/how-bots-work/index.html',
       ),
     ).toBe(true);
+    for (const from of ['/bot/guides/observability', '/cloud/setup']) {
+      for (const suffix of ['', '.md', '.mdx']) {
+        const route = routes.find(
+          (item) =>
+            item.status === 301 && new RegExp(item.src).test(from + suffix),
+        );
+        expect(route?.headers?.Location).toBe('/guides/new-location' + suffix);
+        if (!suffix) expect(new RegExp(route.src).test(from + '/')).toBe(true);
+      }
+    }
+    expect(
+      routes.some(
+        (item) =>
+          item.status === 301 &&
+          new RegExp(item.src).test('/de/bot/guides/observability'),
+      ),
+    ).toBe(false);
     for (const prefix of ['', '/de']) {
       for (const suffix of ['', '.md', '.mdx']) {
         const route = routes.find(

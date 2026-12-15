@@ -6,6 +6,7 @@ import { isToolUIPart } from 'ai';
 import type { ModuleLogger } from '@stagewise/logger';
 
 import type { Config } from '@/config';
+import type { PlanLimits } from '@/plan-limits';
 import type { ProviderModelResolver } from '@/provider-registry';
 import type { ActiveToolCalls } from '@/session/interaction';
 import type { Usage } from '@/session/types';
@@ -35,7 +36,8 @@ export type TurnStopReason =
   | 'failure_budget_exhausted'
   | 'todo_progress_stalled'
   | 'yielded'
-  | 'fatal';
+  | 'fatal'
+  | 'plan_blocked';
 
 export interface TurnDependencies {
   logger: ModuleLogger;
@@ -97,6 +99,10 @@ export interface TurnDependencies {
    * counter. Without it, no step counts as progress.
    */
   getTodoRevision?: () => number;
+  /** Process-wide record of models the Klex Cloud plan refuses. */
+  planLimits?: PlanLimits;
+  /** One-time plan notice appended to each step's system prompt while pending. */
+  getPlanNotice?: () => string | null;
 }
 
 export interface TurnResult {
@@ -128,6 +134,11 @@ export interface TurnResult {
    * finish it.
    */
   requestRejected: boolean;
+  /**
+   * True when the turn stopped because the plan refuses every configured
+   * chat model. Also reported as `requestRejected`, so it is not retried.
+   */
+  planBlocked: boolean;
   /** Why the step loop ended. */
   stopReason: TurnStopReason;
   /** Total number of steps executed in this turn. */
@@ -185,6 +196,7 @@ class TurnModule implements Turn {
     let lastFailureWasRejection = false;
     let lastStepFailed = false;
     let stopReason: TurnStopReason = 'completed';
+    let planBlocked = false;
 
     try {
       await context.with(turnContext, async () => {
@@ -327,6 +339,12 @@ class TurnModule implements Turn {
             ...(this.deps.instinctRunner !== undefined && {
               instinctRunner: this.deps.instinctRunner,
             }),
+            ...(this.deps.planLimits !== undefined && {
+              planLimits: this.deps.planLimits,
+            }),
+            ...(this.deps.getPlanNotice !== undefined && {
+              getPlanNotice: this.deps.getPlanNotice,
+            }),
           });
           this.currentStep = step;
           const markConsumed = this.deps.beginStepInputWindow?.();
@@ -372,6 +390,21 @@ class TurnModule implements Turn {
             this.deps.logger.error(
               { turnId: this.id, stepCount, reason: fatalErrorReason },
               'Turn aborted due to fatal step error',
+            );
+            break;
+          }
+
+          // No request was sent: retrying could only be refused again.
+          if (stepResult.planBlocked) {
+            planBlocked = true;
+            hadAnyFailure = true;
+            lastStepFailed = true;
+            lastFailureWasRejection = true;
+            stopReason = 'plan_blocked';
+            turnSpan.addEvent('turn.plan_blocked', { 'turn.steps': stepCount });
+            this.deps.logger.warn(
+              { turnId: this.id, stepCount },
+              'Turn stopped: the plan refuses every configured chat model',
             );
             break;
           }
@@ -473,6 +506,7 @@ class TurnModule implements Turn {
       fatalErrorReason,
       completeFailure: hadAnyFailure && (!hadAnySuccess || lastStepFailed),
       requestRejected: lastFailureWasRejection,
+      planBlocked,
       stopReason,
       stepCount: totalStepCount,
       usage: lastUsage,

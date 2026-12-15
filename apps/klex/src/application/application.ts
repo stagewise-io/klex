@@ -45,6 +45,7 @@ import { KLEX_LOCAL_DATA_STORES } from '@/local-data-registry';
 import type { LogStore } from '@/log-store';
 import { createMcp } from '@/mcp';
 import { createModelCallLogger } from '@/model-call-logger';
+import { createPlanLimits } from '@/plan-limits';
 import {
   createProductAnalytics,
   type EnrollmentTracker,
@@ -723,6 +724,7 @@ class ApplicationModule implements Application {
       productAnalytics,
       sessionHistory,
       issues: botIssues,
+      planLimits: createPlanLimits({ issues: botIssues }),
       getTodoRevision: () => todoList.getRevision(),
     };
 

@@ -15,9 +15,10 @@ import z from 'zod';
 import type { ModuleLogger, RootLogger } from '@stagewise/logger';
 
 import type { BotIssueReport, BotIssueReporter } from '@/bot-issues';
-import type { Config, ModelPurpose } from '@/config';
+import type { Config, ModelPurpose, ModelSelectionEntry } from '@/config';
 import type { IntrospectionScope } from '@/introspection';
 import type { Mcp } from '@/mcp';
+import type { PlanLimits } from '@/plan-limits';
 import type {
   AnalyticsSessionHandle,
   ProductAnalyticsRecorder,
@@ -239,6 +240,8 @@ export interface ChatSessionDependencies {
   sessionHistory?: SessionHistory;
   /** Receives failures that must reach alerting with their root cause. */
   issues?: BotIssueReporter;
+  /** Process-wide record of models the Klex Cloud plan refuses. */
+  planLimits?: PlanLimits;
   /** Agent-wide todo-list revision; turns stop only after a long stall in it. */
   getTodoRevision?: () => number;
   /** Optional overrides for bounded conversation epoch rollover (primarily for tests). */
@@ -445,6 +448,7 @@ class ChatSessionModule implements AgentSession {
       parentSpanContext?: SpanContext;
       sessionHistory?: SessionHistory;
       issues?: BotIssueReporter;
+      planLimits?: PlanLimits;
       getTodoRevision?: () => number;
       conversationEpochOptions?: ConversationEpochOptions;
     },
@@ -562,6 +566,10 @@ class ChatSessionModule implements AgentSession {
         ]);
         return [...purposes].flatMap((purpose) => modelSelection[purpose]);
       },
+      ...(this.deps.planLimits !== undefined && {
+        isBlocked: (entry: ModelSelectionEntry) =>
+          this.deps.planLimits?.isBlocked(entry) ?? false,
+      }),
     });
 
     this.backoffManager = new BackoffManager({
@@ -1935,6 +1943,8 @@ class ChatSessionModule implements AgentSession {
         // prompting the model to review input that no clean step of the
         // previous turn consumed.
         const conversationEpoch = this.conversationEpoch;
+        const planLimits = this.deps.planLimits;
+        const shownPlanNotice: { key: string | null } = { key: null };
         const turn = createTurn({
           logger: this.deps.logger,
           sessionId: this.sessionId,
@@ -1953,6 +1963,16 @@ class ChatSessionModule implements AgentSession {
           extensionHandler: this.extensionHandler,
           modelResolver: this.deps.modelResolver,
           fallbackManager: this.fallbackManager,
+          ...(planLimits !== undefined && { planLimits }),
+          ...(planLimits !== undefined &&
+            this.isDefaultSession() && {
+              getPlanNotice: () => {
+                const notice = planLimits.downgradeNotice();
+                if (notice === null) return null;
+                shownPlanNotice.key = notice.key;
+                return notice.text;
+              },
+            }),
           config: this.deps.config,
           forceContinue: needsBackoffRetry,
           forceCheck: needsCheckRetry,
@@ -2036,16 +2056,24 @@ class ChatSessionModule implements AgentSession {
             healthKind,
             failures,
           );
-          this.reportTurnFailure(
-            failure,
-            turnResult.generationCause,
-            healthKind,
-            failures,
-            turnResult.fatalErrorReason,
-          );
+          if (turnResult.planBlocked) {
+            planLimits?.reportBlocked(
+              this.isDefaultSession() ? 'blocking' : 'degraded',
+            );
+          } else {
+            this.reportTurnFailure(
+              failure,
+              turnResult.generationCause,
+              healthKind,
+              failures,
+              turnResult.fatalErrorReason,
+            );
+          }
         } else if (turnResult.stopReason === 'completed') {
           await this.transcriptRecorder?.clearGenerationFailure();
           this.deps.issues?.resolve(this.issueScope());
+          if (shownPlanNotice.key !== null)
+            planLimits?.confirmDowngradeNotice(shownPlanNotice.key);
         }
 
         // Fatal error — terminate the session.
@@ -2744,6 +2772,7 @@ export function createChatSession(
     parentSpanContext: deps.parentSpanContext,
     sessionHistory: deps.sessionHistory,
     issues: deps.issues,
+    ...(deps.planLimits !== undefined && { planLimits: deps.planLimits }),
     ...(deps.getTodoRevision !== undefined && {
       getTodoRevision: deps.getTodoRevision,
     }),

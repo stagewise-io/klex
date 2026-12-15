@@ -226,4 +226,51 @@ describe('ModelFallbackManager', () => {
       expect(mgr.getChatModelEntry()).toEqual(CHAT_MODELS[0]);
     });
   });
+
+  describe('plan-blocked models', () => {
+    function makeBlockingManager(blocked: Set<string>): ModelFallbackManager {
+      return new ModelFallbackManager(
+        {
+          logger: testLogger,
+          span: makeTestSpan(),
+          sessionId: 'test-session',
+          getChatModels: () => CHAT_MODELS,
+          isBlocked: (entry) => blocked.has(entry.modelId),
+        },
+        1000,
+      );
+    }
+
+    it('skips blocked models and keeps the skip as the fallback position', () => {
+      const blocked = new Set(['default']);
+      const mgr = makeBlockingManager(blocked);
+      expect(mgr.getChatModelEntry()).toEqual(CHAT_MODELS[1]);
+      expect(mgr.getFallbackIndex()).toBe(1);
+      mgr.fallbackToNextModel();
+      expect(mgr.getChatModelEntry()).toEqual(CHAT_MODELS[2]);
+      blocked.add('fallback-a');
+      mgr.fallbackToNextModel();
+      expect(mgr.getChatModelEntry()).toEqual(CHAT_MODELS[2]);
+      expect(mgr.allChatModelsBlocked()).toBe(false);
+    });
+
+    it('returns to the default model once it is no longer blocked', () => {
+      vi.useFakeTimers();
+      const blocked = new Set(['default']);
+      const mgr = makeBlockingManager(blocked);
+      expect(mgr.getChatModelEntry()).toEqual(CHAT_MODELS[1]);
+      blocked.clear();
+      vi.advanceTimersByTime(1000);
+      expect(mgr.getChatModelEntry()).toEqual(CHAT_MODELS[0]);
+    });
+
+    it('reports when every model is blocked', () => {
+      const mgr = makeBlockingManager(
+        new Set(CHAT_MODELS.map((entry) => entry.modelId)),
+      );
+      expect(mgr.allChatModelsBlocked()).toBe(true);
+      expect(mgr.getChatModelEntry()).toEqual(CHAT_MODELS[0]);
+      expect(makeManager().allChatModelsBlocked()).toBe(false);
+    });
+  });
 });

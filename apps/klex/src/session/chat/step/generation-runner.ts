@@ -11,6 +11,8 @@ import {
 
 import type { ModuleLogger } from '@stagewise/logger';
 
+import type { ModelSelectionEntry } from '@/config';
+import type { PlanLimits } from '@/plan-limits';
 import type { ActiveToolCalls } from '@/session/interaction';
 import {
   type GenerationFailure,
@@ -60,6 +62,10 @@ export interface GenerationRunnerDependencies {
   messages: ExtendedUIMessage[];
   tools: AgentTools;
   fallbackManager: ModelFallbackManager;
+  /** Records plan refusals so the refused model is skipped until its reset. */
+  planLimits?: PlanLimits;
+  /** The configured entry `model` was resolved from. */
+  modelEntry?: ModelSelectionEntry;
   /**
    * The fallback index at the start of the turn. Previously used for
    * turn-level wrap-around detection; now retained for observability
@@ -313,6 +319,9 @@ export class GenerationRunner {
             response.message.parts.length === 0;
           if (!emptyStop) this.pushMessage(response.message);
           fallbackManager.recordSuccessfulGeneration();
+          const succeededEntry = this.deps.modelEntry ?? currentModelEntry;
+          if (succeededEntry)
+            this.deps.planLimits?.recordSuccess(succeededEntry);
           lastUsage = response.usage;
           lastFinishReason = response.finishReason;
           lastModelId = currentModelId;
@@ -343,6 +352,11 @@ export class GenerationRunner {
               ? classifyGenerationError(responseError)
               : null;
           lastClassification = classification;
+          this.recordPlanLimit(
+            classification,
+            this.deps.modelEntry ?? currentModelEntry,
+            responseError,
+          );
           contextOverflow =
             classification !== null && isContextOverflowError(responseError);
           if (!isAborted && !classification?.isAbort) {
@@ -394,6 +408,11 @@ export class GenerationRunner {
         }
         const classification = classifyGenerationError(e);
         lastClassification = classification;
+        this.recordPlanLimit(
+          classification,
+          this.deps.modelEntry ?? currentModelEntry,
+          e,
+        );
         contextOverflow = !classification.isAbort && isContextOverflowError(e);
         if (!isAborted && !classification.isAbort) {
           generationFailure = summarizeGenerationFailure(
@@ -609,6 +628,23 @@ export class GenerationRunner {
       'Provider failed before output while history replayed reasoning or item ids — stripped them from history and retrying generation on the same model',
     );
     return true;
+  }
+
+  private recordPlanLimit(
+    classification: GenerationErrorClassification | null,
+    entry: ModelSelectionEntry | undefined,
+    error: unknown,
+  ): void {
+    const planLimit = classification?.planLimit;
+    if (!planLimit || !entry) return;
+    this.deps.planLimits?.record(entry, planLimit, error);
+    this.deps.stepSpan.addEvent('step.plan_limit', {
+      'plan.code': planLimit.code,
+      'generation.modelId': entry.modelId,
+      ...(planLimit.resetAt !== null && {
+        'plan.resetAt': new Date(planLimit.resetAt).toISOString(),
+      }),
+    });
   }
 
   private isPostToolContinuation(): boolean {

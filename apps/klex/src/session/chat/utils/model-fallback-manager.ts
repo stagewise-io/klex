@@ -34,6 +34,8 @@ export class ModelFallbackManager {
       span: Span;
       sessionId: string;
       getChatModels: () => readonly ModelSelectionEntry[];
+      /** Models refused by the plan until a reset; skipped while true. */
+      isBlocked?: (entry: ModelSelectionEntry) => boolean;
     },
     cooldownMs: number = DEFAULT_COOLDOWN_MS,
   ) {
@@ -76,8 +78,41 @@ export class ModelFallbackManager {
     }
 
     const index = this.fallbackIndex % chatModels.length;
-    const entry = chatModels[index];
-    return entry;
+    const isBlocked = this.deps.isBlocked;
+    if (isBlocked) {
+      for (let offset = 0; offset < chatModels.length; offset++) {
+        const candidate = (index + offset) % chatModels.length;
+        const entry = chatModels[candidate];
+        if (entry === undefined || isBlocked(entry)) continue;
+        if (offset > 0) this.skipTo(candidate, index);
+        return entry;
+      }
+    }
+    return chatModels[index];
+  }
+
+  /** True when models are configured and the plan refuses every one. */
+  allChatModelsBlocked(): boolean {
+    const isBlocked = this.deps.isBlocked;
+    const chatModels = this.deps.getChatModels();
+    return (
+      isBlocked !== undefined &&
+      chatModels.length > 0 &&
+      chatModels.every((entry) => isBlocked(entry))
+    );
+  }
+
+  /** Moves past plan-refused models as if each had failed over. */
+  private skipTo(index: number, previousIndex: number): void {
+    this.fallbackIndex = index;
+    this.fallbackExpiresAt =
+      index === 0
+        ? null
+        : (this.fallbackExpiresAt ?? Date.now() + this.cooldownMs);
+    this.deps.span.addEvent('session.model_plan_skip', {
+      'session.modelFallbackIndex': index,
+      'session.previousModelFallbackIndex': previousIndex,
+    });
   }
 
   /** Returns the current fallback index (0 = default model). */

@@ -7,6 +7,7 @@ import { isToolUIPart, type LanguageModel, type ModelMessage } from 'ai';
 import type { ModuleLogger } from '@stagewise/logger';
 
 import type { Config } from '@/config';
+import type { PlanLimits } from '@/plan-limits';
 import type { EffortIntent, ProviderModelResolver } from '@/provider-registry';
 import {
   type ActiveToolCalls,
@@ -94,6 +95,10 @@ export interface StepDependencies {
    * instinct (tests, sessions without extensions).
    */
   instinctRunner?: InstinctRunner;
+  /** Process-wide record of models the Klex Cloud plan refuses. */
+  planLimits?: PlanLimits;
+  /** One-time plan notice appended to the system prompt while pending. */
+  getPlanNotice?: () => string | null;
 }
 
 /** Abort reason that ends the turn instead of re-running the step. */
@@ -109,6 +114,11 @@ export interface StepResult extends StepCompleteEvent {
    * carry provider payloads: never persist it or show it to a model.
    */
   generationCause?: unknown;
+  /**
+   * True when no request was sent because the plan refuses every configured
+   * chat model until a reset. The turn stops without retrying.
+   */
+  planBlocked?: boolean;
 }
 
 function removeMessageById(
@@ -302,6 +312,36 @@ class StepModule implements Step {
             requestRejected: false,
           };
           return complete(skipEvent);
+        }
+
+        // 2.2.3.0: Every chat model is refused by the plan until a reset.
+        // Sending a request would only be refused again, so stop here.
+        if (
+          this.deps.planLimits !== undefined &&
+          this.deps.fallbackManager.allChatModelsBlocked()
+        ) {
+          stepSpan.addEvent('step.plan_blocked');
+          this.deps.logger.warn(
+            { sessionId: this.deps.sessionId },
+            'Step skipped: the Klex Cloud plan refuses every configured chat model until its reset',
+          );
+          return complete({
+            generationFailure: summarizeGenerationFailure(
+              null,
+              this.deps.fallbackManager.getChatModelEntry(),
+              'plan quota exhausted for every chat model',
+            ),
+            shouldContinue: false,
+            forceNextStep: false,
+            fatalError: false,
+            fatalErrorReason: null,
+            generationFailed: true,
+            generation: null,
+            toolCalls: [],
+            modelFallbackOccurred: false,
+            requestRejected: false,
+            planBlocked: true,
+          });
         }
 
         // 2.2.3.1: Instinct — shared classification and extension
@@ -745,8 +785,14 @@ class StepModule implements Step {
           // fallback, error classification, message salvage, stream
           // progress tracking, and tool dispatch coordination.
           const tools = this.deps.extensionHandler.getTools(resolvedModel);
+          const planNotice = this.deps.getPlanNotice?.() ?? null;
           const extensionSystemPromptParts =
-            this.deps.extensionHandler.getSystemPromptParts();
+            planNotice === null
+              ? this.deps.extensionHandler.getSystemPromptParts()
+              : [
+                  ...this.deps.extensionHandler.getSystemPromptParts(),
+                  planNotice,
+                ];
           if (this.stepAbort.signal.aborted) return abortPreparation();
           const runner = createGenerationRunner({
             allowEmptyStop,
@@ -764,6 +810,12 @@ class StepModule implements Step {
             basePrompt: this.deps.basePrompt,
             contextSize: resolvedModel.contextSize,
             fallbackManager: this.deps.fallbackManager,
+            ...(this.deps.planLimits !== undefined && {
+              planLimits: this.deps.planLimits,
+            }),
+            ...(resolvedModel.reference !== undefined && {
+              modelEntry: resolvedModel.reference,
+            }),
             turnInitialFallbackIndex: this.deps.turnInitialFallbackIndex,
             compacted,
             model,

@@ -12,6 +12,11 @@ import {
 } from 'ai';
 
 import { GenerationStallError } from './generation-stall-error';
+import {
+  extractPlanLimit,
+  type PlanLimit,
+  type PlanLimitCode,
+} from './plan-limit';
 
 /**
  * Checks whether an error is an abort error. Abort errors are produced by:
@@ -60,8 +65,20 @@ export interface GenerationErrorClassification {
    * might. Never combined with `isFatal` or `isModelError`.
    */
   isRequestRejected: boolean;
+  /**
+   * Set when the Klex Cloud gateway refused the request under the org's
+   * plan. Always a model error: the refused model is skipped until the
+   * limit resets, so the next configured model takes over.
+   */
+  planLimit?: PlanLimit;
   reason: string;
 }
+
+const PLAN_LIMIT_REASONS: Record<PlanLimitCode, string> = {
+  model_not_in_plan: 'model not in plan (403)',
+  allowance_exhausted: 'plan quota exhausted: allowance_exhausted (403)',
+  usage_limit_reached: 'plan quota exhausted: usage_limit_reached (402)',
+};
 
 /** A constructor function for an AI SDK error class. */
 type ErrorConstructor =
@@ -182,6 +199,9 @@ const SIMPLE_CLASSIFIERS: Array<{
  * functionality, network errors (timeout, connection refused/reset,
  * fetch failures).
  *
+ * Plan limits: Klex Cloud gateway refusals (402/403 with a plan code) are
+ * model errors carrying `planLimit`, so even a 402 falls back.
+ *
  * Request rejections: other 4xx (including 400). The provider refused
  * this specific request — e.g. a remote file it could not fetch. These
  * are neither fatal nor model errors.
@@ -246,6 +266,17 @@ export function classifyGenerationError(
 
   // APICallError — classify based on status code and retryability.
   if (APICallError.isInstance(error)) {
+    const planLimit = extractPlanLimit(error);
+    if (planLimit) {
+      return {
+        isModelError: true,
+        isFatal: false,
+        isAbort: false,
+        isRequestRejected: false,
+        planLimit,
+        reason: PLAN_LIMIT_REASONS[planLimit.code],
+      };
+    }
     if (error.statusCode !== undefined) {
       if (error.statusCode >= 500 || error.statusCode === 429) {
         return {

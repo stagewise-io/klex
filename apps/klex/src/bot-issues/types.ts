@@ -17,6 +17,8 @@ export const BOT_ISSUE_KINDS = [
   'soul_failed',
   'process_crashed',
   'unhandled_rejection',
+  'inference_downgraded',
+  'inference_blocked',
 ] as const;
 export type BotIssueKind = (typeof BOT_ISSUE_KINDS)[number];
 

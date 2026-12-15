@@ -48,6 +48,7 @@ const success: TurnResult = {
   fatalErrorReason: null,
   completeFailure: false,
   requestRejected: false,
+  planBlocked: false,
   stopReason: 'completed',
   stepCount: 1,
   usage: null,

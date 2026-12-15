@@ -80,21 +80,41 @@
   animation: new-reveal 450ms cubic-bezier(0.22, 1, 0.36, 1) 100ms both;
 }
 
-/* The main call to action follows the copy it belongs to. */
-.new-hero-cta {
+/* Both actions follow the copy and stay above the interactive floor. */
+.new-hero-actions {
   position: relative;
   z-index: 3;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 1rem;
+  max-width: 100%;
   margin-top: 1.75rem;
+}
+
+.new-hero-producthunt {
+  display: block;
+  flex-shrink: 0;
+}
+
+.new-hero-producthunt img {
+  display: block;
+  width: 250px;
+  height: 54px;
+}
+
+.new-hero-cta {
   border-radius: 9999px;
   /* The UI package's squircle corners would square off the pill. */
   corner-shape: round;
 }
 
-.new-hero:not(.has-walk) .new-hero-cta {
+.new-hero:not(.has-walk) .new-hero-actions {
   visibility: hidden;
 }
 
-.new-hero.has-walk .new-hero-cta {
+.new-hero.has-walk .new-hero-actions {
   animation: new-reveal 450ms cubic-bezier(0.22, 1, 0.36, 1) 200ms both;
 }
 
@@ -342,14 +362,14 @@
   .new-description {
     margin-top: 1.5rem;
   }
-  .new-hero-cta {
+  .new-hero-actions {
     margin-top: 1.25rem;
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
   .new-hero.has-walk .new-description,
-  .new-hero.has-walk .new-hero-cta {
+  .new-hero.has-walk .new-hero-actions {
     animation: none;
   }
   .new-hero h1,

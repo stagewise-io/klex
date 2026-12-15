@@ -1,6 +1,5 @@
 import './pull-request.css';
 
-import { Klex } from '@klex/mascot';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 
 import {
@@ -23,7 +22,7 @@ import { IconOctagonWarningOutline18 } from '@stagewise/ui/icons/nucleo/ui-outli
 
 import { RichMessage, t } from '@/i18n';
 
-import { heroLooks } from '../../bot-looks';
+import { StaticMascot } from '../../static-mascot';
 import { SafariWindow, useCareersZoom } from '../build/safari';
 import { SceneProgress } from '../workflow/controls';
 import {
@@ -65,13 +64,7 @@ export function PrComment({
   return (
     <div className="new-pr-conversation">
       <div className="new-pr-avatar">
-        <Klex
-          {...heroLooks[bot]}
-          size={38}
-          layout="avatar"
-          idle={false}
-          className="new-pr-klex"
-        />
+        <StaticMascot name={bot} size={38} />
       </div>
       <article className="new-pr-comment">
         <div className="new-pr-comment-header">

@@ -1,5 +1,11 @@
-import { BODY_SHAPES, type BodyShape, type MovementMode } from '@klex/mascot';
+import {
+  BODY_SHAPES,
+  type BodyShape,
+  type KlexProps,
+  klexMaterialProps,
+} from '@klex/mascot';
 
+import { FAMILY_SHAPES } from '../mascot/presets';
 import {
   capabilityShapes,
   collaborationShapes,
@@ -8,6 +14,7 @@ import {
 
 /** The brand-blue Klex used where no team member is meant. */
 export const klexLook = {
+  ...klexMaterialProps('brushed'),
   color: '#2559fe',
   shape: BODY_SHAPES[0],
   movementMode: 'fly',
@@ -38,24 +45,79 @@ const catShape = {
   ],
 } satisfies BodyShape;
 
-export const heroLooks: Record<
-  string,
-  { color: string; shape: BodyShape; movementMode?: MovementMode }
-> = {
+export type BotLook = Pick<
+  KlexProps,
+  'color' | 'shape' | 'movementMode' | 'appearance' | 'material' | 'inflate'
+> & { color: string; shape: BodyShape };
+
+/** Stable character materials, shared by live scenes and generated stills. */
+export const heroLooks: Record<string, BotLook> = {
   jonathan: {
     ...jonathanLook,
+    ...klexMaterialProps('teddy'),
+    color: '#d6b28c',
     movementMode: 'fly',
   },
-  kristine: { color: '#ffbd91', shape: catShape },
-  monica: { color: '#b9a4e3', shape: capabilityShapes.Momo },
-  jeff: { color: '#fdfdfc', shape: capabilityShapes.Harry },
+  kristine: {
+    ...klexMaterialProps('long-pile'),
+    color: '#f5bfd3',
+    shape: catShape,
+  },
+  monica: {
+    ...klexMaterialProps('sackcloth'),
+    color: '#c8e7a7',
+    shape: capabilityShapes.Momo,
+  },
+  jeff: {
+    ...klexMaterialProps('waffle'),
+    color: '#fdfdfc',
+    shape: capabilityShapes.Harry,
+  },
 };
+
+export const harryLook = {
+  ...klexMaterialProps('velour'),
+  color: '#a5caff',
+  shape: {
+    ...FAMILY_SHAPES.box,
+    puffiness: 0.75,
+    edgeProfile: 'pillow',
+  },
+} satisfies BotLook;
 
 /** The customers' own bots, quoted in the hero's testimonials. */
 export const testimonialLooks = {
-  'hugging-sox': { color: '#e7b98f', shape: collaborationShapes.listener },
-  'miss-minevas': { color: '#c8e7a7', shape: BODY_SHAPES[1] },
-  kontori: { color: '#ffbdd7', shape: collaborationShapes.antenna },
+  'hugging-sox': {
+    ...klexMaterialProps('teddy'),
+    color: '#e7b98f',
+    shape: collaborationShapes.listener,
+  },
+  'miss-minevas': {
+    ...klexMaterialProps('sackcloth'),
+    color: '#c8e7a7',
+    shape: BODY_SHAPES[1],
+  },
+  kontori: {
+    ...klexMaterialProps('waffle'),
+    color: '#ffbdd7',
+    shape: collaborationShapes.antenna,
+  },
   rebulk: heroLooks.kristine,
   stagewise: klexLook,
 } satisfies typeof heroLooks;
+
+/** Names consumed by static avatars and progressive animation placeholders. */
+export const staticMascotLooks: Record<string, BotLook> = {
+  ...heroLooks,
+  harry: harryLook,
+  ...Object.fromEntries(
+    Object.entries(heroLooks).map(([name, look]) => [`slack-${name}`, look]),
+  ),
+  ...Object.fromEntries(
+    Object.entries(testimonialLooks).map(([name, look]) => [
+      `testimonial-${name}`,
+      look,
+    ]),
+  ),
+  brand: klexLook,
+};

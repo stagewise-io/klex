@@ -59,7 +59,7 @@
   background: color-mix(in srgb, var(--slack-avatar-color) 18%, #1a1d21);
 }
 
-.new-slack-bot-avatar .klex-mascot {
+.new-slack-bot-avatar img {
   width: 100%;
   height: 100%;
 }

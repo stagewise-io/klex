@@ -62,8 +62,8 @@ export default defineConfig({
             label: 'Getting started',
             items: [
               '/guides',
-              '/guides/getting-started/meet-your-chief-of-staff',
               '/guides/getting-started/quickstart',
+              '/guides/getting-started/meet-your-chief-of-staff',
               '/guides/getting-started/finding-work',
               '/guides/getting-started/why-bots-are-different',
             ],

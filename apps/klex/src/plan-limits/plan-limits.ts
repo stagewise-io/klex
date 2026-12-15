@@ -149,11 +149,12 @@ class PlanLimitsModule implements PlanLimits {
     return this.pendingNotice;
   }
 
+  // A notice withdrawn by a recovery mid-turn stays undelivered: the turn may
+  // not have carried it, and repeating it beats never showing it.
   confirmDowngradeNotice(key: string): void {
-    if (this.pendingNotice?.key === key) this.pendingNotice = null;
-    // A recovery while the turn ran ended the unknown period already.
-    else if (key === UNKNOWN_RESET_KEY) return;
+    if (this.pendingNotice?.key !== key) return;
     this.deliveredNotices.add(key);
+    this.pendingNotice = null;
   }
 
   earliestResetAt(): number | null {

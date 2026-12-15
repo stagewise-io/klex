@@ -1,4 +1,4 @@
-import { Klex } from '@klex/mascot';
+import artwork from 'virtual:klex-static-mascots';
 import {
   type CSSProperties,
   useCallback,
@@ -56,7 +56,7 @@ function OfficeTeam({
     }, 180);
   };
 
-  // Bots pause themselves offscreen; close any profile they leave open.
+  // Close profiles when the office leaves the viewport.
   useEffect(() => {
     const close = () => {
       clearHoverTimer();
@@ -81,15 +81,12 @@ function OfficeTeam({
     <>
       {bots.map(({ member, host }) =>
         createPortal(
-          <Klex
-            color={member.color}
-            shape={member.shape}
-            size={160}
-            layout="svg"
-            initialPosition={{ x: 0, y: -23 }}
-            movementMode={member.movementMode}
+          <image
+            href={artwork[member.id].src}
+            width={160}
+            height={160}
+            y={-33 - (member.movementMode === 'fly' ? 64 : 0)}
             className="office-scene-bot"
-            activity="working"
           />,
           host,
           member.id,

@@ -1,7 +1,8 @@
 import './hero.css';
 
-import { buttonVariants } from '@stagewise/ui';
 import { flushSync } from 'react-dom';
+
+import { buttonVariants } from '@stagewise/ui';
 
 import { html } from '@/i18n';
 
@@ -14,7 +15,12 @@ export const heroMarkup = `
         <p class="new-eyebrow"><span class="new-eyebrow-word">${html('Meet')}</span> <span class="new-eyebrow-word">Klex Bots</span></p>
         <h1 id="new-hero-title">${html('AI teammates for your business.')}</h1>
         <p class="new-description">${html('Klex Bots work with their own identities and computers in the tools your team already uses.')}</p>
-        <a class="new-hero-cta ${buttonVariants({ size: 'lg' })}" data-slot="button" href="https://cloud.klex.bot">${html('Create a Klex Bot')}</a>
+        <div class="new-hero-actions">
+          <a class="new-hero-cta ${buttonVariants({ size: 'lg' })}" data-slot="button" href="https://cloud.klex.bot">${html('Create a Klex Bot')}</a>
+          <a class="new-hero-producthunt" href="https://www.producthunt.com/products/klex-bots/reviews/new?utm_source=badge-product_review&amp;utm_medium=badge&amp;utm_source=badge-klex-bots" target="_blank" rel="noopener noreferrer">
+            <img src="https://api.producthunt.com/widgets/embed-image/v1/product_review.svg?product_id=1412794&amp;theme=neutral" alt="Klex Bots - Open Source AI Teammates for your Business | Product Hunt" width="250" height="54" />
+          </a>
+        </div>
         <div class="new-hero-mount"></div>
         ${testimonialsMarkup}
       </section>

@@ -1,9 +1,6 @@
 import './title-avatars.css';
 
-import { Klex } from '@klex/mascot';
-import { createRoot } from 'react-dom/client';
-
-import { heroLooks } from '../../bot-looks';
+import artwork from 'virtual:klex-static-mascots';
 
 export const workflowTitleMarkup = (title: string) =>
   title.replace(
@@ -16,18 +13,12 @@ export function mountWorkflowTitleAvatars(navigation: HTMLElement) {
   const avatars = Array.from(
     navigation.querySelectorAll<HTMLElement>('.new-workflow-title-avatar'),
   ).map((host) => {
-    const root = createRoot(host);
-    const look = heroLooks[host.dataset.bot ?? ''];
-    const resize = new ResizeObserver(([entry]) => {
-      root.render(
-        <Klex {...look} size={entry.contentRect.width} layout="avatar" />,
-      );
-    });
-    resize.observe(host);
-    return () => {
-      resize.disconnect();
-      root.unmount();
-    };
+    const image = document.createElement('img');
+    image.src = artwork[host.dataset.bot ?? ''].src;
+    image.alt = '';
+    image.style.cssText = 'display:block;width:100%;height:100%';
+    host.replaceChildren(image);
+    return () => image.remove();
   });
   return () => {
     for (const dispose of avatars) dispose();

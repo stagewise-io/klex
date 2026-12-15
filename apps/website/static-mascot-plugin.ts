@@ -1,70 +1,124 @@
 import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 
+import { chromium } from 'playwright';
 import { createServer, type Plugin } from 'vite';
 
-export function staticMascots(): Plugin {
-  let assets: Promise<Record<string, { src: string; svg: string }>> | undefined;
-  const loadAssets = () =>
-    (assets ??= (async () => {
-      const server = await createServer({
-        configFile: false,
-        root: fileURLToPath(new URL('.', import.meta.url)),
-        appType: 'custom',
-        server: { middlewareMode: true, hmr: false, ws: false, watch: null },
-        optimizeDeps: { noDiscovery: true, include: [] },
-        ssr: { noExternal: ['@klex/mascot', '@stagewise/ui'] },
-      });
-      try {
-        const { renderStaticMascots } = await server.ssrLoadModule(
-          '/src/new/static-mascot/artwork.tsx',
+import type { BotLook } from './src/new/bot-looks.ts';
+
+interface MascotAsset {
+  src: string;
+  source: Buffer | string;
+  contentType: string;
+}
+
+// Locale prerenders share the same deterministic, build-only image generation.
+let assets: Promise<Record<string, MascotAsset>> | undefined;
+async function renderAssets(): Promise<Record<string, MascotAsset>> {
+  const server = await createServer({
+    configFile: false,
+    // Keep the renderer's optimizer from replacing the website dev cache.
+    cacheDir: 'node_modules/.vite-mascot-renderer',
+    root: fileURLToPath(new URL('.', import.meta.url)),
+    appType: 'custom',
+    server: { host: '127.0.0.1', port: 0, hmr: false, ws: false, watch: null },
+    optimizeDeps: {
+      noDiscovery: true,
+      include: [
+        'react',
+        'react/jsx-runtime',
+        'react/jsx-dev-runtime',
+        'react-dom/server',
+        'gsap',
+        'motion/react',
+      ],
+    },
+    ssr: { noExternal: ['@klex/mascot', '@stagewise/ui'] },
+  });
+  let browser: Awaited<ReturnType<typeof chromium.launch>> | undefined;
+  try {
+    await server.listen();
+    const { renderStaticMascots } = await server.ssrLoadModule(
+      '/src/new/static-mascot/artwork.tsx',
+    );
+    const { staticMascotLooks } = await server.ssrLoadModule(
+      '/src/new/bot-looks.ts',
+    );
+    const result: Record<string, MascotAsset> = {};
+    const add = (
+      name: string,
+      source: Buffer | string,
+      extension: string,
+      contentType: string,
+    ) => {
+      const hash = createHash('sha256')
+        .update(source)
+        .digest('hex')
+        .slice(0, 16);
+      result[name] = {
+        src: `/assets/mascot-static-${hash}.${extension}`,
+        source,
+        contentType,
+      };
+    };
+    for (const [name, markup] of Object.entries(
+      renderStaticMascots() as Record<string, string>,
+    )) {
+      const match = markup.match(/<svg\b[\s\S]*?<\/svg>/);
+      if (!match) throw new Error(`No SVG for icon ${name}`);
+      add(
+        name,
+        match[0]
+          .replace(/\sxmlns="[^"]*"/g, '')
+          .replace('<svg ', '<svg xmlns="http://www.w3.org/2000/svg" '),
+        'svg',
+        'image/svg+xml',
+      );
+    }
+    server.middlewares.use('/__mascot-render', (_request, response) => {
+      response.setHeader('Content-Type', 'text/html');
+      response.end('<!doctype html><html><body></body></html>');
+    });
+    browser = await chromium.launch({ headless: true });
+    const page = await browser.newPage();
+    const origin = server.resolvedUrls?.local[0];
+    if (!origin) throw new Error('Mascot rendering server did not start');
+    await page.goto(`${origin}__mascot-render`);
+    for (const [name, look] of Object.entries(
+      staticMascotLooks as Record<string, BotLook>,
+    )) {
+      const data = await page.evaluate(async (look) => {
+        // Vite compiles the package source; no renderer ships with static avatars.
+        const modulePath = '/node_modules/@klex/mascot/src/inflate/still.ts';
+        const { renderInflatedKlex } = await import(
+          /* @vite-ignore */ modulePath
         );
-        const result: Record<string, { src: string; svg: string }> = {};
-        for (const [name, markup] of Object.entries(
-          renderStaticMascots() as Record<string, string>,
-        )) {
-          const match =
-            [...markup.matchAll(/<svg\b[\s\S]*?<\/svg>/g)].find((match) =>
-              match[0].includes('role="img"'),
-            ) ?? markup.match(/<svg\b[\s\S]*?<\/svg>/);
-          if (!match) throw new Error(`No SVG for static mascot ${name}`);
-          const shadow = !match[0].includes('role="img"')
-            ? ''
-            : ([...markup.matchAll(/<svg\b[\s\S]*?<\/svg>/g)]
-                .find((item) => item[0].includes('aria-hidden="true"'))?.[0]
-                .replace(/^<svg[^>]*>/, '')
-                .replace(/<\/svg>$/, '') ?? '');
-          const svg = match[0]
-            .replace(/(<svg[^>]*>)/, `$1${shadow}`)
-            .replace(/\sxmlns="[^"]*"/g, '')
-            .replace('<svg ', '<svg xmlns="http://www.w3.org/2000/svg" ')
-            .replace(/class="[^"]*"/g, '')
-            .replace(/\sdata-pupil(?=[\s/>])/g, ' data-pupil=""')
-            .replace(/<svg ([^>]+)>/, '<svg $1 style="overflow:visible">')
-            .replace(
-              /(<svg[^>]*>)([\s\S]*)(<\/svg>)/,
-              '$1<g id="artwork">$2</g>$3',
-            );
-          const hash = createHash('sha256')
-            .update(svg)
-            .digest('hex')
-            .slice(0, 16);
-          result[name] = {
-            src: `/assets/mascot-static-${hash}.svg`,
-            svg,
-          };
-        }
-        return result;
-      } finally {
-        await server.close();
-      }
-    })());
+        const canvas = await renderInflatedKlex({ ...look, size: 320 });
+        if (!canvas)
+          throw new Error('WebGL2 is required to generate 3D mascot images');
+        return canvas.toDataURL('image/png').split(',')[1];
+      }, look);
+      add(name, Buffer.from(data, 'base64'), 'png', 'image/png');
+    }
+    return result;
+  } finally {
+    await browser?.close();
+    await server.close();
+  }
+}
+
+export function staticMascots(): Plugin {
+  const loadAssets = () =>
+    (assets ??= renderAssets().catch((error) => {
+      assets = undefined;
+      throw error;
+    }));
   let building = false;
   return {
+    name: 'klex-static-mascots',
     configResolved(config) {
       building = config.command === 'build';
     },
-    name: 'klex-static-mascots',
     resolveId(id) {
       if (id === 'virtual:klex-static-mascots') return '\0klex-static-mascots';
     },
@@ -73,13 +127,26 @@ export function staticMascots(): Plugin {
       const entries = await loadAssets();
       return `export default ${JSON.stringify(Object.fromEntries(Object.entries(entries).map(([name, asset]) => [name, { src: asset.src }])))};`;
     },
+    handleHotUpdate({ file, server }) {
+      const lookSources = [
+        '/src/new/bot-looks.ts',
+        '/src/shared/mascot-shapes.ts',
+        '/src/mascot/presets.ts',
+      ];
+      if (!lookSources.some((source) => file.endsWith(source))) return;
+      assets = undefined;
+      const module = server.moduleGraph.getModuleById('\0klex-static-mascots');
+      if (module) server.moduleGraph.invalidateModule(module);
+      server.ws.send({ type: 'full-reload' });
+      return [];
+    },
     async buildStart() {
       if (!building) return;
       for (const asset of Object.values(await loadAssets()))
         this.emitFile({
           type: 'asset',
           fileName: asset.src.slice(1),
-          source: asset.svg,
+          source: asset.source,
         });
     },
     configureServer(server) {
@@ -91,12 +158,12 @@ export function staticMascots(): Plugin {
             (asset) => asset.src === path,
           );
           if (!asset) return next();
-          response.setHeader('Content-Type', 'image/svg+xml');
+          response.setHeader('Content-Type', asset.contentType);
           response.setHeader(
             'Cache-Control',
             'public, max-age=31536000, immutable',
           );
-          response.end(request.method === 'HEAD' ? undefined : asset.svg);
+          response.end(request.method === 'HEAD' ? undefined : asset.source);
         } catch (error) {
           next(error as Error);
         }

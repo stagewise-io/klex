@@ -5,8 +5,8 @@ import { type CSSProperties, useEffect, useRef, useState } from 'react';
 
 import { t } from '@/i18n';
 
-import { mascotMarkup } from '../../../mascot';
 import { heroLooks } from '../../bot-looks';
+import { StaticMascot } from '../../static-mascot';
 import { slackConversationMarkup } from '../slack';
 import { mountSlackComposer } from '../slack/composer';
 import { SceneProgress } from '../workflow/controls';
@@ -22,10 +22,6 @@ import {
 
 export const reportMarkup = storyMarkup('report');
 
-const monicaAvatar = mascotMarkup(
-  heroLooks.monica.color,
-  heroLooks.monica.shape,
-);
 const thankYouMessage = t('Amazing, thank you all!');
 
 function MonicaAvatar() {
@@ -36,9 +32,9 @@ function MonicaAvatar() {
       style={
         { '--slack-avatar-color': heroLooks.monica.color } as CSSProperties
       }
-      // biome-ignore lint/security/noDangerouslySetInnerHtml: static mascot SVG generated locally.
-      dangerouslySetInnerHTML={{ __html: monicaAvatar }}
-    />
+    >
+      <StaticMascot name="monica" size={32} />
+    </span>
   );
 }
 

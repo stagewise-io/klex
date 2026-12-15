@@ -4,6 +4,19 @@ Static Vite marketing website. Run `pnpm --filter @klex/website dev` from the re
 
 The homepage at `/` loads `src/new/main.ts` from the root `index.html`. See [the page structure](src/new/README.md) for its sections.
 
+## Textured mascot assets
+
+Character looks are centralized in `src/new/bot-looks.ts`. Animated scenes and
+static avatars share the same shapes, colors, and materials. The Vite plugin in
+`static-mascot-plugin.ts` generates hashed PNG stills with the mascot package's
+WebGL2 renderer; static avatars do not create their own WebGL contexts.
+
+Development, tests, and builds require Playwright Chromium. Install it once with
+`pnpm --filter @klex/website exec playwright install chromium` (use
+`playwright install --with-deps chromium` on Linux build agents). Build agents
+must support headless Chromium with WebGL2; generation fails explicitly rather
+than silently emitting untextured avatars.
+
 ## Versioned legal pages
 
 `/legal` links to all policies. Default policy pages select and render the effective revision at build time, with no runtime policy fetches. Dated pages, source files and `/legal/policies.json` are also generated during the build. Add dated Markdown under `content/legal/<policy>/`; CI protects existing revisions using Git history. Future effective-date changes require a rebuild and deployment.

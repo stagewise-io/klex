@@ -6,7 +6,7 @@ import { createRoot } from 'react-dom/client';
 
 import { t } from '@/i18n';
 
-import { heroLooks, klexLook } from '../../bot-looks';
+import { harryLook, heroLooks, klexLook } from '../../bot-looks';
 import { usePlayback } from '../../playback';
 import { mountOffice } from './office-team';
 
@@ -17,7 +17,7 @@ const hostingBots = [
   { id: 'jeff', look: heroLooks.jeff, size: 34 },
   {
     id: 'harry',
-    look: { color: '#a7cbb6', shape: heroLooks.jeff.shape },
+    look: harryLook,
     size: 36,
   },
 ];

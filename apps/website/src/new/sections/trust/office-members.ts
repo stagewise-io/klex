@@ -1,9 +1,8 @@
-import type { BodyShape, MovementMode } from '@klex/mascot';
+import type { BodyShape, KlexProps, MovementMode } from '@klex/mascot';
 
 import { t } from '@/i18n';
 
-import { capabilityShapes } from '../../../shared/mascot-shapes';
-import { heroLooks } from '../../bot-looks';
+import { harryLook, heroLooks } from '../../bot-looks';
 
 type OfficeMember = {
   id: string;
@@ -14,7 +13,13 @@ type OfficeMember = {
   chairRotation?: number;
   color: string;
   movementMode?: MovementMode;
-} & ({ kind: 'human'; side: -1 | 1 } | { kind: 'bot'; shape: BodyShape });
+} & (
+  | { kind: 'human'; side: -1 | 1 }
+  | ({ kind: 'bot'; shape: BodyShape } & Pick<
+      KlexProps,
+      'appearance' | 'material' | 'inflate'
+    >)
+);
 
 export const officeMembers: OfficeMember[] = [
   {
@@ -89,8 +94,7 @@ export const officeMembers: OfficeMember[] = [
       'Reads incoming applications in his own Gmail inbox and flags promising candidates to the team in Slack.',
     ),
     position: [5.45, 0.03, 0.6],
-    color: '#a7cbb6',
-    shape: capabilityShapes.Harry,
+    ...harryLook,
     kind: 'bot',
   },
 ];

@@ -138,7 +138,6 @@ function HeroBot({
   onProfile: (id: string, open: boolean) => void;
   onMoveEnd: (id: string) => void;
 }) {
-  const { color, shape } = heroLooks[bot.id];
   const klex = useRef<KlexHandle>(null);
   const [layer, animate] = useAnimate<HTMLLIElement>();
   const arrived = useRef(false);
@@ -344,9 +343,7 @@ function HeroBot({
     >
       <Klex
         ref={klex}
-        shape={shape}
-        color={color}
-        movementMode={heroLooks[bot.id].movementMode}
+        {...heroLooks[bot.id]}
         size={size}
         width="100%"
         activity={activity}
@@ -535,7 +532,7 @@ function HeroTeam({ entrance }: { entrance: Promise<void> }) {
     const floor = ground.current;
     const hero = element?.closest('.new-hero');
     const headline = hero?.querySelector<HTMLElement>('h1');
-    const cta = hero?.querySelector<HTMLElement>('.new-hero-cta');
+    const cta = hero?.querySelector<HTMLElement>('.new-hero-actions');
     const testimonials = hero?.querySelector<HTMLElement>('.new-testimonials');
     if (!element || !floor || !headline || !cta) return;
     const observer = new ResizeObserver(() => {

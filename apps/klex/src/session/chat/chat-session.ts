@@ -2057,9 +2057,21 @@ class ChatSessionModule implements AgentSession {
             failures,
           );
           if (turnResult.planBlocked) {
-            planLimits?.reportBlocked(
-              this.isDefaultSession() ? 'blocking' : 'degraded',
-            );
+            // Session-scoped, so only this session's next completed turn
+            // resolves it.
+            const resetAt = planLimits?.earliestResetAt() ?? null;
+            this.reportIssue({
+              kind: 'inference_blocked',
+              severity: this.isDefaultSession() ? 'blocking' : 'degraded',
+              component: 'generation',
+              category: 'plan_limit',
+              detail:
+                'Every configured chat model is refused by the Klex Cloud plan',
+              context: {
+                resetAt:
+                  resetAt === null ? null : new Date(resetAt).toISOString(),
+              },
+            });
           } else {
             this.reportTurnFailure(
               failure,

@@ -215,7 +215,10 @@ export class GenerationRunner {
       const generationAbortController = new AbortController();
       this.generationAbortController = generationAbortController;
 
-      const currentModelEntry = fallbackManager.getChatModelEntry();
+      // The step already resolved the model; asking the manager again could
+      // skip plan-refused entries and move the fallback position mid-step.
+      const currentModelEntry =
+        this.deps.modelEntry ?? fallbackManager.getChatModelEntry();
       const currentModelId = currentModelEntry?.modelId ?? 'unknown';
       stepSpan.addEvent('step.generation_attempt', {
         'generation.attempt': attempt,
@@ -319,9 +322,8 @@ export class GenerationRunner {
             response.message.parts.length === 0;
           if (!emptyStop) this.pushMessage(response.message);
           fallbackManager.recordSuccessfulGeneration();
-          const succeededEntry = this.deps.modelEntry ?? currentModelEntry;
-          if (succeededEntry)
-            this.deps.planLimits?.recordSuccess(succeededEntry);
+          if (currentModelEntry)
+            this.deps.planLimits?.recordSuccess(currentModelEntry);
           lastUsage = response.usage;
           lastFinishReason = response.finishReason;
           lastModelId = currentModelId;
@@ -354,7 +356,7 @@ export class GenerationRunner {
           lastClassification = classification;
           this.recordPlanLimit(
             classification,
-            this.deps.modelEntry ?? currentModelEntry,
+            currentModelEntry,
             responseError,
           );
           contextOverflow =
@@ -408,11 +410,7 @@ export class GenerationRunner {
         }
         const classification = classifyGenerationError(e);
         lastClassification = classification;
-        this.recordPlanLimit(
-          classification,
-          this.deps.modelEntry ?? currentModelEntry,
-          e,
-        );
+        this.recordPlanLimit(classification, currentModelEntry, e);
         contextOverflow = !classification.isAbort && isContextOverflowError(e);
         if (!isAborted && !classification.isAbort) {
           generationFailure = summarizeGenerationFailure(

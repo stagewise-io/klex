@@ -4,7 +4,6 @@ import type { BotIssueReporter } from '@/bot-issues';
 
 import {
   createPlanLimits,
-  INFERENCE_BLOCKED_ISSUE_SCOPE,
   INFERENCE_DOWNGRADED_ISSUE_SCOPE,
   PLAN_LIMIT_RECHECK_MS,
 } from './plan-limits';
@@ -82,7 +81,7 @@ describe('PlanLimits', () => {
     expect(limits.downgradeNotice()).not.toBeNull();
   });
 
-  it('reports and resolves the downgraded and blocked issues', () => {
+  it('reports the downgraded issue and resolves it once nothing is skipped', () => {
     const { limits, issues, advance } = setup();
     limits.record(premium, { code: 'allowance_exhausted', resetAt: null });
     expect(issues.report).toHaveBeenCalledWith(
@@ -95,21 +94,11 @@ describe('PlanLimits', () => {
       }),
     );
     limits.record(auto, { code: 'usage_limit_reached', resetAt: null });
-    limits.reportBlocked('blocking');
-    expect(issues.report).toHaveBeenLastCalledWith(
-      expect.objectContaining({
-        kind: 'inference_blocked',
-        severity: 'blocking',
-        scope: INFERENCE_BLOCKED_ISSUE_SCOPE,
-      }),
-    );
+    expect(limits.earliestResetAt()).toBeNull();
 
-    // Answering on Auto again unblocks the bot but premium is still skipped.
+    // Answering on Auto again leaves premium skipped.
     limits.recordSuccess(auto);
-    expect(issues.resolve).toHaveBeenCalledWith(INFERENCE_BLOCKED_ISSUE_SCOPE);
-    expect(issues.resolve).not.toHaveBeenCalledWith(
-      INFERENCE_DOWNGRADED_ISSUE_SCOPE,
-    );
+    expect(issues.resolve).not.toHaveBeenCalled();
 
     advance(PLAN_LIMIT_RECHECK_MS);
     limits.recordSuccess(premium);

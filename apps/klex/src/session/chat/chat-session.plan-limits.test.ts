@@ -241,4 +241,9 @@ it('stops without retrying while every chat model is refused', async () => {
   await session.waitForIdle(3_000);
   expect(attempted).toEqual(['premium', 'klex-cloud/auto']);
   expect(session.getSessionInfo().status).not.toBe('terminated');
+  const blocked = issues.report.mock.calls.find(
+    ([report]) => report.kind === 'inference_blocked',
+  )?.[0];
+  expect(blocked?.scope).toBe('session:default:default');
+  expect(blocked?.context?.resetAt).toBe(new Date(RESET_AT).toISOString());
 });

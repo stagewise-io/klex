@@ -1,4 +1,4 @@
-import type { BotIssueReporter, BotIssueSeverity } from '@/bot-issues';
+import type { BotIssueReporter } from '@/bot-issues';
 import type { PlanLimit, PlanLimitCode } from '@/utils/llm';
 
 /**
@@ -10,7 +10,6 @@ export const PLAN_LIMIT_RECHECK_MS = 15 * 60 * 1000;
 const MIN_BLOCK_MS = 60 * 1000;
 
 export const INFERENCE_DOWNGRADED_ISSUE_SCOPE = 'inference-plan:downgraded';
-export const INFERENCE_BLOCKED_ISSUE_SCOPE = 'inference-plan:blocked';
 
 export interface PlanLimitModelRef {
   providerId: string;
@@ -37,8 +36,8 @@ export interface PlanLimits {
   record(model: PlanLimitModelRef, limit: PlanLimit, error?: unknown): void;
   recordSuccess(model: PlanLimitModelRef): void;
   isBlocked(model: PlanLimitModelRef): boolean;
-  /** Reports that a session has no chat model left to try. */
-  reportBlocked(severity: BotIssueSeverity): void;
+  /** Earliest known reset among the refused models. */
+  earliestResetAt(): number | null;
   /** The pending one-time downgrade notice for the user, if any. */
   downgradeNotice(): PlanNotice | null;
   /** Marks the notice delivered once a turn that showed it completed. */
@@ -72,7 +71,6 @@ class PlanLimitsModule implements PlanLimits {
   private pendingNotice: PlanNotice | null = null;
   private readonly deliveredNotices = new Set<string>();
   private downgradedReported = false;
-  private blockedReported = false;
 
   constructor(private readonly deps: PlanLimitsDependencies) {}
 
@@ -120,10 +118,6 @@ class PlanLimitsModule implements PlanLimits {
 
   recordSuccess(model: PlanLimitModelRef): void {
     this.blocks.delete(modelKey(model));
-    if (this.blockedReported) {
-      this.blockedReported = false;
-      this.deps.issues?.resolve(INFERENCE_BLOCKED_ISSUE_SCOPE);
-    }
     if (this.downgradedReported && this.activeBlockCount() === 0) {
       this.downgradedReported = false;
       this.deps.issues?.resolve(INFERENCE_DOWNGRADED_ISSUE_SCOPE);
@@ -137,22 +131,6 @@ class PlanLimitsModule implements PlanLimits {
     if (block.until > this.now()) return true;
     this.blocks.delete(key);
     return false;
-  }
-
-  reportBlocked(severity: BotIssueSeverity): void {
-    this.blockedReported = true;
-    const resetAt = this.earliestResetAt();
-    this.deps.issues?.report({
-      kind: 'inference_blocked',
-      severity,
-      component: 'generation',
-      scope: INFERENCE_BLOCKED_ISSUE_SCOPE,
-      category: 'plan_limit',
-      detail: 'Every configured chat model is refused by the Klex Cloud plan',
-      context: {
-        resetAt: resetAt === null ? null : new Date(resetAt).toISOString(),
-      },
-    });
   }
 
   downgradeNotice(): PlanNotice | null {
@@ -172,7 +150,7 @@ class PlanLimitsModule implements PlanLimits {
     return this.blocks.size;
   }
 
-  private earliestResetAt(): number | null {
+  earliestResetAt(): number | null {
     let earliest: number | null = null;
     for (const block of this.blocks.values()) {
       if (

@@ -1,1 +1,3 @@
 apps/website/content/legal/**/*.md text eol=lf
+apps/website/public/mascot-static/*.svg text eol=lf
+apps/website/public/mascot-static/*.png binary

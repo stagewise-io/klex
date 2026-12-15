@@ -1,0 +1,77 @@
+{
+  "inputHash": "f788bc18ced5da3a8e752c08476f8fe0d324ea57c4ab00d1e233b53157cd6100",
+  "entries": {
+    "github": {
+      "src": "/mascot-static/mascot-static-8982dab351748bb3.svg",
+      "hash": "8982dab351748bb3cac51effbe1ee33a833e571843dcfcd4ae5ea64966e4a27f"
+    },
+    "discord": {
+      "src": "/mascot-static/mascot-static-cfb4639f634ff4fe.svg",
+      "hash": "cfb4639f634ff4fe234c3ec2dd2bf0d7b7c8bc4560fa8776b714948c478282ed"
+    },
+    "slack": {
+      "src": "/mascot-static/mascot-static-30ecdf34913a323b.svg",
+      "hash": "30ecdf34913a323b46b4fd4492a6bfc754c73352a63a0a1139826626bd529d2e"
+    },
+    "jonathan": {
+      "src": "/mascot-static/mascot-static-cbbf8e40e55df3ba.png",
+      "hash": "cbbf8e40e55df3ba51bb35f565dbab4be8598166d4c82c360ed6860429d449a6"
+    },
+    "kristine": {
+      "src": "/mascot-static/mascot-static-f2f6a6e87e7ccc91.png",
+      "hash": "f2f6a6e87e7ccc91c7c7e9653d259ffec0ab9de921ba3900806845ea51d94ae5"
+    },
+    "monica": {
+      "src": "/mascot-static/mascot-static-443fdc264cc2e36f.png",
+      "hash": "443fdc264cc2e36f5006df110ab17bee483c8e79e121c59735c460d283e9cfcf"
+    },
+    "jeff": {
+      "src": "/mascot-static/mascot-static-0d7e904e45a92b02.png",
+      "hash": "0d7e904e45a92b028184439e5be29911712d47732cc84e48d17cd32939c05e53"
+    },
+    "harry": {
+      "src": "/mascot-static/mascot-static-711ca93c1acbc645.png",
+      "hash": "711ca93c1acbc6456ecd7e1f9b3fec61f83011da23f2415fa0ede1a410f10e2c"
+    },
+    "slack-jonathan": {
+      "src": "/mascot-static/mascot-static-cbbf8e40e55df3ba.png",
+      "hash": "cbbf8e40e55df3ba51bb35f565dbab4be8598166d4c82c360ed6860429d449a6"
+    },
+    "slack-kristine": {
+      "src": "/mascot-static/mascot-static-f2f6a6e87e7ccc91.png",
+      "hash": "f2f6a6e87e7ccc91c7c7e9653d259ffec0ab9de921ba3900806845ea51d94ae5"
+    },
+    "slack-monica": {
+      "src": "/mascot-static/mascot-static-443fdc264cc2e36f.png",
+      "hash": "443fdc264cc2e36f5006df110ab17bee483c8e79e121c59735c460d283e9cfcf"
+    },
+    "slack-jeff": {
+      "src": "/mascot-static/mascot-static-0d7e904e45a92b02.png",
+      "hash": "0d7e904e45a92b028184439e5be29911712d47732cc84e48d17cd32939c05e53"
+    },
+    "testimonial-hugging-sox": {
+      "src": "/mascot-static/mascot-static-0d85132fc5080ef4.png",
+      "hash": "0d85132fc5080ef477f5e0882eb4ebaa17dad7da9ef06371c83a092e0279674f"
+    },
+    "testimonial-miss-minevas": {
+      "src": "/mascot-static/mascot-static-c9a1661fb6fc2d75.png",
+      "hash": "c9a1661fb6fc2d75fd5fca34a54e3a8ecf6fb12167319647bbe91648b00d7d6f"
+    },
+    "testimonial-kontori": {
+      "src": "/mascot-static/mascot-static-31de91cf2de1dc32.png",
+      "hash": "31de91cf2de1dc325586516135c288f5d8caf9db09e06add9f0ee19585474de6"
+    },
+    "testimonial-rebulk": {
+      "src": "/mascot-static/mascot-static-f2f6a6e87e7ccc91.png",
+      "hash": "f2f6a6e87e7ccc91c7c7e9653d259ffec0ab9de921ba3900806845ea51d94ae5"
+    },
+    "testimonial-stagewise": {
+      "src": "/mascot-static/mascot-static-32fe09a24587eb5f.png",
+      "hash": "32fe09a24587eb5f67c0a488616056379f1c44da0cdb7f8f0b044f7ee5dcb8e3"
+    },
+    "brand": {
+      "src": "/mascot-static/mascot-static-32fe09a24587eb5f.png",
+      "hash": "32fe09a24587eb5f67c0a488616056379f1c44da0cdb7f8f0b044f7ee5dcb8e3"
+    }
+  }
+}

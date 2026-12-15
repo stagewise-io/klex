@@ -64,7 +64,9 @@ export function PrComment({
   return (
     <div className="new-pr-conversation">
       <div className="new-pr-avatar">
-        <StaticMascot name={bot} size={38} />
+        <div className="new-pr-klex">
+          <StaticMascot name={bot} size={38} />
+        </div>
       </div>
       <article className="new-pr-comment">
         <div className="new-pr-comment-header">

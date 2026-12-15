@@ -1,3 +1,5 @@
+import { readFile } from 'node:fs/promises';
+
 import { expect, test } from 'vitest';
 
 import { prerenderLandingPage } from './prerender';
@@ -13,8 +15,19 @@ test('renders the landing copy and content islands without browser globals', () 
     'https://www.producthunt.com/products/klex-bots/reviews/new?',
   );
   expect(html).toContain('product_id=1412794');
+  expect(html).toContain('utm_campaign=badge-product_review');
+  expect(html).not.toContain('utm_source=badge-product_review');
   expect(html).toContain('rel="noopener noreferrer"');
   for (const section of ['coworkers', 'guides-faq', 'features']) {
     expect(html).not.toContain(`<div class="new-${section}-mount"></div>`);
   }
+});
+
+test('keeps the entire hero action group visible without JavaScript', async () => {
+  const template = await readFile(
+    new URL('../../index.html', import.meta.url),
+    'utf8',
+  );
+  const noscript = template.match(/<noscript>([\s\S]*?)<\/noscript>/)?.[1];
+  expect(noscript).toContain('.new-hero .new-hero-actions');
 });

@@ -6,6 +6,7 @@
   "scripts": {
     "build": "tsc && vite build && node ../../scripts/agent-site/build.mjs marketing",
     "dev": "vite",
+    "generate:mascots": "node generate-mascot-assets.ts",
     "preview": "node ../../scripts/agent-site/preview.mjs marketing",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",

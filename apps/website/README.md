@@ -8,14 +8,22 @@ The homepage at `/` loads `src/new/main.ts` from the root `index.html`. See [the
 
 Character looks are centralized in `src/new/bot-looks.ts`. Animated scenes and
 static avatars share the same shapes, colors, and materials. The Vite plugin in
-`static-mascot-plugin.ts` generates hashed PNG stills with the mascot package's
-WebGL2 renderer; static avatars do not create their own WebGL contexts.
+`static-mascot-plugin.ts` reads committed, hashed PNG stills and connector SVGs
+from `public/mascot-static/` using `mascot-assets.json`. Normal development,
+unit tests, and deployment builds do not launch or require Chromium. The plugin
+rejects stale or corrupt assets instead of silently displaying old looks.
 
-Development, tests, and builds require Playwright Chromium. Install it once with
-`pnpm --filter @klex/website exec playwright install chromium` (use
-`playwright install --with-deps chromium` on Linux build agents). Build agents
-must support headless Chromium with WebGL2; generation fails explicitly rather
-than silently emitting untextured avatars.
+After changing character looks, shapes, connector artwork, or renderer dependencies:
+
+1. Install the generation browser once with
+   `pnpm --filter @klex/website exec playwright install chromium` (on Linux use
+   `pnpm --filter @klex/website exec playwright install --with-deps chromium`).
+2. Run `pnpm --filter @klex/website generate:mascots` on a machine with headless
+   Chromium and WebGL2 support. The explicit generator uses an isolated Vite cache.
+3. Commit `mascot-assets.json` and `public/mascot-static/` with the source change.
+
+The generator uses the mascot package's WebGL2 renderer. Static avatars do not
+create their own WebGL contexts. Browser integration tests still require Chromium.
 
 ## Versioned legal pages
 

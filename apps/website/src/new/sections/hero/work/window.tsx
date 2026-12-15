@@ -40,7 +40,7 @@ export function WorkWindow({
     owner?.setAttribute('data-work-active', '');
     const copy = layer
       .closest('.new-hero')
-      ?.querySelectorAll('h1, .new-description, .new-hero-cta');
+      ?.querySelectorAll('h1, .new-description, .new-hero-actions');
     const label = element.querySelector<HTMLElement>('.new-window-label');
     const place = () => {
       const figure = findBot()?.querySelector('[data-klex-figure]');
@@ -112,6 +112,7 @@ export function WorkWindow({
       pending = requestAnimationFrame(place);
     });
     resize.observe(layer);
+    for (const item of copy ?? []) resize.observe(item);
     return () => {
       owner?.removeAttribute('data-work-active');
       resize.disconnect();

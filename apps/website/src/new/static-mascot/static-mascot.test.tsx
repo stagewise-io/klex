@@ -1,3 +1,5 @@
+import { readFile } from 'node:fs/promises';
+
 import artwork from 'virtual:klex-static-mascots';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, it } from 'vitest';
@@ -5,6 +7,7 @@ import { expect, it } from 'vitest';
 import { harryLook, heroLooks, staticMascotLooks } from '../bot-looks';
 import { slackMessageMarkup } from '../slack-message';
 import { ProgressiveMascot } from './progressive-mascot';
+import { StaticIcon } from './static-icon';
 import { StaticMascot } from './static-mascot';
 
 it('prerenders animated mascots as cached image placeholders without animation SVG', () => {
@@ -20,7 +23,7 @@ it('prerenders animated mascots as cached image placeholders without animation S
 
 it('renders hashed assets identically for server and client without inline geometry', () => {
   const html = renderToStaticMarkup(<StaticMascot name="monica" size={64} />);
-  expect(html).toContain('/assets/mascot-static-');
+  expect(html).toContain('/mascot-static/mascot-static-');
   expect(html).not.toContain('<svg');
   expect(html).toContain('width="64"');
   expect(artwork.monica.src).toMatch(/\.png$/);
@@ -28,6 +31,19 @@ it('renders hashed assets identically for server and client without inline geome
   expect(
     new Set(Object.values(artwork).map((asset) => asset.src)).size,
   ).toBeGreaterThan(2);
+});
+
+it('preserves the external SVG fragment used by every connector icon', async () => {
+  for (const name of ['slack', 'discord', 'github'] as const) {
+    const source = await readFile(
+      new URL(`../../../public${artwork[name].src}`, import.meta.url),
+      'utf8',
+    );
+    expect(source).toContain('<g id="artwork">');
+    expect(renderToStaticMarkup(<StaticIcon name={name} />)).toContain(
+      `${artwork[name].src}#artwork`,
+    );
+  }
 });
 
 it('keeps each character material consistent between scenes and static aliases', () => {

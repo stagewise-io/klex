@@ -835,45 +835,59 @@ describe('TimeExt.dataPartTransformers — timezone abbreviation', () => {
   });
 
   const zones = Intl.supportedValuesOf('timeZone');
+  // Each check formats every zone; the first one also builds the formatters.
+  const ALL_ZONES_TIMEOUT = 30_000;
 
-  it('changes the label of every zone whose clock changes between seasons', () => {
-    const unchanged = zones.filter((tz) => {
-      const dec = zoneLine(tz, TS_DEC);
-      const jul = zoneLine(tz, TS_JUL);
-      return dec.offset !== jul.offset && dec.label === jul.label;
-    });
-    expect(unchanged).toEqual([]);
-  });
+  it(
+    'changes the label of every zone whose clock changes between seasons',
+    () => {
+      const unchanged = zones.filter((tz) => {
+        const dec = zoneLine(tz, TS_DEC);
+        const jul = zoneLine(tz, TS_JUL);
+        return dec.offset !== jul.offset && dec.label === jul.label;
+      });
+      expect(unchanged).toEqual([]);
+    },
+    ALL_ZONES_TIMEOUT,
+  );
 
-  it('uses each abbreviation for a single offset on a given day', () => {
-    // Irish Standard Time (+01:00) and India Standard Time (+05:30) really share IST
-    const sharedInRealLife = new Set(['IST']);
-    for (const ts of [TS_DEC, TS_JUL]) {
-      const offsets = new Map<string, Set<string>>();
-      for (const tz of zones) {
-        const { label, offset } = zoneLine(tz, ts);
-        if (isGmtStyle(label) || sharedInRealLife.has(label)) continue;
-        offsets.set(label, (offsets.get(label) ?? new Set()).add(offset));
+  it(
+    'uses each abbreviation for a single offset on a given day',
+    () => {
+      // Irish Standard Time (+01:00) and India Standard Time (+05:30) really share IST
+      const sharedInRealLife = new Set(['IST']);
+      for (const ts of [TS_DEC, TS_JUL]) {
+        const offsets = new Map<string, Set<string>>();
+        for (const tz of zones) {
+          const { label, offset } = zoneLine(tz, ts);
+          if (isGmtStyle(label) || sharedInRealLife.has(label)) continue;
+          offsets.set(label, (offsets.get(label) ?? new Set()).add(offset));
+        }
+        const ambiguous = [...offsets].filter(([, set]) => set.size > 1);
+        expect(ambiguous).toEqual([]);
       }
-      const ambiguous = [...offsets].filter(([, set]) => set.size > 1);
-      expect(ambiguous).toEqual([]);
-    }
-  });
+    },
+    ALL_ZONES_TIMEOUT,
+  );
 
-  it('writes GMT-style labels that agree with the offset', () => {
-    for (const ts of [TS_DEC, TS_JUL]) {
-      for (const tz of zones) {
-        const { label, offset } = zoneLine(tz, ts);
-        if (!isGmtStyle(label)) continue;
-        const [, sign = '+', h = '0', m = '00', s] =
-          /^(?:GMT|UTC)(?:([+-])(\d{1,2})(?::(\d\d))?(?::(\d\d))?)?$/.exec(
-            label,
-          ) ?? [];
-        const expected = `${sign}${h.padStart(2, '0')}:${m}${s ? `:${s}` : ''}`;
-        expect(`${tz} ${offset}`).toBe(`${tz} ${expected}`);
+  it(
+    'writes GMT-style labels that agree with the offset',
+    () => {
+      for (const ts of [TS_DEC, TS_JUL]) {
+        for (const tz of zones) {
+          const { label, offset } = zoneLine(tz, ts);
+          if (!isGmtStyle(label)) continue;
+          const [, sign = '+', h = '0', m = '00', s] =
+            /^(?:GMT|UTC)(?:([+-])(\d{1,2})(?::(\d\d))?(?::(\d\d))?)?$/.exec(
+              label,
+            ) ?? [];
+          const expected = `${sign}${h.padStart(2, '0')}:${m}${s ? `:${s}` : ''}`;
+          expect(`${tz} ${offset}`).toBe(`${tz} ${expected}`);
+        }
       }
-    }
-  });
+    },
+    ALL_ZONES_TIMEOUT,
+  );
 });
 
 describe('TimeExt.introspect', () => {

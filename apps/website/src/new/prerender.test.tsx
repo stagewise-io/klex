@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { expect, test } from 'vitest';
 
 import { prerenderLandingPage } from './prerender';
+import { officeMarkup } from './sections/trust/office';
 
 test('renders the landing copy and content islands without browser globals', () => {
   const html = prerenderLandingPage();
@@ -21,6 +22,11 @@ test('renders the landing copy and content islands without browser globals', () 
   for (const section of ['coworkers', 'guides-faq', 'features']) {
     expect(html).not.toContain(`<div class="new-${section}-mount"></div>`);
   }
+});
+
+test('leaves office bot shadows to the rendered mascot images', () => {
+  expect(officeMarkup).toContain('data-office-bot=');
+  expect(officeMarkup).not.toContain('office-bot-shadow');
 });
 
 test('keeps the entire hero action group visible without JavaScript', async () => {

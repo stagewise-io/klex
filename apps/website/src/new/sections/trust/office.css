@@ -115,17 +115,6 @@
   fill: none;
 }
 
-.office-scene-bot [data-testid="klex-shadow"] {
-  /* The scene projects its own shadows onto the horizontal floor. */
-  visibility: hidden;
-}
-
-.office-drawing .office-bot-shadow {
-  fill: light-dark(rgb(0 0 0 / 18%), rgb(0 0 0 / 45%));
-  stroke: none;
-  filter: blur(3px);
-}
-
 .office-drawing .office-wall {
   fill: var(--office-wall);
   stroke: var(--office-faint);

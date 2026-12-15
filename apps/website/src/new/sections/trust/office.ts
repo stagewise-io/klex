@@ -375,16 +375,6 @@ function roomDrawing() {
     'wall',
   );
   layer();
-  // Cast onto the room's floor plane, before furniture and occupants.
-  for (const member of officeMembers) {
-    if (member.kind !== 'bot' || member.position[1] > 1) continue;
-    const [x, , z] = member.position;
-    face(
-      ring(x, 0.01, z, member.movementMode === 'fly' ? 0.48 : 0.55),
-      'bot-shadow',
-    );
-  }
-  layer();
   line(
     [
       [-7.78, 0.15, 5],
@@ -668,12 +658,6 @@ function roomDrawing() {
     if (member.position[1] <= 1) continue;
     chair(member);
     layer();
-    if (member.kind === 'bot') {
-      // Seated bots cast onto the cushion, directly beneath their figure.
-      const [x, , z] = member.position;
-      face(ring(x, 1.17, z, 0.4), 'bot-shadow');
-      layer();
-    }
     memberFigure(member);
     chair(member, true);
     layer();

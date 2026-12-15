@@ -4,6 +4,7 @@ import {
   html,
   i18n,
   locales,
+  localizePageTitles,
   matchLocale,
   preferenceKey,
   resources,
@@ -16,6 +17,57 @@ afterEach(async () => {
   vi.unstubAllGlobals();
   vi.resetModules();
   await i18n.changeLanguage('en');
+});
+
+describe('page titles', () => {
+  it.each(locales)(
+    'localizes marketing titles and social metadata in %s',
+    async (locale) => {
+      await i18n.changeLanguage(locale);
+      for (const source of [
+        'Klex - AI teammates for your business',
+        'Brand Kit — Klex',
+        'Press — Klex',
+        'Support — Klex',
+        'Stay in the loop — Klex',
+      ] as const) {
+        const metadata = [{ content: source }, { content: source }];
+        vi.stubGlobal('document', {
+          title: source,
+          querySelectorAll: () => metadata,
+        });
+        localizePageTitles();
+        expect(document.title).toBe(t(source));
+        for (const meta of metadata) expect(meta.content).toBe(t(source));
+      }
+    },
+  );
+  it.each([
+    ['Klex Brand Kit', 'Brand Kit — Klex'],
+    ['Klex Press', 'Press — Klex'],
+  ] as const)(
+    'localizes the social title alias %s',
+    async (source, message) => {
+      await i18n.changeLanguage('fr');
+      const metadata = [{ content: source }];
+      vi.stubGlobal('document', {
+        title: source,
+        querySelectorAll: () => metadata,
+      });
+      localizePageTitles();
+      expect(document.title).toBe(t(message));
+      expect(metadata[0].content).toBe(t(message));
+    },
+  );
+  it('preserves legal and unknown titles', async () => {
+    await i18n.changeLanguage('de');
+    vi.stubGlobal('document', {
+      title: 'Privacy Policy | Klex',
+      querySelectorAll: () => [],
+    });
+    localizePageTitles();
+    expect(document.title).toBe('Privacy Policy | Klex');
+  });
 });
 
 describe('translation catalogs', () => {
@@ -84,6 +136,7 @@ function browser(search: string, saved: string | null, languages = ['ja-JP']) {
       const separator = pair.indexOf('=');
       cookies.set(pair.slice(0, separator), pair.slice(separator + 1));
     },
+    title: 'Brand Kit — Klex',
     documentElement: { lang: '', dir: '' },
     querySelectorAll: () => [],
     querySelector: () => select,
@@ -193,6 +246,7 @@ describe('language detection and footer', () => {
     const module = await import('./i18n');
     const dispose = module.mountLanguage();
     expect(env.document.documentElement).toEqual({ lang: 'ar', dir: 'rtl' });
+    expect(env.document.title).toBe(module.t('Brand Kit — Klex'));
     expect(module.languagePreference()).toBe('ar');
     module.changeLanguagePreference('fr');
     expect(env.cookies.get(preferenceKey)).toBe('fr');

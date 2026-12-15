@@ -186,12 +186,38 @@ export function html(message: Message, options?: TOptions): string {
   );
 }
 
+const pageTitleMessages = {
+  'Klex - AI teammates for your business':
+    'Klex - AI teammates for your business',
+  'Brand Kit — Klex': 'Brand Kit — Klex',
+  'Klex Brand Kit': 'Brand Kit — Klex',
+  'Press — Klex': 'Press — Klex',
+  'Klex Press': 'Press — Klex',
+  'Support — Klex': 'Support — Klex',
+  'Stay in the loop — Klex': 'Stay in the loop — Klex',
+} as const satisfies Record<string, Message>;
+
+/** Translate only known marketing titles; legal and prototype pages stay untouched. */
+export function localizePageTitles(): void {
+  const translate = (source: string) => {
+    const message = pageTitleMessages[source as keyof typeof pageTitleMessages];
+    return message ? t(message) : source;
+  };
+  document.title = translate(document.title);
+  for (const meta of document.querySelectorAll<HTMLMetaElement>(
+    'meta[property="og:title"], meta[name="twitter:title"]',
+  )) {
+    meta.content = translate(meta.content);
+  }
+}
+
 export function mountLanguage({
   preserveEnglish = false,
 }: {
   preserveEnglish?: boolean;
 } = {}): () => void {
   const locale = currentLocale();
+  if (!preserveEnglish) localizePageTitles();
   document.documentElement.lang = preserveEnglish ? 'en' : locale;
   document.documentElement.dir = preserveEnglish ? 'ltr' : i18n.dir(locale);
   // Retire old language URLs without disturbing unrelated parameters or anchors.

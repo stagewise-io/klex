@@ -575,9 +575,16 @@ class AgentBuild {
           throw error;
         }),
       );
+      const pageRoutes = new Set(
+        this.docsPages.map((page) => page.route.replace(/\/$/, '') || '/'),
+      );
       for (const redirect of redirects) {
+        const sourcePage =
+          redirect.from.replace(/\.mdx?$/, '').replace(/\/$/, '') || '/';
+        if (pageRoutes.has(sourcePage)) continue;
         if (
-          !/^\/(?:bot|cloud)\//.test(redirect.from) &&
+          !/^\/(?:bot|cloud|guides|concepts)\//.test(redirect.from) &&
+          !/^\/architecture(?:\.mdx?)?$/.test(redirect.from) &&
           !/^\/(?:ar\/|de\/|es\/|fr\/|hi\/|ja\/|ko\/|pt\/|ru\/|uk\/|zh\/)?templates\/software-engineer(?:\.mdx?)?$/.test(
             redirect.from,
           )

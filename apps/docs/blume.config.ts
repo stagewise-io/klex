@@ -326,17 +326,23 @@ export default defineConfig({
       from: '/bot/concepts/god-messages',
       to: '/guides/understanding-klex/organization-and-administration/soul',
     },
-    { from: '/bot/reliability/availability', to: '/bot/reliability/updates' },
-    { from: '/concepts/model-providers', to: '/bot/concepts/models' },
-    { from: '/concepts/model-selection', to: '/bot/concepts/models' },
-    { from: '/concepts/data-directory', to: '/bot/concepts/data-directory' },
+    {
+      from: '/bot/reliability/availability',
+      to: '/technical/reliability/updates',
+    },
+    { from: '/concepts/model-providers', to: '/technical/concepts/models' },
+    { from: '/concepts/model-selection', to: '/technical/concepts/models' },
+    {
+      from: '/concepts/data-directory',
+      to: '/technical/concepts/data-directory',
+    },
     // English: first-sectioned URLs → re-sectioned paths.
     {
       from: '/bot/architecture',
       to: '/guides/understanding-klex/how-bots-work',
     },
-    { from: '/bot/concepts/model-providers', to: '/bot/concepts/models' },
-    { from: '/bot/concepts/model-selection', to: '/bot/concepts/models' },
+    { from: '/bot/concepts/model-providers', to: '/technical/concepts/models' },
+    { from: '/bot/concepts/model-selection', to: '/technical/concepts/models' },
     // Locale URLs: map renamed placeholders to their current fallback pages.
     ...[
       '/zh',

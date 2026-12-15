@@ -121,10 +121,17 @@ it('filters docs aggregates and removes Markdown mirrors without removing HTML p
           status: 301,
         })),
       ),
-      ...['/bot/guides/observability', '/cloud/setup'].flatMap((from) =>
+      ...[
+        '/bot/guides/observability',
+        '/cloud/setup',
+        '/guides/old-guide',
+        '/concepts/model-providers',
+        '/architecture',
+        '/guides/limit-blast-radius',
+      ].flatMap((from) =>
         ['', '.md', '.mdx'].map((suffix) => ({
           from: from + suffix,
-          to: '/guides/new-location' + suffix,
+          to: `/guides/new-location${suffix}`,
           status: 301,
         })),
       ),
@@ -186,16 +193,29 @@ it('filters docs aggregates and removes Markdown mirrors without removing HTML p
         (route) => route.dest === '/bot/concepts/how-bots-work/index.html',
       ),
     ).toBe(true);
-    for (const from of ['/bot/guides/observability', '/cloud/setup']) {
+    for (const from of [
+      '/bot/guides/observability',
+      '/cloud/setup',
+      '/guides/old-guide',
+      '/concepts/model-providers',
+      '/architecture',
+    ]) {
       for (const suffix of ['', '.md', '.mdx']) {
         const route = routes.find(
           (item) =>
             item.status === 301 && new RegExp(item.src).test(from + suffix),
         );
-        expect(route?.headers?.Location).toBe('/guides/new-location' + suffix);
-        if (!suffix) expect(new RegExp(route.src).test(from + '/')).toBe(true);
+        expect(route?.headers?.Location).toBe(`/guides/new-location${suffix}`);
+        if (!suffix) expect(new RegExp(route.src).test(`${from}/`)).toBe(true);
       }
     }
+    expect(
+      routes.some(
+        (item) =>
+          item.status === 301 &&
+          new RegExp(item.src).test('/guides/limit-blast-radius'),
+      ),
+    ).toBe(false);
     expect(
       routes.some(
         (item) =>

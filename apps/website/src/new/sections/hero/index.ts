@@ -17,7 +17,7 @@ export const heroMarkup = `
         <p class="new-description">${html('Klex Bots work with their own identities and computers in the tools your team already uses.')}</p>
         <div class="new-hero-actions">
           <a class="new-hero-cta ${buttonVariants({ size: 'lg' })}" data-slot="button" href="https://cloud.klex.bot">${html('Create a Klex Bot')}</a>
-          <a class="new-hero-producthunt" href="https://www.producthunt.com/products/klex-bots/reviews/new?utm_source=badge-product_review&amp;utm_medium=badge&amp;utm_source=badge-klex-bots" target="_blank" rel="noopener noreferrer">
+          <a class="new-hero-producthunt" href="https://www.producthunt.com/products/klex-bots/reviews/new?utm_campaign=badge-product_review&amp;utm_medium=badge&amp;utm_source=badge-klex-bots" target="_blank" rel="noopener noreferrer">
             <img src="https://api.producthunt.com/widgets/embed-image/v1/product_review.svg?product_id=1412794&amp;theme=neutral" alt="Klex Bots - Open Source AI Teammates for your Business | Product Hunt" width="250" height="54" />
           </a>
         </div>

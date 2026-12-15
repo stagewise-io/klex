@@ -98,6 +98,30 @@ describe('PlanLimits', () => {
     expect(limits.downgradeNotice()).not.toBeNull();
   });
 
+  it('ignores a notice confirmation that arrives after a recovery', () => {
+    const { limits, advance } = setup();
+    limits.record(premium, { code: 'allowance_exhausted', resetAt: null });
+    const key = limits.downgradeNotice()?.key ?? '';
+    advance(PLAN_LIMIT_RECHECK_MS);
+    limits.recordSuccess(premium);
+    limits.confirmDowngradeNotice(key);
+    limits.record(premium, { code: 'allowance_exhausted', resetAt: null });
+    expect(limits.downgradeNotice()).not.toBeNull();
+  });
+
+  it('drops blocks of models no longer tried', () => {
+    const { limits, issues, advance } = setup();
+    limits.record(premium, { code: 'model_not_in_plan', resetAt: null });
+    advance(PLAN_LIMIT_RECHECK_MS);
+    limits.recordSuccess(auto);
+    expect(issues.resolve).not.toHaveBeenCalled();
+    advance(60 * 60 * 1000);
+    limits.recordSuccess(auto);
+    expect(issues.resolve).toHaveBeenCalledWith(
+      INFERENCE_DOWNGRADED_ISSUE_SCOPE,
+    );
+  });
+
   it('reports the downgraded issue and resolves it once nothing is skipped', () => {
     const { limits, issues, advance } = setup();
     limits.record(premium, { code: 'allowance_exhausted', resetAt: null });

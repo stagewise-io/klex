@@ -119,8 +119,18 @@ class PlanLimitsModule implements PlanLimits {
 
   // Blocks stay recorded after they lapse and leave only when the refused
   // model answers again, so a lapsed skip does not count as a recovery.
+  // `usage_limit_reached` refuses every model of the provider, so any answer
+  // from that provider ends it.
   recordSuccess(model: PlanLimitModelRef): void {
-    if (!this.blocks.delete(modelKey(model)) || this.blocks.size > 0) return;
+    let cleared = this.blocks.delete(modelKey(model));
+    const prefix = modelKey({ providerId: model.providerId, modelId: '' });
+    for (const [key, block] of this.blocks) {
+      if (block.code !== 'usage_limit_reached' || !key.startsWith(prefix))
+        continue;
+      this.blocks.delete(key);
+      cleared = true;
+    }
+    if (!cleared || this.blocks.size > 0) return;
     // Without a reset time the period is unknown; recovery ends it.
     this.deliveredNotices.delete(UNKNOWN_RESET_KEY);
     this.pendingNotice = null;
@@ -140,10 +150,10 @@ class PlanLimitsModule implements PlanLimits {
   }
 
   confirmDowngradeNotice(key: string): void {
-    // A recovery while the turn ran already withdrew the notice.
-    if (this.pendingNotice?.key !== key) return;
+    if (this.pendingNotice?.key === key) this.pendingNotice = null;
+    // A recovery while the turn ran ended the unknown period already.
+    else if (key === UNKNOWN_RESET_KEY) return;
     this.deliveredNotices.add(key);
-    this.pendingNotice = null;
   }
 
   earliestResetAt(): number | null {

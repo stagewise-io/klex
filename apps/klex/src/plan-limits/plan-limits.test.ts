@@ -109,6 +109,29 @@ describe('PlanLimits', () => {
     expect(limits.downgradeNotice()).not.toBeNull();
   });
 
+  it('keeps a known-reset notice delivered when confirmed after a recovery', () => {
+    const { limits, advance, now } = setup();
+    const resetAt = now() + 86_400_000;
+    limits.record(premium, { code: 'allowance_exhausted', resetAt });
+    const key = limits.downgradeNotice()?.key ?? '';
+    advance(PLAN_LIMIT_RECHECK_MS);
+    limits.recordSuccess(premium);
+    limits.confirmDowngradeNotice(key);
+    limits.record(premium, { code: 'allowance_exhausted', resetAt });
+    expect(limits.downgradeNotice()).toBeNull();
+  });
+
+  it('ends a usage limit on any answer from the same provider', () => {
+    const { limits, issues, advance } = setup();
+    limits.record(premium, { code: 'allowance_exhausted', resetAt: null });
+    limits.record(auto, { code: 'usage_limit_reached', resetAt: null });
+    advance(PLAN_LIMIT_RECHECK_MS);
+    limits.recordSuccess(premium);
+    expect(issues.resolve).toHaveBeenCalledWith(
+      INFERENCE_DOWNGRADED_ISSUE_SCOPE,
+    );
+  });
+
   it('reports the downgraded issue and resolves it once nothing is skipped', () => {
     const { limits, issues, advance } = setup();
     limits.record(premium, { code: 'allowance_exhausted', resetAt: null });

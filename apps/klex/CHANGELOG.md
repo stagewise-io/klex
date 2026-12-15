@@ -2,6 +2,40 @@
 
 All notable Klex changes are documented here.
 
+## 0.50.0 (2026-12-15)
+
+### Features
+
+- stop turns only after 500 steps without todo progress (bbb4235)
+- add --no-update-check and KLEX_NO_UPDATE_CHECK (b75f97d)
+- call Gemini natively on Klex Cloud and describe org models by catalog type (82bd64e)
+- catalog GPT-6.3 Astra (2e55a83)
+- route Klex Cloud Gemini Live through the gateway with the gateway token (8774ec2)
+- add reviewed Gemini reasoning effort profiles (b2e2d98)
+
+### Bug Fixes
+
+- never record a todo progress stall as a generation failure (84fe503)
+- disable background thinking only when the output cap is too tight (423f743)
+- disable thinking when a tight cap cannot fit a low budget (a6071ac)
+- keep non-reasoning output_config settings when lowering effort (080240a)
+- fit background thinking budgets into the call output cap (d63aabf)
+- run soul and extension one-shot generations at low reasoning effort (6d5016f)
+- request input filter selection without nested array bounds (a0121ab)
+- accept Gemini Live voices on Klex Cloud and match google/ case-insensitively (ff3a68e)
+- end Gemini Live calls on terminal gateway closes after an error frame (58151c1)
+- leave requests with a user token to the SDK's OAuth flow (a16e0d7)
+- use interactive OAuth when Klex Cloud refuses agent credentials for an MCP (859a011)
+- send sandbox images natively on Chat Completions and bound history images (d618ae6)
+- keep sandbox overflows fatal when guest code catches them (a4c18be)
+- explain sandbox output overflows and attach images outside the text cap (54c405e)
+
+### Other Changes
+
+- align klex-cloud notes with the google-generative protocol (1723b5e)
+- fix type errors in klex-cloud catalog type tests (9f6d4ea)
+- note why GPT-6.3 Astra declares no audio input (9e9a1ad)
+
 ## 0.49.0 (2026-12-10)
 
 ### Features

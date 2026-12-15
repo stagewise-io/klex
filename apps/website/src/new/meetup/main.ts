@@ -2,6 +2,8 @@ import '../base.css';
 import '../navigation.css';
 import './meetup.css';
 
+import { localizePageTitles } from '@/i18n';
+
 import { createTelemetry } from '../telemetry';
 import { meetupMarkup } from './markup';
 
@@ -9,6 +11,7 @@ const app = document.getElementById('app');
 if (!app) throw new Error('The website root is missing.');
 if (!app.hasChildNodes()) app.innerHTML = meetupMarkup;
 
+localizePageTitles();
 void createTelemetry().initialize();
 
 const card = app.querySelector<HTMLElement>('.meetup-card');

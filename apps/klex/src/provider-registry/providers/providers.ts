@@ -17,6 +17,7 @@ import { minimaxProviderDefinition } from './minimax';
 import { minimaxCodingPlanProviderDefinition } from './minimax-coding-plan';
 import { mistralProviderDefinition } from './mistral';
 import { moonshotProviderDefinition } from './moonshot';
+import { neonAiGatewayProviderDefinition } from './neon-ai-gateway';
 import { ollamaProviderDefinition } from './ollama';
 import { openAiProviderDefinition } from './openai';
 import { openCodeGoProviderDefinition } from './opencode-go';
@@ -38,6 +39,7 @@ export const builtInProviderDefinitions: readonly ProviderDefinition[] = [
   azureOpenAiProviderDefinition,
   openRouterProviderDefinition,
   langdockProviderDefinition,
+  neonAiGatewayProviderDefinition,
   klexCloudProviderDefinition,
   moonshotProviderDefinition,
   alibabaQwenProviderDefinition,

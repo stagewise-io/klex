@@ -14,6 +14,7 @@ The provider registry is the single integration point for language-model transpo
 | `azure-openai` | Microsoft Azure OpenAI | No |
 | `openrouter` | OpenRouter | Yes |
 | `langdock` | Langdock (OpenAI, Anthropic, Google protocols) | Yes |
+| `neon-ai-gateway` | Neon AI Gateway (native language dialects and TypeSafe evaluation) | Yes, listing only |
 | `klex-cloud` | Klex Cloud AI gateway (Responses, Chat Completions, Anthropic Messages and GPT-Live realtime voice protocols) | Yes, listing only |
 | `moonshot` | Moonshot AI | OpenAI-compatible discovery |
 | `alibaba-qwen` | Alibaba Qwen | OpenAI-compatible discovery |

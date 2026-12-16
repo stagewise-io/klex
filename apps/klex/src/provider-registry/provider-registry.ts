@@ -142,6 +142,8 @@ export interface ProviderModel {
   kind?: ModelKind;
   displayName?: string;
   contextSize?: number;
+  /** Provider-reported maximum completion length, when available. */
+  maxOutputTokens?: number;
   capabilities?: ModelCapabilities;
   provenance?: ModelMetadataProvenance[];
 }

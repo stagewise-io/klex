@@ -14,6 +14,7 @@ import {
 describe('provider instance ID', () => {
   it('groups Langdock and Klex Cloud with gateways', () => {
     expect(providerGroup('langdock')).toBe('Gateways & plans');
+    expect(providerGroup('neon-ai-gateway')).toBe('Gateways & plans');
     expect(providerGroup('klex-cloud')).toBe('Gateways & plans');
   });
   it('uses the provider type and skips existing IDs', () => {

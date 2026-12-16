@@ -407,17 +407,20 @@ function normalizeLogArguments(
 export function createLogger(opts?: LoggerOptions): RootLogger {
   const verbose = opts?.verbose ?? true;
   const consoleOutput = opts?.console !== false;
+  const consoleType = consoleOutput
+    ? verbose
+      ? (opts?.type ?? 'pretty')
+      : 'hidden'
+    : 'hidden';
 
   const logger = new TslogLogger<ILogObj>({
     name: opts?.name,
     // An explicit minimum (e.g. TRACE for telemetry debug) always wins; capture
     // only raises the default so the local log store sees DEBUG records.
     minLevel: opts?.minLevel ?? (opts?.capture || verbose ? 'DEBUG' : 'INFO'),
-    type: consoleOutput
-      ? verbose
-        ? (opts?.type ?? 'pretty')
-        : 'hidden'
-      : 'hidden',
+    // tslog's own JSON output bypasses the console sink; a transport below
+    // writes those lines instead.
+    type: consoleType === 'json' ? 'hidden' : consoleType,
     mask: opts?.mask
       ? {
           keys: opts.mask.keys ?? [
@@ -475,6 +478,15 @@ export function createLogger(opts?: LoggerOptions): RootLogger {
       name: 'compact-console',
       minLevel: 'INFO',
       format: compactFormatter,
+      write: (_record, line) => {
+        consoleSink.write(line);
+      },
+      flush: () => consoleSink.flush(),
+    });
+  } else if (consoleType === 'json') {
+    logger.attachTransport({
+      name: 'json-console',
+      format: 'json',
       write: (_record, line) => {
         consoleSink.write(line);
       },

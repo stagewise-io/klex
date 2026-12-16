@@ -142,6 +142,8 @@ export function createAsyncLineSink(
   let inFlight = false;
   let scheduled = false;
   let retryTimer: ReturnType<typeof setTimeout> | undefined;
+  /** Unwritten bytes of the batch waiting for `retryTimer`. */
+  let retryBuffer: Buffer | undefined;
   let closed = false;
   const warnedCodes = new Set<string>();
   let idleWaiters: Array<() => void> = [];
@@ -204,8 +206,10 @@ export function createAsyncLineSink(
       inFlight = false;
       if (error) {
         if (error.code === 'EAGAIN' || error.code === 'EWOULDBLOCK') {
+          retryBuffer = buffer;
           retryTimer = setTimeout(() => {
             retryTimer = undefined;
+            retryBuffer = undefined;
             writeBuffer(buffer, batch);
           }, retryDelayMs);
           retryTimer.unref?.();
@@ -258,9 +262,26 @@ export function createAsyncLineSink(
     process.once('exit', () => {
       // With a write in flight the consumer is stalled and order cannot be
       // kept; blocking the exit on it would hang shutdown.
-      if (inFlight || retryTimer || closed || queue.length === 0) return;
+      if (inFlight || closed) return;
+      const pendingRetry = retryBuffer;
+      if (retryTimer) clearTimeout(retryTimer);
+      retryTimer = undefined;
+      retryBuffer = undefined;
+      if (queue.length === 0 && !pendingRetry) return;
       const { text, lines } = takeBatchAll();
-      let buffer = Buffer.from(text);
+      let buffer = pendingRetry
+        ? Buffer.concat([pendingRetry, Buffer.from(text)])
+        : Buffer.from(text);
+      if (options.stream) {
+        // A stream write is attempted at once and queued, never awaited, so
+        // an unread pipe cannot hold the exit.
+        try {
+          options.stream.write(buffer);
+        } catch {
+          // Best effort at exit.
+        }
+        return;
+      }
       try {
         while (buffer.length > 0) {
           const count = writeFdSync(fd, buffer);

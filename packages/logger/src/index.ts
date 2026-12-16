@@ -1,3 +1,5 @@
+import { format } from 'node:util';
+
 import { context, isSpanContextValid, trace } from '@opentelemetry/api';
 import {
   type ILogObj,
@@ -10,6 +12,17 @@ import {
 } from 'tslog';
 import { otlpBatchBody, otlpFormat } from 'tslog/otel';
 import { httpTransport } from 'tslog/transports/http';
+
+import { getStdoutLineSink, type LineSink } from './line-sink';
+
+export {
+  type AsyncLineSink,
+  type AsyncLineSinkOptions,
+  createAsyncLineSink,
+  getStdoutLineSink,
+  type LineSink,
+  type LineSinkStats,
+} from './line-sink';
 
 export type RootLogger = TslogLogger<ILogObj>;
 
@@ -69,6 +82,8 @@ export interface LoggerOptions {
     caseInsensitive?: boolean;
   };
   otel?: OTelLoggerOptions;
+  /** Console line destination. Default: the shared non-blocking stdout sink. */
+  consoleSink?: LineSink;
 }
 
 // --- compact formatter ------------------------------------------------------
@@ -446,14 +461,33 @@ export function createLogger(opts?: LoggerOptions): RootLogger {
     });
   }
 
+  const consoleSink = opts?.consoleSink ?? getStdoutLineSink();
+  // Pretty output (verbose, or switched on after a startup failure) goes
+  // through the same sink; tslog would otherwise call console.log.
+  logger.settings.pretty.levelMethod = {
+    '*': (...args: unknown[]) => {
+      consoleSink.write(format(...args));
+    },
+  };
+
   if (!verbose && consoleOutput) {
     logger.attachTransport({
       name: 'compact-console',
       minLevel: 'INFO',
       format: compactFormatter,
       write: (_record, line) => {
-        console.log(line);
+        consoleSink.write(line);
       },
+      flush: () => consoleSink.flush(),
+    });
+  } else {
+    // Lets `logger.flush()` and disposal drain the sink.
+    logger.attachTransport({
+      name: 'console-flush',
+      minLevel: 'FATAL',
+      format: () => '',
+      write: () => undefined,
+      flush: () => consoleSink.flush(),
     });
   }
 

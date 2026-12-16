@@ -227,6 +227,30 @@ describe('RotatingJsonlFile', () => {
       log.append({ index, pad: 'x'.repeat(20) });
     await log.flush();
     expect(await readAll(log)).toHaveLength(2);
+    expect(log.dropped).toBe(8);
+  });
+
+  it('records how many lines were dropped ahead of the next accepted line', async () => {
+    const { path } = await file(1_000);
+    const log = new RotatingJsonlFile({
+      path,
+      maxBytes: 1_000,
+      maxLineBytes: 1_000,
+      maxPendingBytes: 100,
+      oversized: () => null,
+      droppedNotice: (count) => ({ dropped: count }),
+    });
+    for (let index = 0; index < 5; index += 1)
+      log.append({ index, pad: 'x'.repeat(20) });
+    await log.flush();
+    log.append({ index: 5 });
+    await log.flush();
+    expect(await readAll(log)).toEqual([
+      { index: 0, pad: 'x'.repeat(20) },
+      { index: 1, pad: 'x'.repeat(20) },
+      { dropped: 3 },
+      { index: 5 },
+    ]);
   });
 
   it('reads nothing when no file exists yet', async () => {

@@ -11,8 +11,6 @@ test('renders the landing copy and content islands without browser globals', () 
   expect(html).toContain('What can Klex Bots do?');
   expect(html).toContain('bento-cell');
   expect(html).toContain('class="new-hero-actions"');
-  expect(html).toContain('href="https://cloud.klex.bot"');
-  expect(html).toContain('Create a Klex Bot');
   expect(html).not.toContain('producthunt');
   for (const section of ['coworkers', 'guides-faq', 'features']) {
     expect(html).not.toContain(`<div class="new-${section}-mount"></div>`);

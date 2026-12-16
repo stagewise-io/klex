@@ -701,9 +701,14 @@ version_dirs() {
 }
 install_version_into_prune_root 1.0.0 "$LAB/prune1.log"
 # A bot that has not restarted since 1.0.0 keeps executing from its directory.
-cp "$(command -v sleep)" "$PR/versions/1.0.0/holder"
-"$PR/versions/1.0.0/holder" 120 &
+# The copy keeps the name sleep: multi-call coreutils dispatch on argv[0].
+mkdir -p "$PR/versions/1.0.0/holder"
+cp "$(command -v sleep)" "$PR/versions/1.0.0/holder/sleep"
+"$PR/versions/1.0.0/holder/sleep" 120 &
 holder=$!
+sleep 1
+kill -0 "$holder" 2>/dev/null
+check 'a process runs from the old version' "$?"
 for prune_version in 2.0.0 3.0.0 4.0.0 5.0.0; do
 	install_version_into_prune_root "$prune_version" "$LAB/prune-$prune_version.log"
 done

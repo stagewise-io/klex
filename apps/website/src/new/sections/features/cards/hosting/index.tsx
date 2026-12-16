@@ -1,6 +1,6 @@
 import './styles.css';
 
-import { t } from '@/i18n';
+import { docsUrl, t } from '@/i18n';
 
 import { type CardProps, FeatureCard } from '../../shared/feature-card';
 import deskUrl from './desk.svg?url';
@@ -10,9 +10,19 @@ export function HostingCard({ playing }: CardProps) {
     <FeatureCard
       id="hosting"
       title={t('Hosted where you choose')}
-      description={t(
-        "Run Klex Bots in our Klex Cloud - or on your own infrastructure, keeping all your Klex Bot's data with you.",
-      )}
+      description={
+        <>
+          {t(
+            'Run Klex Bots in Klex Cloud or on your own infrastructure. Bots may still exchange data with connected services and model providers.',
+          )}{' '}
+          <a
+            href={docsUrl('/cloud/hosted-vs-local#check-where-data-goes', 'en')}
+            hrefLang="en"
+          >
+            {t('See where data goes (in English)')}
+          </a>
+        </>
+      }
       Scene={HostingScene}
       playing={playing}
     />

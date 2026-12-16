@@ -1,5 +1,5 @@
 import { useInView } from 'motion/react';
-import { type ComponentType, useRef } from 'react';
+import { type ComponentType, type ReactNode, useRef } from 'react';
 
 export type CardProps = { playing: boolean };
 export type SceneProps = { active: boolean };
@@ -13,7 +13,7 @@ export function FeatureCard({
 }: CardProps & {
   id: string;
   title: string;
-  description: string;
+  description: ReactNode;
   Scene: ComponentType<SceneProps>;
 }) {
   const card = useRef<HTMLElement>(null);

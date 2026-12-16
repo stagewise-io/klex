@@ -1,3 +1,10 @@
+.bento-hosting .bento-copy a {
+  display: inline-block;
+  margin-top: 0.65em;
+  color: var(--foreground);
+  text-decoration: underline;
+  text-underline-offset: 0.16em;
+}
 .bento-hosting-scene {
   position: relative;
   width: 100%;

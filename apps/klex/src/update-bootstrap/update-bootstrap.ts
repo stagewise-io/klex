@@ -217,7 +217,11 @@ class UpdateBootstrapModule implements UpdateBootstrap {
     await manager.check(); // UpdateManager aborts network checks after 10 seconds.
     if (this.phase === 'stopped' || this.phase === 'restarting') return;
     if (manager.getState().status === 'available') {
-      this.deps.logger.info('Installing update before the next agent restart');
+      if (!manager.installBlocker()) {
+        this.deps.logger.info(
+          'Installing update before the next agent restart',
+        );
+      }
       await manager.install();
     }
     const state = manager.getState();

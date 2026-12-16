@@ -8,7 +8,10 @@ export const AUTO_UPDATE_DRAIN_TIMEOUT_MS = 10 * 60_000;
 
 export interface AutoUpdateDependencies {
   logging: RootLogger;
-  updateManager: Pick<UpdateManager, 'getState' | 'subscribe' | 'install'>;
+  updateManager: Pick<
+    UpdateManager,
+    'getState' | 'subscribe' | 'install' | 'installBlocker'
+  >;
   drain: Pick<Drain, 'drain'>;
   /** Busy time budget. Time spent in a realtime call does not count. */
   drainTimeoutMs?: number;
@@ -64,10 +67,25 @@ class AutoUpdateModule implements AutoUpdate {
     // A failed install is retried when the next periodic check re-offers
     // the release, so only `available` triggers an install.
     if (state.status !== 'available') return;
-    this.deps.logger.info(
-      { event: 'auto_update.install_started', version: state.version },
-      'Installing update automatically',
-    );
+    const blocker = this.deps.updateManager.installBlocker();
+    // Every periodic check re-offers the release. While the manager holds
+    // installs back (live call, full-disk backoff) that is not news.
+    if (blocker) {
+      this.deps.logger.debug(
+        {
+          event: 'auto_update.install_blocked',
+          reason: blocker.reason,
+          message: blocker.message,
+          version: state.version,
+        },
+        'Automatic update install is on hold',
+      );
+    } else {
+      this.deps.logger.info(
+        { event: 'auto_update.install_started', version: state.version },
+        'Installing update automatically',
+      );
+    }
     void this.deps.updateManager.install();
   }
 }

@@ -684,6 +684,118 @@ check 'failed installation with enrollment exits non-zero' "$bad"
 [ ! -f "$LAB/home/launch-args" ]
 check 'failed installation never starts a bot' "$?"
 
+printf '\n== 20. old versions are pruned, live ones are kept ==\n'
+PR="$LAB/home/opt/klex-prune"
+rm -rf "$PR" "${PR}.install-lock"
+install_version_into_prune_root() {
+	# $1 = version, $2 = log file
+	make_artifact "$1"
+	write_manifest "$1" ''
+	run_ok_in "installs $1" "$2" "$LAB/home" "$PR" --no-modify-path
+}
+version_dirs() {
+	# Prints the non-dot entries of versions/, sorted, on one line.
+	for vd_entry in "$PR/versions"/*; do
+		[ -e "$vd_entry" ] && printf '%s ' "${vd_entry##*/}"
+	done
+}
+install_version_into_prune_root 1.0.0 "$LAB/prune1.log"
+# A bot that has not restarted since 1.0.0 keeps executing from its directory.
+cp "$(command -v sleep)" "$PR/versions/1.0.0/holder"
+"$PR/versions/1.0.0/holder" 120 &
+holder=$!
+for prune_version in 2.0.0 3.0.0 4.0.0 5.0.0; do
+	install_version_into_prune_root "$prune_version" "$LAB/prune-$prune_version.log"
+done
+[ "$(version_dirs)" = '1.0.0 3.0.0 4.0.0 5.0.0 ' ]
+check 'keeps the newest three plus the version a process runs from' "$?"
+kill "$holder"
+wait "$holder" 2>/dev/null
+mkdir -p "$PR/versions/custom-build"
+install_version_into_prune_root 6.0.0 "$LAB/prune6.log"
+[ "$(version_dirs)" = '4.0.0 5.0.0 6.0.0 custom-build ' ]
+check 'prunes the released version once nothing runs it' "$?"
+grep -q 'removed old version 1.0.0' "$LAB/prune6.log"
+check 'reports each removed version' "$?"
+install_version_into_prune_root 3.0.0 "$LAB/prune3b.log"
+[ "$(version_dirs)" = '3.0.0 4.0.0 5.0.0 6.0.0 custom-build ' ]
+check 'an older published version is kept beside the newest three' "$?"
+install_version_into_prune_root 7.0.0 "$LAB/prune7.log"
+[ "$(version_dirs)" = '3.0.0 5.0.0 6.0.0 7.0.0 custom-build ' ]
+check 'the previously published version is kept for rollback' "$?"
+[ "$("$PR/bin/klex" --version)" = '7.0.0' ]
+check 'the pruned installation still runs' "$?"
+
+printf '\n== 21. leftovers from interrupted installs are removed ==\n'
+mkdir -p "$PR/versions/.8.0.0.tmp.2147483647" "$PR/versions/.prune.0.9.0.2147483647"
+printf 'partial\n' >"$PR/versions/.8.0.0.tmp.2147483647/klex"
+stale_staging="/tmp/klex-install.e2e-stale-$$"
+live_staging="/tmp/klex-install.e2e-live-$$"
+mkdir -p "$stale_staging" "$live_staging"
+printf '2147483647\n' >"$stale_staging/.owner-pid"
+printf '%s\n' "$$" >"$live_staging/.owner-pid"
+install_version_into_prune_root 7.0.0 "$LAB/leftover.log"
+[ -z "$(stray_dotentries "$PR/versions")" ]
+check 'stale unpack and prune directories are gone' "$?"
+[ ! -d "$stale_staging" ]
+check 'a dead run'"'"'s staging directory is gone' "$?"
+[ -d "$live_staging" ]
+check 'a live run'"'"'s staging directory is kept' "$?"
+rm -rf "$live_staging"
+
+printf '\n== 22. a nearly full disk fails fast ==\n'
+# df is the only source of free space, so a stub on PATH simulates a full disk
+# without filling one. MOCK_DF_FULL_ABOVE reports a full disk only while
+# versions/ holds more release directories than that, which models space
+# freed by pruning.
+mkdir -p "$LAB/mock-df-bin"
+cat >"$LAB/mock-df-bin/df" <<'EOF'
+#!/bin/sh
+available=99999999
+if [ -n "${MOCK_DF_AVAIL_KB:-}" ]; then available="$MOCK_DF_AVAIL_KB"; fi
+if [ -n "${MOCK_DF_FULL_ABOVE:-}" ]; then
+	count=0
+	for entry in "$MOCK_DF_VERSIONS"/*; do [ -d "$entry" ] && count=$((count + 1)); done
+	if [ "$count" -gt "$MOCK_DF_FULL_ABOVE" ]; then available=1024; fi
+fi
+printf 'Filesystem 1024-blocks Used Available Capacity Mounted on\n'
+printf '/dev/mock 100000000 1 %s 1%% /\n' "$available"
+EOF
+chmod +x "$LAB/mock-df-bin/df"
+run_with_mock_df() {
+	# $1 = NAME=VALUE for the stub, $2 = log file, rest = installer arguments.
+	rwmd_pair="$1"
+	rwmd_log="$2"
+	shift 2
+	env -i \
+		HOME="$LAB/home" \
+		PATH="$LAB/mock-df-bin:$PATH" \
+		SHELL=/bin/bash \
+		KLEX_MANIFEST_URL="file://$LAB/serve/release-manifest.json" \
+		MOCK_DF_VERSIONS="$PR/versions" \
+		"$rwmd_pair" \
+		sh "$REPO_ROOT/install.sh" --install-dir "$PR" --no-modify-path "$@" >"$rwmd_log" 2>&1
+}
+make_artifact 8.0.0
+write_manifest 8.0.0 ''
+run_with_mock_df 'MOCK_DF_AVAIL_KB=1024' "$LAB/full.log" && bad=1 || bad=0
+check 'installer exits non-zero' "$bad"
+grep -q 'not enough free disk space to install klex 8.0.0' "$LAB/full.log"
+check 'names the shortage' "$?"
+! grep -q -e 'retrying' -e 'checksum verified' "$LAB/full.log"
+check 'stops before downloading the archive' "$?"
+[ ! -d "$PR/versions/8.0.0" ] && [ -z "$(stray_dotentries "$PR/versions")" ]
+check 'nothing unpacked' "$?"
+[ "$("$PR/bin/klex" --version)" = '7.0.0' ]
+check 'existing install untouched' "$?"
+mkdir -p "$PR/versions/0.1.0" "$PR/versions/0.2.0"
+run_with_mock_df 'MOCK_DF_FULL_ABOVE=4' "$LAB/full-prune.log"
+check 'pruning old versions frees enough space to install' "$?"
+grep -q 'low disk space' "$LAB/full-prune.log"
+check 'warns before pruning for space' "$?"
+[ "$(version_dirs)" = '6.0.0 7.0.0 8.0.0 custom-build ' ]
+check 'the install completed and pruned again' "$?"
+
 printf '\n'
 if [ "$fails" -eq 0 ]; then
 	printf 'ALL CHECKS PASSED\n'

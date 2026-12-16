@@ -32,6 +32,8 @@ Para desativar a verificação de atualizações no aplicativo interativo, inici
 
 O Klex procura atualizações antes de iniciar o Bot e periodicamente durante a execução. Após instalar uma atualização durante a execução, ele pausa novos trabalhos e espera o trabalho em andamento antes de reiniciar. A espera tem um limite de dez minutos de tempo ocupado; uma chamada em tempo real ativa pausa o contador. O trabalho pode ser interrompido se não terminar a tempo. Monitore os logs e verifique o Bot após uma atualização, em vez de presumir que todas as tarefas foram concluídas.
 
+O Klex mantém as três versões instaladas mais recentes e remove as mais antigas após cada atualização. Ele nunca remove a versão ativa, a anterior nem uma versão que outro Bot em execução ainda use. As atualizações automáticas aguardam o fim de uma chamada em tempo real ativa antes de instalar. Se o disco estiver quase cheio, a atualização para antes do download, e o Klex espera mais tempo após cada tentativa malsucedida antes de tentar novamente.
+
 <a id="protect-self-hosted-data"></a>
 
 ### Faça backup dos dados

@@ -138,6 +138,10 @@ test('installer changes affect only the installer group', () => {
     ...none,
     installer: true,
   });
+  assert.deepEqual(affected(['scripts/install-prune-e2e.ps1']), {
+    ...none,
+    installer: true,
+  });
 });
 
 test('package closures follow workspace dependencies transitively', async () => {

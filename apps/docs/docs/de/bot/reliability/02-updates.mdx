@@ -34,6 +34,8 @@ Um die Update-Prüfung in der interaktiven Anwendung auszuschalten, starte Klex 
 
 Klex prüft vor dem Start des Bots und während des Betriebs regelmäßig auf Updates. Nach der Installation eines Updates im laufenden Betrieb pausiert Klex neue Arbeit und wartet vor dem Neustart auf laufende Arbeit. Dafür stehen zehn Minuten Beschäftigungszeit zur Verfügung. Während eines aktiven Echtzeitanrufs pausiert der Timer. Arbeit kann unterbrochen werden, wenn sie nicht rechtzeitig abgeschlossen ist. Überwache die Logs und prüfe den Bot nach einem Update, statt anzunehmen, dass alle Aufgaben abgeschlossen wurden.
 
+Klex behält die drei neuesten installierten Versionen und entfernt ältere nach jedem Update. Die aktive Version, die vorherige Version und Versionen, die ein anderer laufender Bot noch verwendet, werden nie entfernt. Automatische Updates warten mit der Installation, bis ein aktiver Echtzeitanruf endet. Ist der Datenträger fast voll, bricht das Update vor dem Download ab, und Klex wartet nach jedem fehlgeschlagenen Versuch länger, bevor es es erneut versucht.
+
 <a id="protect-self-hosted-data"></a>
 <a id="selbst-gehostete-daten-schützen"></a>
 

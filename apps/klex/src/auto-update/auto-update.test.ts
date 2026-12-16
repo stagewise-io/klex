@@ -79,7 +79,9 @@ describe('AutoUpdate', () => {
     harness.autoUpdate.start();
 
     harness.emit({ status: 'available', version: '1.2.3' });
-    expect(harness.updateManager.install).toHaveBeenCalledTimes(1);
+    expect(harness.updateManager.install).toHaveBeenCalledWith({
+      automatic: true,
+    });
     expect(logger.info).not.toHaveBeenCalled();
     expect(logger.debug).toHaveBeenCalledWith(
       expect.objectContaining({

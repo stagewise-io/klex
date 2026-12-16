@@ -222,7 +222,7 @@ class UpdateBootstrapModule implements UpdateBootstrap {
           'Installing update before the next agent restart',
         );
       }
-      await manager.install();
+      await manager.install({ automatic: true });
     }
     const state = manager.getState();
     if (state.status === 'idle') {

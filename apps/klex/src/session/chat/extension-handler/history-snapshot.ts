@@ -2,33 +2,86 @@ import type { ExtendedUIMessage } from '../message-types';
 import { cloneHistory } from '../utils/clone-history';
 
 /**
- * Structural equality for structured-cloneable history values: same keys in
- * the same order, including keys holding `undefined`. Null-prototype and
- * ordinary objects are both plain. Any other object is never equal to a
- * distinct object, so messages holding one are copied rather than reused.
+ * Whether `copy` equals a fresh `structuredClone` of `value`: plain objects
+ * compare key by key in order, including keys holding `undefined`; built-in
+ * types compare by the state structured cloning preserves; any other object
+ * compares by its own enumerable properties, as its clone is a plain object.
  */
-export function sameValue(a: unknown, b: unknown): boolean {
-  if (a === b) return true;
-  if (typeof a !== 'object' || typeof b !== 'object' || !a || !b)
-    return Number.isNaN(a) && Number.isNaN(b);
-  if (Array.isArray(a)) {
-    if (!Array.isArray(b) || a.length !== b.length) return false;
-    for (let index = 0; index < a.length; index++)
-      if (!sameValue(a[index], b[index])) return false;
+export function sameValue(
+  value: unknown,
+  copy: unknown,
+  seen = new Map<object, object>(),
+): boolean {
+  if (value === copy) return true;
+  if (typeof value !== 'object' || typeof copy !== 'object' || !value || !copy)
+    return Number.isNaN(value) && Number.isNaN(copy);
+  if (seen.get(value) === copy) return true;
+  seen.set(value, copy);
+  const tag = Object.prototype.toString.call(value);
+  if (tag !== Object.prototype.toString.call(copy)) return false;
+  if (Array.isArray(value)) {
+    if (!Array.isArray(copy) || value.length !== copy.length) return false;
+    for (let index = 0; index < value.length; index++)
+      if (
+        index in value !== index in copy ||
+        !sameValue(value[index], copy[index], seen)
+      )
+        return false;
     return true;
   }
-  if (Array.isArray(b)) return false;
-  if (!isPlain(a) || !isPlain(b)) return false;
-  const keys = Object.keys(a);
-  const other = Object.keys(b);
+  if (ArrayBuffer.isView(value) || value instanceof ArrayBuffer)
+    return (
+      Object.getPrototypeOf(value) === Object.getPrototypeOf(copy) &&
+      bytes(value).equals(bytes(copy as ArrayBufferView | ArrayBuffer))
+    );
+  if (value instanceof Map) {
+    if (!(copy instanceof Map) || value.size !== copy.size) return false;
+    const entries = copy.entries();
+    for (const [key, item] of value) {
+      const [otherKey, otherItem] = entries.next().value!;
+      if (!sameValue(key, otherKey, seen) || !sameValue(item, otherItem, seen))
+        return false;
+    }
+    return true;
+  }
+  if (value instanceof Set) {
+    if (!(copy instanceof Set) || value.size !== copy.size) return false;
+    const items = copy.values();
+    for (const item of value)
+      if (!sameValue(item, items.next().value, seen)) return false;
+    return true;
+  }
+  switch (tag) {
+    case '[object Date]':
+    case '[object Boolean]':
+    case '[object Number]':
+    case '[object String]':
+    case '[object BigInt]':
+      return Object.is(value.valueOf(), copy.valueOf());
+    case '[object RegExp]':
+      return String(value) === String(copy);
+    case '[object Error]': {
+      const error = value as Error;
+      const other = copy as Error;
+      return (
+        error.name === other.name &&
+        error.message === other.message &&
+        error.stack === other.stack &&
+        sameValue(error.cause, other.cause, seen)
+      );
+    }
+  }
+  const keys = Object.keys(value);
+  const other = Object.keys(copy);
   if (keys.length !== other.length) return false;
   for (let index = 0; index < keys.length; index++) {
     const key = keys[index]!;
     if (
       key !== other[index] ||
       !sameValue(
-        (a as Record<string, unknown>)[key],
-        (b as Record<string, unknown>)[key],
+        (value as Record<string, unknown>)[key],
+        (copy as Record<string, unknown>)[key],
+        seen,
       )
     )
       return false;
@@ -36,10 +89,10 @@ export function sameValue(a: unknown, b: unknown): boolean {
   return true;
 }
 
-// Copies turn null-prototype objects into ordinary ones, as structuredClone does.
-function isPlain(value: object): boolean {
-  const prototype = Object.getPrototypeOf(value);
-  return prototype === Object.prototype || prototype === null;
+function bytes(value: ArrayBufferView | ArrayBuffer): Buffer {
+  return value instanceof ArrayBuffer
+    ? Buffer.from(value)
+    : Buffer.from(value.buffer, value.byteOffset, value.byteLength);
 }
 
 export function sameHistory(
@@ -47,17 +100,8 @@ export function sameHistory(
   snapshot: readonly ExtendedUIMessage[],
 ): boolean {
   if (history.length !== snapshot.length) return false;
-  for (let index = 0; index < history.length; index++) {
-    const message = history[index];
-    const copy = snapshot[index];
-    // Copies of non-plain values only round-trip through JSON, which is what
-    // detecting concurrent changes compared before snapshots became incremental.
-    if (
-      !sameValue(message, copy) &&
-      JSON.stringify(message) !== JSON.stringify(copy)
-    )
-      return false;
-  }
+  for (let index = 0; index < history.length; index++)
+    if (!sameValue(history[index], snapshot[index])) return false;
   return true;
 }
 

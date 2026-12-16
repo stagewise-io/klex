@@ -92,7 +92,7 @@ Only observable gauges carry the unbounded `klex.session.id` / `klex.session.par
 | `klex.interaction.queue.depth` | Observable gauge | `{update}` | none |
 | `klex.interaction.queue.overflow` | Counter | `{event}` | none |
 | `klex.realtime.session.active` | Observable gauge | `{session}` | none |
-| `klex.chat.history_preparation.duration` | Histogram | `ms` | `klex.history.stage`: `memory_loading` (memory annotation of the history window) or `transformation` (history copy, transformers, conversion, and context transformers); one sample per stage per successful chat step |
+| `klex.chat.history_preparation.duration` | Histogram | `ms` | `klex.history.stage`: `memory_loading` (memory annotation of the history window) or `transformation` (history copy, transformers, conversion, and context transformers); one sample each time a stage completes in a chat-step attempt, including attempts that later abort or fail |
 | `klex.session.active` | Observable gauge | `1` | advanced/debug: `1` while the session runtime state is `working`, otherwise `0`; session identity attributes |
 | `klex.session.runtime_state` | Observable gauge | `1` | advanced/debug: session identity and `klex.session.runtime.state` |
 | `klex.session.history.length` | Observable gauge | `{message}` | advanced/debug: session identity attributes |

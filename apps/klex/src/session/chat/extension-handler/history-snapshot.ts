@@ -1,11 +1,13 @@
+import { isDeepStrictEqual } from 'node:util';
+
 import type { ExtendedUIMessage } from '../message-types';
 import { cloneHistory } from '../utils/clone-history';
 
 /**
  * Structural equality for structured-cloneable history values: same keys in
  * the same order, including keys holding `undefined`. Null-prototype and
- * ordinary objects are both plain. Values other than plain objects and arrays
- * compare by their JSON form.
+ * ordinary objects are both plain. Other values compare deeply when their
+ * prototypes match; a class instance and its plain copy compare by JSON.
  */
 export function sameValue(a: unknown, b: unknown): boolean {
   if (a === b) return true;
@@ -18,13 +20,10 @@ export function sameValue(a: unknown, b: unknown): boolean {
     return true;
   }
   if (Array.isArray(b)) return false;
-  const plain = isPlain(a);
-  if (plain !== isPlain(b)) return false;
-  if (!plain)
-    return (
-      Object.getPrototypeOf(a) === Object.getPrototypeOf(b) &&
-      JSON.stringify(a) === JSON.stringify(b)
-    );
+  if (!isPlain(a) || !isPlain(b))
+    return Object.getPrototypeOf(a) === Object.getPrototypeOf(b)
+      ? isDeepStrictEqual(a, b)
+      : JSON.stringify(a) === JSON.stringify(b);
   const keys = Object.keys(a);
   const other = Object.keys(b);
   if (keys.length !== other.length) return false;

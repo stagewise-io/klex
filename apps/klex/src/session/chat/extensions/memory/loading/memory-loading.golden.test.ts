@@ -1,20 +1,23 @@
 import { createHash } from 'node:crypto';
 
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
   createRealisticSession,
   type RealisticSessionOptions,
 } from './realistic-session.fixture';
 
+const uuids = vi.hoisted(() => ({ counter: 0 }));
 vi.mock('node:crypto', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:crypto')>();
-  let counter = 0;
   return {
     ...actual,
     randomUUID: () =>
-      `00000000-0000-4000-8000-${String(++counter).padStart(12, '0')}`,
+      `00000000-0000-4000-8000-${String(++uuids.counter).padStart(12, '0')}`,
   };
+});
+beforeEach(() => {
+  uuids.counter = 0;
 });
 
 /**
@@ -34,7 +37,7 @@ const GOLDEN: Record<
   'tool-heavy session': {
     options: { seed: 2, entities: 160, skills: 20, toolOutputBytes: 4000 },
     steps: 45,
-    digest: 'fb09f054caa726eba901e399f2f09c30cddfd08ab5c3fba6c9f1e5f50cab70c0',
+    digest: '7408de46a7194f68fa8634f96559b7c689b4b9f874b3bfc9dbd523320ff99457',
   },
 };
 

@@ -1,87 +1,70 @@
+import { serialize } from 'node:v8';
+
 import type { ExtendedUIMessage } from '../message-types';
 import { cloneHistory } from '../utils/clone-history';
 
+type CompareOther = (value: object, copy: object) => boolean;
+
 /**
- * Whether `copy` equals a fresh `structuredClone` of `value`: plain objects
- * compare key by key in order, including keys holding `undefined`; built-in
- * types compare by the state structured cloning preserves; any other object
- * compares by its own enumerable properties, as its clone is a plain object.
+ * V8's serializer implements the structured clone algorithm, so a value and
+ * its clone serialize alike exactly when the clone still reflects the value.
+ * Host objects such as `Blob` serialize as opaque handles, which is no weaker
+ * than the JSON comparison this replaces.
  */
-export function sameValue(
+const serializedAlike: CompareOther = (value, copy) => {
+  try {
+    return serialize(value).equals(serialize(copy));
+  } catch {
+    return false;
+  }
+};
+
+const never: CompareOther = () => false;
+
+/**
+ * Whether `copy` equals a fresh `structuredClone` of `value`. Plain objects
+ * and arrays compare key by key in order, including keys holding `undefined`
+ * and array holes; other objects compare by their structured serialization.
+ */
+export function sameValue(value: unknown, copy: unknown): boolean {
+  return compare(value, copy, new Map(), serializedAlike);
+}
+
+function compare(
   value: unknown,
   copy: unknown,
-  seen = new Map<object, object>(),
+  seen: Map<object, object>,
+  other: CompareOther,
 ): boolean {
   if (value === copy) return true;
   if (typeof value !== 'object' || typeof copy !== 'object' || !value || !copy)
     return Number.isNaN(value) && Number.isNaN(copy);
   if (seen.get(value) === copy) return true;
   seen.set(value, copy);
-  const tag = Object.prototype.toString.call(value);
-  if (tag !== Object.prototype.toString.call(copy)) return false;
   if (Array.isArray(value)) {
     if (!Array.isArray(copy) || value.length !== copy.length) return false;
     for (let index = 0; index < value.length; index++)
       if (
         index in value !== index in copy ||
-        !sameValue(value[index], copy[index], seen)
+        !compare(value[index], copy[index], seen, other)
       )
         return false;
     return true;
   }
-  if (ArrayBuffer.isView(value) || value instanceof ArrayBuffer)
-    return (
-      Object.getPrototypeOf(value) === Object.getPrototypeOf(copy) &&
-      bytes(value).equals(bytes(copy as ArrayBufferView | ArrayBuffer))
-    );
-  if (value instanceof Map) {
-    if (!(copy instanceof Map) || value.size !== copy.size) return false;
-    const entries = copy.entries();
-    for (const [key, item] of value) {
-      const [otherKey, otherItem] = entries.next().value!;
-      if (!sameValue(key, otherKey, seen) || !sameValue(item, otherItem, seen))
-        return false;
-    }
-    return true;
-  }
-  if (value instanceof Set) {
-    if (!(copy instanceof Set) || value.size !== copy.size) return false;
-    const items = copy.values();
-    for (const item of value)
-      if (!sameValue(item, items.next().value, seen)) return false;
-    return true;
-  }
-  switch (tag) {
-    case '[object Date]':
-    case '[object Boolean]':
-    case '[object Number]':
-    case '[object String]':
-    case '[object BigInt]':
-      return Object.is(value.valueOf(), copy.valueOf());
-    case '[object RegExp]':
-      return String(value) === String(copy);
-    case '[object Error]': {
-      const error = value as Error;
-      const other = copy as Error;
-      return (
-        error.name === other.name &&
-        error.message === other.message &&
-        error.stack === other.stack &&
-        sameValue(error.cause, other.cause, seen)
-      );
-    }
-  }
+  if (!isPlain(value)) return other(value, copy);
+  if (Array.isArray(copy) || !isPlain(copy)) return false;
   const keys = Object.keys(value);
-  const other = Object.keys(copy);
-  if (keys.length !== other.length) return false;
+  const copyKeys = Object.keys(copy);
+  if (keys.length !== copyKeys.length) return false;
   for (let index = 0; index < keys.length; index++) {
     const key = keys[index]!;
     if (
-      key !== other[index] ||
-      !sameValue(
+      key !== copyKeys[index] ||
+      !compare(
         (value as Record<string, unknown>)[key],
         (copy as Record<string, unknown>)[key],
         seen,
+        other,
       )
     )
       return false;
@@ -89,10 +72,9 @@ export function sameValue(
   return true;
 }
 
-function bytes(value: ArrayBufferView | ArrayBuffer): Buffer {
-  return value instanceof ArrayBuffer
-    ? Buffer.from(value)
-    : Buffer.from(value.buffer, value.byteOffset, value.byteLength);
+function isPlain(value: object): boolean {
+  const prototype = Object.getPrototypeOf(value);
+  return prototype === Object.prototype || prototype === null;
 }
 
 export function sameHistory(
@@ -107,6 +89,8 @@ export function sameHistory(
 
 /**
  * Deep copy of `history` that reuses unchanged messages from `previous`.
+ * Only messages made of plain objects and arrays are reused; any other value
+ * may hold state no comparison can see, so its message is copied afresh.
  * Neither the copy nor `previous` may be handed to code that mutates them.
  */
 export function captureHistory(
@@ -116,7 +100,7 @@ export function captureHistory(
   const byId = new Map(previous.map((message) => [message.id, message]));
   return history.map((message) => {
     const reusable = byId.get(message.id);
-    return reusable && sameValue(message, reusable)
+    return reusable && compare(message, reusable, new Map(), never)
       ? reusable
       : cloneHistory(message);
   });

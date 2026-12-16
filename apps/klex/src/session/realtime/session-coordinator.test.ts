@@ -230,6 +230,78 @@ describe('realtime attachment coordinator', () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
+  it.each(['when-idle', 'interrupt'] as const)(
+    'holds %s Chat delivery until the proactive opening finishes',
+    async (delivery) => {
+      const h = await outbound();
+      const opening = Promise.withResolvers<void>();
+      const sendUpdate = h.processor.sendUpdate.bind(h.processor);
+      vi.spyOn(h.processor, 'sendUpdate').mockImplementation(async (update) => {
+        await sendUpdate(update);
+        await opening.promise;
+      });
+      const sendDelivery = vi.spyOn(h.processor, 'sendDelivery');
+      const publish = (eventId: string) =>
+        h.endpoint.publish({
+          callId: 'call',
+          eventId,
+          kind: 'context',
+          text: 'The project update is ready.',
+          delivery,
+        });
+      expect(publish('before-pickup')).toBe('accepted');
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(sendDelivery).not.toHaveBeenCalled();
+      await h.transport.addSource('callee');
+      expect(publish('during-grace')).toBe('accepted');
+      await vi.advanceTimersByTimeAsync(2499);
+      expect(sendDelivery).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(h.processor.receivedUpdates).toHaveLength(1);
+      expect(h.processor.receivedUpdates[0]?.event.context.content).toEqual([
+        {
+          type: 'text',
+          text: 'The callee picked up and has not spoken yet. Greet them briefly in the briefing language and explain why you called.',
+        },
+      ]);
+      expect(sendDelivery).not.toHaveBeenCalled();
+      opening.resolve();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(sendDelivery).toHaveBeenCalledTimes(2);
+      await h.coordinator.close();
+    },
+  );
+
+  it.each(['speech-started', 'user-transcript'] as const)(
+    'releases queued Chat delivery when %s cancels the opening',
+    async (type) => {
+      const h = await outbound();
+      const sendDelivery = vi.spyOn(h.processor, 'sendDelivery');
+      expect(
+        h.endpoint.publish({
+          callId: 'call',
+          eventId: 'queued',
+          kind: 'context',
+          text: 'The project update is ready.',
+          delivery: 'when-idle',
+        }),
+      ).toBe('accepted');
+      await h.transport.addSource('callee');
+      await vi.advanceTimersByTimeAsync(100);
+      expect(sendDelivery).not.toHaveBeenCalled();
+      await h.processor.emit(
+        type === 'speech-started'
+          ? { type }
+          : { type, eventId: 'hello', text: 'Hello' },
+      );
+      await vi.advanceTimersByTimeAsync(0);
+      expect(sendDelivery).toHaveBeenCalledOnce();
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(h.processor.receivedUpdates).toHaveLength(1);
+      await h.coordinator.close();
+    },
+  );
+
   it.each<RealtimeModelEvent>([
     { type: 'speech-started' },
     { type: 'user-transcript', eventId: 'hi', text: 'Hi' },

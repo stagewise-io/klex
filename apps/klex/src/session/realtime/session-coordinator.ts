@@ -483,13 +483,17 @@ class RealtimeSessionCoordinatorModule implements RealtimeSessionCoordinator {
           content: [
             {
               type: 'text',
-              text: 'Voice call connected. Participants can hear you now.',
+              text: proactive
+                ? 'The callee picked up and has not spoken yet. Greet them briefly in the briefing language and explain why you called.'
+                : 'Voice call connected. Participants can hear you now.',
             },
           ],
         },
       },
     };
-    if (proactive) this.scheduleOpening(session, processor, opening);
+    const openingDone = proactive
+      ? this.scheduleOpening(session, processor, opening)
+      : undefined;
     const modelEventTask = this.consumeModelEvents(session, lease, processor);
     session.modelEventTask = modelEventTask;
     session.tasks.push(
@@ -518,7 +522,9 @@ class RealtimeSessionCoordinatorModule implements RealtimeSessionCoordinator {
     if (!proactive) await processor.sendUpdate(opening);
     session.tasks.push(
       this.forwardMcpEvents(session, processor),
-      this.forwardUpdates(session, lease, processor),
+      openingDone
+        ? openingDone.then(() => this.forwardUpdates(session, lease, processor))
+        : this.forwardUpdates(session, lease, processor),
     );
     this.deps.logger.info(
       {
@@ -537,13 +543,15 @@ class RealtimeSessionCoordinatorModule implements RealtimeSessionCoordinator {
     session: ActiveRealtimeSession,
     processor: RealtimeModelSession,
     update: InteractionUpdateEnvelope,
-  ): void {
+  ): Promise<void> {
+    const { promise: openingDone, resolve } = Promise.withResolvers<void>();
     let timer: ReturnType<typeof setTimeout>;
     const cancel = () => {
       clearTimeout(timer);
       session.pickup = undefined;
       session.cancelOpening = undefined;
       session.controller.signal.removeEventListener('abort', cancel);
+      resolve();
     };
     session.cancelOpening = cancel;
     session.controller.signal.addEventListener('abort', cancel, { once: true });
@@ -551,18 +559,24 @@ class RealtimeSessionCoordinatorModule implements RealtimeSessionCoordinator {
       clearTimeout(timer);
       session.pickup = undefined;
       timer = setTimeout(() => {
-        cancel();
-        if (session.finish || session.controller.signal.aborted) return;
-        void processor.sendUpdate(update).catch((error: unknown) => {
-          if (!session.finish && !session.controller.signal.aborted)
-            this.failSession(session, error, 'Realtime opening failed');
-        });
+        void (async () => {
+          try {
+            if (!session.finish && !session.controller.signal.aborted)
+              await processor.sendUpdate(update);
+          } catch (error) {
+            if (!session.finish && !session.controller.signal.aborted)
+              this.failSession(session, error, 'Realtime opening failed');
+          } finally {
+            cancel();
+          }
+        })();
       }, this.deps.proactiveOpeningGraceMs);
     };
     timer = setTimeout(
       () => session.pickup?.(),
       this.deps.proactivePickupTimeoutMs,
     );
+    return openingDone;
   }
 
   private async acquireLease(

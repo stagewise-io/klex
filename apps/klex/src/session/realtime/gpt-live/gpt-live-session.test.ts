@@ -147,6 +147,8 @@ describe('GPT-Live client delegation', () => {
 
   it('opens an unseeded proactive call through a delayed commentary append', async () => {
     const { socket, session, finish } = await setup();
+    const instruction =
+      'The callee picked up and has not spoken yet. Greet them briefly in the briefing language and explain why you called.';
     expect(JSON.parse(socket.sent[0]!).session.input).not.toContainEqual(
       expect.objectContaining({
         content: [{ type: 'input_text', text: 'Hi' }],
@@ -164,14 +166,15 @@ describe('GPT-Live client delegation', () => {
         context: {
           sourceEnv: 'realtime',
           metadata: { kind: 'realtime-proactive-opening' },
-          content: [],
+          content: [{ type: 'text', text: instruction }],
         },
       },
     });
     await vi.waitFor(() =>
-      expect(JSON.parse(socket.sent.at(-1)!).type).toBe(
-        'session.commentary.append',
-      ),
+      expect(JSON.parse(socket.sent.at(-1)!)).toMatchObject({
+        type: 'session.commentary.append',
+        content: instruction,
+      }),
     );
     socket.message({
       type: 'session.commentary.appended',

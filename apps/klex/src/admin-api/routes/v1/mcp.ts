@@ -173,7 +173,9 @@ export function createMcpServer(
       return c.json(serverListResponse(deps.mcp), 201);
     } catch (error) {
       if (error instanceof ConfigValidationError) {
-        return c.json({ error: error.message, code: 'server_exists' }, 409);
+        if (error.code === 'already_exists')
+          return c.json({ error: error.message, code: 'server_exists' }, 409);
+        return c.json({ error: error.message, code: 'invalid_config' }, 400);
       }
       deps.logger.error({ error }, 'MCP server create failed');
       return c.json(
@@ -370,7 +372,10 @@ export function deleteMcpServer(
       await deps.mcp.removeServer(name);
       return c.json(serverListResponse(deps.mcp), 200);
     } catch (error) {
-      if (error instanceof ConfigValidationError) {
+      if (
+        error instanceof ConfigValidationError &&
+        error.code === 'not_found'
+      ) {
         return c.json({ error: error.message, code: 'server_not_found' }, 404);
       }
       deps.logger.error({ error }, 'MCP server delete failed');

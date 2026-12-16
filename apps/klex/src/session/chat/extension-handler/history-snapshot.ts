@@ -3,6 +3,9 @@ import { serialize } from 'node:v8';
 import type { ExtendedUIMessage } from '../message-types';
 import { cloneHistory } from '../utils/clone-history';
 
+/** Objects paired so far, so shared and cyclic references must line up. */
+type Pairs = { forward: Map<object, object>; backward: Map<object, object> };
+
 type CompareOther = (value: object, copy: object) => boolean;
 
 /**
@@ -27,20 +30,23 @@ const never: CompareOther = () => false;
  * and array holes; other objects compare by their structured serialization.
  */
 export function sameValue(value: unknown, copy: unknown): boolean {
-  return compare(value, copy, new Map(), serializedAlike);
+  return compare(value, copy, pairs(), serializedAlike);
 }
 
 function compare(
   value: unknown,
   copy: unknown,
-  seen: Map<object, object>,
+  seen: Pairs,
   other: CompareOther,
 ): boolean {
   if (value === copy) return true;
   if (typeof value !== 'object' || typeof copy !== 'object' || !value || !copy)
     return Number.isNaN(value) && Number.isNaN(copy);
-  if (seen.get(value) === copy) return true;
-  seen.set(value, copy);
+  const paired = seen.forward.get(value);
+  const pairedBack = seen.backward.get(copy);
+  if (paired || pairedBack) return paired === copy && pairedBack === value;
+  seen.forward.set(value, copy);
+  seen.backward.set(copy, value);
   if (Array.isArray(value)) {
     if (!Array.isArray(copy) || value.length !== copy.length) return false;
     for (let index = 0; index < value.length; index++)
@@ -72,6 +78,10 @@ function compare(
   return true;
 }
 
+function pairs(): Pairs {
+  return { forward: new Map(), backward: new Map() };
+}
+
 function isPlain(value: object): boolean {
   const prototype = Object.getPrototypeOf(value);
   return prototype === Object.prototype || prototype === null;
@@ -100,7 +110,7 @@ export function captureHistory(
   const byId = new Map(previous.map((message) => [message.id, message]));
   return history.map((message) => {
     const reusable = byId.get(message.id);
-    return reusable && compare(message, reusable, new Map(), never)
+    return reusable && compare(message, reusable, pairs(), never)
       ? reusable
       : cloneHistory(message);
   });

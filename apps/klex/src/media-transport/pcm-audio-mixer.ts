@@ -393,20 +393,27 @@ class PcmAudioMixerModule implements PcmAudioMixer {
       0,
       this.sourceBufferSamples - TRIM_HYSTERESIS_SAMPLES,
     );
+    const keep = new Array<boolean>(frameCount);
     let trimmedFrames = 0;
-    const kept: Int16Array[] = [];
     for (let frame = 0; frame < frameCount; frame += 1) {
-      const start = frame * FRAME_SAMPLES;
-      const trim =
+      keep[frame] = !(
         samples.length - trimmedFrames * FRAME_SAMPLES > target &&
-        isInsidePause(silent, frame);
-      if (trim) trimmedFrames += 1;
-      else kept.push(samples.subarray(start, start + FRAME_SAMPLES));
+        isInsidePause(silent, frame)
+      );
+      if (!keep[frame]) trimmedFrames += 1;
     }
-    kept.push(samples.subarray(frameCount * FRAME_SAMPLES));
     const trimmed = trimmedFrames * FRAME_SAMPLES;
+    const kept = new Int16Array(samples.length - trimmed);
+    let written = 0;
+    for (let frame = 0; frame < frameCount; frame += 1) {
+      if (!keep[frame]) continue;
+      const start = frame * FRAME_SAMPLES;
+      kept.set(samples.subarray(start, start + FRAME_SAMPLES), written);
+      written += FRAME_SAMPLES;
+    }
+    kept.set(samples.subarray(frameCount * FRAME_SAMPLES), written);
     state.chunks.length = 0;
-    for (const part of kept) if (part.length > 0) state.chunks.push(part);
+    if (kept.length > 0) state.chunks.push(kept);
     state.chunkOffset = 0;
     state.bufferedSamples = samples.length - trimmed;
     this.trimmedSamples += trimmed;

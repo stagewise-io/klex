@@ -48,6 +48,24 @@ describe('sameValue', () => {
     expect(sameValue(value, structuredClone(value))).toBe(true);
   });
 
+  it('requires shared and cyclic references to line up', () => {
+    const shared = { a: 1 };
+    expect(sameValue([shared, shared], [{ a: 1 }, { a: 1 }])).toBe(false);
+    const copyShared = { a: 1 };
+    expect(sameValue([{ a: 1 }, { a: 1 }], [copyShared, copyShared])).toBe(
+      false,
+    );
+    expect(sameValue([shared, shared], [copyShared, copyShared])).toBe(true);
+
+    const self: Record<string, unknown> = {};
+    self.next = self;
+    const first: Record<string, unknown> = {};
+    const second: Record<string, unknown> = { next: first };
+    first.next = second;
+    expect(sameValue(self, first)).toBe(false);
+    expect(sameValue(first, self)).toBe(false);
+  });
+
   it('accepts clones that normalize or drop state', () => {
     class Tagged {
       a = 1;

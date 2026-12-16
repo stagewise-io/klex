@@ -1,6 +1,5 @@
 import {
   DEFAULT_GLIDE,
-  Klex,
   type KlexActivity,
   type KlexHandle,
   popTransition,
@@ -18,6 +17,7 @@ import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 
 import { heroLooks } from '../../bot-looks';
+import { SpotlitKlex } from '../../mascot-spotlight';
 
 const names = {
   monica: 'Monica',
@@ -175,7 +175,8 @@ function Actor({
       style={{ visibility: 'hidden' }}
       aria-hidden="true"
     >
-      <Klex
+      <SpotlitKlex
+        host={frame}
         ref={klex}
         name={names[bot]}
         {...heroLooks[bot]}

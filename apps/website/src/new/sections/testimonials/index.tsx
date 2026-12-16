@@ -131,51 +131,55 @@ function Testimonial({
 }
 
 export function Testimonials() {
-  const track = useRef<HTMLUListElement>(null);
+  const track = useRef<HTMLDivElement>(null);
+  const list = useRef<HTMLUListElement>(null);
   const [copyCount, setCopyCount] = useState(initialCopies);
   const copies = Array.from({ length: copyCount }, (_, copy) => copy);
   const realCopy = Math.floor(copyCount / 2);
   useEffect(() => {
-    const element = track.current;
-    if (!element) return;
+    const scroller = track.current;
+    const items = list.current;
+    if (!scroller || !items) return;
     const dispose = loopCarousel(
-      element,
+      scroller,
+      items,
       testimonials.length,
       'var(--page-inline)',
     );
     const grow = () =>
       setCopyCount((count) =>
-        Math.max(count, copiesNeeded(element, testimonials.length)),
+        Math.max(count, copiesNeeded(scroller, items, testimonials.length)),
       );
     const resize = new ResizeObserver(grow);
-    resize.observe(element);
+    resize.observe(scroller);
     return () => {
       resize.disconnect();
       dispose();
     };
   }, []);
   return (
-    <ul
-      ref={track}
-      className="new-testimonials-track"
-      aria-label={t('What customers say about their Klex Bots')}
-      // biome-ignore lint/a11y/noNoninteractiveTabindex: the scroller needs focus for arrow-key scrolling.
-      tabIndex={0}
-    >
-      {/* Only the middle copy is exposed; the others let the loop wrap invisibly. */}
-      {copies.flatMap((copy) =>
-        testimonials.map((testimonial) => (
-          <li
-            className="new-testimonials-item"
-            key={`${copy}-${testimonial.bot}`}
-            aria-hidden={copy === realCopy ? undefined : true}
-            inert={copy !== realCopy}
-          >
-            <Testimonial testimonial={testimonial} />
-          </li>
-        )),
-      )}
-    </ul>
+    // biome-ignore lint/a11y/noNoninteractiveTabindex: the scroller needs focus for arrow-key scrolling.
+    <div ref={track} className="new-testimonials-track" tabIndex={0}>
+      <ul
+        ref={list}
+        className="new-testimonials-list"
+        aria-label={t('What customers say about their Klex Bots')}
+      >
+        {/* Only the middle copy is exposed; the others let the loop wrap invisibly. */}
+        {copies.flatMap((copy) =>
+          testimonials.map((testimonial) => (
+            <li
+              className="new-testimonials-item"
+              key={`${copy}-${testimonial.bot}`}
+              aria-hidden={copy === realCopy ? undefined : true}
+              inert={copy !== realCopy}
+            >
+              <Testimonial testimonial={testimonial} />
+            </li>
+          )),
+        )}
+      </ul>
+    </div>
   );
 }
 

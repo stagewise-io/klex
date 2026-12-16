@@ -10,13 +10,8 @@
 /* The loop scrolls by scrollLeft, which is negative in RTL. */
 .new-testimonials-track {
   direction: ltr;
-  display: flex;
-  gap: 1rem;
-  margin: 0;
-  padding: 0.25rem 0;
   overflow-x: auto;
   overscroll-behavior-x: contain;
-  list-style: none;
   scrollbar-width: none;
   mask: linear-gradient(
     to right,
@@ -38,6 +33,16 @@
 
 .new-testimonials-track[data-dragging] {
   user-select: none;
+}
+
+/* The drift translates the list on the compositor, a copy at a time. */
+.new-testimonials-list {
+  display: flex;
+  gap: 1rem;
+  width: max-content;
+  margin: 0;
+  padding: 0.25rem 0;
+  list-style: none;
 }
 
 .new-testimonials-track img {

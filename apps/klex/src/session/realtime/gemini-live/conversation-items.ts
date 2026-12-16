@@ -19,6 +19,45 @@ export interface GeminiContentTurn {
   readonly parts: readonly GeminiPart[];
 }
 
+/**
+ * `gemini-live-1` rejects `role: "model"` turns in `clientContent` on
+ * `BidiGenerateContent`, so its history has to arrive as user-role text.
+ * See https://ai.google.dev/gemini-api/docs/models/gemini-live-1#limitations.
+ */
+export function acceptsModelTurns(modelId: string): boolean {
+  return !/^gemini-live-1(?:-|$)/i.test(
+    modelId.replace(/^(?:models|google)\//i, ''),
+  );
+}
+
+/**
+ * Rewrites turns as user-role text. Function calls and responses become text
+ * too, since a response without its model-role call has nothing to answer.
+ */
+export function toUserTextTurns(
+  turns: readonly GeminiContentTurn[],
+): GeminiContentTurn[] {
+  return turns.map((turn) => {
+    const text = turn.parts
+      .map((part) => {
+        if (part.functionCall)
+          return `[Assistant tool call]: ${JSON.stringify({
+            name: part.functionCall.name,
+            args: part.functionCall.args,
+          })}`;
+        if (part.functionResponse)
+          return `[Tool result]: ${JSON.stringify({
+            name: part.functionResponse.name,
+            response: part.functionResponse.response,
+          })}`;
+        const value = part.text ?? '';
+        return turn.role === 'model' ? `[Assistant]:\n${value}` : value;
+      })
+      .join('\n');
+    return { role: 'user', parts: [{ text }] };
+  });
+}
+
 function collectText(content: ModelMessage['content']): string {
   if (typeof content === 'string') return content;
   if (!Array.isArray(content)) return '';

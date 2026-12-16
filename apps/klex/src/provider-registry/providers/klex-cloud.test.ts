@@ -252,6 +252,8 @@ describe('Klex Cloud routing', () => {
   });
 
   it.each([
+    'gemini-live-1',
+    'google/gemini-live-1',
     'gemini-3.8-live',
     'google/gemini-3.1-flash-live-preview',
     'gemini-2.5-flash-native-audio-preview-12-2025',

@@ -22,6 +22,7 @@ import { parseGeminiLiveServerEvents } from './wire-events';
 
 interface WireMessage {
   readonly setup?: {
+    readonly model?: string;
     readonly sessionResumption?: unknown;
     readonly contextWindowCompression?: unknown;
     readonly tools?: readonly {
@@ -150,13 +151,17 @@ const handleUpdate = (newHandle: string) => ({
 });
 
 async function start(
-  options: { debug?: GeminiLiveDebugOptions; video?: boolean } = {},
+  options: {
+    debug?: GeminiLiveDebugOptions;
+    video?: boolean;
+    modelId?: string;
+  } = {},
 ) {
   const sockets: FakeGeminiSocket[] = [];
   const factory = createGeminiLiveProcessorFactory({
     logging,
     config: {
-      modelId: 'gemini-3.8-live',
+      modelId: options.modelId ?? 'gemini-3.8-live',
       apiKey: 'test-google-key',
       websocketUrl: 'wss://example.test/gemini-live',
     },
@@ -1168,6 +1173,33 @@ describe('Gemini live session durability', () => {
       expect.objectContaining({ outcome: 'fresh' }),
       'Gemini live session restarted without resumption',
     );
+  });
+
+  it('reseeds a fresh gemini-live-1 session with user-role history only', async () => {
+    const { sockets, processor } = await start({ modelId: 'gemini-live-1' });
+    processorUnderTest = processor;
+    const first = sockets[0] as FakeGeminiSocket;
+    first.message({
+      serverContent: { inputTranscription: { text: 'What is the weather?' } },
+    });
+    first.message({
+      serverContent: {
+        outputTranscription: { text: 'Sunny in Berlin.' },
+        turnComplete: true,
+      },
+    });
+    first.drop();
+
+    const second = await nextSocket(sockets, 1);
+    second.open();
+    expect(second.setup.model).toBe('models/gemini-live-1');
+    second.message({ setupComplete: {} });
+    const seed = second.after(1).filter((message) => message.clientContent);
+    expect(seed.flatMap((message) => message.clientContent?.turns)).toEqual([
+      { role: 'user', parts: [{ text: 'Earlier canonical message' }] },
+      { role: 'user', parts: [{ text: 'What is the weather?' }] },
+      { role: 'user', parts: [{ text: '[Assistant]:\nSunny in Berlin.' }] },
+    ]);
   });
 
   it('completes a pending request after gap audio when starting fresh', async () => {

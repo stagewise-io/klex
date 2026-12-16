@@ -60,8 +60,8 @@ interface SourceState {
   iterator: AsyncIterator<AudioFrame>;
   chunkOffset: number;
   bufferedSamples: number;
-  /** Buffer size that triggers the next silence scan while over the bound. */
-  trimRescanAt: number;
+  /** Audio still to arrive before the next silence scan while over the bound. */
+  trimRescanAfter: number;
   ended: boolean;
 }
 
@@ -176,7 +176,7 @@ class PcmAudioMixerModule implements PcmAudioMixer {
       iterator: source.readable[Symbol.asyncIterator](),
       chunkOffset: 0,
       bufferedSamples: 0,
-      trimRescanAt: 0,
+      trimRescanAfter: 0,
       ended: false,
     };
     this.sources.add(state);
@@ -213,9 +213,14 @@ class PcmAudioMixerModule implements PcmAudioMixer {
       if (this.settled) throw new Error('PCM audio mixer is closed');
       state.chunks.push(samples);
       state.bufferedSamples += samples.length;
+      state.trimRescanAfter = Math.max(
+        0,
+        state.trimRescanAfter - samples.length,
+      );
       if (
         state.bufferedSamples > this.sourceBufferSamples &&
-        state.bufferedSamples >= state.trimRescanAt
+        state.trimRescanAfter === 0 &&
+        !this.otherSourceBuffered(state)
       )
         this.trimSilence(state);
       const excess = state.bufferedSamples - this.maxSourceBufferSamples;
@@ -323,7 +328,7 @@ class PcmAudioMixerModule implements PcmAudioMixer {
         mixed[index] = (mixed[index] ?? 0) + this.shiftSample(state);
       contributed = contributed || count > 0;
       if (state.bufferedSamples <= this.sourceBufferSamples)
-        state.trimRescanAt = 0;
+        state.trimRescanAfter = 0;
       this.releaseSpace(state);
     }
     this.removeDrainedSources();
@@ -403,10 +408,20 @@ class PcmAudioMixerModule implements PcmAudioMixer {
     state.chunkOffset = 0;
     state.bufferedSamples = samples.length - trimmed;
     this.trimmedSamples += trimmed;
-    state.trimRescanAt =
+    state.trimRescanAfter =
       state.bufferedSamples > this.sourceBufferSamples
-        ? state.bufferedSamples + TRIM_HYSTERESIS_SAMPLES
+        ? TRIM_HYSTERESIS_SAMPLES
         : 0;
+  }
+
+  /**
+   * Sources are mixed by buffer position, so trimming one of several
+   * buffered sources would shift its speech against the others.
+   */
+  private otherSourceBuffered(state: SourceState): boolean {
+    for (const other of this.sources)
+      if (other !== state && other.bufferedSamples > 0) return true;
+    return false;
   }
 
   private takeBuffered(state: SourceState): Int16Array {

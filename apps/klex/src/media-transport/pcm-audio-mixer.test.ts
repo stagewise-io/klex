@@ -382,6 +382,53 @@ describe('PCM audio mixer', () => {
     await mixer.close();
   });
 
+  it('still trims pauses that arrive after the memory bound is reached', async () => {
+    const mixer = createPcmAudioMixer({
+      sourceBufferMs: 100,
+      maxSourceBufferMs: 400,
+    });
+    const input = source('caller', 64);
+    await mixer.audioInputs.attach(input);
+    for (let index = 0; index < 30; index += 1)
+      await input.push(constantFrame(5_000));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(mixer.stats()).toMatchObject({
+      trimmedSilenceMs: 0,
+      droppedMs: 200,
+    });
+
+    for (let index = 0; index < 10; index += 1)
+      await input.push(constantFrame(0));
+    await input.push(constantFrame(5_000));
+    await input.push(constantFrame(5_000));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(mixer.stats().trimmedSilenceMs).toBeGreaterThan(0);
+    await mixer.close();
+  });
+
+  it('does not trim one of several buffered sources', async () => {
+    const mixer = createPcmAudioMixer({
+      sourceBufferMs: 100,
+      maxSourceBufferMs: 1_000,
+    });
+    const first = source('first', 64);
+    const second = source('second', 64);
+    await mixer.audioInputs.attach(first);
+    await mixer.audioInputs.attach(second);
+    for (let index = 0; index < 20; index += 1) {
+      const value = index < 2 || index >= 18 ? 5_000 : 0;
+      await first.push(constantFrame(value));
+      await second.push(constantFrame(value));
+    }
+    await vi.advanceTimersByTimeAsync(0);
+    expect(mixer.stats()).toEqual({
+      backlogMs: 400,
+      trimmedSilenceMs: 0,
+      droppedMs: 0,
+    });
+    await mixer.close();
+  });
+
   it('drops the oldest source audio only at the memory bound', async () => {
     const mixer = createPcmAudioMixer({
       sourceBufferMs: 100,

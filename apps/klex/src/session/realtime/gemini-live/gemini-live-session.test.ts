@@ -12,6 +12,11 @@ import {
   appendExternalInteractionContext,
   type PreparedInferenceContext,
 } from '@/session/interaction';
+import {
+  type RealtimeInterruption,
+  setRealtimeInterruptionRecorder,
+  setTelemetryActivityEnabled,
+} from '@/telemetry-metrics';
 
 import voiceSystemPrompt from '../system-prompt.md';
 import { toGeminiContentTurns } from './conversation-items';
@@ -630,6 +635,43 @@ describe('Gemini live processor', () => {
     });
 
     await processor.close();
+  });
+
+  it('records interruptions with the model audio they discard', async () => {
+    const interruptions: RealtimeInterruption[] = [];
+    setTelemetryActivityEnabled(true);
+    setRealtimeInterruptionRecorder((interruption) =>
+      interruptions.push(interruption),
+    );
+    try {
+      const { socket, processor } = await activate();
+      // 300 ms of 24 kHz audio; the output queue takes one 20 ms frame.
+      const audio24 = Buffer.alloc(7_200 * 2, 2).toString('base64');
+      socket.message({
+        serverContent: {
+          modelTurn: {
+            parts: [
+              {
+                inlineData: { mimeType: 'audio/pcm;rate=24000', data: audio24 },
+              },
+            ],
+          },
+        },
+      });
+      const output = processor.audioOutput[Symbol.asyncIterator]();
+      await output.next();
+      socket.message({ serverContent: { interrupted: true } });
+      socket.message({ serverContent: { interrupted: true } });
+
+      expect(interruptions).toEqual([
+        { provider: 'gemini', discardedMs: 280 },
+        { provider: 'gemini', discardedMs: 0 },
+      ]);
+      await processor.close();
+    } finally {
+      setRealtimeInterruptionRecorder(null);
+      setTelemetryActivityEnabled(false);
+    }
   });
 
   it('commits only the spoken greeting after a thought part', async () => {

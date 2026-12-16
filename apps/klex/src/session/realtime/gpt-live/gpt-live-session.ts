@@ -225,6 +225,8 @@ class GPTLiveSession implements RealtimeModelSession {
       provider: 'gpt-live',
       mixer: this.inputMixer,
       playout: this.outputPlayout,
+      logger: this.logger,
+      span: this.span,
       until: this.closed,
     });
     if (signal.aborted) this.handleAbort();

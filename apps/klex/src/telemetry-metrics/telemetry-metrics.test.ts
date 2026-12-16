@@ -8,6 +8,7 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   interactionQueueOverflowed,
   recordRealtimeAudio,
+  recordRealtimeInterruption,
   recordTransportAudioDiscarded,
 } from './activity';
 import { createTelemetryMetrics } from './telemetry-metrics';
@@ -597,11 +598,13 @@ describe('TelemetryMetrics', () => {
     recordRealtimeAudio({
       provider: 'gpt-live',
       inputBacklogMs: 20,
+      inputTrimmedMs: 80,
       inputDroppedMs: 40,
       outputBufferedMs: 300,
       outputTrimmedMs: 60,
       outputUnderruns: 1,
     });
+    recordRealtimeInterruption({ provider: 'gemini', discardedMs: 1_200 });
     recordTransportAudioDiscarded(20);
     metrics.recordModelCall({
       inputTokens: 1,
@@ -634,6 +637,7 @@ describe('TelemetryMetrics', () => {
       ['klex.realtime.audio.output.buffered', 'ms'],
       ['klex.realtime.audio.discarded', 'ms'],
       ['klex.realtime.audio.output.underruns', '{underrun}'],
+      ['klex.realtime.audio.output.interruptions', '{interruption}'],
       ['klex.process.memory.rss', 'By'],
       ['klex.process.cpu.utilization.distribution', '1'],
     ]);
@@ -671,6 +675,7 @@ describe('TelemetryMetrics', () => {
       ['klex.realtime.audio.output.buffered', DataPointType.HISTOGRAM],
       ['klex.realtime.audio.discarded', DataPointType.SUM],
       ['klex.realtime.audio.output.underruns', DataPointType.SUM],
+      ['klex.realtime.audio.output.interruptions', DataPointType.SUM],
       ['klex.process.memory.rss', DataPointType.HISTOGRAM],
       ['klex.process.cpu.utilization.distribution', DataPointType.HISTOGRAM],
     ]);
@@ -685,7 +690,20 @@ describe('TelemetryMetrics', () => {
           ),
       ),
     );
-    expect(discardedStages).toEqual(new Set(['mixer', 'playout', 'transport']));
+    expect(discardedStages).toEqual(
+      new Set(['mixer', 'playout', 'transport', 'interrupt']),
+    );
+    const inputContent = new Set(
+      metricsNamed(exporter, 'klex.realtime.audio.discarded').flatMap(
+        (metric) =>
+          (metric.dataPoints ?? []).flatMap((point) =>
+            point.attributes?.['klex.realtime.audio.stage'] === 'mixer'
+              ? [point.attributes['klex.realtime.audio.content']]
+              : [],
+          ),
+      ),
+    );
+    expect(inputContent).toEqual(new Set(['silence', 'any']));
     await metrics.close();
     vi.useRealTimers();
   });

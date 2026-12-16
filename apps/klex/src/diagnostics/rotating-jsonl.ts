@@ -69,11 +69,16 @@ export class RotatingJsonlFile {
       bytes = Buffer.byteLength(line);
       if (bytes > this.options.maxLineBytes) return this.drop();
     }
-    if (this.pendingBytes + bytes > this.maxPendingBytes) return this.drop();
-    if (this.unreportedDrops > 0 && this.options.droppedNotice) {
-      const notice = `${JSON.stringify(this.options.droppedNotice(this.unreportedDrops))}\n`;
+    const notice =
+      this.unreportedDrops > 0 && this.options.droppedNotice
+        ? `${JSON.stringify(this.options.droppedNotice(this.unreportedDrops))}\n`
+        : '';
+    const noticeBytes = Buffer.byteLength(notice);
+    if (this.pendingBytes + noticeBytes + bytes > this.maxPendingBytes)
+      return this.drop();
+    if (notice) {
       this.pending.push(notice);
-      this.pendingBytes += Buffer.byteLength(notice);
+      this.pendingBytes += noticeBytes;
     }
     this.unreportedDrops = 0;
     this.pending.push(line);

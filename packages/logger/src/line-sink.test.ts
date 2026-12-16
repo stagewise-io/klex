@@ -291,9 +291,10 @@ describe('createAsyncLineSink', () => {
     child.stderr.on('data', (chunk) => {
       stderr += String(chunk);
     });
-    const code = await new Promise<number | null>((resolve) =>
-      child.on('exit', resolve),
-    );
+    const [code] = await Promise.all([
+      new Promise<number | null>((resolve) => child.on('exit', resolve)),
+      new Promise<void>((resolve) => child.stderr.on('end', resolve)),
+    ]);
     child.stdout.destroy();
 
     expect(code).toBe(0);
@@ -351,6 +352,16 @@ describe('createLogger console output', () => {
     expect(lines[0]).toContain('Careful');
     expect(lines[0]).toContain('WARN');
     expect(flush).toHaveBeenCalled();
+  });
+
+  it('routes JSON lines through the sink', () => {
+    const { lines, consoleSink } = captureSink();
+    const logger = createLogger({ name: 'klex', type: 'json', consoleSink });
+
+    logger.info({ count: 2 }, 'Ready');
+
+    expect(lines).toHaveLength(1);
+    expect(JSON.parse(lines[0] as string)).toMatchObject({ count: 2 });
   });
 
   it('writes nothing when console output is off', () => {

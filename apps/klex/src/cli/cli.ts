@@ -324,7 +324,18 @@ export function agentRestartArgs(argv: string[]): string[] {
 }
 
 function printHelp(): void {
-  const logger = createLogger({ name: 'klex', verbose: true });
+  const logger = createLogger({
+    name: 'klex',
+    verbose: true,
+    // process.exit() follows immediately; the async sink would race it.
+    consoleSink: {
+      write: (line) => {
+        console.log(line);
+        return true;
+      },
+      flush: async () => undefined,
+    },
+  });
   logger.info(
     `
 Klex Bot v${KLEX_VERSION}

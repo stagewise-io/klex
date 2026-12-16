@@ -23,6 +23,8 @@ export interface RotatingJsonlOptions {
   oversized: (entry: unknown, bytes: number) => unknown;
   /** Unwritten lines beyond this are dropped instead of buffered; at least 1 MiB by default. */
   maxPendingBytes?: number;
+  /** Entry appended ahead of the next accepted line after `count` drops. */
+  droppedNotice?: (count: number) => unknown;
   onError?: (error: unknown) => void;
 }
 
@@ -46,6 +48,8 @@ export class RotatingJsonlFile {
   private chain: Promise<void> = Promise.resolve();
   private scheduled = false;
   private closed = false;
+  private droppedLines = 0;
+  private unreportedDrops = 0;
 
   constructor(private readonly options: RotatingJsonlOptions) {
     this.previousPath = rotatedPath(options.path);
@@ -55,17 +59,23 @@ export class RotatingJsonlFile {
 
   /** Returns false when the line was dropped. */
   append(entry: unknown): boolean {
-    if (this.closed) return false;
+    if (this.closed) return this.drop();
     let line = `${JSON.stringify(entry)}\n`;
     let bytes = Buffer.byteLength(line);
     if (bytes > this.options.maxLineBytes) {
       const replacement = this.options.oversized(entry, bytes);
-      if (replacement === undefined) return false;
+      if (replacement === undefined) return this.drop();
       line = `${JSON.stringify(replacement)}\n`;
       bytes = Buffer.byteLength(line);
-      if (bytes > this.options.maxLineBytes) return false;
+      if (bytes > this.options.maxLineBytes) return this.drop();
     }
-    if (this.pendingBytes + bytes > this.maxPendingBytes) return false;
+    if (this.pendingBytes + bytes > this.maxPendingBytes) return this.drop();
+    if (this.unreportedDrops > 0 && this.options.droppedNotice) {
+      const notice = `${JSON.stringify(this.options.droppedNotice(this.unreportedDrops))}\n`;
+      this.pending.push(notice);
+      this.pendingBytes += Buffer.byteLength(notice);
+    }
+    this.unreportedDrops = 0;
     this.pending.push(line);
     this.pendingBytes += bytes;
     if (this.scheduled) return true;
@@ -76,6 +86,17 @@ export class RotatingJsonlFile {
       this.enqueue(() => this.drain()).catch(() => undefined);
     });
     return true;
+  }
+
+  /** Lines discarded because they were too large, the buffer was full, or the file was closed. */
+  get dropped(): number {
+    return this.droppedLines;
+  }
+
+  private drop(): false {
+    this.droppedLines += 1;
+    this.unreportedDrops += 1;
+    return false;
   }
 
   /** Resolves once every line appended so far is on disk. */
@@ -97,7 +118,10 @@ export class RotatingJsonlFile {
     if (this.closed) return;
     this.closed = true;
     await this.flush().catch(() => undefined);
-    await this.enqueue(async () => this.take(this.pending.length));
+    await this.enqueue(async () => {
+      this.droppedLines += this.pending.length;
+      this.take(this.pending.length);
+    });
   }
 
   private enqueue(task: () => Promise<void>): Promise<void> {

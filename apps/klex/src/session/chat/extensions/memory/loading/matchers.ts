@@ -139,6 +139,30 @@ export function project(message: ExtendedUIMessage): Projection {
   result.text = result.text.map(normalize);
   return result;
 }
+const projectionHashes = new WeakMap<Projection, string>();
+/** Content hash of a projection; projections are immutable once built. */
+export function projectionHash(projection: Projection): string {
+  let hash = projectionHashes.get(projection);
+  if (hash === undefined) {
+    hash = createHash('sha256')
+      .update(JSON.stringify(projection))
+      .digest('hex');
+    projectionHashes.set(projection, hash);
+  }
+  return hash;
+}
+const ruleKeys = new WeakMap<
+  readonly LoadMatcher[],
+  { identities: unknown; key: string }
+>();
+function ruleKey(matchers: LoadMatcher[], entity?: MemoryEntity): string {
+  const identities = entity?.frontmatter.LinkedIdentities;
+  const cached = ruleKeys.get(matchers);
+  if (cached && cached.identities === identities) return cached.key;
+  const key = JSON.stringify([matchers, identities]);
+  ruleKeys.set(matchers, { identities, key });
+  return key;
+}
 export function validMatchers(value: unknown): LoadMatcher[] {
   return Array.isArray(value)
     ? value.flatMap((item) => {
@@ -153,6 +177,12 @@ export interface MatcherEngine {
   readonly cacheHits: number;
   readonly compiledCacheHits: number;
   retain(projections: readonly Projection[]): void;
+  /** Synchronous result-cache lookup; undefined means `match` must run. */
+  cached(
+    projection: Projection,
+    matchers: LoadMatcher[],
+    entity?: MemoryEntity,
+  ): number | undefined;
   match(
     projection: Projection,
     matchers: LoadMatcher[],
@@ -167,10 +197,8 @@ class MatcherEngineModule implements MatcherEngine {
     string,
     { matcher: LoadMatcher; literal?: string }[]
   >();
-  private readonly results = new Map<
-    string,
-    { tier: number; projection: string }
-  >();
+  /** Tiers by projection hash, then by rule key. */
+  private readonly results = new Map<string, Map<string, number>>();
   private readonly disabled = new Set<string>();
   private regexQueue: Promise<unknown> = Promise.resolve();
   private worker?: Worker;
@@ -178,13 +206,20 @@ class MatcherEngineModule implements MatcherEngine {
   private workerIdleTimer?: ReturnType<typeof setTimeout>;
   constructor(private readonly onTimeout: () => void) {}
   retain(projections: readonly Projection[]): void {
-    const retained = new Set(
-      projections.map((projection) =>
-        createHash('sha256').update(JSON.stringify(projection)).digest('hex'),
-      ),
-    );
-    for (const [key, result] of this.results)
-      if (!retained.has(result.projection)) this.results.delete(key);
+    const retained = new Set(projections.map(projectionHash));
+    for (const key of this.results.keys())
+      if (!retained.has(key)) this.results.delete(key);
+  }
+  cached(
+    projection: Projection,
+    matchers: LoadMatcher[],
+    entity?: MemoryEntity,
+  ): number | undefined {
+    const tier = this.results
+      .get(projectionHash(projection))
+      ?.get(ruleKey(matchers, entity));
+    if (tier !== undefined) this.cacheHits++;
+    return tier;
   }
   private async condition(
     value: string,
@@ -343,22 +378,8 @@ class MatcherEngineModule implements MatcherEngine {
     entity?: MemoryEntity,
     signal?: AbortSignal,
   ): Promise<number> {
-    const key = createHash('sha256')
-      .update(
-        JSON.stringify([
-          projection,
-          matchers,
-          entity?.frontmatter.LinkedIdentities,
-        ]),
-      )
-      .digest('hex');
-    const cached = this.results.get(key);
-    if (cached !== undefined) {
-      this.cacheHits++;
-      this.results.delete(key);
-      this.results.set(key, cached);
-      return cached.tier;
-    }
+    const cached = this.cached(projection, matchers, entity);
+    if (cached !== undefined) return cached;
     const revision = JSON.stringify(matchers);
     let compiled = this.compiled.get(revision);
     if (compiled) {
@@ -432,14 +453,15 @@ class MatcherEngineModule implements MatcherEngine {
         if (passed) tier = 2;
       }
     }
-    this.results.set(key, {
-      tier,
-      projection: createHash('sha256')
-        .update(JSON.stringify(projection))
-        .digest('hex'),
-    });
-    if (this.results.size > 4096)
-      this.results.delete(this.results.keys().next().value!);
+    const hash = projectionHash(projection);
+    let tiers = this.results.get(hash);
+    if (!tiers) {
+      tiers = new Map();
+      this.results.set(hash, tiers);
+      if (this.results.size > 4096)
+        this.results.delete(this.results.keys().next().value!);
+    } else if (tiers.size >= 4096) tiers.clear();
+    tiers.set(ruleKey(matchers, entity), tier);
     if (this.disabled.size > 4096)
       this.disabled.delete(this.disabled.values().next().value!);
     return tier;

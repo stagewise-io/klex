@@ -1,5 +1,3 @@
-import { createHash } from 'node:crypto';
-
 import { isDataPartOf } from '@/session/chat/extensions/extension-api';
 import type { ExtendedUIMessage } from '@/session/chat/message-types';
 import {
@@ -123,9 +121,8 @@ export function materializeSkills(
           continue;
         }
         if (window && snapshot.window !== window) continue;
-        const hash = createHash('sha256').update(value).digest('hex');
-        if (seen.get(filename) === hash) continue;
-        seen.set(filename, hash);
+        if (seen.get(filename) === value) continue;
+        seen.set(filename, value);
         const tag = snapshot.kind;
         const previous = snapshots.get(filename);
         snapshots.set(filename, snapshot);

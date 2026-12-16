@@ -22,6 +22,7 @@ import {
   type MatcherEngine,
   type Projection,
   project,
+  projectionHash,
   validMatchers,
 } from './matchers';
 import {
@@ -43,6 +44,14 @@ import {
   type SnapshotMap,
   sectionSnapshot,
 } from './types';
+
+/** Snapshot payload size for diagnostics, without serializing the maps. */
+function snapshotBytes(snapshots: SnapshotMap): number {
+  let bytes = 0;
+  for (const value of Object.values(snapshots))
+    bytes += Buffer.byteLength(value);
+  return bytes;
+}
 
 export interface MemoryLoader {
   prepare(
@@ -178,9 +187,7 @@ class MemoryLoaderModule implements MemoryLoader {
     this.skillContext.observe(
       history.map((message) => ({
         id: message.id,
-        projection: createHash('sha256')
-          .update(JSON.stringify(project(message)))
-          .digest('hex'),
+        projection: projectionHash(project(message)),
       })),
     );
     this.skillContext.idle();
@@ -326,9 +333,7 @@ class MemoryLoaderModule implements MemoryLoader {
     });
     const evidence = projections.map((projection, index) => ({
       id: history[index]!.id,
-      projection: createHash('sha256')
-        .update(JSON.stringify(projection))
-        .digest('hex'),
+      projection: projectionHash(projection),
     }));
     skillContext.observe(evidence);
     this.matcher.retain(projections);
@@ -451,12 +456,18 @@ class MemoryLoaderModule implements MemoryLoader {
             : 2,
         recency = recallIndex ?? -1;
       for (let index = 0; index < projections.length; index++) {
-        const hit = await this.matcher.match(
-          projections[index]!,
-          candidate.matchers,
-          candidate.entity,
-          signal,
-        );
+        const hit =
+          this.matcher.cached(
+            projections[index]!,
+            candidate.matchers,
+            candidate.entity,
+          ) ??
+          (await this.matcher.match(
+            projections[index]!,
+            candidate.matchers,
+            candidate.entity,
+            signal,
+          ));
         if (
           hit &&
           (!candidate.filename.startsWith('skills/') ||
@@ -596,7 +607,7 @@ class MemoryLoaderModule implements MemoryLoader {
         candidates: candidates.length,
         matched: ranked.length,
         details: subscriptions.size,
-        snapshotBytes: Buffer.byteLength(JSON.stringify([loaded, details])),
+        snapshotBytes: snapshotBytes(loaded) + snapshotBytes(details),
         internedSnapshotBytes: this.snapshotBytes,
         internedSnapshots: this.snapshots.size,
         matchingDurationMs: performance.now() - startedAt,

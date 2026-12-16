@@ -7,6 +7,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import {
   interactionQueueOverflowed,
+  recordHistoryPreparation,
   recordRealtimeAudio,
   recordRealtimeInterruption,
   recordTransportAudioDiscarded,
@@ -581,6 +582,39 @@ describe('TelemetryMetrics', () => {
     expect(
       metricsNamed(exporter, 'gen_ai.client.operation.duration'),
     ).toHaveLength(0);
+    await metrics.close();
+    vi.useRealTimers();
+  });
+
+  it('exports history preparation durations at basic and none while disabled', async () => {
+    vi.useFakeTimers();
+    const exporter = new FakeExporter();
+    const metrics = createMetrics(exporter);
+    await metrics.start();
+    await metrics.setLevel('no');
+    recordHistoryPreparation('memory_loading', 999);
+    await metrics.setLevel('basic');
+    recordHistoryPreparation('memory_loading', 12);
+    recordHistoryPreparation('transformation', 30);
+    await vi.advanceTimersByTimeAsync(60_000);
+    const [metric] = metricsNamed(
+      exporter,
+      'klex.chat.history_preparation.duration',
+    );
+    expect(metric?.unit).toBe('ms');
+    expect(metric?.dataPointType).toBe(DataPointType.HISTOGRAM);
+    const points = metricsNamed(
+      exporter,
+      'klex.chat.history_preparation.duration',
+    )
+      .flatMap((exported) => exported.dataPoints ?? [])
+      .map((point) => ({
+        stage: point.attributes?.['klex.history.stage'],
+        sum: (point.value as { sum?: number }).sum,
+      }));
+    expect(points).toContainEqual({ stage: 'memory_loading', sum: 12 });
+    expect(points).toContainEqual({ stage: 'transformation', sum: 30 });
+    expect(points.some((point) => point.sum === 999)).toBe(false);
     await metrics.close();
     vi.useRealTimers();
   });

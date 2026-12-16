@@ -13,6 +13,7 @@ import type {
 } from '@/session/chat/extensions/memory/writer/entities';
 import { MEMORY_DATA_PART_TRANSFORMERS } from '@/session/chat/extensions/memory/writer/writer';
 import type { ExtendedUIMessage } from '@/session/chat/message-types';
+import { cloneHistory } from '@/session/chat/utils/clone-history';
 import { convertToModelMessagesExtended } from '@/session/chat/utils/convert-to-model-messages';
 import type { Skill } from '@/skills';
 
@@ -398,7 +399,7 @@ export function createRealisticSession(
           { entity: target.id, sectionName: 'Work' },
           { toolCallId: `read-${turn}`, messages: [] },
         ),
-      } as ExtendedUIMessage['parts'][number]);
+      } as unknown as ExtendedUIMessage['parts'][number]);
     }
     history.push({ id: messageId(), role: 'assistant', parts });
     if (turn % 10 === 0) {
@@ -412,7 +413,7 @@ export function createRealisticSession(
     const started = performance.now();
     await handler.prepareHistoryAnnotations(history, model);
     const annotated = performance.now();
-    const copy = structuredClone(history);
+    const copy = cloneHistory(history);
     const copied = performance.now();
     const modelMessages = await convertToModelMessagesExtended(
       copy,

@@ -561,8 +561,10 @@ class RealtimeSessionCoordinatorModule implements RealtimeSessionCoordinator {
       timer = setTimeout(() => {
         void (async () => {
           try {
-            if (!session.finish && !session.controller.signal.aborted)
+            if (!session.finish && !session.controller.signal.aborted) {
+              session.cancelOpening = undefined;
               await processor.sendUpdate(update);
+            }
           } catch (error) {
             if (!session.finish && !session.controller.signal.aborted)
               this.failSession(session, error, 'Realtime opening failed');

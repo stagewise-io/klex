@@ -273,6 +273,49 @@ describe('realtime attachment coordinator', () => {
   );
 
   it.each(['speech-started', 'user-transcript'] as const)(
+    'holds queued Chat delivery when %s arrives during the proactive opening send',
+    async (type) => {
+      const h = await outbound();
+      const opening = Promise.withResolvers<void>();
+      const sendUpdate = h.processor.sendUpdate.bind(h.processor);
+      const openingSend = vi
+        .spyOn(h.processor, 'sendUpdate')
+        .mockImplementationOnce(async (update) => {
+          await opening.promise;
+          await sendUpdate(update);
+        });
+      const sendDelivery = vi.spyOn(h.processor, 'sendDelivery');
+      expect(
+        h.endpoint.publish({
+          callId: 'call',
+          eventId: 'queued',
+          kind: 'context',
+          text: 'The project update is ready.',
+          delivery: 'when-idle',
+        }),
+      ).toBe('accepted');
+      await h.transport.addSource('callee');
+      await vi.advanceTimersByTimeAsync(2500);
+      expect(openingSend).toHaveBeenCalledOnce();
+      expect(h.processor.receivedUpdates).toHaveLength(0);
+      await h.processor.emit(
+        type === 'speech-started'
+          ? { type }
+          : { type, eventId: 'hello', text: 'Hello' },
+      );
+      await vi.advanceTimersByTimeAsync(0);
+      expect(sendDelivery).not.toHaveBeenCalled();
+      opening.resolve();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(sendDelivery).toHaveBeenCalledOnce();
+      expect(h.processor.receivedUpdates[0]).toEqual(
+        expect.objectContaining({ requestResponse: true, modelText: 'Hallo' }),
+      );
+      await h.coordinator.close();
+    },
+  );
+
+  it.each(['speech-started', 'user-transcript'] as const)(
     'releases queued Chat delivery when %s cancels the opening',
     async (type) => {
       const h = await outbound();

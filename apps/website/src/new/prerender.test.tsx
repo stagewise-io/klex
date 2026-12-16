@@ -11,14 +11,9 @@ test('renders the landing copy and content islands without browser globals', () 
   expect(html).toContain('What can Klex Bots do?');
   expect(html).toContain('bento-cell');
   expect(html).toContain('class="new-hero-actions"');
-  expect(html).toContain('class="new-hero-producthunt"');
-  expect(html).toContain(
-    'https://www.producthunt.com/products/klex-bots/reviews/new?',
-  );
-  expect(html).toContain('product_id=1412794');
-  expect(html).toContain('utm_campaign=badge-product_review');
-  expect(html).not.toContain('utm_source=badge-product_review');
-  expect(html).toContain('rel="noopener noreferrer"');
+  expect(html).toContain('href="https://cloud.klex.bot"');
+  expect(html).toContain('Create a Klex Bot');
+  expect(html).not.toContain('producthunt');
   for (const section of ['coworkers', 'guides-faq', 'features']) {
     expect(html).not.toContain(`<div class="new-${section}-mount"></div>`);
   }

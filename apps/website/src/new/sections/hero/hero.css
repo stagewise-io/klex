@@ -80,7 +80,7 @@
   animation: new-reveal 450ms cubic-bezier(0.22, 1, 0.36, 1) 100ms both;
 }
 
-/* Both actions follow the copy and stay above the interactive floor. */
+/* The action follows the copy and stays above the interactive floor. */
 .new-hero-actions {
   position: relative;
   z-index: 3;
@@ -91,17 +91,6 @@
   gap: 1rem;
   max-width: 100%;
   margin-top: 1.75rem;
-}
-
-.new-hero-producthunt {
-  display: block;
-  flex-shrink: 0;
-}
-
-.new-hero-producthunt img {
-  display: block;
-  width: 250px;
-  height: 54px;
 }
 
 .new-hero-cta {

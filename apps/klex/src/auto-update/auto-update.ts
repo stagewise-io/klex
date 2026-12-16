@@ -37,6 +37,7 @@ interface AutoUpdateModuleDependencies
 class AutoUpdateModule implements AutoUpdate {
   private unsubscribe: (() => void) | undefined;
   private drainPromise: Promise<DrainOutcome> | undefined;
+  private lastStatus: UpdateState['status'] | undefined;
 
   constructor(private readonly deps: AutoUpdateModuleDependencies) {}
 
@@ -64,6 +65,15 @@ class AutoUpdateModule implements AutoUpdate {
   }
 
   private handleState(state: UpdateState): void {
+    // Logged on the transition so installs the manager resumes by itself, for
+    // example after a call ends, are announced too.
+    if (state.status === 'installing' && this.lastStatus !== 'installing') {
+      this.deps.logger.info(
+        { event: 'auto_update.install_started', version: state.version },
+        'Installing update automatically',
+      );
+    }
+    this.lastStatus = state.status;
     // A failed install is retried when the next periodic check re-offers
     // the release, so only `available` triggers an install.
     if (state.status !== 'available') return;
@@ -79,11 +89,6 @@ class AutoUpdateModule implements AutoUpdate {
           version: state.version,
         },
         'Automatic update install is on hold',
-      );
-    } else {
-      this.deps.logger.info(
-        { event: 'auto_update.install_started', version: state.version },
-        'Installing update automatically',
       );
     }
     void this.deps.updateManager.install({ automatic: true });

@@ -33,9 +33,10 @@ so a full disk is not hit with a new installer run every poll.
 
 The installers themselves prune `versions/` after each successful install. They
 keep the newest three releases, the published and previous versions, and any
-version a running process executes from. Pruning runs under the install lock,
-skips deletion when it cannot see every klex process, and never fails the
-install. Before downloading, they remove leftovers of interrupted installs and
+version a running process executes from. Processes in another PID namespace,
+such as a bot in a different container sharing the root, are not visible.
+Pruning runs under the install lock, skips deletion when it cannot see every
+klex process it can enumerate, and never fails the install. Before downloading, they remove leftovers of interrupted installs and
 check free space. On a nearly full disk they prune first and stop with a clear
 error if that is not enough. The self-updater fetches the installer from the
 target release, so installations running older binaries get this on their next

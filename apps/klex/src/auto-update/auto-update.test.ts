@@ -92,6 +92,26 @@ describe('AutoUpdate', () => {
     );
   });
 
+  it('announces every install the manager starts, including resumed ones', () => {
+    const harness = createHarness();
+    harness.autoUpdate.start();
+    harness.emit({
+      status: 'installing',
+      message: 'Preparing update',
+      version: '1.2.3',
+    });
+    harness.emit({
+      status: 'installing',
+      message: 'Downloading',
+      version: '1.2.3',
+    });
+    expect(logger.info).toHaveBeenCalledTimes(1);
+    expect(logger.info).toHaveBeenCalledWith(
+      { event: 'auto_update.install_started', version: '1.2.3' },
+      'Installing update automatically',
+    );
+  });
+
   it('installs immediately when an update is already available', () => {
     const harness = createHarness({ status: 'available', version: '1.2.3' });
     harness.autoUpdate.start();

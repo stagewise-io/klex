@@ -42,8 +42,9 @@ class FakeSocket extends EventEmitter implements RealtimeWebSocket {
 
 const warn = vi.fn();
 const debug = vi.fn();
+const info = vi.fn();
 const logging = {
-  child: () => ({ warn, debug }),
+  child: () => ({ warn, debug, info }),
 } as unknown as RootLogger;
 
 const config = {

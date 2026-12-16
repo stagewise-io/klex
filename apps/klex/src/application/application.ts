@@ -974,6 +974,9 @@ class ApplicationModule implements Application {
         });
         const updateState = updateManager?.getState();
         autoUpdate?.close();
+        // Also drops a pending deferred install, which must not start an
+        // installer while the process is exiting.
+        updateManager?.setInstallDeferral(undefined);
         if (!this.deps.updateManager) {
           updateManager?.stop();
           if (updateState?.status !== 'restarting') {

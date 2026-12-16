@@ -86,7 +86,7 @@ class AutoUpdateModule implements AutoUpdate {
         'Installing update automatically',
       );
     }
-    void this.deps.updateManager.install();
+    void this.deps.updateManager.install({ automatic: true });
   }
 }
 

@@ -728,10 +728,18 @@ list_versions_in_use() {
 		;;
 	Darwin)
 		command -v lsof >/dev/null 2>&1 || return 1
-		# lsof exits 1 whenever any process could not be fully listed, so only an
-		# empty listing counts as failure. txt entries are resolved physical paths.
-		list_versions_in_use_listing="$(lsof -nP -w -d txt -Fn 2>/dev/null || true)"
+		# lsof exits 1 whenever any process could not be fully listed, which is
+		# normal for other users' processes. What matters is that every klex
+		# process was listed: a klex process lsof could not inspect could be
+		# running any version. txt entries are resolved physical paths.
+		list_versions_in_use_listing="$(lsof -nP -w -d txt -Fpn 2>/dev/null || true)"
 		[ -n "$list_versions_in_use_listing" ] || return 1
+		list_versions_in_use_klex="$(ps -axo pid=,comm= 2>/dev/null)" || return 1
+		for list_versions_in_use_pid in $(printf '%s\n' "$list_versions_in_use_klex" | awk '{ pid = $1; sub(/^[ \t]*[0-9]+[ \t]+/, ""); sub(/.*\//, ""); if ($0 == "klex") print pid }'); do
+			if ! printf '%s\n' "$list_versions_in_use_listing" | grep -qx "p$list_versions_in_use_pid"; then
+				return 1
+			fi
+		done
 		printf '%s\n' "$list_versions_in_use_listing" | sed -n 's/^n//p' | while IFS= read -r list_versions_in_use_target; do
 			case "$list_versions_in_use_target" in
 			"$1"/*)

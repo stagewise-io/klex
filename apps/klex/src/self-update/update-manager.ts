@@ -149,7 +149,12 @@ export class UpdateManager {
     await install;
   }
 
-  install(): Promise<void> {
+  /**
+   * Installs the offered release. Automatic installs honor the install
+   * deferral and the full-disk backoff; an explicit request from a person
+   * (the update banner) does not, since they may have just freed space.
+   */
+  install(options: { readonly automatic?: boolean } = {}): Promise<void> {
     if (this.#installPromise) return this.#installPromise;
     if (this.#state.status !== 'available' && this.#state.status !== 'failed') {
       return Promise.resolve();
@@ -157,13 +162,15 @@ export class UpdateManager {
     const version = this.#state.version;
     if (!version || this.#offeredRelease?.version !== version)
       return Promise.resolve();
-    // A full disk stays full for a while; retrying every poll only re-runs the
-    // installer against it. The next check after the backoff re-offers it.
-    const blocker = this.installBlocker();
-    if (blocker?.reason === 'disk-space') return Promise.resolve();
-    if (blocker) {
-      this.#scheduleDeferredInstall();
-      return Promise.resolve();
+    if (options.automatic) {
+      // A full disk stays full for a while; retrying every poll only re-runs the
+      // installer against it. The next check after the backoff re-offers it.
+      const blocker = this.installBlocker();
+      if (blocker?.reason === 'disk-space') return Promise.resolve();
+      if (blocker) {
+        this.#scheduleDeferredInstall();
+        return Promise.resolve();
+      }
     }
     this.#clearDeferredInstall();
     this.#setState({
@@ -185,7 +192,7 @@ export class UpdateManager {
     if (this.#deferredInstallTimer) return;
     this.#deferredInstallTimer = setTimeout(() => {
       this.#deferredInstallTimer = undefined;
-      void this.install();
+      void this.install({ automatic: true });
     }, this.#options.deferredInstallPollMs ?? DEFERRED_INSTALL_POLL_MS);
     this.#deferredInstallTimer.unref();
   }

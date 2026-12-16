@@ -286,7 +286,7 @@ describe('UpdateManager', () => {
       calling ? 'A realtime call is active' : undefined,
     );
     await manager.check();
-    await manager.install();
+    await manager.install({ automatic: true });
     expect(runner).not.toHaveBeenCalled();
     expect(manager.getState()).toEqual({
       status: 'available',
@@ -316,7 +316,7 @@ describe('UpdateManager', () => {
     let calling = true;
     manager.setInstallDeferral(() => (calling ? 'call' : undefined));
     await manager.check();
-    await manager.install();
+    await manager.install({ automatic: true });
     manager.stop();
     calling = false;
     await new Promise((resolve) => setTimeout(resolve, 30));
@@ -346,7 +346,7 @@ describe('UpdateManager', () => {
       validateInstallation: async (version) => validatedInstallation(version),
     });
     await manager.check();
-    await manager.install();
+    await manager.install({ automatic: true });
     expect(runner).toHaveBeenCalledTimes(1);
     expect(manager.installBlocker()).toMatchObject({
       reason: 'disk-space',
@@ -356,12 +356,12 @@ describe('UpdateManager', () => {
     // Periodic checks keep re-offering the release; none reaches the installer.
     now += 29 * 60_000;
     await manager.check();
-    await manager.install();
+    await manager.install({ automatic: true });
     expect(runner).toHaveBeenCalledTimes(1);
 
     now += 2 * 60_000;
     await manager.check();
-    await manager.install();
+    await manager.install({ automatic: true });
     expect(runner).toHaveBeenCalledTimes(2);
     expect(manager.installBlocker()).toMatchObject({
       reason: 'disk-space',
@@ -370,7 +370,7 @@ describe('UpdateManager', () => {
 
     now += 61 * 60_000;
     await manager.check();
-    await manager.install();
+    await manager.install({ automatic: true });
     expect(runner).toHaveBeenCalledTimes(3);
     expect(restart).toHaveBeenCalledOnce();
     expect(manager.installBlocker()).toBeUndefined();
@@ -390,12 +390,12 @@ describe('UpdateManager', () => {
     });
     for (let attempt = 0; attempt < 6; attempt += 1) {
       await manager.check();
-      await manager.install();
+      await manager.install({ automatic: true });
       now = manager.installBlocker()?.retryAt ?? now;
     }
     expect(runner).toHaveBeenCalledTimes(6);
     await manager.check();
-    await manager.install();
+    await manager.install({ automatic: true });
     expect(manager.installBlocker()?.retryAt).toBe(now + 6 * 60 * 60_000);
   });
 
@@ -414,5 +414,27 @@ describe('UpdateManager', () => {
     expect(manager.installBlocker()).toBeUndefined();
     await manager.install();
     expect(runner).toHaveBeenCalledTimes(2);
+  });
+
+  it('lets an explicit install bypass the deferral and the full-disk backoff', async () => {
+    const runner = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('No space left on device'))
+      .mockResolvedValueOnce(undefined);
+    const restart = vi.fn();
+    const manager = new UpdateManager({
+      installation,
+      fetchImplementation: fetchManifest('1.2.4'),
+      onRestartRequested: restart,
+      runInstaller: runner,
+      validateInstallation: async (version) => validatedInstallation(version),
+    });
+    manager.setInstallDeferral(() => 'A realtime call is active');
+    await manager.check();
+    await manager.install();
+    expect(manager.installBlocker()).toMatchObject({ reason: 'disk-space' });
+    await manager.install();
+    expect(runner).toHaveBeenCalledTimes(2);
+    expect(restart).toHaveBeenCalledOnce();
   });
 });

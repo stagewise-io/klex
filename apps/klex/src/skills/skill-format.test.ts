@@ -126,6 +126,8 @@ describe('SKILL.md front matter is read as YAML', () => {
       'description: *Important* PDF helper',
       '*Important* PDF helper',
     ],
+    ['text that is only *word*', 'description: *bold*', '*bold*'],
+    ['an alias to nothing', 'description: *missing', '*missing'],
     ['yes', 'description: yes', 'yes'],
     ['123', 'description: 123', '123'],
     ['null', 'description: null', 'null'],
@@ -149,14 +151,6 @@ describe('SKILL.md front matter is read as YAML', () => {
   ])('still reads %s the way it did before YAML', (_, front, want) => {
     const content = `---\nname: guard\n${front}\n---\n\nBody.\n`;
     expect(parseSkill(content)?.description).toBe(want);
-  });
-
-  it('ignores a nested description when strict YAML rejects the file', () => {
-    expect(
-      parseSkill(
-        '---\nname: x\ndescription: @team PDF helper\nmetadata:\n  description: internal only\n---\nBody',
-      )?.description,
-    ).toBe('@team PDF helper');
   });
 
   it('keeps names like true and 123 as text', () => {
@@ -184,6 +178,7 @@ describe('SKILL.md front matter is read as YAML', () => {
       'pdf-tools # team',
     ],
     ['plain with an anchor', 'name: &n pdf-tools', '&n pdf-tools'],
+    ['only *word*', 'name: *pdf*', '*pdf*'],
     ['a > block', 'name: >\n  pdf-tools', 'pdf-tools'],
     ['a | block', 'name: |\n  pdf-tools', 'pdf-tools'],
     ['a |+ block', 'name: |+\n  pdf-tools\n', 'pdf-tools'],
@@ -265,9 +260,9 @@ describe('SKILL.md front matter is read as YAML', () => {
       { name: 'pdf-tools', description: 'Real text' },
     ],
     [
-      'the description is an alias',
+      'the description is an alias (read as written, as before)',
       'base: &d Real text\nname: pdf-tools\ndescription: *d',
-      { name: 'pdf-tools', description: 'Real text' },
+      { name: 'pdf-tools', description: '*d' },
     ],
     [
       'a wrapped line starts with # (a YAML comment, as before)',
@@ -308,58 +303,64 @@ describe('SKILL.md front matter is read as YAML', () => {
     [
       'a > block',
       'description: >\n  Extract text\n  and tables.\nauthor: @team',
-      'Extract text and tables.',
+      '>',
     ],
     [
       'a > block with a comment',
       'description: > # note\n  Extract text.\nauthor: @team',
-      'Extract text.',
+      '> # note',
     ],
     [
       'wrapped text',
       'description: Extract text\n  and tables.\nauthor: @team',
-      'Extract text and tables.',
+      'Extract text',
     ],
     [
-      'a | block next to a nested description',
-      'description: |\n  Extract text.\nmetadata:\n  description: nested\nauthor: @team',
-      'Extract text.',
+      'a nested description',
+      'description: Extract text.\nmetadata:\n  description: nested\nauthor: @team',
+      'nested',
     ],
     [
-      'wrapped text up to its first # comment line',
-      'description: Extract text.\n  # internal note\n  More text.\nauthor: @team',
-      'Extract text.',
+      'a list under an empty description',
+      'description:\n  - Extract PDFs\nauthor: @team',
+      undefined,
     ],
-  ])('joins %s when strict YAML rejects another line', (_, front, want) => {
-    expect(parseSkill(`---\nname: x\n${front}\n---\nBody`)?.description).toBe(
-      want,
-    );
+  ])(
+    'reads %s as before when strict YAML rejects another line',
+    (_, front, want) => {
+      expect(parseSkill(`---\nname: x\n${front}\n---\nBody`)?.description).toBe(
+        want,
+      );
+    },
+  );
+
+  it('reads a name written as a block as before when strict YAML rejects another line', () => {
+    expect(
+      readSkill('---\nname: >\n  x\ndescription: Use when: y\n---\nBody'),
+    ).toEqual({
+      skill: { name: '>', description: 'Use when: y', body: 'Body' },
+      joined: false,
+    });
+  });
+
+  it('refuses a quoted field with a comment as before when strict YAML rejects another line', () => {
+    expect(
+      readSkill(
+        '---\nname: x\ndescription: Use when: y\nversion: "1.0" # bump\n---\nBody',
+      ).error,
+    ).toMatch(/^invalid front matter: /);
   });
 
   it.each([
-    [
-      'a list under an empty description',
-      'name: x\ndescription:\n  - Extract PDFs\n  - Use when asked\nauthor: @team',
-      { error: 'missing name or description' },
-    ],
-    [
-      'a name written as a block',
-      'name: >\n  x\ndescription: Use when: y',
-      { skill: { name: 'x', description: 'Use when: y', body: 'Body' } },
-    ],
-    [
-      'a quoted field with a comment',
-      'name: x\ndescription: Extract text\n  Use when: the user asks.\nversion: "1.0" # bump',
-      {
-        skill: {
-          name: 'x',
-          description: 'Extract text Use when: the user asks.',
-          body: 'Body',
-        },
-      },
-    ],
-  ])('reads the line reader fallback with %s', (_, front, want) => {
-    expect(readSkill(`---\n${front}\n---\nBody`)).toEqual(want);
+    ['a > block', 'description: >\n  Extract text\n  and tables.', true],
+    ['a | block', 'description: |\n  Extract text.', true],
+    ['wrapped text', 'description: Extract text\n  and tables.', true],
+    ['quoted wrapped text', 'description: "Extract text\n  and tables."', true],
+    ['one line', 'description: Extract text and tables.', false],
+    ['one quoted line', 'description: "Extract text and tables."', false],
+    ['one line read by the line reader', 'description: Use when: y', false],
+  ])('says whether %s was written over several lines', (_, front, joined) => {
+    expect(readSkill(`---\nname: x\n${front}\n---\nBody`).joined).toBe(joined);
   });
 
   it('reads a key line indented by mistake when strict YAML rejects it', () => {
@@ -446,10 +447,17 @@ describe('SKILL.md front matter is read as YAML', () => {
     expect(block?.description).toBe('a b');
   });
 
+  it('reads a block with a long run of blank lines', () => {
+    const blank = '\n'.repeat(200_000);
+    expect(
+      parseSkill(`---\nname: x\ndescription: |\n  a${blank}  b\n---\nB`)
+        ?.description,
+    ).toBe('a b');
+  });
+
   it.each([
     ['a list', 'description:\n  - Extract PDFs\n  - Use when asked'],
     ['a map', 'description:\n  en: Extract PDFs'],
-    ['missing next to a quoted field with a comment', 'version: "1.0" # bump'],
     [
       'empty with only a comment under it',
       'description:\n  # TODO\nlicense: MIT',

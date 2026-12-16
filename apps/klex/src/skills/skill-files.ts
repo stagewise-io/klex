@@ -23,7 +23,10 @@ import {
   validateReference,
   validateSkill,
 } from './skill-format';
-import { MAX_REFERENCES_PER_SKILL } from './skills-config';
+import {
+  MAX_DESCRIPTION_LENGTH,
+  MAX_REFERENCES_PER_SKILL,
+} from './skills-config';
 
 const SKILL_FILE = 'SKILL.md';
 const REFERENCES_DIRECTORY = 'references';
@@ -215,14 +218,31 @@ class SkillDocumentStoreModule implements SkillDocumentStore {
         );
         continue;
       }
-      const { skill, error } = readSkill(content);
-      const reason = skill ? skillProblem(skill, entry.name) : error;
+      const { skill, error, joined } = readSkill(content);
+      // A multi-line description used to load as `>` or its first line, so
+      // one over the limit once joined still loads: skipping it would drop
+      // the skill's registry record. Every other rule still applies.
+      const longJoined =
+        joined === true && skill.description.length > MAX_DESCRIPTION_LENGTH;
+      const checked = longJoined
+        ? {
+            ...skill,
+            description: skill.description.slice(0, MAX_DESCRIPTION_LENGTH),
+          }
+        : skill;
+      const reason = checked ? skillProblem(checked, entry.name) : error;
       if (!skill || reason) {
         this.logger.warn(
           { skill: entry.name, reason },
           'Skipping malformed skill',
         );
         continue;
+      }
+      if (longJoined) {
+        this.logger.warn(
+          { skill: entry.name, length: skill.description.length },
+          `Skill description is over ${MAX_DESCRIPTION_LENGTH} characters; shorten it`,
+        );
       }
       if (isBlockSymbolDescription(skill.description)) {
         this.logger.warn(

@@ -337,6 +337,53 @@ describe('skill store with YAML descriptions', () => {
     expect(second.get('quotes')).toEqual(quoted);
   });
 
+  it('loads a multi-line description over the limit, warns, and lets it be shortened', async () => {
+    const dir = await root();
+    const words = 'Extract text and tables. '.repeat(14).trim();
+    const folded = `---\nname: long\ndescription: >\n  ${words}\n---\n\nBody\n`;
+    await writeSkillFolder(dir, 'long', folded);
+    await writeSkillFolder(
+      dir,
+      'long-empty-body',
+      folded.replace('name: long', 'name: long-empty-body').replace('Body', ''),
+    );
+    await writeSkillFolder(
+      dir,
+      'long-wrong-folder',
+      folded.replace('name: long', 'name: other-name'),
+    );
+    const first = createSkillDocumentStore(dir, logger);
+    await first.start();
+
+    expect(words.length).toBeGreaterThan(300);
+    expect(first.list().map((skill) => skill.name)).toEqual(['long']);
+    expect(first.get('long')?.description).toBe(words);
+    expect(logger.warn).toHaveBeenCalledWith(
+      { skill: 'long', length: words.length },
+      'Skill description is over 300 characters; shorten it',
+    );
+    expect(logger.warn).toHaveBeenCalledWith(
+      { skill: 'long-empty-body', reason: 'empty body' },
+      'Skipping malformed skill',
+    );
+    expect(logger.warn).toHaveBeenCalledWith(
+      {
+        skill: 'long-wrong-folder',
+        reason: 'name "other-name" does not match folder "long-wrong-folder"',
+      },
+      'Skipping malformed skill',
+    );
+
+    await first.write({
+      name: 'long',
+      description: 'Short text',
+      body: 'Body',
+    });
+    const second = createSkillDocumentStore(dir, logger);
+    await second.start();
+    expect(second.get('long')?.description).toBe('Short text');
+  });
+
   it('loads a description damaged to ">", warns, and lets it be repaired', async () => {
     const dir = await root();
     await writeSkillFolder(

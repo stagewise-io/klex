@@ -148,6 +148,7 @@ vi.mock('@/self-update', () => ({
       return { status: 'up-to-date' };
     }
     stop() {}
+    setInstallDeferral() {}
     async cancelInstall() {}
   },
 }));

@@ -19,6 +19,7 @@ const OPENAI_SCHEMA_URL =
 const MAX_SCHEMA_BYTES = 8 * 1024 * 1024;
 // Translate/transcription variants have different output contracts; intentionally excluded.
 const GEMINI_MODELS = new Set([
+  'gemini-live-1',
   'gemini-4-live',
   'gemini-3.8-live',
   'gemini-3.1-flash-live-preview',

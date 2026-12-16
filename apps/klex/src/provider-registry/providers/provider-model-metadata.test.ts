@@ -428,6 +428,27 @@ describe('built-in provider model catalogs', () => {
       },
     });
 
+    expect(gemini?.resolveModelMetadata?.('gemini-live-1')).toMatchObject({
+      kind: 'speech-to-speech',
+      displayName: 'Gemini Live 1',
+      contextSize: 131_072,
+      capabilities: {
+        input: { image: expect.any(Object), audio: expect.any(Object) },
+        voice: { sts: true },
+        tools: true,
+      },
+      provenance: [
+        expect.objectContaining({
+          source: 'provider-exact',
+          documentationUrl:
+            'https://ai.google.dev/gemini-api/docs/models/gemini-live-1',
+        }),
+      ],
+    });
+    expect(
+      gemini?.resolveModelMetadata?.('models/gemini-live-1'),
+    ).toMatchObject({ displayName: 'Gemini Live 1' });
+
     expect(gemini?.resolveModelMetadata?.('gemini-4-live')).toMatchObject({
       kind: 'speech-to-speech',
       displayName: 'Gemini 4 Live',

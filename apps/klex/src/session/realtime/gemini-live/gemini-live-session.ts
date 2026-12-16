@@ -49,8 +49,10 @@ import type {
 } from '../model-session';
 import voiceSystemPrompt from '../system-prompt.md';
 import {
+  acceptsModelTurns,
   type GeminiContentTurn,
   toGeminiContentTurns,
+  toUserTextTurns,
 } from './conversation-items';
 import {
   appendOutputTranscript,
@@ -710,7 +712,9 @@ export class GeminiLiveSession implements RealtimeModelSession {
   private seedConversation(token: number): void {
     if (this.seeded) return;
     this.seeded = true;
-    const turns = toGeminiContentTurns(this.context?.messages ?? []);
+    const turns = this.historyTurns(
+      toGeminiContentTurns(this.context?.messages ?? []),
+    );
     if (turns.length > 0) {
       this.sendOn(token, {
         clientContent: {
@@ -1168,12 +1172,18 @@ export class GeminiLiveSession implements RealtimeModelSession {
     if (this.awaitingResponse)
       while (split > 0 && callTurns[split - 1]?.role === 'user') split -= 1;
     return {
-      history: [
+      history: this.historyTurns([
         ...toGeminiContentTurns(this.context?.messages ?? []),
         ...callTurns.slice(0, split),
-      ],
+      ]),
       pending: callTurns.slice(split),
     };
+  }
+
+  private historyTurns(turns: GeminiContentTurn[]): GeminiContentTurn[] {
+    return acceptsModelTurns(this.config.modelId)
+      ? turns
+      : toUserTextTurns(turns);
   }
 
   /**

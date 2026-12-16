@@ -440,6 +440,8 @@ class GPTLiveSession implements RealtimeModelSession {
         this.handleOutputAudio(event.delta);
         break;
       case 'transcript-delta':
+        if (event.speaker === 'user')
+          this.emitEvent({ type: 'speech-started' });
         this.recoverySafe = false;
         if (
           event.speaker === 'user' &&

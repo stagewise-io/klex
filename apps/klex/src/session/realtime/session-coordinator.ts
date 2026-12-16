@@ -68,11 +68,15 @@ export interface RealtimeSessionCoordinatorDependencies {
   /** @deprecated Static model compatibility for tests/callers. */
   model?: InteractionModelMetadata;
   now?: () => number;
+  proactiveOpeningGraceMs?: number;
+  proactivePickupTimeoutMs?: number;
   /** Builds the per-call video lane; undefined disables video for that call. */
   createVision?: typeof createRealtimeVisionForCall;
 }
 
 const TEARDOWN_PHASE_TIMEOUT_MS = 5_000;
+export const PROACTIVE_OPENING_GRACE_MS = 2_500;
+const PROACTIVE_PICKUP_TIMEOUT_MS = 2_000;
 /**
  * Reserved before offer expiry for voice-provider startup and accept. A
  * briefing that runs to its deadline still leaves this much for the provider
@@ -112,6 +116,8 @@ interface ActiveRealtimeSession {
   modelEventTask?: Promise<void>;
   tasks: Promise<void>[];
   finish?: Promise<void>;
+  pickup?: () => void;
+  cancelOpening?: () => void;
 }
 
 class RealtimeSessionCoordinatorModule implements RealtimeSessionCoordinator {
@@ -134,6 +140,8 @@ class RealtimeSessionCoordinatorModule implements RealtimeSessionCoordinator {
         processorFactory: RealtimeModelSessionFactory;
       };
       now: () => number;
+      proactiveOpeningGraceMs: number;
+      proactivePickupTimeoutMs: number;
       createVision: typeof createRealtimeVisionForCall;
     },
   ) {}
@@ -404,13 +412,19 @@ class RealtimeSessionCoordinatorModule implements RealtimeSessionCoordinator {
     }
     session.contextHandle = handle;
 
+    const metadata = session.externalContext?.metadata;
+    const proactive =
+      metadata?.direction === 'outbound' || metadata?.initiatedBy === 'agent';
     const processor = await (
       session.callConfiguration?.processorFactory ?? this.deps.processorFactory
     ).create({
       namespace: session.namespace,
       sessionId: session.sessionId,
       signal: session.controller.signal,
-      context: handle.context,
+      // GPT-Live seeds this hello during setup. Outbound calls must wait.
+      context: proactive
+        ? { ...handle.context, startupUserGreeting: undefined }
+        : handle.context,
     });
     session.processor = processor;
     if (session.controller.signal.aborted) {
@@ -449,6 +463,33 @@ class RealtimeSessionCoordinatorModule implements RealtimeSessionCoordinator {
       timestamp: startedTimestamp,
     });
 
+    const opening: InteractionUpdateEnvelope = {
+      sequence: 0,
+      eventId: startedEventId,
+      modelText: handle.context.startupUserGreeting ?? 'Hi',
+      requestResponse: true,
+      event: {
+        eventId: startedEventId,
+        sourceEnv: REALTIME_SOURCE_ENV,
+        urgency: SessionInboxUrgency.Default,
+        context: {
+          sourceEnv: REALTIME_SOURCE_ENV,
+          metadata: {
+            kind: proactive
+              ? 'realtime-proactive-opening'
+              : 'realtime-session-started',
+            timestamp: startedTimestamp,
+          },
+          content: [
+            {
+              type: 'text',
+              text: 'Voice call connected. Participants can hear you now.',
+            },
+          ],
+        },
+      },
+    };
+    if (proactive) this.scheduleOpening(session, processor, opening);
     const modelEventTask = this.consumeModelEvents(session, lease, processor);
     session.modelEventTask = modelEventTask;
     session.tasks.push(
@@ -474,30 +515,7 @@ class RealtimeSessionCoordinatorModule implements RealtimeSessionCoordinator {
       session.vision = vision;
       session.tasks.push(vision.run());
     }
-    await processor.sendUpdate({
-      sequence: 0,
-      eventId: startedEventId,
-      modelText: handle.context.startupUserGreeting ?? 'Hi',
-      event: {
-        eventId: startedEventId,
-        sourceEnv: REALTIME_SOURCE_ENV,
-        urgency: SessionInboxUrgency.Default,
-        context: {
-          sourceEnv: REALTIME_SOURCE_ENV,
-          metadata: {
-            kind: 'realtime-session-started',
-            timestamp: startedTimestamp,
-          },
-          content: [
-            {
-              type: 'text',
-              text: 'Voice call connected. Participants can hear you now.',
-            },
-          ],
-        },
-      },
-      requestResponse: true,
-    });
+    if (!proactive) await processor.sendUpdate(opening);
     session.tasks.push(
       this.forwardMcpEvents(session, processor),
       this.forwardUpdates(session, lease, processor),
@@ -512,6 +530,38 @@ class RealtimeSessionCoordinatorModule implements RealtimeSessionCoordinator {
         updateWatermark: handle.context.updateWatermark,
       },
       'Realtime session active',
+    );
+  }
+
+  private scheduleOpening(
+    session: ActiveRealtimeSession,
+    processor: RealtimeModelSession,
+    update: InteractionUpdateEnvelope,
+  ): void {
+    let timer: ReturnType<typeof setTimeout>;
+    const cancel = () => {
+      clearTimeout(timer);
+      session.pickup = undefined;
+      session.cancelOpening = undefined;
+      session.controller.signal.removeEventListener('abort', cancel);
+    };
+    session.cancelOpening = cancel;
+    session.controller.signal.addEventListener('abort', cancel, { once: true });
+    session.pickup = () => {
+      clearTimeout(timer);
+      session.pickup = undefined;
+      timer = setTimeout(() => {
+        cancel();
+        if (session.finish || session.controller.signal.aborted) return;
+        void processor.sendUpdate(update).catch((error: unknown) => {
+          if (!session.finish && !session.controller.signal.aborted)
+            this.failSession(session, error, 'Realtime opening failed');
+        });
+      }, this.deps.proactiveOpeningGraceMs);
+    };
+    timer = setTimeout(
+      () => session.pickup?.(),
+      this.deps.proactivePickupTimeoutMs,
     );
   }
 
@@ -630,6 +680,14 @@ class RealtimeSessionCoordinatorModule implements RealtimeSessionCoordinator {
     session?: ActiveRealtimeSession,
   ): Promise<void> {
     // Final transcripts may drain during close, but cannot authorize more work.
+    if (
+      event.type === 'speech-started' ||
+      event.type === 'user-transcript' ||
+      (event.type === 'approximate-transcript-group' &&
+        event.speaker === 'user')
+    )
+      session?.cancelOpening?.();
+    if (event.type === 'speech-started') return;
     if (
       session?.finish &&
       (event.type === 'tool-call' || event.type === 'invalid-tool-call')
@@ -769,6 +827,7 @@ class RealtimeSessionCoordinatorModule implements RealtimeSessionCoordinator {
     try {
       for await (const source of transport.audioSources) {
         if (session.finish || session.controller.signal.aborted) return;
+        session.pickup?.();
         await processor.audioInputs.attach(source);
       }
     } catch (error) {
@@ -870,6 +929,7 @@ class RealtimeSessionCoordinatorModule implements RealtimeSessionCoordinator {
     options: { notifyRemote: boolean },
   ): Promise<void> {
     if (session.finish) return session.finish;
+    session.cancelOpening?.();
     session.mcpEvents.clear({ discardPendingWriters: true });
     session.mcpEvents.close();
     session.finish = (async () => {
@@ -998,6 +1058,10 @@ export function createRealtimeSessionCoordinator(
         };
       }),
     now: deps.now ?? Date.now,
+    proactiveOpeningGraceMs:
+      deps.proactiveOpeningGraceMs ?? PROACTIVE_OPENING_GRACE_MS,
+    proactivePickupTimeoutMs:
+      deps.proactivePickupTimeoutMs ?? PROACTIVE_PICKUP_TIMEOUT_MS,
     createVision: deps.createVision ?? createRealtimeVisionForCall,
   });
 }

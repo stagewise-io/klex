@@ -891,6 +891,9 @@ describe('OpenAI realtime processor', () => {
     );
     expect(truncate).toMatchObject({ item_id: 'item-1', audio_end_ms: 20 });
     await expect(events.next()).resolves.toMatchObject({
+      value: { type: 'speech-started' },
+    });
+    await expect(events.next()).resolves.toMatchObject({
       value: {
         type: 'assistant-transcript',
         eventId: 'r-1',

@@ -48,6 +48,27 @@ describe('sameValue', () => {
     expect(sameValue(value, structuredClone(value))).toBe(true);
   });
 
+  it('accepts clones that normalize or drop state', () => {
+    class Tagged {
+      a = 1;
+      get [Symbol.toStringTag]() {
+        return 'Tagged';
+      }
+    }
+    const custom = new Error('x');
+    custom.name = 'Custom';
+    const values: unknown[] = [
+      custom,
+      new Tagged(),
+      new AggregateError([new Error('a')], 'm'),
+      new DOMException('m', 'AbortError'),
+    ];
+    for (const value of values)
+      expect(sameValue(value, structuredClone(value)), String(value)).toBe(
+        true,
+      );
+  });
+
   it('detects changes inside built-in values', () => {
     const cases: [unknown, unknown][] = [
       [new Map([['a', 1]]), new Map([['a', 2]])],
@@ -60,6 +81,10 @@ describe('sameValue', () => {
       [/a/g, /a/i],
       [new Error('a'), new Error('b')],
       [new Error('a'), {}],
+      [
+        new DOMException('a', 'AbortError'),
+        new DOMException('b', 'AbortError'),
+      ],
     ];
     for (const [value, copy] of cases)
       expect(sameValue(value, copy), String(value)).toBe(false);
@@ -86,7 +111,7 @@ describe('captureHistory', () => {
     expect(captureHistory(history, second)[0]).not.toBe(second[0]);
   });
 
-  it('reuses messages holding non-plain values only while unchanged', () => {
+  it('copies messages holding non-plain values afresh', () => {
     class Point {
       constructor(readonly x: number) {}
     }
@@ -94,14 +119,13 @@ describe('captureHistory', () => {
     const shapes = new Map<string, unknown>([['k', Object.create(null)]]);
     (history[0]!.parts as unknown[]).push({
       type: 'data-shapes',
-      data: { map: shapes, point: new Point(1) },
+      data: { map: shapes, point: new Point(1), file: new Blob(['x']) },
     });
     const first = captureHistory(history, []);
     expect(sameHistory(history, first)).toBe(true);
-    expect(captureHistory(history, first)[0]).toBe(first[0]);
+    expect(captureHistory(history, first)[0]).not.toBe(first[0]);
     shapes.set('k', 1);
     expect(sameHistory(history, first)).toBe(false);
-    expect(captureHistory(history, first)[0]).not.toBe(first[0]);
   });
 
   it('accepts its own copy of null-prototype data', () => {

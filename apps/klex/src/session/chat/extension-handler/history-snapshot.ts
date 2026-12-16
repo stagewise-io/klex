@@ -1,13 +1,11 @@
-import { isDeepStrictEqual } from 'node:util';
-
 import type { ExtendedUIMessage } from '../message-types';
 import { cloneHistory } from '../utils/clone-history';
 
 /**
  * Structural equality for structured-cloneable history values: same keys in
  * the same order, including keys holding `undefined`. Null-prototype and
- * ordinary objects are both plain. Other values compare deeply when their
- * prototypes match; a class instance and its plain copy compare by JSON.
+ * ordinary objects are both plain. Any other object is never equal to a
+ * distinct object, so messages holding one are copied rather than reused.
  */
 export function sameValue(a: unknown, b: unknown): boolean {
   if (a === b) return true;
@@ -20,10 +18,7 @@ export function sameValue(a: unknown, b: unknown): boolean {
     return true;
   }
   if (Array.isArray(b)) return false;
-  if (!isPlain(a) || !isPlain(b))
-    return Object.getPrototypeOf(a) === Object.getPrototypeOf(b)
-      ? isDeepStrictEqual(a, b)
-      : JSON.stringify(a) === JSON.stringify(b);
+  if (!isPlain(a) || !isPlain(b)) return false;
   const keys = Object.keys(a);
   const other = Object.keys(b);
   if (keys.length !== other.length) return false;
@@ -52,8 +47,17 @@ export function sameHistory(
   snapshot: readonly ExtendedUIMessage[],
 ): boolean {
   if (history.length !== snapshot.length) return false;
-  for (let index = 0; index < history.length; index++)
-    if (!sameValue(history[index], snapshot[index])) return false;
+  for (let index = 0; index < history.length; index++) {
+    const message = history[index];
+    const copy = snapshot[index];
+    // Copies of non-plain values only round-trip through JSON, which is what
+    // detecting concurrent changes compared before snapshots became incremental.
+    if (
+      !sameValue(message, copy) &&
+      JSON.stringify(message) !== JSON.stringify(copy)
+    )
+      return false;
+  }
   return true;
 }
 

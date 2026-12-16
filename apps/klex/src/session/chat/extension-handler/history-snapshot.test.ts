@@ -19,17 +19,12 @@ describe('sameValue', () => {
     expect(sameValue([1, 2], [1, 2, 3])).toBe(false);
     expect(sameValue([], {})).toBe(false);
     expect(sameValue(Number.NaN, Number.NaN)).toBe(true);
-    expect(sameValue(new Date(1), new Date(1))).toBe(true);
-    expect(sameValue(new Date(1), new Date(2))).toBe(false);
     const map = Object.assign(Object.create(null), { a: 'x' });
     expect(sameValue(map, { a: 'x' })).toBe(true);
     expect(sameValue({ a: 'x' }, map)).toBe(true);
-    expect(sameValue(new Map([['a', 1]]), new Map([['a', 2]]))).toBe(false);
-    expect(sameValue(new Set([1]), new Set([1]))).toBe(true);
-    class Point {
-      constructor(readonly x: number) {}
-    }
-    expect(sameValue(new Point(1), structuredClone(new Point(1)))).toBe(true);
+    expect(sameValue(new Map([['a', 1]]), new Map([['a', 1]]))).toBe(false);
+    expect(sameValue(new Map(), {})).toBe(false);
+    expect(sameValue(new Set(), new Map())).toBe(false);
   });
 });
 
@@ -51,6 +46,20 @@ describe('captureHistory', () => {
     (history[0]!.parts[0] as { text: string }).text = 'mutated';
     expect(sameHistory(history, second)).toBe(false);
     expect(captureHistory(history, second)[0]).not.toBe(second[0]);
+  });
+
+  it('copies messages holding non-plain values and accepts those copies', () => {
+    class Point {
+      constructor(readonly x: number) {}
+    }
+    const history = [message('a', 'one')];
+    (history[0]!.parts as unknown[]).push({
+      type: 'data-shapes',
+      data: { map: new Map([['k', Object.create(null)]]), point: new Point(1) },
+    });
+    const first = captureHistory(history, []);
+    expect(sameHistory(history, first)).toBe(true);
+    expect(captureHistory(history, first)[0]).not.toBe(first[0]);
   });
 
   it('accepts its own copy of null-prototype data', () => {

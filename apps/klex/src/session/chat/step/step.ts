@@ -15,7 +15,10 @@ import {
   runInferenceHistoryTransformers,
 } from '@/session/interaction';
 import { summarizeGenerationFailure } from '@/session-history/generation-health';
-import type { TelemetryMetrics } from '@/telemetry-metrics';
+import {
+  recordHistoryPreparation,
+  type TelemetryMetrics,
+} from '@/telemetry-metrics';
 
 import type { ExtensionHandler } from '../extension-handler';
 import type {
@@ -27,9 +30,11 @@ import type {
 import type { InstinctResult, InstinctRunner } from '../instinct';
 import type { ExtendedUIMessage } from '../message-types';
 import { checkAndFixHistory } from '../utils/check-and-fix-history';
+import { cloneHistory } from '../utils/clone-history';
 import type { ModelFallbackManager } from '../utils/model-fallback-manager';
 import { scopeReplayToProducer } from '../utils/replay-scope';
 import { startChildSpan, tracer } from '../utils/tracing';
+import { yieldToEventLoop } from '../utils/yield-to-event-loop';
 import {
   createGenerationRunner,
   type GenerationRunner,
@@ -45,7 +50,7 @@ import {
  * The `messages` array is shared by reference across Session, Turn, and
  * Step. This is an intentional design choice. The critical window —
  * extension processing and model generation — operates on a
- * `structuredClone` copy, so extension mutations and model outputs
+ * deep copy (`cloneHistory`), so extension mutations and model outputs
  * cannot corrupt the original array during generation.
  *
  * The original array is only mutated in synchronous, sequential code:
@@ -554,7 +559,13 @@ class StepModule implements Step {
           });
 
           // --- Stage 1: Copy ---
+          await yieldToEventLoop();
+          if (this.stepAbort.signal.aborted) {
+            transformSpan.end();
+            return abortPreparation();
+          }
           transformSpan.addEvent('history_copy.start');
+          const annotationStart = performance.now();
           try {
             await this.deps.extensionHandler.prepareHistoryAnnotations(
               this.deps.messages,
@@ -580,7 +591,13 @@ class StepModule implements Step {
               requestRejected: false,
             });
           }
-          const messagesCopy = structuredClone(this.deps.messages);
+          recordHistoryPreparation(
+            'memory_loading',
+            performance.now() - annotationStart,
+          );
+          // Copy before yielding so the copy matches the committed annotations.
+          const copyStart = performance.now();
+          const messagesCopy = cloneHistory(this.deps.messages);
           // Ephemeral instinct parts exist only in this attempt's clone.
           if (instinctEphemeral.length > 0) {
             messagesCopy.push({
@@ -592,6 +609,13 @@ class StepModule implements Step {
           transformSpan.addEvent('history_copy.end', {
             'history_copy.messageCount': messagesCopy.length,
           });
+          const copyMs = performance.now() - copyStart;
+          await yieldToEventLoop();
+          if (this.stepAbort.signal.aborted) {
+            transformSpan.end();
+            return abortPreparation();
+          }
+          const transformationStart = performance.now();
 
           // --- Stage 2: History transformers (extensions) ---
           transformSpan.addEvent('history_pre_process.start');
@@ -732,6 +756,10 @@ class StepModule implements Step {
             modelMessages.length,
           );
           transformSpan.end();
+          recordHistoryPreparation(
+            'transformation',
+            copyMs + performance.now() - transformationStart,
+          );
 
           stepSpan.addEvent('step.history_prepared', {
             'step.messageCount': modelMessages.length,

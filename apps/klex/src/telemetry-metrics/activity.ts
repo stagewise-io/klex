@@ -71,6 +71,28 @@ export function recordRealtimeInterruption(
   if (active) realtimeInterruptionRecorder?.(interruption);
 }
 
+export type HistoryPreparationStage = 'memory_loading' | 'transformation';
+
+let historyPreparationRecorder:
+  | ((stage: HistoryPreparationStage, durationMs: number) => void)
+  | null = null;
+
+export function setHistoryPreparationRecorder(
+  recorder:
+    | ((stage: HistoryPreparationStage, durationMs: number) => void)
+    | null,
+): void {
+  historyPreparationRecorder = recorder;
+}
+
+/** Time one chat step spent preparing its history before inference. */
+export function recordHistoryPreparation(
+  stage: HistoryPreparationStage,
+  durationMs: number,
+): void {
+  if (active) historyPreparationRecorder?.(stage, durationMs);
+}
+
 let transportAudioDiscardRecorder: ((durationMs: number) => void) | null = null;
 
 export function setTransportAudioDiscardRecorder(

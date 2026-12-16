@@ -61,12 +61,45 @@ export const lexical = (a: string, b: string): number =>
   a < b ? -1 : a > b ? 1 : 0;
 export const detailKey = (filename: string, section: string): string =>
   JSON.stringify([filename, section]);
-export function parseSnapshot(value: string): MemorySnapshot | null {
-  try {
-    return snapshotSchema.parse(JSON.parse(value));
-  } catch {
-    return null;
+const PARSED_LIMIT = 4096;
+const PARSED_BYTES_LIMIT = 32 * 1024 * 1024;
+const parsed = new Map<string, Readonly<MemorySnapshot> | null>();
+let parsedBytes = 0;
+function deepFreeze<T>(value: T): T {
+  if (value && typeof value === 'object' && !Object.isFrozen(value)) {
+    Object.freeze(value);
+    for (const item of Object.values(value)) deepFreeze(item);
   }
+  return value;
+}
+/**
+ * Every history annotation repeats the snapshots it carries, so rendering
+ * parses the same strings on every step. Results are shared and frozen.
+ */
+export function parseSnapshot(value: string): Readonly<MemorySnapshot> | null {
+  const cached = parsed.get(value);
+  if (cached !== undefined) {
+    parsed.delete(value);
+    parsed.set(value, cached);
+    return cached;
+  }
+  let snapshot: Readonly<MemorySnapshot> | null;
+  try {
+    snapshot = deepFreeze(snapshotSchema.parse(JSON.parse(value)));
+  } catch {
+    snapshot = null;
+  }
+  // Two bytes per UTF-16 unit bounds the retained key size.
+  if (value.length * 2 <= PARSED_BYTES_LIMIT) {
+    parsed.set(value, snapshot);
+    parsedBytes += value.length * 2;
+    while (parsed.size > PARSED_LIMIT || parsedBytes > PARSED_BYTES_LIMIT) {
+      const oldest: string = parsed.keys().next().value!;
+      parsed.delete(oldest);
+      parsedBytes -= oldest.length * 2;
+    }
+  }
+  return snapshot;
 }
 export function entitySnapshot(entity: MemoryEntity): string {
   return JSON.stringify({

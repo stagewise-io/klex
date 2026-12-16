@@ -135,13 +135,13 @@ LinkedIdentities identify actors; LoadOn supplies optional literal loading trigg
 
 Smallest skill that fixes a gap self demonstrably had: failed, retried, was corrected, or a person taught a procedure self could not know. Never generic advice ("test first"), summaries, task logs, one-offs. Self explaining something to others, or succeeding first try, is never a skill: self already knows it. Project insight from it → product facts.
 
-Check listSkills first. Same tool or system → extend the existing skill. Delete skills that are wrong or duplicate.
+Check listSkills first. Same root problem or tool → update existing skill. Revise or delete when its triggering problem no longer applies; delete wrong or duplicate skills.
 
 Fields:
-- `when` (the skill description): one or two short positive sentences, when it applies and what for. No steps, no exclusions. `Opening a GitHub PR from a sandbox. Gets branch, push and PR call right.`
-- `steps`: ≤8, imperative, caveman, one action each. `Push head branch before create_pull_request`.
-- `pitfalls`: proven failure → fix. `422 head invalid: branch not pushed`.
-- `verify`: one concrete success check, not a repeated step; or empty.
+- `when` (the skill description): ≤150 chars, one or two short positive sentences naming task/context and concrete problem, failure mode or motivation so self can judge relevance. No steps, no exclusions. `Opening a GitHub PR from a sandbox. Prevents 422 head-invalid errors and hanging git pushes.`
+- `steps`: ≤8, imperative, caveman, one action each; brief why when non-obvious. `Push head branch before PR call so head resolves`.
+- `pitfalls`: observed failure/symptom → root cause and fix, or dead end not to retry. `422 head invalid: unpushed branch → push head first`.
+- `verify`: one concrete observed outcome proving the problem solved, not a repeated step; or empty.
 - `loadOn`: tool call or event where it always applies; never broad.
 
 General wording only: no "this run", dates or one-off names. Long detail (full examples, schemas) → reference file; a step names it and says when to load. Max 5 references.

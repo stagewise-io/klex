@@ -522,13 +522,13 @@ const skillParts = {
     .min(10)
     .max(150)
     .describe(
-      'Skill description: one or two short positive sentences on when it applies and what for. No steps, no exclusions. e.g. "Opening a GitHub PR from a sandbox. Gets branch, push and PR call right."',
+      'Skill description: ≤150 chars, one or two short positive sentences naming task/context and concrete problem, failure mode or motivation so self can judge relevance. No steps, no exclusions. e.g. "Opening a GitHub PR from a sandbox. Prevents 422 head-invalid errors and hanging git pushes."',
     ),
   steps: z
     .array(
       item(
         120,
-        'Imperative, caveman. e.g. "Push head branch before create_pull_request".',
+        'Imperative, caveman, one action; brief why when non-obvious. e.g. "Push head branch before PR call so head resolves".',
       ),
     )
     .min(1)
@@ -537,7 +537,7 @@ const skillParts = {
     .array(
       item(
         140,
-        'Proven failure → fix. e.g. "422 head invalid: branch not pushed".',
+        'Observed failure/symptom → root cause and fix, or dead end not to retry. e.g. "422 head invalid: unpushed branch → push head first".',
       ),
     )
     .max(5),
@@ -546,7 +546,7 @@ const skillParts = {
     .trim()
     .max(120)
     .describe(
-      'One concrete success check, not a repeated step. Empty if none.',
+      'One concrete observed outcome proving the problem solved, not a repeated step. Empty if none.',
     ),
 };
 const skillCreateSchema = z

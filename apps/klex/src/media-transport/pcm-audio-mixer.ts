@@ -220,7 +220,7 @@ class PcmAudioMixerModule implements PcmAudioMixer {
       if (
         state.bufferedSamples > this.sourceBufferSamples &&
         state.trimRescanAfter === 0 &&
-        !this.otherSourceBuffered(state)
+        this.sources.size === 1
       )
         this.trimSilence(state);
       const excess = state.bufferedSamples - this.maxSourceBufferSamples;
@@ -380,6 +380,8 @@ class PcmAudioMixerModule implements PcmAudioMixer {
   /**
    * Removes the oldest silent frames inside pauses until the buffer is back
    * below its bound. Speech stays, even when that leaves it over the bound.
+   * Only a sole attached source is trimmed: sources are mixed by buffer
+   * position, and another source's audio may still be in flight.
    */
   private trimSilence(state: SourceState): void {
     const samples = this.takeBuffered(state);
@@ -412,16 +414,6 @@ class PcmAudioMixerModule implements PcmAudioMixer {
       state.bufferedSamples > this.sourceBufferSamples
         ? TRIM_HYSTERESIS_SAMPLES
         : 0;
-  }
-
-  /**
-   * Sources are mixed by buffer position, so trimming one of several
-   * buffered sources would shift its speech against the others.
-   */
-  private otherSourceBuffered(state: SourceState): boolean {
-    for (const other of this.sources)
-      if (other !== state && other.bufferedSamples > 0) return true;
-    return false;
   }
 
   private takeBuffered(state: SourceState): Int16Array {

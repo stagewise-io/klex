@@ -406,7 +406,7 @@ describe('PCM audio mixer', () => {
     await mixer.close();
   });
 
-  it('does not trim one of several buffered sources', async () => {
+  it('does not trim while another source is attached', async () => {
     const mixer = createPcmAudioMixer({
       sourceBufferMs: 100,
       maxSourceBufferMs: 1_000,
@@ -415,10 +415,10 @@ describe('PCM audio mixer', () => {
     const second = source('second', 64);
     await mixer.audioInputs.attach(first);
     await mixer.audioInputs.attach(second);
+    // The second source's audio is still in flight.
     for (let index = 0; index < 20; index += 1) {
       const value = index < 2 || index >= 18 ? 5_000 : 0;
       await first.push(constantFrame(value));
-      await second.push(constantFrame(value));
     }
     await vi.advanceTimersByTimeAsync(0);
     expect(mixer.stats()).toEqual({

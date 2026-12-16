@@ -310,6 +310,7 @@ export class GeminiLiveSession implements RealtimeModelSession {
   private outputWork = Promise.resolve();
   /** Model audio received but not yet handed to the output queue. */
   private queuedOutputMs = 0;
+  private pushingOutputFrame: AudioFrame | null = null;
   private readonly audioMonitor: RealtimeAudioMonitor;
   private sequence = 0;
   private timestampUs = 0;
@@ -1350,19 +1351,22 @@ export class GeminiLiveSession implements RealtimeModelSession {
     let offset = 0;
     while (combined.length - offset >= FRAME_BYTES) {
       if (generation !== this.generation || this.settled) return;
-      const frameData = combined.slice(offset, offset + FRAME_BYTES);
+      const frame: AudioFrame = {
+        encoding: 'pcm-s16le',
+        sampleRateHz: 48_000,
+        channels: 1,
+        sequence: this.sequence++,
+        timestampUs: this.timestampUs,
+        data: combined.slice(offset, offset + FRAME_BYTES),
+      };
+      this.pushingOutputFrame = frame;
       try {
-        await this.outputQueue.push({
-          encoding: 'pcm-s16le',
-          sampleRateHz: 48_000,
-          channels: 1,
-          sequence: this.sequence++,
-          timestampUs: this.timestampUs,
-          data: frameData,
-        });
+        await this.outputQueue.push(frame);
       } catch (error) {
         if (error instanceof QueueWriteCancelledError) return;
         throw error;
+      } finally {
+        if (this.pushingOutputFrame === frame) this.pushingOutputFrame = null;
       }
       this.timestampUs += 20_000;
       offset += FRAME_BYTES;
@@ -1391,8 +1395,14 @@ export class GeminiLiveSession implements RealtimeModelSession {
     this.outputBuffer = new Uint8Array(0);
     this.outputResampler.reset();
     const cleared = this.outputQueue.clear({ discardPendingWriters: true });
+    // A frame can enter the queue before its push continuation subtracts it.
+    const countedTwice =
+      this.pushingOutputFrame && cleared.includes(this.pushingOutputFrame)
+        ? 20
+        : 0;
+    this.pushingOutputFrame = null;
     this.audioMonitor.recordInterruption(
-      this.queuedOutputMs + cleared.length * 20,
+      this.queuedOutputMs + cleared.length * 20 - countedTwice,
     );
     this.queuedOutputMs = 0;
     this.finishAssistantTranscript(true);

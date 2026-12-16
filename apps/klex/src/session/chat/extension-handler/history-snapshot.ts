@@ -3,8 +3,9 @@ import { cloneHistory } from '../utils/clone-history';
 
 /**
  * Structural equality for structured-cloneable history values: same keys in
- * the same order, including keys holding `undefined`. Values other than plain
- * objects and arrays compare by their JSON form.
+ * the same order, including keys holding `undefined`. Null-prototype and
+ * ordinary objects are both plain. Values other than plain objects and arrays
+ * compare by their JSON form.
  */
 export function sameValue(a: unknown, b: unknown): boolean {
   if (a === b) return true;
@@ -16,10 +17,14 @@ export function sameValue(a: unknown, b: unknown): boolean {
       if (!sameValue(a[index], b[index])) return false;
     return true;
   }
-  const prototype = Object.getPrototypeOf(a);
-  if (Array.isArray(b) || prototype !== Object.getPrototypeOf(b)) return false;
-  if (prototype !== Object.prototype && prototype !== null)
-    return JSON.stringify(a) === JSON.stringify(b);
+  if (Array.isArray(b)) return false;
+  const plain = isPlain(a);
+  if (plain !== isPlain(b)) return false;
+  if (!plain)
+    return (
+      Object.getPrototypeOf(a) === Object.getPrototypeOf(b) &&
+      JSON.stringify(a) === JSON.stringify(b)
+    );
   const keys = Object.keys(a);
   const other = Object.keys(b);
   if (keys.length !== other.length) return false;
@@ -35,6 +40,12 @@ export function sameValue(a: unknown, b: unknown): boolean {
       return false;
   }
   return true;
+}
+
+// Copies turn null-prototype objects into ordinary ones, as structuredClone does.
+function isPlain(value: object): boolean {
+  const prototype = Object.getPrototypeOf(value);
+  return prototype === Object.prototype || prototype === null;
 }
 
 export function sameHistory(

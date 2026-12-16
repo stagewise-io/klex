@@ -21,6 +21,9 @@ describe('sameValue', () => {
     expect(sameValue(Number.NaN, Number.NaN)).toBe(true);
     expect(sameValue(new Date(1), new Date(1))).toBe(true);
     expect(sameValue(new Date(1), new Date(2))).toBe(false);
+    const map = Object.assign(Object.create(null), { a: 'x' });
+    expect(sameValue(map, { a: 'x' })).toBe(true);
+    expect(sameValue({ a: 'x' }, map)).toBe(true);
   });
 });
 
@@ -42,5 +45,14 @@ describe('captureHistory', () => {
     (history[0]!.parts[0] as { text: string }).text = 'mutated';
     expect(sameHistory(history, second)).toBe(false);
     expect(captureHistory(history, second)[0]).not.toBe(second[0]);
+  });
+
+  it('accepts its own copy of null-prototype data', () => {
+    const history = [message('a', 'one')];
+    (history[0]!.parts as unknown[]).push({
+      type: 'data-loadedMemories',
+      data: Object.assign(Object.create(null), { 'a.md': '{}' }),
+    });
+    expect(sameHistory(history, captureHistory(history, []))).toBe(true);
   });
 });

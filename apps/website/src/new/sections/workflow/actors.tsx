@@ -68,6 +68,7 @@ function Actor({
   const arrival = useRef<() => void>(undefined);
   const entrance = useRef<ReturnType<typeof animate>>(undefined);
   const [activity, setActivity] = useState<KlexActivity>('idle');
+  const [shown, setShown] = useState(false);
   const visible = () => frame.current?.style.visibility === 'visible';
   const position = useCallback(
     (spot: BotSpot) => {
@@ -116,6 +117,7 @@ function Actor({
     const facing = spot().facing;
     if (facing) klex.current?.face(facing);
     frame.current!.style.visibility = 'visible';
+    setShown(true);
   };
   // biome-ignore lint/correctness/useExhaustiveDependencies: layoutRevision invalidates DOM measurements even when the actor size is unchanged.
   useLayoutEffect(() => {
@@ -161,6 +163,7 @@ function Actor({
       stop();
       destination.current = null;
       frame.current!.style.visibility = 'hidden';
+      setShown(false);
       rest();
     },
     say: (...args) => klex.current?.say(...args),
@@ -177,6 +180,7 @@ function Actor({
     >
       <SpotlitKlex
         host={frame}
+        eligible={shown}
         ref={klex}
         name={names[bot]}
         {...heroLooks[bot]}

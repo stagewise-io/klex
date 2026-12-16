@@ -131,7 +131,7 @@ function Testimonial({
 }
 
 export function Testimonials() {
-  const track = useRef<HTMLDivElement>(null);
+  const track = useRef<HTMLElement>(null);
   const list = useRef<HTMLUListElement>(null);
   const [copyCount, setCopyCount] = useState(initialCopies);
   const copies = Array.from({ length: copyCount }, (_, copy) => copy);
@@ -158,13 +158,14 @@ export function Testimonials() {
     };
   }, []);
   return (
-    // biome-ignore lint/a11y/noNoninteractiveTabindex: the scroller needs focus for arrow-key scrolling.
-    <div ref={track} className="new-testimonials-track" tabIndex={0}>
-      <ul
-        ref={list}
-        className="new-testimonials-list"
-        aria-label={t('What customers say about their Klex Bots')}
-      >
+    <section
+      ref={track}
+      className="new-testimonials-track"
+      aria-label={t('What customers say about their Klex Bots')}
+      // biome-ignore lint/a11y/noNoninteractiveTabindex: the scroller needs focus for arrow-key scrolling.
+      tabIndex={0}
+    >
+      <ul ref={list} className="new-testimonials-list">
         {/* Only the middle copy is exposed; the others let the loop wrap invisibly. */}
         {copies.flatMap((copy) =>
           testimonials.map((testimonial) => (
@@ -179,7 +180,7 @@ export function Testimonials() {
           )),
         )}
       </ul>
-    </div>
+    </section>
   );
 }
 

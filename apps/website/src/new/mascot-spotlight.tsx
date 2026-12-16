@@ -87,24 +87,29 @@ function subscribe(listener: () => void) {
 /**
  * At most one live mascot on the page moves at a time; the others hold a
  * pose that still shows their activity, so the page costs about one
- * animation. Mascots join while `host` is in view and take turns every few
- * seconds; `claimed`, e.g. hover, focus or the hero's featured bot, takes the
- * spotlight at once. Travel and emotes move regardless. Returns whether this
- * mascot may move.
+ * animation. Mascots join while `host` is in view and `eligible`, and take
+ * turns every few seconds; `claimed`, e.g. the hero's featured bot, takes the
+ * spotlight at once while it is a member. Travel and emotes move regardless.
+ * Returns whether this mascot may move.
  */
-export function useSpotlight(host: RefObject<Element | null>, claimed = false) {
+export function useSpotlight(
+  host: RefObject<Element | null>,
+  claimed = false,
+  eligible = true,
+) {
   const member = useId();
   const [inView, setInView] = useState(false);
   useEffect(() => {
     const element = host.current;
     if (element) return observeVisibility(element, setInView);
   }, [host]);
+  const joined = inView && eligible;
   useEffect(() => {
-    if (inView) return joinSpotlight(member);
-  }, [inView, member]);
+    if (joined) return joinSpotlight(member);
+  }, [joined, member]);
   useEffect(() => {
-    if (claimed) return claimSpotlight(member);
-  }, [claimed, member]);
+    if (claimed && joined) return claimSpotlight(member);
+  }, [claimed, joined, member]);
   return useSyncExternalStore(
     subscribe,
     useCallback(() => spotlightLit(member), [member]),
@@ -116,12 +121,15 @@ export function useSpotlight(host: RefObject<Element | null>, claimed = false) {
 export function SpotlitKlex({
   host,
   claimed,
+  eligible,
   ...props
 }: ComponentProps<typeof Klex> & {
   /** The element whose visibility decides whether it takes turns. */
   host: RefObject<Element | null>;
   claimed?: boolean;
+  /** False while the mascot is hidden even though `host` is in view. */
+  eligible?: boolean;
 }) {
-  const lit = useSpotlight(host, claimed);
+  const lit = useSpotlight(host, claimed, eligible);
   return <Klex {...props} hold={props.hold || !lit} />;
 }

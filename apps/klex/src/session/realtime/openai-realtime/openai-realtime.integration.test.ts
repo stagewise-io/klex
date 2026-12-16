@@ -9,7 +9,7 @@ const apiKey = process.env.OPENAI_API_KEY;
 const integrationTest = enabled && apiKey ? it : it.skip;
 
 const logging = {
-  child: () => ({ warn: () => undefined }),
+  child: () => ({ warn: () => undefined, info: () => undefined }),
 } as unknown as RootLogger;
 
 describe('OpenAI realtime real provider', () => {

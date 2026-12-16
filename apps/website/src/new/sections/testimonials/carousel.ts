@@ -71,7 +71,7 @@ export function loopCarousel(
       value = center + ((offset + width) % width) - width / 2;
     }
     track.scrollLeft = value;
-    position = track.scrollLeft;
+    position = value;
   };
 
   const drift = list.animate(null, { iterations: Number.POSITIVE_INFINITY });

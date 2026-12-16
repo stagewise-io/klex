@@ -10,6 +10,7 @@ import {
   useCallback,
   useImperativeHandle,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
 } from 'react';
@@ -63,6 +64,15 @@ function Actor({
   ref: Ref<ActorHandle>;
 }) {
   const frame = useRef<HTMLDivElement>(null);
+  // The frame spans the stage; offstage moves only move the figure.
+  const figure = useMemo(
+    () => ({
+      get current() {
+        return frame.current?.querySelector('[data-klex-figure]') ?? null;
+      },
+    }),
+    [],
+  );
   const klex = useRef<KlexHandle>(null);
   const destination = useRef<BotSpot>(null);
   const arrival = useRef<() => void>(undefined);
@@ -179,7 +189,7 @@ function Actor({
       aria-hidden="true"
     >
       <SpotlitKlex
-        host={frame}
+        host={figure}
         eligible={shown}
         ref={klex}
         name={names[bot]}

@@ -55,13 +55,23 @@ describe('Neon AI Gateway', () => {
     '',
     '/',
     '/v1',
+    '/v1/chat/completions',
+    '/v1/responses',
+    '/v1/models',
     '/openai/v1',
+    '/openai/v1/chat/completions',
+    '/openai/v1/responses',
+    '/openai/v1/models',
     '/anthropic',
     '/anthropic/v1',
+    '/anthropic/v1/messages',
     '/gemini',
     '/gemini/v1beta',
+    '/gemini/v1beta/models',
+    '/gemini/v1beta/models/gemini-3-pro:generateContent',
     '/typesafe',
     '/typesafe/v1',
+    '/typesafe/v1/systemone',
     '/ai-gateway/mlflow/v1',
   ])('normalizes %s for authenticated discovery', async (suffix) => {
     const fetch = vi.fn(async () =>
@@ -115,6 +125,9 @@ describe('Neon AI Gateway', () => {
       'gemini-4-hydrogen',
       'gpt-oss-120b',
       'gpt-oss-20b',
+      'gpt-audio-mini',
+      'gpt-audio-1.5',
+      'databricks-gpt-audio-mini',
       'gemma-3-12b',
       'qwen3',
       'llama-4',
@@ -201,6 +214,18 @@ describe('Neon AI Gateway', () => {
       'Evaluation-only model cannot generate language',
     );
     expect(provider.resolveModelMetadata(id)?.kind).toBe('evaluation');
+  });
+
+  it('rejects a known custom evaluator without discovery context', () => {
+    expect(() =>
+      provider.createLanguageModel(
+        {
+          ...instance,
+          knownModels: { 'custom-evaluator': { kind: 'evaluation' } },
+        },
+        'custom-evaluator',
+      ),
+    ).toThrow('Evaluation-only model cannot generate language');
   });
 
   it('resolves evaluation and prefixed native metadata', () => {

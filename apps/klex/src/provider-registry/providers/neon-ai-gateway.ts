@@ -38,7 +38,7 @@ function rootUrl(instance: ProviderInstance): string {
   return requiredSetting(instance, 'baseUrl')
     .replace(/\/+$/, '')
     .replace(
-      /\/(?:ai-gateway(?:\/.*)?|openai\/v1|anthropic(?:\/v1)?|gemini(?:\/v1beta)?|typesafe(?:\/v1)?|v1)$/i,
+      /\/(?:ai-gateway(?:\/.*)?|(?:openai\/)?v1(?:\/(?:chat\/completions|responses|models))?|anthropic(?:\/v1(?:\/messages)?)?|gemini(?:\/v1beta(?:\/models(?:\/.*)?)?)?|typesafe(?:\/v1(?:\/systemone)?)?)$/i,
       '',
     );
 }
@@ -96,6 +96,7 @@ export const neonAiGatewayProviderDefinition = {
   ) => {
     if (
       isEvaluation(modelId) ||
+      instance.knownModels?.[modelId]?.kind === 'evaluation' ||
       context?.discoveredModel?.(modelId)?.kind === 'evaluation'
     )
       throw new Error('Evaluation-only model cannot generate language');
@@ -114,7 +115,7 @@ export const neonAiGatewayProviderDefinition = {
         'anthropic',
         ['neon-ai-gateway'],
       );
-    if (/^(?:gpt-(?!oss-)|chatgpt-|o[134](?:-|$))/i.test(id))
+    if (/^(?:gpt-(?!oss-|audio-)|chatgpt-|o[134](?:-|$))/i.test(id))
       return createOpenAI({
         baseURL: `${root}/openai/v1`,
         apiKey,

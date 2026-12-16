@@ -223,6 +223,7 @@ class OpenAIRealtimeSession implements RealtimeModelSession {
     monitorRealtimeAudio({
       provider: 'openai-realtime',
       mixer: this.inputMixer,
+      logger: this.logger,
       until: this.closed,
     });
     this.startupTimer = setTimeout(

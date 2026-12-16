@@ -36,7 +36,10 @@ import {
 } from '@/session/interaction';
 import { tailText } from '@/shared-utilities/text';
 
-import { monitorRealtimeAudio } from '../audio-telemetry';
+import {
+  monitorRealtimeAudio,
+  type RealtimeAudioMonitor,
+} from '../audio-telemetry';
 import { DELEGATION_TOOL, deliveryEnvelope } from '../delegation';
 import type {
   RealtimeModelEvent,
@@ -144,6 +147,8 @@ const OPEN = 1;
 /** Bounds the wait for a closing socket's close event before declaring it lost. */
 const CLOSE_EVENT_TIMEOUT_MS = 2_000;
 const FRAME_BYTES = 960 * 2;
+/** Gemini sends 24 kHz model audio. */
+const OUTPUT_SAMPLES_PER_MS = 24;
 const STARTUP_TIMEOUT_MS = 10_000;
 const DEFAULT_RECONNECT_POLICY: GeminiLiveReconnectPolicy = {
   maxAttempts: 5,
@@ -303,6 +308,9 @@ export class GeminiLiveSession implements RealtimeModelSession {
   private awaitingResponse = false;
   private outputBuffer = new Uint8Array(0);
   private outputWork = Promise.resolve();
+  /** Model audio received but not yet handed to the output queue. */
+  private queuedOutputMs = 0;
+  private readonly audioMonitor: RealtimeAudioMonitor;
   private sequence = 0;
   private timestampUs = 0;
   private activeTranscript: string | undefined;
@@ -352,9 +360,12 @@ export class GeminiLiveSession implements RealtimeModelSession {
           isResponseOwed: () => this.awaitingResponse,
         })
       : undefined;
-    monitorRealtimeAudio({
+    this.audioMonitor = monitorRealtimeAudio({
       provider: 'gemini',
       mixer: this.inputMixer,
+      outputBufferedMs: () => this.queuedOutputMs,
+      logger,
+      span,
       until: this.closed,
     });
     this.startupTimer = setTimeout(
@@ -738,6 +749,7 @@ export class GeminiLiveSession implements RealtimeModelSession {
             );
             return;
           }
+          this.queuedOutputMs += decoded.byteLength / 2 / OUTPUT_SAMPLES_PER_MS;
           this.outputWork = this.outputWork
             .then(() => this.emitAudio(decoded, generation))
             .catch((error: unknown) => this.fail(error));
@@ -1354,6 +1366,8 @@ export class GeminiLiveSession implements RealtimeModelSession {
       }
       this.timestampUs += 20_000;
       offset += FRAME_BYTES;
+      if (generation === this.generation)
+        this.queuedOutputMs = Math.max(0, this.queuedOutputMs - 20);
     }
     if (generation === this.generation)
       this.outputBuffer = combined.slice(offset);
@@ -1376,7 +1390,11 @@ export class GeminiLiveSession implements RealtimeModelSession {
     this.generation += 1;
     this.outputBuffer = new Uint8Array(0);
     this.outputResampler.reset();
-    this.outputQueue.clear({ discardPendingWriters: true });
+    const cleared = this.outputQueue.clear({ discardPendingWriters: true });
+    this.audioMonitor.recordInterruption(
+      this.queuedOutputMs + cleared.length * 20,
+    );
+    this.queuedOutputMs = 0;
     this.finishAssistantTranscript(true);
   }
 

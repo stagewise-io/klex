@@ -12,15 +12,34 @@ const CHANNELS = 1;
 const FRAME_DURATION_MS = 20;
 const FRAME_SAMPLES = (SAMPLE_RATE_HZ * FRAME_DURATION_MS) / 1_000;
 const FRAME_DURATION_US = FRAME_DURATION_MS * 1_000;
-const DEFAULT_SOURCE_BUFFER_MS = 100;
+// Event-loop stalls of several seconds happen on overloaded hosts. The caller
+// keeps talking through them, and the transport delivers that speech in one
+// burst afterwards, so the buffer must hold it until it can be sent.
+const DEFAULT_SOURCE_BUFFER_MS = 2_000;
+// Past `sourceBufferMs` only silence is trimmed. Speech is kept until this
+// memory bound, the only point where it is dropped.
+const DEFAULT_MAX_SOURCE_BUFFER_MS = 10_000;
 const DEFAULT_OUTPUT_CAPACITY = 1;
 // A late tick emits the frames it missed, up to this many, so short
 // event-loop stalls do not turn into permanent input delay. Beyond the cap
 // the clock restarts instead of bursting.
 const MAX_CATCH_UP_FRAMES = 5;
-// The clock also restarts whenever a live source briefly runs dry, which
-// leaves audio queued. Drain backlog above this within the same cap.
+// The clock also restarts whenever a live source briefly runs dry or a stall
+// leaves a burst queued. Backlog above this is sent as fast as the consumer
+// accepts it.
 const CATCH_UP_BACKLOG_SAMPLES = 3 * FRAME_SAMPLES;
+// Frames one tick may send, so a long backlog drains in slices that let other
+// event-loop work run between them.
+const MAX_DRAIN_FRAMES_PER_TICK = 25;
+// About -50 dBFS: a muted or idle microphone, not speech.
+const SILENCE_RMS_THRESHOLD = 100;
+// A frame is trimmed only with this many silent frames on each side, so
+// trimming shortens pauses but never touches word edges or the brief
+// closures inside words.
+const PAUSE_GUARD_FRAMES = 2;
+// Trimming goes this far below the bound. When too little silence was found,
+// the next scan waits until this much more audio arrived.
+const TRIM_HYSTERESIS_SAMPLES = 10 * FRAME_SAMPLES;
 // A stall delays the sources as well as the clock, so a late tick can run
 // before the audio it is owed arrives. That audio resumes the missed slot
 // instead of restarting the clock behind it, unless the slot is older than
@@ -41,6 +60,8 @@ interface SourceState {
   iterator: AsyncIterator<AudioFrame>;
   chunkOffset: number;
   bufferedSamples: number;
+  /** Buffer size that triggers the next silence scan while over the bound. */
+  trimRescanAt: number;
   ended: boolean;
 }
 
@@ -56,17 +77,22 @@ export interface PcmAudioMixer extends RealtimeEndpoint {
 export interface PcmAudioMixerStats {
   /** Largest per-source backlog waiting to be mixed. */
   readonly backlogMs: number;
-  /** Source audio discarded because a source buffer overflowed. */
+  /** Silent source audio trimmed because a source buffer overflowed. */
+  readonly trimmedSilenceMs: number;
+  /** Source audio of any content dropped at the source memory bound. */
   readonly droppedMs: number;
 }
 
 export interface PcmAudioMixerOptions {
   readonly sourceBufferMs?: number;
+  /** Bound for `trim-silence` past which the oldest audio is dropped. */
+  readonly maxSourceBufferMs?: number;
   /**
-   * `drop-oldest` bounds input latency to `sourceBufferMs` for live audio.
+   * `trim-silence` never stalls a live source: past `sourceBufferMs` it trims
+   * pauses, and only past `maxSourceBufferMs` drops the oldest audio.
    * `backpressure` stalls the source instead and never discards audio.
    */
-  readonly sourceOverflow?: 'drop-oldest' | 'backpressure';
+  readonly sourceOverflow?: 'trim-silence' | 'backpressure';
   readonly outputCapacity?: number;
 }
 
@@ -77,7 +103,9 @@ class PcmAudioMixerModule implements PcmAudioMixer {
   private readonly activeSources = new Map<string, SourceState>();
   private readonly sourceTasks = new Set<Promise<void>>();
   private readonly sourceBufferSamples: number;
-  private readonly sourceOverflow: 'drop-oldest' | 'backpressure';
+  private readonly maxSourceBufferSamples: number;
+  private readonly sourceOverflow: 'trim-silence' | 'backpressure';
+  private trimmedSamples = 0;
   private droppedSamples = 0;
   private timer: ReturnType<typeof setTimeout> | undefined;
   private nextPlayoutAtMs: number | undefined;
@@ -103,7 +131,16 @@ class PcmAudioMixerModule implements PcmAudioMixer {
     this.sourceBufferSamples = (SAMPLE_RATE_HZ * sourceBufferMs) / 1_000;
     if (!Number.isInteger(this.sourceBufferSamples))
       throw new Error('Mixer source buffer must contain complete samples');
-    this.sourceOverflow = options.sourceOverflow ?? 'drop-oldest';
+    const maxSourceBufferMs = Math.max(
+      sourceBufferMs,
+      options.maxSourceBufferMs ?? DEFAULT_MAX_SOURCE_BUFFER_MS,
+    );
+    this.maxSourceBufferSamples = (SAMPLE_RATE_HZ * maxSourceBufferMs) / 1_000;
+    if (!Number.isInteger(this.maxSourceBufferSamples))
+      throw new Error(
+        'Mixer source memory bound must contain complete samples',
+      );
+    this.sourceOverflow = options.sourceOverflow ?? 'trim-silence';
     this.outputQueue = new BoundedAsyncQueue(outputCapacity);
     this.audioOutput = this.outputQueue;
   }
@@ -111,6 +148,7 @@ class PcmAudioMixerModule implements PcmAudioMixer {
   stats(): PcmAudioMixerStats {
     return {
       backlogMs: samplesToMs(this.maxBufferedSamples()),
+      trimmedSilenceMs: samplesToMs(this.trimmedSamples),
       droppedMs: samplesToMs(this.droppedSamples),
     };
   }
@@ -138,6 +176,7 @@ class PcmAudioMixerModule implements PcmAudioMixer {
       iterator: source.readable[Symbol.asyncIterator](),
       chunkOffset: 0,
       bufferedSamples: 0,
+      trimRescanAt: 0,
       ended: false,
     };
     this.sources.add(state);
@@ -170,11 +209,16 @@ class PcmAudioMixerModule implements PcmAudioMixer {
     state: SourceState,
     samples: Int16Array,
   ): Promise<void> {
-    if (this.sourceOverflow === 'drop-oldest') {
+    if (this.sourceOverflow === 'trim-silence') {
       if (this.settled) throw new Error('PCM audio mixer is closed');
       state.chunks.push(samples);
       state.bufferedSamples += samples.length;
-      const excess = state.bufferedSamples - this.sourceBufferSamples;
+      if (
+        state.bufferedSamples > this.sourceBufferSamples &&
+        state.bufferedSamples >= state.trimRescanAt
+      )
+        this.trimSilence(state);
+      const excess = state.bufferedSamples - this.maxSourceBufferSamples;
       if (excess > 0) this.dropOldest(state, excess);
       this.ensureScheduled();
       return;
@@ -211,9 +255,13 @@ class PcmAudioMixerModule implements PcmAudioMixer {
         this.timer = undefined;
         this.playoutInProgress = true;
         const startedAt = performance.now();
-        const frames = Math.min(
-          MAX_CATCH_UP_FRAMES,
-          1 + Math.floor((startedAt - scheduledAt) / FRAME_DURATION_MS),
+        // An early drain tick owes no slot; it only sends backlog.
+        const frames = Math.max(
+          0,
+          Math.min(
+            MAX_CATCH_UP_FRAMES,
+            1 + Math.floor((startedAt - scheduledAt) / FRAME_DURATION_MS),
+          ),
         );
         const nextOnGrid = scheduledAt + frames * FRAME_DURATION_MS;
         this.nextPlayoutAtMs =
@@ -227,7 +275,9 @@ class PcmAudioMixerModule implements PcmAudioMixer {
             this.ensureScheduled();
           });
       },
-      Math.max(0, scheduledAt - now),
+      this.maxBufferedSamples() > CATCH_UP_BACKLOG_SAMPLES
+        ? 0
+        : Math.max(0, scheduledAt - now),
     );
   }
 
@@ -240,7 +290,7 @@ class PcmAudioMixerModule implements PcmAudioMixer {
   }
 
   private async playout(frames: number, scheduledAt: number): Promise<void> {
-    for (let index = 0; index < MAX_CATCH_UP_FRAMES; index += 1) {
+    for (let index = 0; index < MAX_DRAIN_FRAMES_PER_TICK; index += 1) {
       if (this.settled) return;
       if (!this.hasReadySource()) {
         if (index < frames)
@@ -272,6 +322,8 @@ class PcmAudioMixerModule implements PcmAudioMixer {
       for (let index = 0; index < count; index += 1)
         mixed[index] = (mixed[index] ?? 0) + this.shiftSample(state);
       contributed = contributed || count > 0;
+      if (state.bufferedSamples <= this.sourceBufferSamples)
+        state.trimRescanAt = 0;
       this.releaseSpace(state);
     }
     this.removeDrainedSources();
@@ -318,6 +370,54 @@ class PcmAudioMixerModule implements PcmAudioMixer {
       state.chunkOffset = 0;
     }
     return sample;
+  }
+
+  /**
+   * Removes the oldest silent frames inside pauses until the buffer is back
+   * below its bound. Speech stays, even when that leaves it over the bound.
+   */
+  private trimSilence(state: SourceState): void {
+    const samples = this.takeBuffered(state);
+    const frameCount = Math.floor(samples.length / FRAME_SAMPLES);
+    const silent = new Array<boolean>(frameCount);
+    for (let frame = 0; frame < frameCount; frame += 1)
+      silent[frame] = isSilent(samples, frame * FRAME_SAMPLES);
+    const target = Math.max(
+      0,
+      this.sourceBufferSamples - TRIM_HYSTERESIS_SAMPLES,
+    );
+    let trimmedFrames = 0;
+    const kept: Int16Array[] = [];
+    for (let frame = 0; frame < frameCount; frame += 1) {
+      const start = frame * FRAME_SAMPLES;
+      const trim =
+        samples.length - trimmedFrames * FRAME_SAMPLES > target &&
+        isInsidePause(silent, frame);
+      if (trim) trimmedFrames += 1;
+      else kept.push(samples.subarray(start, start + FRAME_SAMPLES));
+    }
+    kept.push(samples.subarray(frameCount * FRAME_SAMPLES));
+    const trimmed = trimmedFrames * FRAME_SAMPLES;
+    state.chunks.length = 0;
+    for (const part of kept) if (part.length > 0) state.chunks.push(part);
+    state.chunkOffset = 0;
+    state.bufferedSamples = samples.length - trimmed;
+    this.trimmedSamples += trimmed;
+    state.trimRescanAt =
+      state.bufferedSamples > this.sourceBufferSamples
+        ? state.bufferedSamples + TRIM_HYSTERESIS_SAMPLES
+        : 0;
+  }
+
+  private takeBuffered(state: SourceState): Int16Array {
+    const samples = new Int16Array(state.bufferedSamples);
+    let offset = 0;
+    for (const [index, chunk] of state.chunks.entries()) {
+      const part = index === 0 ? chunk.subarray(state.chunkOffset) : chunk;
+      samples.set(part, offset);
+      offset += part.length;
+    }
+    return samples;
   }
 
   private dropOldest(state: SourceState, count: number): void {
@@ -410,6 +510,26 @@ function encodePcm16(samples: Int16Array): Uint8Array {
   for (let index = 0; index < samples.length; index += 1)
     view.setInt16(index * 2, samples[index] ?? 0, true);
   return data;
+}
+
+function isSilent(samples: Int16Array, start: number): boolean {
+  let energy = 0;
+  for (let index = start; index < start + FRAME_SAMPLES; index += 1) {
+    const sample = samples[index] ?? 0;
+    energy += sample * sample;
+  }
+  return Math.sqrt(energy / FRAME_SAMPLES) < SILENCE_RMS_THRESHOLD;
+}
+
+/** Frames outside the buffer are unknown, so they count as speech. */
+function isInsidePause(silent: readonly boolean[], frame: number): boolean {
+  for (
+    let neighbour = frame - PAUSE_GUARD_FRAMES;
+    neighbour <= frame + PAUSE_GUARD_FRAMES;
+    neighbour += 1
+  )
+    if (silent[neighbour] !== true) return false;
+  return true;
 }
 
 function samplesToMs(samples: number): number {

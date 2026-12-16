@@ -2,12 +2,20 @@
  * Deep copy with `structuredClone` semantics for history data, except that
  * strings are shared rather than copied. Strings are immutable, so the copy is
  * just as isolated, and its cost no longer grows with payload size. Shared and
- * cyclic references are preserved. Values other than plain objects and arrays
- * are copied with `structuredClone`.
+ * cyclic references are preserved. A value containing anything other than
+ * plain objects and arrays is copied whole with `structuredClone`, so
+ * references into and out of such values stay within one clone graph.
  */
 export function cloneHistory<T>(value: T): T {
-  return copy(value, new Map()) as T;
+  try {
+    return copy(value, new Map()) as T;
+  } catch (error) {
+    if (error !== NOT_PLAIN) throw error;
+    return structuredClone(value);
+  }
 }
+
+const NOT_PLAIN = Symbol('not plain');
 
 function copy(value: unknown, seen: Map<object, unknown>): unknown {
   if (typeof value !== 'object' || value === null) return value;
@@ -21,11 +29,7 @@ function copy(value: unknown, seen: Map<object, unknown>): unknown {
     return result;
   }
   const prototype = Object.getPrototypeOf(value);
-  if (prototype !== Object.prototype && prototype !== null) {
-    const result = structuredClone(value);
-    seen.set(value, result);
-    return result;
-  }
+  if (prototype !== Object.prototype && prototype !== null) throw NOT_PLAIN;
   const result: Record<string, unknown> = {};
   seen.set(value, result);
   for (const key of Object.keys(value)) {

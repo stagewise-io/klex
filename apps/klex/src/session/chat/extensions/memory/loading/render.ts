@@ -184,33 +184,37 @@ function metadataDiff(
   ];
 }
 type Block = { text: string; kind: 'full' | 'diff' | 'detail' };
-const blocks = new WeakMap<
-  MemorySnapshot,
-  Map<MemorySnapshot | undefined, Map<string, Block>>
->();
+interface RenderedBlocks {
+  initial: Map<string, Block>;
+  following: WeakMap<MemorySnapshot, Map<string, Block>>;
+}
+const blocks = new WeakMap<MemorySnapshot, RenderedBlocks>();
 /** Snapshots are frozen, so a rendered block depends only on these inputs. */
 function block(
   entry: Entry,
   previous?: MemorySnapshot,
   replacement = false,
 ): Block {
-  let byPrevious = blocks.get(entry.snapshot);
-  if (!byPrevious) {
-    byPrevious = new Map();
-    blocks.set(entry.snapshot, byPrevious);
+  let rendered = blocks.get(entry.snapshot);
+  if (!rendered) {
+    rendered = { initial: new Map(), following: new WeakMap() };
+    blocks.set(entry.snapshot, rendered);
   }
-  let byKey = byPrevious.get(previous);
-  if (!byKey) {
-    byKey = new Map();
-    byPrevious.set(previous, byKey);
+  let byKey = rendered.initial;
+  if (previous) {
+    const following = rendered.following.get(previous) ?? new Map();
+    rendered.following.set(previous, following);
+    byKey = following;
   }
   const key = `${replacement}\0${entry.filename}`;
-  let rendered = byKey.get(key);
-  if (!rendered) {
-    rendered = renderBlock(entry, previous, replacement);
-    byKey.set(key, rendered);
+  let result = byKey.get(key);
+  if (!result) {
+    // A snapshot is rendered under few filenames; this only caps the outliers.
+    if (byKey.size >= 16) byKey.clear();
+    result = renderBlock(entry, previous, replacement);
+    byKey.set(key, result);
   }
-  return { ...rendered };
+  return { ...result };
 }
 function renderBlock(
   entry: Entry,

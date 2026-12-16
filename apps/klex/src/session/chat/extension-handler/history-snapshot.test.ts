@@ -24,6 +24,12 @@ describe('sameValue', () => {
     const map = Object.assign(Object.create(null), { a: 'x' });
     expect(sameValue(map, { a: 'x' })).toBe(true);
     expect(sameValue({ a: 'x' }, map)).toBe(true);
+    expect(sameValue(new Map([['a', 1]]), new Map([['a', 2]]))).toBe(false);
+    expect(sameValue(new Set([1]), new Set([1]))).toBe(true);
+    class Point {
+      constructor(readonly x: number) {}
+    }
+    expect(sameValue(new Point(1), structuredClone(new Point(1)))).toBe(true);
   });
 });
 

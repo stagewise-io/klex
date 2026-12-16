@@ -40,6 +40,14 @@ describe('cloneHistory', () => {
     expect(copy.self).toBe(copy);
   });
 
+  it('keeps references through non-plain values in one clone graph', () => {
+    const shared = { text: 'shared' };
+    const value = { a: shared, map: new Map([['k', shared]]) };
+    const copy = cloneHistory(value);
+    expect(copy.map.get('k')).toBe(copy.a);
+    expect(copy.a).not.toBe(shared);
+  });
+
   it('preserves array holes and an own __proto__ key', () => {
     const sparse = [1, 2, 3];
     delete sparse[1];

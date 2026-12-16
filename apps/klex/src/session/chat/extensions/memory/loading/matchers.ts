@@ -139,6 +139,11 @@ export function project(message: ExtendedUIMessage): Projection {
   result.text = result.text.map(normalize);
   return result;
 }
+/**
+ * Total cached tiers. Sized for every candidate rule against a long history
+ * window, the working set each step re-checks; about 20 MB at the limit.
+ */
+const RESULT_LIMIT = 262_144;
 const projectionHashes = new WeakMap<Projection, string>();
 /** Content hash of a projection; projections are immutable once built. */
 export function projectionHash(projection: Projection): string {
@@ -199,6 +204,7 @@ class MatcherEngineModule implements MatcherEngine {
   >();
   /** Tiers by projection hash, then by rule key. */
   private readonly results = new Map<string, Map<string, number>>();
+  private resultCount = 0;
   private readonly disabled = new Set<string>();
   private regexQueue: Promise<unknown> = Promise.resolve();
   private worker?: Worker;
@@ -207,8 +213,11 @@ class MatcherEngineModule implements MatcherEngine {
   constructor(private readonly onTimeout: () => void) {}
   retain(projections: readonly Projection[]): void {
     const retained = new Set(projections.map(projectionHash));
-    for (const key of this.results.keys())
-      if (!retained.has(key)) this.results.delete(key);
+    for (const [key, tiers] of this.results)
+      if (!retained.has(key)) {
+        this.resultCount -= tiers.size;
+        this.results.delete(key);
+      }
   }
   cached(
     projection: Projection,
@@ -458,10 +467,21 @@ class MatcherEngineModule implements MatcherEngine {
     if (!tiers) {
       tiers = new Map();
       this.results.set(hash, tiers);
-      if (this.results.size > 4096)
-        this.results.delete(this.results.keys().next().value!);
-    } else if (tiers.size >= 4096) tiers.clear();
-    tiers.set(ruleKey(matchers, entity), tier);
+    }
+    const key = ruleKey(matchers, entity);
+    if (!tiers.has(key)) this.resultCount++;
+    tiers.set(key, tier);
+    for (const [oldest, evicted] of this.results) {
+      if (this.resultCount <= RESULT_LIMIT) break;
+      if (evicted === tiers) continue;
+      this.resultCount -= evicted.size;
+      this.results.delete(oldest);
+    }
+    if (this.resultCount > RESULT_LIMIT) {
+      this.resultCount -= tiers.size - 1;
+      tiers.clear();
+      tiers.set(key, tier);
+    }
     if (this.disabled.size > 4096)
       this.disabled.delete(this.disabled.values().next().value!);
     return tier;

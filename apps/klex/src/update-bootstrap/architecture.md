@@ -17,6 +17,30 @@ With `--auto-update` (or `KLEX_AUTO_UPDATE`), a managed installation:
 5. Checks again every five minutes while healthy. Restarts still use the existing
    update drain, including realtime lease protection.
 
+## Holding installs back
+
+While the application runs with automatic updates, it gives the update manager an
+install deferral: no install starts during a live realtime call, because
+downloading and unpacking a release competes with call audio. A deferred install
+starts by itself within fifteen seconds of the call ending. An install that is
+already running is not aborted; killing the installer mid-publish is worse than
+finishing it.
+
+An installer failure that reports a full disk starts a backoff of thirty minutes,
+doubling per failure up to six hours and reset by a successful install. Periodic
+checks keep re-offering the release, but no install runs until the backoff ends,
+so a full disk is not hit with a new installer run every poll.
+
+The installers themselves prune `versions/` after each successful install. They
+keep the newest three releases, the published and previous versions, and any
+version a running process executes from. Pruning runs under the install lock,
+skips deletion when it cannot see every klex process, and never fails the
+install. Before downloading, they remove leftovers of interrupted installs and
+check free space. On a nearly full disk they prune first and stop with a clear
+error if that is not enough. The self-updater fetches the installer from the
+target release, so installations running older binaries get this on their next
+update.
+
 The bootstrap owns the automatic update manager, signal handlers, polling timer and
 optional health listener. The application owns agent services, data handles and the
 agent-directory lock. Its cleanup stack closes partially initialized resources;

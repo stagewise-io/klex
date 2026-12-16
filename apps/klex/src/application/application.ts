@@ -1095,9 +1095,18 @@ class ApplicationModule implements Application {
     }
 
     if (cli.autoUpdate && updateManager && drain) {
+      const automaticUpdateManager = updateManager;
+      // Installing downloads and unpacks a few hundred megabytes. Doing that
+      // during a call competes with realtime audio, so wait until it ends.
+      automaticUpdateManager.setInstallDeferral(() =>
+        sessionHost.hasActiveRealtimeCall()
+          ? 'A realtime call is active'
+          : undefined,
+      );
       autoUpdate = createAutoUpdate({ logging, updateManager, drain });
       this.resources.push(async () => {
         autoUpdate?.close();
+        automaticUpdateManager.setInstallDeferral(undefined);
       });
     }
 

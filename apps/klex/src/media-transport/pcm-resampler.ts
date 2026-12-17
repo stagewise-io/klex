@@ -3,27 +3,43 @@ export interface PcmResampler {
   reset(): void;
 }
 
-const DOWNSAMPLE_FACTOR = 2;
+export type PcmResamplerDirection = '48-to-24' | '48-to-16' | '24-to-48';
+
 const FIR_TAPS = 31;
-const CUTOFF_CYCLES_PER_SAMPLE = 0.22;
+/** Cutoffs sit just below each output's Nyquist frequency (12 and 8 kHz). */
+const DOWNSAMPLE_FILTERS = {
+  '48-to-24': { factor: 2, cutoffCyclesPerSample: 0.22 },
+  '48-to-16': { factor: 3, cutoffCyclesPerSample: 0.146 },
+} as const;
 
 class PcmResamplerModule implements PcmResampler {
   private readonly history = new Float64Array(FIR_TAPS);
+  private readonly factor: number;
+  private readonly coefficients: Float64Array | undefined;
   private historyIndex = 0;
   private inputCount = 0;
   private previousUpsample = 0;
   private hasPreviousUpsample = false;
 
-  constructor(private readonly direction: '48-to-24' | '24-to-48') {}
+  constructor(private readonly direction: PcmResamplerDirection) {
+    if (direction === '24-to-48') {
+      this.factor = 2;
+      this.coefficients = undefined;
+    } else {
+      const filter = DOWNSAMPLE_FILTERS[direction];
+      this.factor = filter.factor;
+      this.coefficients = LOW_PASS_COEFFICIENTS[direction];
+    }
+  }
 
   process(data: Uint8Array): Uint8Array {
     if (data.byteLength % 2 !== 0)
       throw new Error('PCM16 data must have an even byte length');
     const samples = decodePcm16(data);
     return encodePcm16(
-      this.direction === '48-to-24'
-        ? this.downsample(samples)
-        : this.upsample(samples),
+      this.direction === '24-to-48'
+        ? this.upsample(samples)
+        : this.downsample(samples),
     );
   }
 
@@ -36,20 +52,21 @@ class PcmResamplerModule implements PcmResampler {
   }
 
   private downsample(input: Int16Array): Int16Array {
+    const coefficients = this.coefficients!;
     const output = new Int16Array(
-      Math.floor((this.inputCount + input.length) / DOWNSAMPLE_FACTOR) -
-        Math.floor(this.inputCount / DOWNSAMPLE_FACTOR),
+      Math.floor((this.inputCount + input.length) / this.factor) -
+        Math.floor(this.inputCount / this.factor),
     );
     let outputIndex = 0;
     for (const sample of input) {
       this.history[this.historyIndex] = sample;
       this.historyIndex = (this.historyIndex + 1) % FIR_TAPS;
       this.inputCount += 1;
-      if (this.inputCount % DOWNSAMPLE_FACTOR === 0) {
+      if (this.inputCount % this.factor === 0) {
         let filtered = 0;
         for (let tap = 0; tap < FIR_TAPS; tap += 1) {
           const index = (this.historyIndex - 1 - tap + FIR_TAPS) % FIR_TAPS;
-          filtered += this.history[index]! * LOW_PASS_COEFFICIENTS[tap]!;
+          filtered += this.history[index]! * coefficients[tap]!;
         }
         output[outputIndex++] = clampPcm16(filtered);
       }
@@ -74,7 +91,7 @@ class PcmResamplerModule implements PcmResampler {
 }
 
 export function createPcmResampler(
-  direction: '48-to-24' | '24-to-48',
+  direction: PcmResamplerDirection,
 ): PcmResampler {
   return new PcmResamplerModule(direction);
 }
@@ -99,7 +116,7 @@ function clampPcm16(value: number): number {
   return Math.max(-32_768, Math.min(32_767, Math.round(value)));
 }
 
-function lowPassCoefficients(): Float64Array {
+function lowPassCoefficients(cutoffCyclesPerSample: number): Float64Array {
   const coefficients = new Float64Array(FIR_TAPS);
   const center = (FIR_TAPS - 1) / 2;
   let sum = 0;
@@ -107,8 +124,8 @@ function lowPassCoefficients(): Float64Array {
     const offset = index - center;
     const sinc =
       offset === 0
-        ? 2 * CUTOFF_CYCLES_PER_SAMPLE
-        : Math.sin(2 * Math.PI * CUTOFF_CYCLES_PER_SAMPLE * offset) /
+        ? 2 * cutoffCyclesPerSample
+        : Math.sin(2 * Math.PI * cutoffCyclesPerSample * offset) /
           (Math.PI * offset);
     const window =
       0.54 - 0.46 * Math.cos((2 * Math.PI * index) / (FIR_TAPS - 1));
@@ -120,4 +137,11 @@ function lowPassCoefficients(): Float64Array {
   return coefficients;
 }
 
-const LOW_PASS_COEFFICIENTS = lowPassCoefficients();
+const LOW_PASS_COEFFICIENTS = {
+  '48-to-24': lowPassCoefficients(
+    DOWNSAMPLE_FILTERS['48-to-24'].cutoffCyclesPerSample,
+  ),
+  '48-to-16': lowPassCoefficients(
+    DOWNSAMPLE_FILTERS['48-to-16'].cutoffCyclesPerSample,
+  ),
+};

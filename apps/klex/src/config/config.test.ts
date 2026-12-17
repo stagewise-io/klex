@@ -19,6 +19,8 @@ import {
   CONFIG_FILE_NAME,
   type ConfigValidationError,
   createConfig,
+  geminiLiveApi,
+  geminiLiveInteractionsWebSocketUrl,
   geminiLiveWebSocketUrl,
   interpolateEnvironment,
   openAILiveWebSocketUrl,
@@ -2058,6 +2060,35 @@ describe('config v2', () => {
           'wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=sk-gemini-test',
       },
     });
+
+    await config.writeProviderInstance('gemini-voice', {
+      type: 'google-gemini',
+      settings: { apiKey: 'sk-gemini-test' },
+      knownModels: {
+        'gemini-live-duplex-1': { capabilities: { voice: { sts: true } } },
+      },
+    });
+    await config.writeModelSelection({
+      ...emptyModelSelection,
+      voice: {
+        ...emptyModelSelection.voice,
+        sts: [{ providerId: 'gemini-voice', modelId: 'gemini-live-duplex-1' }],
+      },
+    });
+    const duplex = config.resolveRealtimeProvider();
+    expect(duplex).toMatchObject({
+      kind: 'gemini-live',
+      config: {
+        modelId: 'gemini-live-duplex-1',
+        api: 'live-interactions',
+        websocketUrl:
+          'wss://generativelanguage.googleapis.com/v1beta/interactions/live',
+        headers: { 'x-goog-api-key': 'sk-gemini-test' },
+      },
+    });
+    expect(
+      duplex?.kind === 'gemini-live' && duplex.config.websocketUrl,
+    ).not.toContain('sk-gemini-test');
     await config.close();
   });
 
@@ -2283,6 +2314,9 @@ describe('config v2', () => {
             capabilities: { voice: { sts: true } },
           },
           'gemini-4-live-translate': { capabilities: { voice: { sts: true } } },
+          'google/gemini-live-duplex-1': {
+            capabilities: { voice: { sts: true } },
+          },
         },
       });
       await selectVoice('gemini-3.8-live', {
@@ -2310,6 +2344,22 @@ describe('config v2', () => {
       expect(config.resolveRealtimeProvider()).toMatchObject({
         kind: 'gemini-live',
         config: { modelId: 'google/gemini-3.1-flash-live-preview' },
+      });
+
+      await selectVoice('google/gemini-live-duplex-1');
+      expect(config.resolveRealtimeProvider()).toEqual({
+        kind: 'gemini-live',
+        model: expect.objectContaining({
+          modelId: 'google/gemini-live-duplex-1',
+        }),
+        config: {
+          voiceId: 'Kore',
+          modelId: 'google/gemini-live-duplex-1',
+          apiKey: 'sk_sw_synthetic',
+          api: 'live-interactions',
+          websocketUrl: 'wss://gateway.example/v1/v1beta/interactions/live',
+          headers: { Authorization: 'Bearer sk_sw_synthetic' },
+        },
       });
 
       await selectVoice('gemini-4-live-translate');
@@ -2431,5 +2481,33 @@ describe('realtime WebSocket URLs', () => {
     expect(geminiLiveWebSocketUrl(`https://gemini.example${path}`, 'key')).toBe(
       `wss://gemini.example${path}?key=key`,
     );
+  });
+
+  it('resolves Live Interactions roots without repeating the path or keeping a query', () => {
+    expect(
+      geminiLiveInteractionsWebSocketUrl(
+        'https://generativelanguage.googleapis.com',
+      ),
+    ).toBe('wss://generativelanguage.googleapis.com/v1beta/interactions/live');
+    expect(
+      geminiLiveInteractionsWebSocketUrl(
+        'https://gateway.example/byok/google/v1/?debug=1',
+      ),
+    ).toBe('wss://gateway.example/byok/google/v1/v1beta/interactions/live');
+    expect(
+      geminiLiveInteractionsWebSocketUrl(
+        'wss://gemini.example/v1beta/interactions/live',
+      ),
+    ).toBe('wss://gemini.example/v1beta/interactions/live');
+  });
+
+  it.each([
+    ['gemini-live-duplex-1', 'live-interactions'],
+    ['models/gemini-live-duplex-1', 'live-interactions'],
+    ['google/gemini-live-duplex-1', 'live-interactions'],
+    ['gemini-live-1', 'bidi-generate-content'],
+    ['gemini-4-live', 'bidi-generate-content'],
+  ] as const)('routes %s over %s', (modelId, api) => {
+    expect(geminiLiveApi(modelId)).toBe(api);
   });
 });

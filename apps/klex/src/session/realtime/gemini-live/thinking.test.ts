@@ -69,9 +69,22 @@ describe('geminiLiveThinking', () => {
       thinkingLevel: 'LOW',
       backgroundReasoning: true,
     });
+  });
+
+  it('gives Gemini Live Duplex 1 its medium default and rejects minimal', () => {
+    expect(geminiLiveThinking('gemini-live-duplex-1', undefined)).toEqual({
+      thinkingLevel: 'MEDIUM',
+      backgroundReasoning: true,
+    });
     expect(geminiLiveThinking('gemini-live-duplex-1', 'low')).toEqual({
       thinkingLevel: 'LOW',
-      backgroundReasoning: false,
+      backgroundReasoning: true,
+    });
+    expect(geminiLiveThinking('gemini-live-duplex-1', 'minimal')).toEqual({
+      thinkingLevel: 'MEDIUM',
+      backgroundReasoning: true,
+      adjustment:
+        "gemini-live-duplex-1 does not accept thinkingLevel 'minimal'; using 'medium'",
     });
   });
 

@@ -449,6 +449,25 @@ describe('built-in provider model catalogs', () => {
       gemini?.resolveModelMetadata?.('models/gemini-live-1'),
     ).toMatchObject({ displayName: 'Gemini Live 1' });
 
+    const duplex = gemini?.resolveModelMetadata?.('gemini-live-duplex-1');
+    expect(duplex).toMatchObject({
+      kind: 'speech-to-speech',
+      displayName: 'Gemini Live Duplex 1',
+      capabilities: {
+        input: { image: expect.any(Object), audio: expect.any(Object) },
+        voice: { sts: true },
+        tools: true,
+      },
+      provenance: [
+        expect.objectContaining({
+          source: 'provider-exact',
+          documentationUrl:
+            'https://ai.google.dev/gemini-api/docs/models/gemini-live-duplex-1',
+        }),
+      ],
+    });
+    expect(duplex).not.toHaveProperty('contextSize');
+
     expect(gemini?.resolveModelMetadata?.('gemini-4-live')).toMatchObject({
       kind: 'speech-to-speech',
       displayName: 'Gemini 4 Live',

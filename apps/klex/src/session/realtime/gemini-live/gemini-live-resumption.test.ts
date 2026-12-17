@@ -992,6 +992,38 @@ describe('Gemini live session durability', () => {
     }
   });
 
+  it('keeps only the bounded tail of a replay without speech at the next handle', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const { sockets, processor, input } = await start();
+      processorUnderTest = processor;
+      const first = sockets[0] as FakeGeminiSocket;
+      const audio = (socket: FakeGeminiSocket) =>
+        socket.sent.filter((message) => message.realtimeInput?.audio).length;
+      first.message(handleUpdate('handle-1'));
+      for (let index = 0; index < 400; index++) {
+        await input.push(frame());
+        await vi.advanceTimersByTimeAsync(20);
+      }
+      await vi.waitFor(() => expect(audio(first)).toBe(400));
+
+      first.drop(1011, 'Internal error');
+      const second = await nextSocket(sockets, 1);
+      second.open();
+      second.message({ setupComplete: {} });
+      expect(audio(second)).toBe(400);
+      second.message(handleUpdate('handle-2'));
+
+      second.drop(1011, 'Internal error');
+      const third = await nextSocket(sockets, 2);
+      third.open();
+      third.message({ setupComplete: {} });
+      expect(audio(third)).toBe(150);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('keeps untranscribed input across a handle that follows a replayed repeat', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {

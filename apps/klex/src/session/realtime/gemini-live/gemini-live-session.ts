@@ -770,9 +770,11 @@ export class GeminiLiveSession implements RealtimeModelSession {
           break;
         case 'input-transcript':
           this.handleCurrent = false;
+          // A repeat describes audio from before the resume, not the input
+          // sent since, so only new speech marks that input as heard.
+          if (this.isReplayedInput(event.transcript)) break;
           this.audioChunksSinceTranscript = 0;
           this.replayUnprocessed = false;
-          if (this.isReplayedInput(event.transcript)) break;
           this.inputSinceHandle.append(event.transcript);
           this.appendCallLog('user', 'transcript', event.transcript);
           void this.eventQueue.push({

@@ -38,11 +38,14 @@ describe('stripLeakedThinking', () => {
         "Internal thought: I have already said bye.\n\nAction: call `act` with `intent='cancel'` and a description explaining the call is ending.",
       ),
     ).toBe('');
+    expect(stripLeakedThinking('Internal thought: I should agree.')).toBe('');
   });
 
   it('leaves ordinary speech alone', () => {
     for (const chunk of [
       ' internal thinking',
+      ' internal thinking process',
+      'Internal thinking process has concluded.',
       'Internal thoughts? Sure.',
       ' Internally, I think so.',
       'Thinking about it.Sure',

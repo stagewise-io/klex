@@ -3,8 +3,11 @@
  * transcription as one unspoken chunk headed `internal thinking` or
  * `Internal thought:`. The first words it actually speaks follow in the same
  * chunk, after a line break or glued to the last sentence without a space.
+ * The header ends in a colon or line break, which speech never has: the
+ * model sometimes says "internal thinking process has concluded" aloud.
  */
-const LEAKED_THINKING = /^\s*internal (?:thinking|thoughts?)\b/i;
+const LEAKED_THINKING =
+  /^\s*internal (?:thinking|thoughts?)\b(?:[^\S\n]+\p{L}+)?[^\S\n]*(?::|\n)/iu;
 const SPEECH_BOUNDARY = /\n\s*|[.!?…]["'”’)\]]*(?=\p{L})/gu;
 /**
  * Speech chunks are a few words long, so a longer tail after the last
@@ -21,10 +24,7 @@ const STARTS_WITH_WORD = /^["'“‘(¿¡]?\p{L}/u;
  */
 export function stripLeakedThinking(chunk: string): string {
   const header = LEAKED_THINKING.exec(chunk);
-  // Spoken words arrive a few at a time, even when the model says "internal
-  // thinking" aloud; the caller heard those, so they stay.
-  if (!header || chunk.length - header[0].length <= MAX_SPEECH_HEAD_CHARACTERS)
-    return chunk;
+  if (!header) return chunk;
   let speechStart = -1;
   for (const match of chunk.matchAll(SPEECH_BOUNDARY))
     if (match.index > header[0].length)

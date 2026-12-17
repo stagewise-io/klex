@@ -992,6 +992,52 @@ describe('Gemini live session durability', () => {
     }
   });
 
+  it('keeps untranscribed input across a handle that follows a replayed repeat', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const { sockets, processor, input } = await start();
+      processorUnderTest = processor;
+      const events = processor.events[Symbol.asyncIterator]();
+      const first = sockets[0] as FakeGeminiSocket;
+      const audio = (socket: FakeGeminiSocket) =>
+        socket.sent.filter((message) => message.realtimeInput?.audio).length;
+      const speech = { ...frame(), data: new Uint8Array(960 * 2).fill(16) };
+      const speak = async (frames: number) => {
+        const before = audio(first);
+        for (let index = 0; index < frames; index++) {
+          await input.push(speech);
+          await vi.advanceTimersByTimeAsync(20);
+        }
+        await vi.waitFor(() => expect(audio(first)).toBe(before + frames));
+      };
+      const caller = (socket: FakeGeminiSocket, text: string) =>
+        socket.message({ serverContent: { inputTranscription: { text } } });
+      first.message(handleUpdate('handle-1'));
+      await speak(50);
+      caller(first, ' Book the hotel in Lisbon.');
+      expect((await events.next()).value).toMatchObject({
+        type: 'user-transcript',
+      });
+      await speak(100);
+
+      first.drop(1011, 'Internal error');
+      const second = await nextSocket(sockets, 1);
+      second.open();
+      second.message({ setupComplete: {} });
+      // The repeat is dropped and says nothing about the 100 chunks after it.
+      caller(second, ' Book the hotel in Lisbon.');
+      second.message(handleUpdate('handle-2'));
+
+      second.drop(1011, 'Internal error');
+      const third = await nextSocket(sockets, 2);
+      third.open();
+      third.message({ setupComplete: {} });
+      expect(audio(third)).toBe(100);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('replays a long utterance whole and drops its repeat for as long as the replay lasts', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {

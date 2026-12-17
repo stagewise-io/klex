@@ -235,6 +235,36 @@ describe('SessionHost', () => {
     await host.close();
   });
 
+  it('keeps recording a hung-up call until the voice side detaches', async () => {
+    const interaction = createInteraction();
+    const endpoint = interaction.registerEndpoint(() => undefined);
+    const session = createFakeSession({});
+    const host = createHost(() => session, createFakeMcp(), interaction);
+    await host.start();
+    const attachment = await host.attachRealtime({
+      mode: 'realtime',
+      namespace: 'voice',
+      externalSessionId: 'call',
+      signal: new AbortController().signal,
+      model: { modelId: 'voice', contextSize: 32_000, inputCapabilities: {} },
+    });
+    const final = {
+      type: 'assistant-transcript' as const,
+      eventId: 'final',
+      timestamp: 'now',
+      text: 'Goodbye',
+    };
+    expect(endpoint.endCall(attachment.id)).toBe('accepted');
+    expect(interaction.activeCallId).toBeUndefined();
+    expect(host.hasActiveRealtimeCall()).toBe(true);
+    attachment.record(final);
+    expect(session.recordRealtimeObservation).toHaveBeenCalledOnce();
+    attachment.detach();
+    expect(host.hasActiveRealtimeCall()).toBe(false);
+    expect(() => attachment.record(final)).toThrow('detached');
+    await host.close();
+  });
+
   it('starts only one default session when start is called repeatedly', async () => {
     const sessions: FakeSession[] = [];
     const host = createHost((params) => {

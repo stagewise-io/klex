@@ -9,6 +9,7 @@ import type { Mcp } from '@/mcp';
 import type { ExtendedUIMessage } from '@/session/chat/message-types';
 import type { SessionInboxEvent } from '@/session/inbox';
 import {
+  guardRecording,
   type Interaction,
   type InteractionLease,
   type InteractionLeaseRequest,
@@ -90,7 +91,9 @@ class SessionHostModule implements SessionHost {
   private _session: AgentSession | null = null;
   private started = false;
   private draining = false;
-  private realtimeAttachment: RealtimeConversationAttachment | undefined;
+  private realtimeAttachment:
+    | (RealtimeConversationAttachment & { readonly recordable: boolean })
+    | undefined;
   private ackFlushTimer: ReturnType<typeof setInterval> | null = null;
   private ackFlushInFlight: Promise<void> | null = null;
   private sessionsScope: IntrospectionScope | null = null;
@@ -233,11 +236,28 @@ class SessionHostModule implements SessionHost {
       const attachment = this.deps.interaction.attach(
         `${request.namespace}:${request.externalSessionId}:${randomUUID()}`,
       );
-      const conversation: RealtimeConversationAttachment = {
+      const recording = guardRecording(attachment, (event) => {
+        const message = toCanonicalMessage(event);
+        if (!message) return;
+        const session = this._session;
+        if (!session || session.status === 'terminated') {
+          if (this.pendingObservations.length >= 4096)
+            throw new Error('Observation queue overflow');
+          this.pendingObservations.push(message);
+        } else session.recordRealtimeObservation(message);
+      });
+      const conversation: RealtimeConversationAttachment & {
+        readonly recordable: boolean;
+      } = {
         ...attachment,
         get watermark() {
           return attachment.watermark;
         },
+        get recordable() {
+          return recording.recordable;
+        },
+        detach: recording.detach,
+        record: recording.record,
         bootstrap: async () => {
           if (this.deps.interaction?.activeCallId !== attachment.id)
             throw new Error('Voice attachment is detached');
@@ -246,19 +266,6 @@ class SessionHostModule implements SessionHost {
             request,
             () => attachment.watermark,
           );
-        },
-        record: (event) => {
-          if (this.deps.interaction?.activeCallId !== attachment.id)
-            throw new Error('Voice attachment is detached');
-          const message = toCanonicalMessage(event);
-          if (message) {
-            const session = this._session;
-            if (!session || session.status === 'terminated') {
-              if (this.pendingObservations.length >= 4096)
-                throw new Error('Observation queue overflow');
-              this.pendingObservations.push(message);
-            } else session.recordRealtimeObservation(message);
-          }
         },
       };
       this.realtimeAttachment = conversation;
@@ -269,6 +276,7 @@ class SessionHostModule implements SessionHost {
   hasActiveRealtimeCall(): boolean {
     return (
       this.deps.interaction?.activeCallId !== undefined ||
+      this.realtimeAttachment?.recordable === true ||
       this.isInteractionLeased()
     );
   }

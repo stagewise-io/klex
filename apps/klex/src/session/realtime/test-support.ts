@@ -27,6 +27,7 @@ import type {
 import {
   appendExternalInteractionContext,
   createInteraction,
+  guardRecording,
   SessionInteractionLease,
 } from '@/session/interaction';
 import type {
@@ -538,8 +539,11 @@ class DeterministicConversationHostModule
     const attachment = this.interaction.attach(
       `${request.namespace}:${request.externalSessionId}`,
     );
+    const recording = guardRecording(attachment, () => undefined);
     return {
       ...attachment,
+      record: recording.record,
+      detach: recording.detach,
       bootstrap: async () => ({
         context: {
           ...DETERMINISTIC_CONTEXT,
@@ -551,7 +555,6 @@ class DeterministicConversationHostModule
         commit() {},
         rollback() {},
       }),
-      record() {},
     };
   }
 

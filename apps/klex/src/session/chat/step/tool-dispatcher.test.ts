@@ -8,6 +8,7 @@ import { ActiveToolCalls } from '@/session/interaction';
 import type { ExtendedUIMessage } from '../message-types';
 import { testLogger as logger } from '../test-helpers';
 import type { AgentTools } from '../tools';
+import { messageRevision } from '../utils/message-revision';
 import { ToolDispatcher } from './tool-dispatcher';
 
 // --- mocks ---
@@ -147,6 +148,7 @@ describe('ToolDispatcher — at-most-once execution', () => {
     dispatcher.onUpdate(retainedMessage);
     finishExecution('result');
     await dispatcher.settle();
+    const revision = messageRevision(retainedMessage);
     dispatcher.reconcile(retainedMessage);
 
     expect(execute).toHaveBeenCalledOnce();
@@ -154,6 +156,8 @@ describe('ToolDispatcher — at-most-once execution', () => {
       state: 'output-available',
       output: 'result',
     });
+    // The message is already in history when results land.
+    expect(messageRevision(retainedMessage)).toBe(revision + 1);
   });
 
   it('does NOT dispatch the same tool call twice (same message)', async () => {

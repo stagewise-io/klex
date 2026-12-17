@@ -1,6 +1,7 @@
 import { isToolUIPart } from 'ai';
 
 import type { ExtendedUIMessage } from '../message-types';
+import { markMessageChanged } from './message-revision';
 import {
   boundToolInputErrorText,
   MAX_REPLAYED_TOOL_RESULT_LENGTH,
@@ -54,6 +55,7 @@ export const checkAndFixHistory = (
   const repaired: HistoryRepairInfo[] = [];
 
   for (const msg of history) {
+    const repairedBefore = repaired.length;
     for (const p of msg.parts) {
       if (!isToolUIPart(p)) continue;
       const part = p as unknown as StoredToolPart;
@@ -135,6 +137,7 @@ export const checkAndFixHistory = (
         errorText: part.errorText ?? '',
       });
     }
+    if (repaired.length > repairedBefore) markMessageChanged(msg);
   }
 
   return { repaired };

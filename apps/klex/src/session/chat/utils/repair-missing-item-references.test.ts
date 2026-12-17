@@ -2,6 +2,7 @@ import { APICallError, type ModelMessage, NoOutputGeneratedError } from 'ai';
 import { describe, expect, it } from 'vitest';
 
 import type { ExtendedUIMessage } from '../message-types';
+import { messageRevision } from './message-revision';
 import {
   extractMissingOpenAIItemId,
   extractReplayFailureCode,
@@ -264,10 +265,27 @@ describe('stripOpenAIItemReferences', () => {
       },
       { role: 'assistant', content: [] },
     ];
+    const kept = messages[1]!;
     expect(stripOpenAIItemReferences(messages, modelMessages)).toBe(true);
     expect(messages).toEqual([ui([])]);
     expect(modelMessages).toEqual([{ role: 'assistant', content: [] }]);
     expect(stripOpenAIItemReferences(messages, modelMessages)).toBe(false);
+    expect(messageRevision(kept)).toBe(0);
+  });
+
+  it('marks stripped messages as changed in place', () => {
+    const message = ui([
+      { type: 'text', text: 'kept' },
+      {
+        type: 'reasoning',
+        text: '',
+        providerMetadata: { openai: { itemId: 'rs' } },
+      },
+    ]);
+    expect(stripOpenAIItemReferencesFromMessages([message])).toBe(true);
+    expect(messageRevision(message)).toBe(1);
+    expect(stripOpenAIItemReferencesFromMessages([message])).toBe(false);
+    expect(messageRevision(message)).toBe(1);
   });
 
   it('keeps other provider metadata and reasoning without references', () => {

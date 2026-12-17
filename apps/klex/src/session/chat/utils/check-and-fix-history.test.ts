@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { ExtendedUIMessage } from '../message-types';
 import { checkAndFixHistory } from './check-and-fix-history';
+import { messageRevision } from './message-revision';
 
 // --- fixtures ---
 
@@ -36,6 +37,18 @@ function makeTextPart(text: string): ExtendedUIMessage['parts'][number] {
 // --- tests ---
 
 describe('checkAndFixHistory', () => {
+  it('marks only repaired messages as changed in place', () => {
+    const repaired = makeMessage('assistant', [
+      makeToolPart('input-available'),
+    ]);
+    const intact = makeMessage('assistant', [makeToolPart('output-available')]);
+    checkAndFixHistory([repaired, intact]);
+    expect(messageRevision(repaired)).toBe(1);
+    expect(messageRevision(intact)).toBe(0);
+    checkAndFixHistory([repaired, intact]);
+    expect(messageRevision(repaired)).toBe(1);
+  });
+
   it('fixes input-streaming tool calls to output-error', () => {
     const history = [
       makeMessage('assistant', [makeToolPart('input-streaming')]),

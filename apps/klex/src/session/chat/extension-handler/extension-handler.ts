@@ -30,6 +30,7 @@ import type {
 } from '../extensions/extension-api';
 import type { ExtendedUIMessage } from '../message-types';
 import { cloneHistory } from '../utils/clone-history';
+import { markMessageChanged } from '../utils/message-revision';
 import { tracer, withExtensionIdentifier } from '../utils/tracing';
 import { extractUsage } from '../utils/usage';
 import { captureHistory, sameHistory } from './history-snapshot';
@@ -569,6 +570,7 @@ class ExtensionHandlerModule implements ExtensionHandler {
             ...latest.parts.filter((part) => !keys.has(part.type)),
             ...structuredClone(parts),
           ];
+          markMessageChanged(latest);
         }
       } catch (error) {
         this.extensionDeps.logger.error(
@@ -786,6 +788,7 @@ class ExtensionHandlerModule implements ExtensionHandler {
         ...latest.parts.filter((part) => !keys.has(part.type)),
         ...structuredClone(staged),
       ];
+      markMessageChanged(latest);
       if (options.commit) for (const commit of commits) commit();
       return;
     }

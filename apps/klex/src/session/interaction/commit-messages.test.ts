@@ -49,48 +49,6 @@ describe('realtime canonical messages', () => {
   });
 
   it.each([
-    ['user-transcript' as const, 'user' as const, false],
-    ['assistant-transcript' as const, 'assistant' as const, false],
-    ['assistant-transcript' as const, 'assistant' as const, true],
-  ])(
-    'projects %s (%s, interrupted: %s) as transcript context',
-    (type, speaker, interrupted) => {
-      expect(
-        toCanonicalMessage({
-          type,
-          eventId: `${type}-1`,
-          timestamp,
-          text: 'spoken text',
-          ...(interrupted && { interrupted }),
-        }),
-      ).toEqual({
-        id: `${type}-1`,
-        role: 'user',
-        parts: [
-          {
-            type: 'data-context',
-            data: {
-              sourceEnv: 'realtime-voice',
-              metadata: {
-                kind: 'realtime-transcript',
-                timestamp,
-                speaker,
-                ...(interrupted && { interrupted }),
-              },
-              content: [
-                {
-                  type: 'text',
-                  text: `[Realtime ${speaker} transcript${interrupted ? ', interrupted' : ''}]\nspoken text`,
-                },
-              ],
-            },
-          },
-        ],
-      });
-    },
-  );
-
-  it.each([
     {
       event: {
         type: 'session-started' as const,
@@ -355,46 +313,6 @@ describe('realtime canonical messages', () => {
               {
                 type: 'text',
                 text: 'Tool failed (timeout): Lookup timed out',
-              },
-            ],
-          },
-        },
-      ],
-    });
-  });
-
-  it('stores GPT-Live transcript groups as explicitly approximate context', () => {
-    const message = toCanonicalMessage({
-      type: 'approximate-transcript-group',
-      eventId: 'group-1',
-      timestamp,
-      speaker: 'assistant',
-      text: 'possibly heard',
-      startMs: 12,
-      endMs: 42,
-    });
-    expect(message).toEqual({
-      id: 'group-1',
-      role: 'user',
-      parts: [
-        {
-          type: 'data-context',
-          data: {
-            sourceEnv: 'realtime-voice',
-            metadata: {
-              kind: 'realtime-approximate-transcript',
-              timestamp,
-              provider: 'gpt-live',
-              speaker: 'assistant',
-              approximate: true,
-              startMs: 12,
-              endMs: 42,
-              groupingPolicy: 'provider-grouped-time-interval',
-            },
-            content: [
-              {
-                type: 'text',
-                text: '[Approximate assistant realtime transcript, 12-42 ms]\npossibly heard',
               },
             ],
           },

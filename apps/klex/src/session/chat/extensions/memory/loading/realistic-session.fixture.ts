@@ -15,7 +15,7 @@ import { MEMORY_DATA_PART_TRANSFORMERS } from '@/session/chat/extensions/memory/
 import type { ExtendedUIMessage } from '@/session/chat/message-types';
 import { cloneHistory } from '@/session/chat/utils/clone-history';
 import { convertToModelMessagesExtended } from '@/session/chat/utils/convert-to-model-messages';
-import { toCanonicalMessage } from '@/session/interaction/commit-messages';
+import { REALTIME_SOURCE_ENV } from '@/session/interaction/commit-messages';
 import type { Skill } from '@/skills';
 
 import { createMemoryLoader } from './loading';
@@ -413,12 +413,11 @@ export function createRealisticSession(
     for (let index = 0; index < (options.transcriptFragments ?? 0); index++) {
       const words = 1 + Math.floor(next() * 4);
       history.push(
-        toCanonicalMessage({
-          type: 'user-transcript',
-          eventId: messageId(),
-          timestamp: new Date(1_800_000_000_000 + id * 400).toISOString(),
-          text: sentence(words, next() < 0.05 ? mentioned : undefined),
-        }),
+        legacyTranscriptMessage(
+          messageId(),
+          new Date(1_800_000_000_000 + id * 400).toISOString(),
+          sentence(words, next() < 0.05 ? mentioned : undefined),
+        ),
       );
     }
     if (options.ruleChanges && turn % 12 === 0) {
@@ -464,4 +463,31 @@ export function createRealisticSession(
   }
 
   return { history, advance, step };
+}
+
+/**
+ * One caller fragment as recorded before voice transcripts were batched.
+ * Restored windows still hold such messages.
+ */
+export function legacyTranscriptMessage(
+  id: string,
+  timestamp: string,
+  text: string,
+): ExtendedUIMessage {
+  return {
+    id,
+    role: 'user',
+    parts: [
+      {
+        type: 'data-context',
+        data: {
+          sourceEnv: REALTIME_SOURCE_ENV,
+          metadata: { kind: 'realtime-transcript', timestamp, speaker: 'user' },
+          content: [
+            { type: 'text', text: `[Realtime user transcript]\n${text}` },
+          ],
+        },
+      },
+    ],
+  };
 }

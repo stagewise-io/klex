@@ -114,6 +114,8 @@ function createFakeChild(
     acquireInteractionLease: vi.fn(),
     getMessages: vi.fn(() => []),
     recordRealtimeObservation: vi.fn(),
+    recordRealtimeTranscript: vi.fn(),
+    closeRealtimeTranscript: vi.fn(),
     prepareRealtimeContext: vi.fn(),
     getSessionInfo: vi.fn(),
     createChildSession: vi.fn(),

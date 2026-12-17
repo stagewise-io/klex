@@ -14,6 +14,7 @@ import type {
   InteractionLeaseRequest,
   PreparedInferenceContextHandle,
 } from './interaction';
+import type { RealtimeTranscriptLine } from './interaction/realtime-transcript';
 
 /** Stable identifier assigned to the default session. */
 export const DEFAULT_SESSION_ID = 'default';
@@ -190,6 +191,14 @@ export interface ChatSessionHandle extends AgentSession {
 export interface AgentSession extends ConversationHost {
   /** Records passive voice evidence at a safe history boundary without waking generation. */
   recordRealtimeObservation(message: ExtendedUIMessage): void;
+  /**
+   * Adds a spoken line to the call's open transcript message without waking
+   * generation. The message is written in place while main is idle and
+   * closed at the next main step.
+   */
+  recordRealtimeTranscript(callId: string, line: RealtimeTranscriptLine): void;
+  /** Closes the call's open transcript message, writing pending lines. */
+  closeRealtimeTranscript(callId: string): void;
   /** Read-only, tool-free voice snapshot; does not acquire the generation lane. */
   prepareRealtimeContext(
     request: InteractionLeaseRequest,

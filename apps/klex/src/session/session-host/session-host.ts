@@ -17,6 +17,11 @@ import {
   toCanonicalMessage,
 } from '@/session/interaction';
 import {
+  isTranscriptEvent,
+  type RealtimeTranscriptLine,
+  toTranscriptLine,
+} from '@/session/interaction/realtime-transcript';
+import {
   type AgentSession,
   DEFAULT_SESSION_ID,
   type SessionContext,
@@ -100,7 +105,10 @@ class SessionHostModule implements SessionHost {
 
   /** Events retained until an active replacement accepts them. */
   private pendingEvents: SessionInboxEvent[] = [];
-  private pendingObservations: ExtendedUIMessage[] = [];
+  private pendingObservations: (
+    | { message: ExtendedUIMessage }
+    | { callId: string; line: RealtimeTranscriptLine }
+  )[] = [];
 
   /**
    * Serializes every mutation of the session (creation, replacement)
@@ -237,14 +245,15 @@ class SessionHostModule implements SessionHost {
         `${request.namespace}:${request.externalSessionId}:${randomUUID()}`,
       );
       const recording = guardRecording(attachment, (event) => {
-        const message = toCanonicalMessage(event);
-        if (!message) return;
+        const observation = isTranscriptEvent(event)
+          ? { callId: attachment.id, line: toTranscriptLine(event) }
+          : { message: toCanonicalMessage(event) };
         const session = this._session;
         if (!session || session.status === 'terminated') {
           if (this.pendingObservations.length >= 4096)
             throw new Error('Observation queue overflow');
-          this.pendingObservations.push(message);
-        } else session.recordRealtimeObservation(message);
+          this.pendingObservations.push(observation);
+        } else this.applyObservation(session, observation);
       });
       const conversation: RealtimeConversationAttachment & {
         readonly recordable: boolean;
@@ -256,7 +265,12 @@ class SessionHostModule implements SessionHost {
         get recordable() {
           return recording.recordable;
         },
-        detach: recording.detach,
+        detach: (reason) => {
+          recording.detach(reason);
+          const session = this._session;
+          if (session && session.status !== 'terminated')
+            session.closeRealtimeTranscript(attachment.id);
+        },
         record: recording.record,
         bootstrap: async () => {
           if (this.deps.interaction?.activeCallId !== attachment.id)
@@ -471,9 +485,18 @@ class SessionHostModule implements SessionHost {
     }
   }
 
+  private applyObservation(
+    session: AgentSession,
+    observation: SessionHostModule['pendingObservations'][number],
+  ): void {
+    if ('line' in observation)
+      session.recordRealtimeTranscript(observation.callId, observation.line);
+    else session.recordRealtimeObservation(observation.message);
+  }
+
   private restorePendingEvents(session: AgentSession): void {
     while (this.pendingObservations.length) {
-      session.recordRealtimeObservation(this.pendingObservations[0]!);
+      this.applyObservation(session, this.pendingObservations[0]!);
       this.pendingObservations.shift();
     }
     if (this.pendingEvents.length === 0) return;

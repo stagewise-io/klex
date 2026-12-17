@@ -428,7 +428,7 @@ export function createRealisticSession(
         rules.length > 1
           ? rules.slice(0, -1)
           : [...rules, { type: 'contentPattern', pattern: pick(WORDS) }];
-      if (turn % 24 === 0) {
+      if (turn % 24 === 0 && skills.length > 0) {
         const skill = skills[Math.floor(next() * skills.length)]!;
         skill.metadata.loadOn = [
           { type: 'contentPattern', pattern: `${pick(WORDS)} ${pick(WORDS)}` },

@@ -11,6 +11,7 @@ import type {
   RealtimeDelivery,
 } from '@/session/interaction';
 
+import type { RealtimeTurnGateOptions } from '../turn-gate';
 import {
   createGPTLiveProcessorFactory,
   type GPTLiveWebSocket,
@@ -47,7 +48,10 @@ const context: PreparedInferenceContext = {
   historyRevision: 1,
   updateWatermark: 0,
 };
-function prepare(startupUserGreeting?: string) {
+function prepare(
+  startupUserGreeting?: string,
+  turnGate: Partial<RealtimeTurnGateOptions> = { quietMs: 10 },
+) {
   const socket = new FakeSocket();
   let replacement: FakeSocket | undefined;
   let connections = 0;
@@ -65,6 +69,7 @@ function prepare(startupUserGreeting?: string) {
       return replacement;
     },
     startupTimeoutMs: 1000,
+    turnGate,
   });
   const creating = factory.create({
     namespace: 'test',
@@ -74,8 +79,14 @@ function prepare(startupUserGreeting?: string) {
   });
   return { socket, creating, controller, replacementSocket: () => replacement };
 }
-async function setup(startupUserGreeting?: string) {
-  const { socket, creating, controller } = prepare(startupUserGreeting);
+async function setup(
+  startupUserGreeting?: string,
+  turnGate?: Partial<RealtimeTurnGateOptions>,
+) {
+  const { socket, creating, controller } = prepare(
+    startupUserGreeting,
+    turnGate,
+  );
   socket.open();
   socket.message({ type: 'session.started', session: { id: 'client' } });
   const session = await creating;
@@ -598,6 +609,229 @@ describe('GPT-Live client delegation', () => {
       type: 'approximate-transcript-group',
       text: 'Final words',
     });
+  });
+});
+
+describe('GPT-Live spoken deliveries', () => {
+  const callerSays = (socket: FakeSocket, eventId: string) =>
+    socket.message({
+      type: 'session.input_transcript.delta',
+      event_id: eventId,
+      start_ms: 0,
+      end_ms: 100,
+      delta: 'and also',
+    });
+  const appends = (socket: FakeSocket) =>
+    socket.sent
+      .map((raw) => JSON.parse(raw))
+      .filter((event) => event.event_id === 'facts:0');
+  const factIds = (socket: FakeSocket) =>
+    socket.sent
+      .map((raw) => JSON.parse(raw))
+      .filter((event) => event.type === 'session.commentary.append')
+      .map((event) => event.event_id);
+
+  it('appends commentary only after the caller pauses without stalling later updates', async () => {
+    const { socket, session, finish } = await setup(undefined, {
+      quietMs: 1_000,
+      maxWaitMs: 10_000,
+    });
+    vi.useFakeTimers();
+    try {
+      callerSays(socket, 'first');
+      await session.sendDelivery!(output);
+      const quiet = session.sendDelivery!({
+        ...output,
+        eventId: 'context',
+        delivery: 'silent',
+      });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(socket.sent.map((raw) => JSON.parse(raw).event_id)).toContain(
+        'context:0',
+      );
+      socket.message({
+        type: 'session.thinking.appended',
+        client_event_id: 'context:0',
+      });
+      await quiet;
+      await vi.advanceTimersByTimeAsync(600);
+      callerSays(socket, 'second');
+      await vi.advanceTimersByTimeAsync(900);
+      expect(appends(socket)).toHaveLength(0);
+      await vi.advanceTimersByTimeAsync(100);
+      expect(appends(socket)).toMatchObject([
+        { type: 'session.commentary.append' },
+      ]);
+      socket.message({
+        type: 'session.commentary.appended',
+        client_event_id: 'facts:0',
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+    await finish();
+  });
+
+  it('appends the fact quietly when the caller talks past the max wait', async () => {
+    const { socket, session, finish } = await setup(undefined, {
+      quietMs: 1_000,
+      maxWaitMs: 10_000,
+    });
+    vi.useFakeTimers();
+    try {
+      callerSays(socket, 'start');
+      await session.sendDelivery!(output);
+      for (let elapsed = 0; elapsed < 10_000; elapsed += 500) {
+        callerSays(socket, `more-${elapsed}`);
+        await vi.advanceTimersByTimeAsync(500);
+      }
+      expect(appends(socket)).toMatchObject([
+        { type: 'session.thinking.append' },
+      ]);
+      socket.message({
+        type: 'session.thinking.appended',
+        client_event_id: 'facts:0',
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+    await finish();
+  });
+
+  it('retries a held append that the provider did not acknowledge', async () => {
+    const { socket, session, finish } = await setup(undefined, {
+      quietMs: 1_000,
+      maxWaitMs: 10_000,
+    });
+    vi.useFakeTimers();
+    try {
+      callerSays(socket, 'talking');
+      await session.sendDelivery!(output);
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(appends(socket)).toHaveLength(1);
+      await vi.advanceTimersByTimeAsync(5_000);
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(appends(socket)).toHaveLength(2);
+      socket.message({
+        type: 'session.commentary.appended',
+        client_event_id: 'facts:0',
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+    await finish();
+  });
+
+  it('resumes a retried held append after its acknowledged chunks', async () => {
+    const { socket, session, finish } = await setup(undefined, {
+      quietMs: 1_000,
+      maxWaitMs: 10_000,
+    });
+    vi.useFakeTimers();
+    try {
+      callerSays(socket, 'talking');
+      await session.sendDelivery!({ ...output, text: 'word '.repeat(800) });
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(factIds(socket)).toEqual(['facts:0']);
+      socket.message({
+        type: 'session.commentary.appended',
+        client_event_id: 'facts:0',
+      });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(factIds(socket)).toEqual(['facts:0', 'facts:1']);
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(factIds(socket)).toEqual(['facts:0', 'facts:1', 'facts:1']);
+      socket.message({
+        type: 'session.commentary.appended',
+        client_event_id: 'facts:1',
+      });
+      await vi.advanceTimersByTimeAsync(0);
+    } finally {
+      vi.useRealTimers();
+    }
+    await finish();
+  });
+
+  it('sends a later silent update only after a released spoken append', async () => {
+    const { socket, session, finish } = await setup();
+    const spoken = session.sendDelivery!(output);
+    const quiet = session.sendDelivery!({
+      ...output,
+      eventId: 'context',
+      delivery: 'silent',
+    });
+    await vi.waitFor(() => expect(appends(socket)).toHaveLength(1));
+    const ids = () => socket.sent.map((raw) => JSON.parse(raw).event_id);
+    expect(ids()).not.toContain('context:0');
+    socket.message({
+      type: 'session.commentary.appended',
+      client_event_id: 'facts:0',
+    });
+    await spoken;
+    await vi.waitFor(() => expect(ids()).toContain('context:0'));
+    socket.message({
+      type: 'session.thinking.appended',
+      client_event_id: 'context:0',
+    });
+    await quiet;
+    await finish();
+  });
+
+  it('keeps a retried held append ahead of updates queued behind it', async () => {
+    const { socket, session, finish } = await setup(undefined, {
+      quietMs: 1_000,
+      maxWaitMs: 10_000,
+    });
+    vi.useFakeTimers();
+    try {
+      callerSays(socket, 'talking');
+      await session.sendDelivery!(output);
+      await vi.advanceTimersByTimeAsync(1_000);
+      const quiet = session.sendDelivery!({
+        ...output,
+        eventId: 'context',
+        delivery: 'silent',
+      });
+      await vi.advanceTimersByTimeAsync(5_000);
+      const ids = () =>
+        socket.sent
+          .map((raw) => JSON.parse(raw))
+          .filter((event) => String(event.type).endsWith('.append'))
+          .map((event) => `${event.type}:${event.event_id}`);
+      expect(ids()).toEqual([
+        'session.commentary.append:facts:0',
+        'session.commentary.append:facts:0',
+      ]);
+      socket.message({
+        type: 'session.commentary.appended',
+        client_event_id: 'facts:0',
+      });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(ids().at(-1)).toBe('session.thinking.append:context:0');
+      socket.message({
+        type: 'session.thinking.appended',
+        client_event_id: 'context:0',
+      });
+      await quiet;
+    } finally {
+      vi.useRealTimers();
+    }
+    await finish();
+  });
+
+  it('rejects a spoken delivery once the session has ended', async () => {
+    const { socket, session } = await setup(undefined, {
+      quietMs: 1_000,
+      maxWaitMs: 10_000,
+    });
+    callerSays(socket, 'talking');
+    const sending = session.sendDelivery!(output);
+    socket.message({
+      type: 'error',
+      error: { code: 'rejected', message: 'Append rejected' },
+    });
+    await expect(sending).rejects.toThrow('GPT-Live session is closed');
+    expect(appends(socket)).toHaveLength(0);
   });
 });
 

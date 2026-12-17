@@ -48,6 +48,11 @@ import type {
 } from '../model-session';
 import voiceSystemPrompt from '../system-prompt.md';
 import {
+  DEFAULT_TURN_GATE_OPTIONS,
+  RealtimeTurnGate,
+  type RealtimeTurnGateOptions,
+} from '../turn-gate';
+import {
   type GeminiContentTurn,
   toGeminiContentTurns,
 } from './conversation-items';
@@ -136,6 +141,11 @@ interface Outage {
   attempts: number;
   resumeFailures: number;
   retryTimer?: ReturnType<typeof setTimeout>;
+}
+
+interface HeldDelivery {
+  readonly update: RealtimeDelivery;
+  isCurrent(): boolean;
 }
 
 interface CloseDetails {
@@ -247,10 +257,9 @@ export class GeminiLiveSession implements RealtimeModelSession {
   private readonly pendingToolCalls = new Set<string>();
   private readonly seenDelegations = new Set<string>();
   private readonly delivered = new Set<string>();
-  private readonly scheduled: {
-    update: RealtimeDelivery;
-    isCurrent(): boolean;
-  }[] = [];
+  private readonly scheduled: HeldDelivery[] = [];
+  /** Spoken deliveries wait for a pause so they never cut the caller off. */
+  private readonly turnGate: RealtimeTurnGate<HeldDelivery>;
 
   private get nonBlocking(): boolean {
     return (
@@ -267,15 +276,59 @@ export class GeminiLiveSession implements RealtimeModelSession {
   ): Promise<void> {
     if (!isCurrent()) return;
     if (this.delivered.has(update.eventId)) return;
+    if (update.delivery === 'when-idle') {
+      this.turnGate.hold({ update, isCurrent });
+      this.delivered.add(update.eventId);
+      return;
+    }
     this.delivered.add(update.eventId);
     // Gemini treats any client content as an interruption of active speech.
     if (update.delivery !== 'interrupt' && this.modelTurnActive) {
-      if (this.scheduled.length >= 256)
-        throw new Error('Voice delivery capacity exceeded');
-      this.scheduled.push({ update, isCurrent });
+      this.schedule({ update, isCurrent });
       return;
     }
     await this.sendUpdate(deliveryEnvelope(update));
+  }
+
+  private schedule(held: HeldDelivery): void {
+    if (this.scheduled.length >= 256)
+      throw new Error('Voice delivery capacity exceeded');
+    this.scheduled.push(held);
+  }
+
+  /**
+   * Infinite while the model speaks, reasons, owes a reply, waits on a tool
+   * receipt or still plays audio, or while no connection can take content.
+   */
+  private modelBusyUntil(): number {
+    return this.outage ||
+      !this.connectionReady ||
+      this.modelTurnActive ||
+      this.interactionInProgress ||
+      this.awaitingResponse ||
+      this.pendingToolCalls.size > 0 ||
+      this.pendingOutputChunks > 0
+      ? Number.POSITIVE_INFINITY
+      : this.playoutUntil;
+  }
+
+  private releaseSpoken(
+    held: HeldDelivery[],
+    { callerSpeaking }: { callerSpeaking: boolean },
+  ): void {
+    if (this.settled) return;
+    try {
+      for (const { update, isCurrent } of held)
+        this.schedule({
+          // Facts stay known to the model; it mentions them when it next replies.
+          update: callerSpeaking ? { ...update, delivery: 'silent' } : update,
+          isCurrent,
+        });
+      // A release that timed out during speech waits for the turn to end.
+      if (!this.modelTurnActive) this.flushScheduled();
+    } catch (error) {
+      this.fail(error);
+    }
   }
   private readonly callLog: CallLogEntry[] = [];
   private callLogChars = 0;
@@ -302,6 +355,8 @@ export class GeminiLiveSession implements RealtimeModelSession {
   private audioBacklog: string[] = [];
   private audioSinceHandle: string[] = [];
   private droppedAudioChunks = 0;
+  private pendingOutputChunks = 0;
+  private playoutUntil = 0;
   private modelTurnActive = false;
   /** Background reasoning continues past `turnComplete` until the server reports idle. */
   private interactionInProgress = false;
@@ -341,7 +396,13 @@ export class GeminiLiveSession implements RealtimeModelSession {
     private readonly reconnectPolicy: GeminiLiveReconnectPolicy = DEFAULT_RECONNECT_POLICY,
     private readonly debug: GeminiLiveDebugOptions = {},
     video = false,
+    turnGateOptions: RealtimeTurnGateOptions = DEFAULT_TURN_GATE_OPTIONS,
   ) {
+    this.turnGate = new RealtimeTurnGate(
+      turnGateOptions,
+      () => this.modelBusyUntil(),
+      (held, release) => this.releaseSpoken(held, release),
+    );
     this.thinking = geminiLiveThinking(config.modelId, config.thinkingLevel);
     if (this.thinking.adjustment !== undefined)
       logger.warn(
@@ -472,6 +533,7 @@ export class GeminiLiveSession implements RealtimeModelSession {
       throw new Error('Gemini live input requires 48 kHz mono PCM16');
     if (frame.data.byteLength === 0 || frame.data.byteLength % 2 !== 0)
       throw new Error('Gemini live input requires complete PCM16 samples');
+    this.turnGate.noteCallerAudio(frame.data);
     const data = Buffer.from(this.inputResampler.process(frame.data)).toString(
       'base64',
     );
@@ -570,6 +632,7 @@ export class GeminiLiveSession implements RealtimeModelSession {
       });
     else this.sendLive(textContent(text, !silent));
     this.maybeReconnectForGoAway();
+    this.turnGate.check();
   }
 
   async close(): Promise<void> {
@@ -710,14 +773,18 @@ export class GeminiLiveSession implements RealtimeModelSession {
         }
         case 'interrupted':
           interrupted = true;
+          // Gemini only interrupts when its own detection hears the caller.
+          this.turnGate.noteCaller();
           this.modelTurnActive = false;
           this.interactionInProgress = false;
+          this.playoutUntil = 0;
           this.interrupt();
           this.videoInput?.modelIdle();
           this.flushScheduled();
           break;
         case 'input-transcript':
           this.handleCurrent = false;
+          this.turnGate.noteCaller();
           this.appendCallLog('user', 'transcript', event.transcript);
           void this.eventQueue.push({
             type: 'user-transcript',
@@ -750,10 +817,20 @@ export class GeminiLiveSession implements RealtimeModelSession {
             );
             return;
           }
-          this.queuedOutputMs += decoded.byteLength / 2 / OUTPUT_SAMPLES_PER_MS;
+          const durationMs = decoded.byteLength / 2 / OUTPUT_SAMPLES_PER_MS;
+          this.queuedOutputMs += durationMs;
+          // Handing audio downstream is not playing it: estimate when the
+          // caller stops hearing it.
+          this.playoutUntil =
+            Math.max(Date.now(), this.playoutUntil) + durationMs;
+          this.pendingOutputChunks += 1;
           this.outputWork = this.outputWork
             .then(() => this.emitAudio(decoded, generation))
-            .catch((error: unknown) => this.fail(error));
+            .catch((error: unknown) => this.fail(error))
+            .finally(() => {
+              this.pendingOutputChunks -= 1;
+              if (this.pendingOutputChunks === 0) this.turnGate.check();
+            });
           break;
         }
         case 'interaction-status': {
@@ -833,6 +910,7 @@ export class GeminiLiveSession implements RealtimeModelSession {
     }
     if (interactionIdled && token === this.connectionToken && !this.settled)
       this.maybeReconnectForGoAway();
+    this.turnGate.check();
   }
 
   private finishInteraction(): void {
@@ -882,6 +960,9 @@ export class GeminiLiveSession implements RealtimeModelSession {
     this.modelTurnActive = true;
     this.awaitingResponse = false;
     this.handleCurrent = false;
+    // A turn can start and complete within one message; the gate must still
+    // see it so the quiet window starts after it.
+    this.turnGate.check();
   }
 
   /**
@@ -1466,6 +1547,7 @@ export class GeminiLiveSession implements RealtimeModelSession {
   private settle(closure: RealtimeEndpointClosure): void {
     if (this.settled) return;
     this.settled = true;
+    this.turnGate.close();
     clearTimeout(this.startupTimer);
     clearTimeout(this.attemptTimer);
     clearTimeout(this.goAwayTimer);
@@ -1540,6 +1622,7 @@ export class GeminiLiveSessionFactory implements RealtimeModelSessionFactory {
     private readonly reconnectPolicy: GeminiLiveReconnectPolicy = DEFAULT_RECONNECT_POLICY,
     private readonly debug: GeminiLiveDebugOptions = {},
     private readonly video = false,
+    private readonly turnGateOptions: RealtimeTurnGateOptions = DEFAULT_TURN_GATE_OPTIONS,
   ) {}
 
   async create(options: {
@@ -1590,6 +1673,7 @@ export class GeminiLiveSessionFactory implements RealtimeModelSessionFactory {
         this.reconnectPolicy,
         this.debug,
         this.video,
+        this.turnGateOptions,
       );
       spanTransferred = true;
       await session.waitUntilReady();
@@ -1617,6 +1701,7 @@ export function createGeminiLiveProcessorFactory(options: {
   debug?: GeminiLiveDebugOptions;
   /** Enables the video lane; only for models that accept image input. */
   video?: boolean;
+  turnGate?: Partial<RealtimeTurnGateOptions>;
 }): RealtimeModelSessionFactory {
   return new GeminiLiveSessionFactory(
     options.config,
@@ -1630,6 +1715,7 @@ export function createGeminiLiveProcessorFactory(options: {
     { ...DEFAULT_RECONNECT_POLICY, ...options.reconnectPolicy },
     options.debug ?? geminiLiveDebugOptionsFromEnv(process.env),
     options.video ?? false,
+    { ...DEFAULT_TURN_GATE_OPTIONS, ...options.turnGate },
   );
 }
 

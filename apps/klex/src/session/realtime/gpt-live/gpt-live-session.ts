@@ -34,6 +34,12 @@ import type {
   RealtimeModelSession,
   RealtimeModelSessionFactory,
 } from '../model-session';
+import {
+  DEFAULT_TURN_GATE_OPTIONS,
+  isAudibleOutput,
+  RealtimeTurnGate,
+  type RealtimeTurnGateOptions,
+} from '../turn-gate';
 import { createGPTLiveProtocolState } from './gpt-live';
 import {
   buildGPTLiveSessionConfig,
@@ -134,6 +140,20 @@ function isTerminalHandshakeStatus(status: number | undefined): boolean {
 const DEFAULT_FRONTEND_INSTRUCTIONS =
   'Use native client delegation for internal thinking and actions.';
 
+const MAX_HELD_APPEND_ATTEMPTS = 3;
+
+interface AppendProgress {
+  chunks: number;
+  offset: number;
+}
+
+interface HeldDelivery {
+  readonly update: RealtimeDelivery;
+  isCurrent(): boolean;
+  /** Set while the caller still awaits the append; cleared once it is held. */
+  waiter?: { resolve(): void; reject(error: unknown): void };
+}
+
 class GPTLiveSession implements RealtimeModelSession {
   private readonly outputPlayout = createPcmAudioPlayoutBuffer(
     GPT_LIVE_OUTPUT_PLAYOUT,
@@ -199,6 +219,11 @@ class GPTLiveSession implements RealtimeModelSession {
   private finalUsageConfirmed = false;
   private readySettled = false;
   private closeTimer: ReturnType<typeof setTimeout> | undefined;
+  /** When the last audible output frame queued so far finishes playing. */
+  private modelSpeakingUntil = 0;
+  /** Spoken deliveries wait for a pause so they never cut the caller off. */
+  private readonly turnGate: RealtimeTurnGate<HeldDelivery>;
+  private appendWork = Promise.resolve();
 
   readonly audioInputs = {
     attach: (source: AudioSource) => this.attachSource(source),
@@ -215,7 +240,14 @@ class GPTLiveSession implements RealtimeModelSession {
     private readonly startupTimeoutMs: number,
     private readonly logger: ModuleLogger,
     private readonly span: Span,
+    turnGateOptions: RealtimeTurnGateOptions = DEFAULT_TURN_GATE_OPTIONS,
   ) {
+    this.turnGate = new RealtimeTurnGate(
+      turnGateOptions,
+      () =>
+        this.socketReady ? this.modelSpeakingUntil : Number.POSITIVE_INFINITY,
+      (held, release) => this.releaseSpoken(held, release),
+    );
     this.bindSocket(socket);
     signal.addEventListener('abort', this.handleAbort, { once: true });
     this.startupTimer = this.readinessTimer('setup');
@@ -263,18 +295,85 @@ class GPTLiveSession implements RealtimeModelSession {
     isCurrent: () => boolean = () => true,
   ): Promise<void> {
     await this.ready.promise;
-    if (!this.acceptingUpdates) throw new Error('GPT-Live session is closed');
+    if (!this.acceptingUpdates || this.settled)
+      throw new Error('GPT-Live session is closed');
     if (!isCurrent()) return;
+    if (update.delivery === 'when-idle') {
+      const held: HeldDelivery = { update, isCurrent };
+      const appended = new Promise<void>((resolve, reject) => {
+        held.waiter = { resolve, reject };
+      });
+      this.turnGate.hold(held);
+      // A released append reports its acknowledgement to the caller's retry.
+      // A held one must not stall later silent and interrupt deliveries, so
+      // the caller moves on and failures are retried here.
+      if (!this.turnGate.isHeld(held)) return appended;
+      held.waiter = undefined;
+      return;
+    }
+    await this.enqueueAppend(() => this.appendDelivery(update, isCurrent));
+  }
+
+  // Appends go out one at a time in arrival order, so a later silent or
+  // interrupt update cannot overtake a released spoken result.
+  private enqueueAppend(task: () => Promise<void>): Promise<void> {
+    const run = this.appendWork.then(task);
+    this.appendWork = run.catch(() => undefined);
+    return run;
+  }
+
+  private releaseSpoken(
+    held: HeldDelivery[],
+    { callerSpeaking }: { callerSpeaking: boolean },
+  ): void {
+    for (const item of held) {
+      // Facts stay known to the model; it mentions them when it next replies.
+      const update: RealtimeDelivery = callerSpeaking
+        ? { ...item.update, delivery: 'silent' }
+        : item.update;
+      void this.enqueueAppend(async () => {
+        // A held append retries in place, keeping its mode and queue position
+        // and resuming after acknowledged chunks.
+        const progress: AppendProgress = { chunks: 0, offset: 0 };
+        for (let attempt = 1; ; attempt++) {
+          try {
+            await this.appendDelivery(update, item.isCurrent, progress);
+            item.waiter?.resolve();
+            return;
+          } catch (error) {
+            if (item.waiter) {
+              item.waiter.reject(error);
+              return;
+            }
+            if (this.settled || !this.acceptingUpdates) return;
+            if (attempt >= MAX_HELD_APPEND_ATTEMPTS) {
+              this.fail(error);
+              return;
+            }
+            this.logger.warn(
+              { error, providerSessionId: this.providerSessionId },
+              'GPT-Live spoken delivery failed; retrying',
+            );
+          }
+        }
+      });
+    }
+  }
+
+  private async appendDelivery(
+    update: RealtimeDelivery,
+    isCurrent: () => boolean,
+    progress: AppendProgress = { chunks: 0, offset: 0 },
+  ): Promise<void> {
     // Native appends cannot yet be replayed safely into a replacement session.
     this.recoverySafe = false;
     // Native client mode leaves speech scheduling/interruption to the provider.
-    let remaining = update.text;
-    let index = 0;
+    let remaining = update.text.slice(progress.offset);
     while (remaining) {
       if (!isCurrent()) return;
       const content = truncateToTokenBudget(remaining, 480);
       if (!content) throw new Error('Unable to fit live append');
-      const eventId = `${update.eventId}:${index++}`;
+      const eventId = `${update.eventId}:${progress.chunks}`;
       await new Promise<void>((resolve, reject) => {
         const timer = setTimeout(() => {
           this.pendingAppends.delete(eventId);
@@ -299,6 +398,8 @@ class GPTLiveSession implements RealtimeModelSession {
           reject(error);
         }
       });
+      progress.chunks += 1;
+      progress.offset += content.length;
       remaining = remaining.slice(content.length);
     }
   }
@@ -443,6 +544,7 @@ class GPTLiveSession implements RealtimeModelSession {
         break;
       case 'transcript-delta':
         this.recoverySafe = false;
+        if (event.speaker === 'user') this.turnGate.noteCaller();
         if (
           event.speaker === 'user' &&
           !this.liveTranscript.some((item) => item.eventId === event.eventId)
@@ -741,6 +843,7 @@ class GPTLiveSession implements RealtimeModelSession {
         throw new Error('GPT-Live input requires 48 kHz mono PCM16');
       if (frame.data.byteLength === 0 || frame.data.byteLength % 2 !== 0)
         throw new Error('GPT-Live input requires complete PCM16 samples');
+      this.turnGate.noteCallerAudio(frame.data);
       const audio = this.inputResampler.process(frame.data);
       if (!this.socketReady) continue;
       this.recoverySafe = false;
@@ -799,6 +902,9 @@ class GPTLiveSession implements RealtimeModelSession {
       };
       this.timestampUs += OUTPUT_FRAME_DURATION_MS * 1_000;
       await this.outputPlayout.write(frame);
+      if (isAudibleOutput(providerFrame))
+        this.modelSpeakingUntil =
+          Date.now() + this.outputPlayout.stats().bufferedDurationMs;
     }
   }
 
@@ -823,6 +929,7 @@ class GPTLiveSession implements RealtimeModelSession {
       this.reconnectReady.resolve();
       this.reconnectReady = undefined;
     }
+    this.turnGate.check();
     if (this.readySettled) return;
     this.readySettled = true;
     this.ready.resolve();
@@ -863,6 +970,8 @@ class GPTLiveSession implements RealtimeModelSession {
   private finish(closure: RealtimeEndpointClosure): void {
     if (this.settled) return;
     this.settled = true;
+    for (const held of this.turnGate.close())
+      held.waiter?.reject(new Error('GPT-Live session is closed'));
     for (const pending of this.pendingAppends.values()) {
       clearTimeout(pending.timer);
       pending.reject(
@@ -969,6 +1078,7 @@ class GPTLiveSessionFactory implements RealtimeModelSessionFactory {
     private readonly frontendInstructions: string,
     private readonly voice: string,
     private readonly logger: ModuleLogger,
+    private readonly turnGateOptions: RealtimeTurnGateOptions = DEFAULT_TURN_GATE_OPTIONS,
   ) {}
 
   async create(options: {
@@ -1013,6 +1123,7 @@ class GPTLiveSessionFactory implements RealtimeModelSessionFactory {
         this.startupTimeoutMs,
         this.logger,
         span,
+        this.turnGateOptions,
       );
       spanTransferred = true;
       await session.waitUntilReady();
@@ -1038,6 +1149,7 @@ export function createGPTLiveProcessorFactory(options: {
   startupTimeoutMs?: number;
   frontendInstructions?: string;
   voice?: string;
+  turnGate?: Partial<RealtimeTurnGateOptions>;
 }): RealtimeModelSessionFactory {
   return new GPTLiveSessionFactory(
     options.config,
@@ -1050,6 +1162,7 @@ export function createGPTLiveProcessorFactory(options: {
       name: 'gpt-live',
       bindings: { module: 'gpt-live' },
     }),
+    { ...DEFAULT_TURN_GATE_OPTIONS, ...options.turnGate },
   );
 }
 

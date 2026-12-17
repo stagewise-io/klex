@@ -19,6 +19,7 @@ import {
 } from '@/telemetry-metrics';
 
 import voiceSystemPrompt from '../system-prompt.md';
+import type { RealtimeTurnGateOptions } from '../turn-gate';
 import { toGeminiContentTurns } from './conversation-items';
 import {
   createGeminiLiveProcessorFactory,
@@ -88,6 +89,7 @@ async function setup(
   contextOverride?: Partial<PreparedInferenceContext>,
   voiceId?: string,
   configOverride?: Partial<ResolvedGeminiLiveConfig>,
+  turnGate: Partial<RealtimeTurnGateOptions> = { quietMs: 10 },
 ) {
   const socket = new FakeSocket();
   const factory = createGeminiLiveProcessorFactory({
@@ -99,6 +101,7 @@ async function setup(
     },
     startupTimeoutMs,
     connect: () => socket,
+    turnGate,
   });
   const controller = new AbortController();
   const promise = factory.create({
@@ -172,9 +175,14 @@ it('acknowledges blocking-only delegation once and delivers later facts as conte
     text: 'Done',
     delivery: 'when-idle',
   });
+  await vi.waitFor(() =>
+    expect(JSON.parse(socket.sent.at(-1)!)).toHaveProperty(
+      'clientContent.turnComplete',
+      true,
+    ),
+  );
   const sent = socket.sent.map((raw) => JSON.parse(raw));
   expect(sent.filter((event) => event.toolResponse)).toHaveLength(1);
-  expect(sent.at(-1)).toHaveProperty('clientContent.turnComplete', true);
   controller.abort();
 });
 
@@ -207,28 +215,195 @@ function contentTexts(socket: FakeSocket): string[] {
     );
 }
 
-it('holds facts while the model speaks and sends them together after a barge-in', async () => {
+it('holds facts while the model speaks and keeps spoken ones held through a barge-in', async () => {
   const { socket, processor, controller } = await activate();
   socket.message({ serverContent: { outputTranscription: { text: 'So' } } });
   await processor.sendDelivery!(delivery('Idle fact', 'when-idle', 2));
   await processor.sendDelivery!(delivery('Quiet fact', 'silent'));
   expect(contentTexts(socket).join('\n')).not.toContain('fact');
   socket.message({ serverContent: { interrupted: true } });
-  await vi.waitFor(() =>
-    expect(contentTexts(socket).join('\n')).toContain('Quiet fact'),
-  );
-  // A second client message would interrupt the turn the idle fact starts.
-  const batches = socket.sent
-    .map((raw) => JSON.parse(raw))
-    .filter((event) =>
-      JSON.stringify(event.clientContent ?? {}).includes('fact'),
-    );
-  expect(batches).toHaveLength(1);
-  const batch = JSON.stringify(batches[0]);
-  expect(batch).toContain('Idle fact');
-  expect(batch).toContain('Quiet fact');
-  expect(batches[0]?.clientContent?.turnComplete).toBe(true);
+  // The caller just took the turn: context goes in, speech waits for a pause.
+  const factBatches = () =>
+    socket.sent
+      .map((raw) => JSON.parse(raw))
+      .filter((event) =>
+        JSON.stringify(event.clientContent ?? {}).includes('fact'),
+      );
+  expect(factBatches()).toHaveLength(1);
+  expect(JSON.stringify(factBatches()[0])).toContain('Quiet fact');
+  expect(JSON.stringify(factBatches()[0])).not.toContain('Idle fact');
+  expect(factBatches()[0]?.clientContent?.turnComplete).toBe(false);
+  await vi.waitFor(() => expect(factBatches()).toHaveLength(2));
+  expect(JSON.stringify(factBatches()[1])).toContain('Idle fact');
+  expect(factBatches()[1]?.clientContent?.turnComplete).toBe(true);
   controller.abort();
+});
+
+describe('spoken deliveries', () => {
+  const gate = { quietMs: 1_000, maxWaitMs: 10_000 };
+  const spoken = (socket: FakeSocket) =>
+    socket.sent
+      .map((raw) => JSON.parse(raw))
+      .filter((event) =>
+        JSON.stringify(event.clientContent ?? {}).includes('Ticket created'),
+      );
+  const callerSays = (socket: FakeSocket, text: string) =>
+    socket.message({ serverContent: { inputTranscription: { text } } });
+
+  it('waits for the caller to pause before asking the model to speak', async () => {
+    const { socket, processor, controller } = await activate(
+      undefined,
+      undefined,
+      gate,
+    );
+    vi.useFakeTimers();
+    try {
+      callerSays(socket, 'Can you also');
+      await processor.sendDelivery!(delivery('Ticket created', 'when-idle'));
+      vi.advanceTimersByTime(600);
+      callerSays(socket, ' check the backlog');
+      vi.advanceTimersByTime(900);
+      expect(spoken(socket)).toHaveLength(0);
+      vi.advanceTimersByTime(100);
+      expect(spoken(socket)).toHaveLength(1);
+      expect(spoken(socket)[0].clientContent.turnComplete).toBe(true);
+    } finally {
+      vi.useRealTimers();
+      controller.abort();
+    }
+  });
+
+  it('waits until the model finished its reply', async () => {
+    const { socket, processor, controller } = await activate(
+      undefined,
+      undefined,
+      gate,
+    );
+    vi.useFakeTimers();
+    try {
+      socket.message({
+        serverContent: { outputTranscription: { text: 'So' } },
+      });
+      await processor.sendDelivery!(delivery('Ticket created', 'when-idle'));
+      vi.advanceTimersByTime(5_000);
+      expect(spoken(socket)).toHaveLength(0);
+      socket.message({ serverContent: { turnComplete: true } });
+      vi.advanceTimersByTime(999);
+      expect(spoken(socket)).toHaveLength(0);
+      vi.advanceTimersByTime(1);
+      expect(spoken(socket)[0].clientContent.turnComplete).toBe(true);
+    } finally {
+      vi.useRealTimers();
+      controller.abort();
+    }
+  });
+
+  it('waits until queued reply audio has played', async () => {
+    const { socket, processor, controller } = await activate(
+      undefined,
+      undefined,
+      { quietMs: 10 },
+    );
+    const audio = Buffer.from(new Uint8Array(960 * 2).fill(8)).toString(
+      'base64',
+    );
+    socket.message({
+      serverContent: {
+        modelTurn: {
+          parts: [{ inlineData: { mimeType: 'audio/pcm', data: audio } }],
+        },
+      },
+    });
+    socket.message({ serverContent: { turnComplete: true } });
+    await processor.sendDelivery!(delivery('Ticket created', 'when-idle'));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    // The second output frame waits for playback to take the first.
+    expect(spoken(socket)).toHaveLength(0);
+    const playback = processor.audioOutput[Symbol.asyncIterator]();
+    await playback.next();
+    await playback.next();
+    await vi.waitFor(() => expect(spoken(socket)).toHaveLength(1));
+    controller.abort();
+  });
+
+  it('starts the quiet window after a turn that completes within one message', async () => {
+    const { socket, processor, controller } = await activate(
+      undefined,
+      undefined,
+      gate,
+    );
+    vi.useFakeTimers();
+    try {
+      callerSays(socket, 'Thanks');
+      await processor.sendDelivery!(delivery('Ticket created', 'when-idle'));
+      vi.advanceTimersByTime(500);
+      socket.message({
+        serverContent: {
+          modelTurn: { parts: [{ thought: true, text: 'Thinking' }] },
+          turnComplete: true,
+        },
+      });
+      vi.advanceTimersByTime(999);
+      expect(spoken(socket)).toHaveLength(0);
+      vi.advanceTimersByTime(1);
+      expect(spoken(socket)).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+      controller.abort();
+    }
+  });
+
+  it('waits for handed-off reply audio to finish playing', async () => {
+    const { socket, processor, controller } = await activate(
+      undefined,
+      undefined,
+      { quietMs: 10 },
+    );
+    const playback = (async () => {
+      for await (const _frame of processor.audioOutput);
+    })();
+    const audio = Buffer.from(new Uint8Array(12_000 * 2).fill(8)).toString(
+      'base64',
+    );
+    socket.message({
+      serverContent: {
+        modelTurn: {
+          parts: [{ inlineData: { mimeType: 'audio/pcm', data: audio } }],
+        },
+        turnComplete: true,
+      },
+    });
+    await processor.sendDelivery!(delivery('Ticket created', 'when-idle'));
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    expect(spoken(socket)).toHaveLength(0);
+    await vi.waitFor(() => expect(spoken(socket)).toHaveLength(1), {
+      timeout: 2_000,
+    });
+    controller.abort();
+    await playback;
+  });
+
+  it('adds the fact as silent context when the caller talks past the max wait', async () => {
+    const { socket, processor, controller } = await activate(
+      undefined,
+      undefined,
+      gate,
+    );
+    vi.useFakeTimers();
+    try {
+      callerSays(socket, 'So');
+      await processor.sendDelivery!(delivery('Ticket created', 'when-idle'));
+      for (let elapsed = 0; elapsed < 10_000; elapsed += 500) {
+        callerSays(socket, ' and');
+        vi.advanceTimersByTime(500);
+      }
+      expect(spoken(socket)).toHaveLength(1);
+      expect(spoken(socket)[0].clientContent.turnComplete).toBe(false);
+    } finally {
+      vi.useRealTimers();
+      controller.abort();
+    }
+  });
 });
 
 it('treats output after a barge-in in the same message as cut off', async () => {
@@ -333,6 +508,7 @@ it('closes non-blocking delegation immediately and delivers eventual facts separ
     text: 'Noon train',
     delivery: 'when-idle',
   });
+  await vi.waitFor(() => expect(socket.sent.at(-1)).toContain('Noon train'));
   const responses = socket.sent
     .map((raw) => JSON.parse(raw))
     .filter((event) => event.toolResponse);
@@ -350,12 +526,14 @@ it('closes non-blocking delegation immediately and delivers eventual facts separ
 async function activate(
   contextOverride?: Partial<PreparedInferenceContext>,
   configOverride?: Partial<ResolvedGeminiLiveConfig>,
+  turnGate?: Partial<RealtimeTurnGateOptions>,
 ) {
   const harness = await setup(
     1_000,
     contextOverride,
     undefined,
     configOverride,
+    turnGate,
   );
   harness.socket.open();
   const setupMsg = JSON.parse(harness.socket.sent[0] ?? '{}');

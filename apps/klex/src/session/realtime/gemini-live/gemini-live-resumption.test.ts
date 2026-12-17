@@ -168,6 +168,7 @@ async function start(
     reconnectPolicy: policy,
     debug: options.debug ?? {},
     video: options.video ?? false,
+    turnGate: { quietMs: 10 },
   });
   const promise = factory.create({
     namespace: 'test',

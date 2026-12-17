@@ -56,35 +56,50 @@ describe('OpenRealtimeTranscript', () => {
 
   it('joins Gemini input deltas of one caller turn into one line', () => {
     const transcript = new OpenRealtimeTranscript('call');
-    for (const fragment of ['I', 'want to', 'check my', 'calendar', '?'])
-      transcript.append(
-        toTranscriptLine({
-          type: 'user-transcript',
-          eventId: `gemini-user-${fragment}`,
-          timestamp,
-          text: fragment,
-        }),
-      );
+    const caller = (fragments: string[]) => {
+      for (const fragment of fragments)
+        transcript.append(
+          toTranscriptLine({
+            type: 'user-transcript',
+            eventId: `gemini-user-${fragment}`,
+            timestamp,
+            text: fragment,
+            delta: true,
+          }),
+        );
+    };
+    // Deltas as captured from Gemini Live: words carry a leading space and
+    // may be split mid-word.
+    caller([' Ja', ',', ' gena', 'u', '.', ' Okay.']);
     transcript.append(
       toTranscriptLine({
         type: 'assistant-transcript',
         eventId: 'gemini-assistant',
         timestamp,
-        text: 'Sure, one moment.',
+        text: 'Wie kann ich helfen?',
       }),
     );
-    for (const fragment of ['What is ', 'the weather', ', too?'])
-      transcript.append({ speaker: 'user', text: fragment, timestamp });
+    caller([' I', ' want to', ' check my', ' calen', 'dar', '?']);
 
     expect(text(transcript)).toBe(
       [
         '[Voice call transcript]',
+        'Caller: Ja, genau. Okay.',
+        'You (voice): Wie kann ich helfen?',
         'Caller: I want to check my calendar?',
-        'You (voice): Sure, one moment.',
-        'Caller: What is the weather, too?',
       ].join('\n'),
     );
     expect(transcript.render().parts).toHaveLength(1);
+  });
+
+  it('separates whole utterances of one speaker with a space', () => {
+    const transcript = new OpenRealtimeTranscript('call');
+    for (const utterance of ['Hello.', 'Are you there', '?'])
+      transcript.append({ speaker: 'user', text: utterance, timestamp });
+
+    expect(text(transcript)).toBe(
+      '[Voice call transcript]\nCaller: Hello. Are you there?',
+    );
   });
 
   it('marks interrupted turns and starts a new line after them', () => {

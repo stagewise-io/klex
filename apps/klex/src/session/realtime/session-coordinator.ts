@@ -680,6 +680,7 @@ class RealtimeSessionCoordinatorModule implements RealtimeSessionCoordinator {
         ...(event.interrupted !== undefined && {
           interrupted: event.interrupted,
         }),
+        ...(event.delta && { delta: true }),
       });
       return;
     }

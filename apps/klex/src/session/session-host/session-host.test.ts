@@ -202,6 +202,62 @@ describe('SessionHost', () => {
     await host.close();
   });
 
+  it('joins Gemini deltas buffered during replacement instead of counting each', async () => {
+    const interaction = createInteraction();
+    interaction.registerEndpoint(() => undefined);
+    const sessions: FakeSession[] = [];
+    let ready!: () => void;
+    const starting = new Promise<void>((resolve) => {
+      ready = resolve;
+    });
+    const host = createHost(
+      (params) => {
+        const session = createFakeSession({
+          hooks: params.hooks,
+          start: sessions.length ? () => starting : undefined,
+        });
+        sessions.push(session);
+        return session;
+      },
+      createFakeMcp(),
+      interaction,
+    );
+    await host.start();
+    const call = await host.attachRealtime({
+      mode: 'realtime',
+      namespace: 'voice',
+      externalSessionId: 'call',
+      signal: new AbortController().signal,
+      model: { modelId: 'voice', contextSize: 32_000, inputCapabilities: {} },
+    });
+    sessions[0]!.status = 'terminated';
+    for (let index = 0; index < 5_000; index++)
+      call.record({
+        type: 'user-transcript',
+        eventId: `fragment-${index}`,
+        timestamp: 'now',
+        text: index % 2 ? 'lo' : ' hal',
+        delta: true,
+      });
+    const replacing = sessions[0]!.hooks!.onTerminated!({
+      sessionId: 'default',
+      reason: 'fatal',
+      pendingEvents: [],
+    });
+    await Promise.resolve();
+    ready();
+    await replacing;
+    expect(
+      sessions[1]!.recordRealtimeTranscript,
+    ).toHaveBeenCalledExactlyOnceWith(call.id, {
+      speaker: 'user',
+      text: ' hallo'.repeat(2_500),
+      timestamp: 'now',
+      delta: true,
+    });
+    await host.close();
+  });
+
   it('keeps attachment admission separate from execution quiescence and drain', async () => {
     const interaction = createInteraction();
     interaction.registerEndpoint(() => undefined);

@@ -65,11 +65,18 @@ export interface ResolvedGeminiLiveConfig {
   modelId: string;
   apiKey: string;
   websocketUrl: string;
-  /** Handshake headers, e.g. gateway auth; Google keys travel in the URL. */
+  /**
+   * Handshake headers: gateway auth, or the Google key on Live Interactions.
+   * BidiGenerateContent carries the Google key in the URL.
+   */
   headers?: Readonly<Record<string, string>>;
   /** From `providerOptions.google.live.thinkingLevel`; the session applies model limits. */
   thinkingLevel?: GeminiLiveThinkingLevel;
+  /** Wire API; BidiGenerateContent when omitted. */
+  api?: GeminiLiveApi;
 }
+
+export type GeminiLiveApi = 'bidi-generate-content' | 'live-interactions';
 
 export interface ResolvedOpenAILiveConfig {
   voiceId?: string;
@@ -383,6 +390,8 @@ class ConfigModule implements Config {
         resolved.modelId,
       );
       if (protocol === 'gemini-live') {
+        const api = geminiLiveApi(resolved.modelId);
+        const realtimeBaseUrl = klexCloudRealtimeBaseUrl(resolved.settings);
         const thinkingLevel = resolveGeminiLiveThinkingLevel(
           resolved.providerOptions,
         );
@@ -395,9 +404,15 @@ class ConfigModule implements Config {
             }),
             modelId: resolved.modelId,
             apiKey,
-            websocketUrl: geminiLiveGatewayWebSocketUrl(
-              klexCloudRealtimeBaseUrl(resolved.settings),
-            ),
+            ...(api === 'live-interactions'
+              ? {
+                  api,
+                  websocketUrl:
+                    geminiLiveInteractionsWebSocketUrl(realtimeBaseUrl),
+                }
+              : {
+                  websocketUrl: geminiLiveGatewayWebSocketUrl(realtimeBaseUrl),
+                }),
             headers: { Authorization: `Bearer ${apiKey}` },
             ...(thinkingLevel !== undefined && { thinkingLevel }),
           },
@@ -429,6 +444,7 @@ class ConfigModule implements Config {
       const thinkingLevel = resolveGeminiLiveThinkingLevel(
         resolved.providerOptions,
       );
+      const api = geminiLiveApi(resolved.modelId);
       return {
         kind: 'gemini-live',
         model,
@@ -438,7 +454,13 @@ class ConfigModule implements Config {
           }),
           modelId: resolved.modelId,
           apiKey,
-          websocketUrl: geminiLiveWebSocketUrl(baseUrl, apiKey),
+          ...(api === 'live-interactions'
+            ? {
+                api,
+                websocketUrl: geminiLiveInteractionsWebSocketUrl(baseUrl),
+                headers: { 'x-goog-api-key': apiKey },
+              }
+            : { websocketUrl: geminiLiveWebSocketUrl(baseUrl, apiKey) }),
           ...(thinkingLevel !== undefined && { thinkingLevel }),
         },
       };
@@ -714,6 +736,17 @@ export function isKlexCloudGeminiLiveModel(modelId: string): boolean {
 }
 
 /**
+ * Google closes BidiGenerateContent with 1007 for models that only run on the
+ * Live Interactions API.
+ * See https://ai.google.dev/gemini-api/docs/live-api/duplex.
+ */
+export function geminiLiveApi(modelId: string): GeminiLiveApi {
+  return /^(?:models\/|google\/)?gemini-live-duplex-/i.test(modelId)
+    ? 'live-interactions'
+    : 'bidi-generate-content';
+}
+
+/**
  * Per-model Klex Cloud protocol: the `protocols` setting, then name rules,
  * then Responses. Never derived from discovery, which is lost on restart; a
  * model must not change wire format mid-session.
@@ -802,6 +835,15 @@ export function geminiLiveWebSocketUrl(
   const url = realtimeWebSocketUrl(endpointUrl, GEMINI_LIVE_PATH);
   url.search = '';
   url.searchParams.set('key', apiKey);
+  return url.toString();
+}
+
+/** Google's Live Interactions WebSocket; the gateway mirrors its path. */
+export function geminiLiveInteractionsWebSocketUrl(
+  endpointUrl: string,
+): string {
+  const url = realtimeWebSocketUrl(endpointUrl, 'v1beta/interactions/live');
+  url.search = '';
   return url.toString();
 }
 

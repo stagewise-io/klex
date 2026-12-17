@@ -175,6 +175,22 @@ const MODEL_CATALOG = [
     `${MODEL_DOCS}/gemini-live-1`,
     '2026-12-16',
   ),
+  // Live Interactions only; Google compacts its context server-side and
+  // publishes no window size.
+  exactModel(
+    'gemini-live-duplex-1',
+    {
+      kind: 'speech-to-speech',
+      displayName: 'Gemini Live Duplex 1',
+      capabilities: {
+        input: { image: IMAGE_CAPABILITY, audio: AUDIO_CAPABILITY },
+        voice: { sts: true },
+        tools: true,
+      },
+    },
+    `${MODEL_DOCS}/gemini-live-duplex-1`,
+    '2026-12-17',
+  ),
   exactModel(
     'gemini-4-live',
     {

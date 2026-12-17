@@ -25,6 +25,8 @@ export interface GeminiLiveVideoInputHooks {
   isModelSpeaking(): boolean;
   /** True while a requested response has not started yet. */
   isResponseOwed(): boolean;
+  /** Wire message for one frame; defaults to BidiGenerateContent's. */
+  frameMessage?: (frame: EncodedImageFrame) => object;
   now?: () => number;
 }
 
@@ -116,6 +118,8 @@ export class GeminiLiveVideoInput implements RealtimeVideoInput {
   }
 
   private sendFrame(frame: EncodedImageFrame): boolean {
+    if (this.hooks.frameMessage)
+      return this.hooks.sendFrame(this.hooks.frameMessage(frame));
     return this.hooks.sendFrame({
       realtimeInput: {
         video: {

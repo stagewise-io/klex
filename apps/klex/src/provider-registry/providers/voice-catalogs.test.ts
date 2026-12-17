@@ -267,6 +267,7 @@ describe('Gemini voice catalogs', () => {
     expect(isGeminiVoiceModel(`models/${model}`)).toBe(true);
     expect(isGeminiVoiceModel('gemini-live-1')).toBe(true);
     expect(isGeminiVoiceModel('models/gemini-live-1')).toBe(true);
+    expect(isGeminiVoiceModel('gemini-live-duplex-1')).toBe(true);
     expect(isGeminiVoiceModel('gemini-4-live')).toBe(true);
     expect(isGeminiVoiceModel('gemini-4-live-translate')).toBe(false);
     expect(isGeminiVoiceModel('gemini-custom-live')).toBe(false);

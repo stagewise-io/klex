@@ -25,6 +25,7 @@ import {
   type RealtimeDelivery,
   renderInteractionUpdateText,
 } from '@/session/interaction';
+import { headText } from '@/shared-utilities/text';
 
 import { monitorRealtimeAudio } from '../audio-telemetry';
 import { DELEGATION_TOOL, deliveryEnvelope } from '../delegation';
@@ -77,6 +78,10 @@ const MAX_BUFFERED_AUDIO_CHUNKS = 50;
 const MAX_PENDING_CONTEXT = 32;
 const MAX_PENDING_CONTEXT_CHARS = 16_000;
 const MAX_SEEN_CALLS = 4_096;
+/** How long a detached `interaction.complete` may take before it is abandoned. */
+const DETACHED_COMPLETE_TIMEOUT_MS = 5_000;
+const CANONICAL_BASE64 =
+  /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
 /** Gateway refusals that a replacement connection would get too. */
 const GATEWAY_TERMINAL_CLOSE_CODES = new Set([4400, 4402, 4403, 4503]);
 /** Provider closes that reject the request rather than drop the connection. */
@@ -265,13 +270,13 @@ export class GeminiLiveInteractionsSession implements RealtimeModelSession {
   private queueContext(text: string): void {
     const trimmed = text.trim();
     if (this.settled || !trimmed) return;
-    this.pendingContext.push(trimmed);
+    this.pendingContext.push(headText(trimmed, MAX_PENDING_CONTEXT_CHARS));
     let chars = this.pendingContext.reduce(
       (total, entry) => total + entry.length,
       0,
     );
     while (
-      this.pendingContext.length > 1 &&
+      this.pendingContext.length > 0 &&
       (this.pendingContext.length > MAX_PENDING_CONTEXT ||
         chars > MAX_PENDING_CONTEXT_CHARS)
     )
@@ -535,7 +540,10 @@ export class GeminiLiveInteractionsSession implements RealtimeModelSession {
   private handleAudio(data: string | undefined): void {
     let decoded: Uint8Array;
     try {
-      decoded = Uint8Array.from(Buffer.from(data ?? '', 'base64'));
+      // Buffer.from skips invalid characters instead of rejecting them.
+      if (data === undefined || !CANONICAL_BASE64.test(data))
+        throw new Error('invalid base64');
+      decoded = Uint8Array.from(Buffer.from(data, 'base64'));
       if (decoded.byteLength === 0 || decoded.byteLength % 2 !== 0)
         throw new Error('invalid PCM16');
     } catch {
@@ -785,6 +793,55 @@ export class GeminiLiveInteractionsSession implements RealtimeModelSession {
     return true;
   }
 
+  /**
+   * Completes an interaction that has no ready connection, such as during a
+   * reconnect outage, on a short-lived connection of its own.
+   */
+  private completeDetached(): void {
+    const id = this.interactionId;
+    if (id === undefined) return;
+    let socket: GeminiRealtimeWebSocket;
+    try {
+      socket = this.connect();
+    } catch (error) {
+      this.logger.warn({ error }, 'Gemini live could not complete interaction');
+      return;
+    }
+    const timer = setTimeout(
+      () => closeSocket(socket),
+      DETACHED_COMPLETE_TIMEOUT_MS,
+    );
+    const finish = () => {
+      clearTimeout(timer);
+      closeSocket(socket);
+    };
+    const send = (event: object) => {
+      if (socket.readyState === OPEN) socket.send(JSON.stringify(event));
+    };
+    socket.on('open', () =>
+      send({ event_type: 'interaction.connect', id, model: this.modelName() }),
+    );
+    socket.on('message', (raw: RawData) => {
+      let type: unknown;
+      try {
+        type = (JSON.parse(raw.toString()) as { event_type?: unknown })
+          .event_type;
+      } catch {
+        return;
+      }
+      if (type === 'interaction.connected')
+        send({ event_type: 'interaction.complete' });
+      else if (
+        type === 'interaction.completed' ||
+        type === 'interaction.cancelled' ||
+        type === 'error'
+      )
+        finish();
+    });
+    socket.on('error', finish);
+    socket.on('close', () => clearTimeout(timer));
+  }
+
   private resolveReady(): void {
     if (this.readySettled) return;
     this.readySettled = true;
@@ -801,8 +858,11 @@ export class GeminiLiveInteractionsSession implements RealtimeModelSession {
     if (this.settled) return;
     // Ends billing now: otherwise Google runs Duplex 1 until its idle timeout
     // and the Klex Cloud gateway bills an estimated tail.
-    if (closure.type === 'failed' || !closure.reason?.startsWith('remote-'))
-      this.sendLive({ event_type: 'interaction.complete' });
+    if (
+      (closure.type === 'failed' || !closure.reason?.startsWith('remote-')) &&
+      !this.sendLive({ event_type: 'interaction.complete' })
+    )
+      this.completeDetached();
     this.settled = true;
     clearTimeout(this.startupTimer);
     clearTimeout(this.attemptTimer);
@@ -813,6 +873,7 @@ export class GeminiLiveInteractionsSession implements RealtimeModelSession {
     this.pendingContext = [];
     this.pendingResults = [];
     this.videoInput?.close();
+    void Promise.allSettled([this.inputMixer.close(), this.inputTask]);
     this.signal.removeEventListener('abort', this.handleAbort);
     if (!this.readySettled) {
       this.readySettled = true;

@@ -793,6 +793,9 @@ export class GeminiLiveSession implements RealtimeModelSession {
           break;
         }
         case 'turn-complete':
+          // Replayed audio is transcribed before the model answers it, so
+          // later caller transcripts are new speech.
+          this.replayedInput = undefined;
           this.finishAssistantTranscript(false);
           if (!this.interactionInProgress) this.finishInteraction();
           break;

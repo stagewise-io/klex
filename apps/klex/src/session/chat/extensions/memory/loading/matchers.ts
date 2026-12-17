@@ -139,11 +139,6 @@ export function project(message: ExtendedUIMessage): Projection {
   result.text = result.text.map(normalize);
   return result;
 }
-/**
- * Total cached tiers. Sized for every candidate rule against a long history
- * window, the working set each step re-checks; about 20 MB at the limit.
- */
-const RESULT_LIMIT = 262_144;
 const projectionHashes = new WeakMap<Projection, string>();
 /** Content hash of a projection; projections are immutable once built. */
 export function projectionHash(projection: Projection): string {
@@ -177,17 +172,40 @@ export function validMatchers(value: unknown): LoadMatcher[] {
     : [];
 }
 
+export interface MatchRule {
+  readonly matchers: LoadMatcher[];
+  readonly entity?: MemoryEntity;
+}
+/**
+ * One step's rules. `keys[i]` identifies `rules[i]`; rules with equal keys
+ * always produce equal tiers, so hits are reported per key.
+ */
+export interface RuleSet {
+  readonly keys: readonly string[];
+}
+interface RuleSetModule extends RuleSet {
+  /** Distinct rules by key; shared by consecutive sets with the same keys. */
+  readonly generation: ReadonlyMap<string, MatchRule>;
+}
+/** Non-zero tiers by rule key for one projection. */
+export type RuleHits = ReadonlyMap<string, number>;
+
 /** Regex work is isolated; a valid pattern can still backtrack indefinitely. */
 export interface MatcherEngine {
+  /** Projections whose hits were reused without evaluating any rule. */
   readonly cacheHits: number;
   readonly compiledCacheHits: number;
+  ruleSet(rules: readonly MatchRule[]): RuleSet;
+  /** Drops hits for projections outside the current window. */
   retain(projections: readonly Projection[]): void;
-  /** Synchronous result-cache lookup; undefined means `match` must run. */
-  cached(
+  /** Synchronous lookup; undefined means `hits` must run. */
+  cachedHits(projection: Projection, rules: RuleSet): RuleHits | undefined;
+  /** Evaluates only rules this projection has not been matched against. */
+  hits(
     projection: Projection,
-    matchers: LoadMatcher[],
-    entity?: MemoryEntity,
-  ): number | undefined;
+    rules: RuleSet,
+    signal?: AbortSignal,
+  ): Promise<RuleHits>;
   match(
     projection: Projection,
     matchers: LoadMatcher[],
@@ -202,33 +220,69 @@ class MatcherEngineModule implements MatcherEngine {
     string,
     { matcher: LoadMatcher; literal?: string }[]
   >();
-  /** Tiers by projection hash, then by rule key. */
-  private readonly results = new Map<string, Map<string, number>>();
-  private resultCount = 0;
+  /**
+   * Hits by projection hash, with the rule generation they cover. Only
+   * non-zero tiers are stored, so memory scales with the window, not with
+   * window size times rule count.
+   */
+  private readonly entries = new Map<
+    string,
+    { generation: ReadonlyMap<string, MatchRule>; hits: RuleHits }
+  >();
+  private generation: ReadonlyMap<string, MatchRule> = new Map();
   private readonly disabled = new Set<string>();
   private regexQueue: Promise<unknown> = Promise.resolve();
   private worker?: Worker;
   private workerReady = false;
   private workerIdleTimer?: ReturnType<typeof setTimeout>;
   constructor(private readonly onTimeout: () => void) {}
+  ruleSet(rules: readonly MatchRule[]): RuleSet {
+    const keys = rules.map((rule) => ruleKey(rule.matchers, rule.entity));
+    const distinct = new Map<string, MatchRule>();
+    for (const [index, key] of keys.entries())
+      if (!distinct.has(key)) distinct.set(key, rules[index]!);
+    const previous = this.generation;
+    if (
+      distinct.size !== previous.size ||
+      [...distinct.keys()].some((key) => !previous.has(key))
+    )
+      this.generation = distinct;
+    const set: RuleSetModule = { keys, generation: this.generation };
+    return set;
+  }
   retain(projections: readonly Projection[]): void {
     const retained = new Set(projections.map(projectionHash));
-    for (const [key, tiers] of this.results)
-      if (!retained.has(key)) {
-        this.resultCount -= tiers.size;
-        this.results.delete(key);
-      }
+    for (const key of this.entries.keys())
+      if (!retained.has(key)) this.entries.delete(key);
   }
-  cached(
+  cachedHits(projection: Projection, rules: RuleSet): RuleHits | undefined {
+    const entry = this.entries.get(projectionHash(projection));
+    if (entry?.generation !== (rules as RuleSetModule).generation)
+      return undefined;
+    this.cacheHits++;
+    return entry.hits;
+  }
+  async hits(
     projection: Projection,
-    matchers: LoadMatcher[],
-    entity?: MemoryEntity,
-  ): number | undefined {
-    const tier = this.results
-      .get(projectionHash(projection))
-      ?.get(ruleKey(matchers, entity));
-    if (tier !== undefined) this.cacheHits++;
-    return tier;
+    rules: RuleSet,
+    signal?: AbortSignal,
+  ): Promise<RuleHits> {
+    const { generation } = rules as RuleSetModule;
+    const hash = projectionHash(projection);
+    const entry = this.entries.get(hash);
+    if (entry?.generation === generation) {
+      this.cacheHits++;
+      return entry.hits;
+    }
+    const hits = new Map<string, number>();
+    for (const [key, rule] of generation) {
+      const tier = entry?.generation.has(key)
+        ? (entry.hits.get(key) ?? 0)
+        : await this.match(projection, rule.matchers, rule.entity, signal);
+      if (tier) hits.set(key, tier);
+    }
+    this.entries.set(hash, { generation, hits });
+    return hits;
   }
   private async condition(
     value: string,
@@ -387,8 +441,6 @@ class MatcherEngineModule implements MatcherEngine {
     entity?: MemoryEntity,
     signal?: AbortSignal,
   ): Promise<number> {
-    const cached = this.cached(projection, matchers, entity);
-    if (cached !== undefined) return cached;
     const revision = JSON.stringify(matchers);
     let compiled = this.compiled.get(revision);
     if (compiled) {
@@ -461,26 +513,6 @@ class MatcherEngineModule implements MatcherEngine {
         }
         if (passed) tier = 2;
       }
-    }
-    const hash = projectionHash(projection);
-    let tiers = this.results.get(hash);
-    if (!tiers) {
-      tiers = new Map();
-      this.results.set(hash, tiers);
-    }
-    const key = ruleKey(matchers, entity);
-    if (!tiers.has(key)) this.resultCount++;
-    tiers.set(key, tier);
-    for (const [oldest, evicted] of this.results) {
-      if (this.resultCount <= RESULT_LIMIT) break;
-      if (evicted === tiers) continue;
-      this.resultCount -= evicted.size;
-      this.results.delete(oldest);
-    }
-    if (this.resultCount > RESULT_LIMIT) {
-      this.resultCount -= tiers.size - 1;
-      tiers.clear();
-      tiers.set(key, tier);
     }
     if (this.disabled.size > 4096)
       this.disabled.delete(this.disabled.values().next().value!);

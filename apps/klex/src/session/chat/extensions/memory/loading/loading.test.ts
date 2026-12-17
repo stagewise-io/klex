@@ -1399,7 +1399,7 @@ describe('memory materialization', () => {
     expect(second).toEqual(first);
     expect(debug.mock.calls.at(-1)?.[0]).toMatchObject({
       projectionCacheHits: 100,
-      matcherCacheHits: 8000,
+      matcherCacheHits: 100,
     });
     console.info('memory loading scale (80 candidates, 100 messages)', {
       coldMs,
@@ -1526,16 +1526,56 @@ describe('memory matchers', () => {
     const current = project(
       message('current', [{ type: 'text', text: 'other' }]),
     );
-    await engine.match(old, rules);
-    await engine.match(current, rules);
+    const set = engine.ruleSet([{ matchers: rules }]);
+    expect(await engine.hits(old, set)).toEqual(new Map([[set.keys[0], 1]]));
+    await engine.hits(current, set);
     engine.retain([current]);
-    await engine.match(current, rules);
+    expect(engine.cachedHits(current, set)).toEqual(new Map());
     expect(engine.cacheHits).toBe(1);
-    await engine.match(old, rules);
-    expect(engine.cacheHits).toBe(1);
+    expect(engine.cachedHits(old, set)).toBeUndefined();
     engine.retain([]);
-    await engine.match(current, rules);
+    expect(engine.cachedHits(current, set)).toBeUndefined();
     expect(engine.cacheHits).toBe(1);
+  });
+  it('evaluates only rules a projection has not been matched against', async () => {
+    const engine = createMatcherEngine(vi.fn());
+    const ada = {
+      matchers: validMatchers([{ type: 'contentPattern', pattern: 'Ada' }]),
+    };
+    const bob = {
+      matchers: validMatchers([{ type: 'contentPattern', pattern: 'Bob' }]),
+    };
+    const projection = project(
+      message('both', [{ type: 'text', text: 'Ada and Bob' }]),
+    );
+    const match = vi.spyOn(engine, 'match');
+    const first = engine.ruleSet([ada]);
+    expect([...(await engine.hits(projection, first)).values()]).toEqual([1]);
+    expect(match).toHaveBeenCalledTimes(1);
+    // Same keys in a new step keep the generation, so nothing is re-evaluated.
+    const same = engine.ruleSet([{ matchers: [...ada.matchers] }]);
+    expect(engine.cachedHits(projection, same)).toBeDefined();
+    const added = engine.ruleSet([ada, bob]);
+    expect(engine.cachedHits(projection, added)).toBeUndefined();
+    const hits = await engine.hits(projection, added);
+    expect(match).toHaveBeenCalledTimes(2);
+    expect(match).toHaveBeenLastCalledWith(
+      projection,
+      bob.matchers,
+      undefined,
+      undefined,
+    );
+    expect(hits).toEqual(
+      new Map([
+        [added.keys[0], 1],
+        [added.keys[1], 1],
+      ]),
+    );
+    const removed = engine.ruleSet([bob]);
+    expect(await engine.hits(projection, removed)).toEqual(
+      new Map([[removed.keys[0], 1]]),
+    );
+    expect(match).toHaveBeenCalledTimes(2);
   });
   it('normalizes Unicode/case but treats punctuation literally and keeps messages separate', async () => {
     const engine = createMatcherEngine(vi.fn());

@@ -518,6 +518,22 @@ describe('realtime attachment coordinator', () => {
     expect(h.end).not.toHaveBeenCalled();
   });
 
+  it('keeps the delta flag of provider transcript fragments', async () => {
+    const h = setup();
+    await h.coordinator.start();
+    await h.notify('session-offered');
+    const processor = await h.processors.nextProcessor();
+    await processor.emit({
+      type: 'user-transcript',
+      eventId: 'fragment',
+      text: ' gena',
+      delta: true,
+    });
+    await vi.waitFor(() => expect(h.records).toHaveLength(2));
+    expect(h.records[1]).toMatchObject({ text: ' gena', delta: true });
+    await h.stop();
+  });
+
   it('records the final transcript and end marker after the agent hangs up', async () => {
     const h = setup();
     await h.coordinator.start();

@@ -11,6 +11,8 @@ export interface RealtimeTranscriptLine {
   readonly text: string;
   readonly timestamp: string;
   readonly interrupted?: boolean;
+  /** Continues the previous line verbatim: a delta with its own spacing. */
+  readonly delta?: boolean;
   /** Call-relative bounds of an approximate (GPT-Live) transcript group. */
   readonly startMs?: number;
   readonly endMs?: number;
@@ -52,6 +54,7 @@ export function toTranscriptLine(
     text: event.text,
     timestamp: event.timestamp,
     ...(event.interrupted && { interrupted: true }),
+    ...(event.delta && { delta: true }),
   };
 }
 
@@ -108,7 +111,7 @@ export class OpenRealtimeTranscript {
     const before = last?.text.length ?? 0;
     if (last && last.speaker === line.speaker && !last.interrupted) {
       last.text =
-        /\s$/.test(last.text) || /^[\s.,!?;:)]/.test(text)
+        line.delta || /\s$/.test(last.text) || /^[\s.,!?;:)]/.test(text)
           ? last.text + text
           : `${last.text} ${text}`;
       last.interrupted = line.interrupted === true;

@@ -250,6 +250,23 @@ class SessionHostModule implements SessionHost {
           : { message: toCanonicalMessage(event) };
         const session = this._session;
         if (!session || session.status === 'terminated') {
+          const last = this.pendingObservations.at(-1);
+          const line = 'line' in observation ? observation.line : undefined;
+          if (
+            line?.delta &&
+            last &&
+            'line' in last &&
+            last.callId === attachment.id &&
+            last.line.speaker === line.speaker &&
+            !last.line.interrupted
+          ) {
+            last.line = {
+              ...last.line,
+              text: last.line.text + line.text,
+              ...(line.interrupted && { interrupted: true }),
+            };
+            return;
+          }
           if (this.pendingObservations.length >= 4096)
             throw new Error('Observation queue overflow');
           this.pendingObservations.push(observation);

@@ -171,6 +171,9 @@ const MAX_BUFFERED_AUDIO_CHUNKS = 50;
 /** Five seconds of input sent after the latest handle, replayed on resume. */
 const MAX_REPLAYED_AUDIO_CHUNKS = 250;
 const MAX_UNCONFIRMED_ITEMS = 256;
+/** How long after a resume input transcripts may still describe replayed audio. */
+const REPLAYED_TRANSCRIPT_WINDOW_MS = 10_000;
+const MAX_INPUT_SINCE_HANDLE_CHARS = 4_000;
 const MAX_CALL_LOG_ENTRIES = 400;
 const MAX_CALL_LOG_CHARS = 120_000;
 const MAX_RESUME_FAILURES = 2;
@@ -301,6 +304,12 @@ export class GeminiLiveSession implements RealtimeModelSession {
   private debugTimers: ReturnType<typeof setTimeout>[] = [];
   private audioBacklog: string[] = [];
   private audioSinceHandle: string[] = [];
+  /** Normalized caller transcript since the latest handle. */
+  private inputSinceHandle = '';
+  /** Caller transcript a resume replays audio for, matched off as it repeats. */
+  private replayedInput:
+    | { readonly text: string; cursor: number; readonly until: number }
+    | undefined;
   private droppedAudioChunks = 0;
   private modelTurnActive = false;
   /** Background reasoning continues past `turnComplete` until the server reports idle. */
@@ -718,11 +727,16 @@ export class GeminiLiveSession implements RealtimeModelSession {
           break;
         case 'input-transcript':
           this.handleCurrent = false;
+          if (this.isReplayedInput(event.transcript)) break;
+          this.inputSinceHandle = (
+            this.inputSinceHandle + transcriptKey(event.transcript)
+          ).slice(-MAX_INPUT_SINCE_HANDLE_CHARS);
           this.appendCallLog('user', 'transcript', event.transcript);
           void this.eventQueue.push({
             type: 'user-transcript',
             eventId: `gemini-user-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
             text: event.transcript,
+            delta: true,
           });
           break;
         case 'model-thought':
@@ -821,6 +835,7 @@ export class GeminiLiveSession implements RealtimeModelSession {
             this.handleCurrent = true;
             this.unconfirmed = [];
             this.audioSinceHandle = [];
+            this.inputSinceHandle = '';
             this.maybeReconnectForGoAway();
           }
           break;
@@ -916,6 +931,14 @@ export class GeminiLiveSession implements RealtimeModelSession {
     let replayedItems: number;
     let bufferedAudioChunks: number;
     if (resumed) {
+      this.replayedInput =
+        this.audioSinceHandle.length > 0 && this.inputSinceHandle
+          ? {
+              text: this.inputSinceHandle,
+              cursor: 0,
+              until: Date.now() + REPLAYED_TRANSCRIPT_WINDOW_MS,
+            }
+          : undefined;
       bufferedAudioChunks = this.flushAudioBacklog(token, true);
       replayedItems = this.replayUnconfirmed(token);
     } else {
@@ -969,6 +992,34 @@ export class GeminiLiveSession implements RealtimeModelSession {
   }
 
   /**
+   * True for an input transcript of audio a resume replayed. Google transcribes
+   * replayed audio again, under no ID of its own, so its text is matched
+   * against what the caller was already heard saying since the handle. A
+   * transcript that doesn't continue the match ends the replay.
+   */
+  private isReplayedInput(transcript: string): boolean {
+    const replay = this.replayedInput;
+    if (!replay) return false;
+    if (Date.now() > replay.until) {
+      this.replayedInput = undefined;
+      return false;
+    }
+    const key = transcriptKey(transcript);
+    if (!key) return replay.cursor > 0;
+    const index = replay.text.indexOf(key, replay.cursor);
+    if (index < 0 || (replay.cursor > 0 && index !== replay.cursor)) {
+      this.replayedInput = undefined;
+      return false;
+    }
+    replay.cursor = index + key.length;
+    this.logger.debug(
+      { characters: transcript.length },
+      'Dropped the input transcript of replayed audio',
+    );
+    return true;
+  }
+
+  /**
    * Resends client input the server may not have folded into the resumed
    * state. Tool results become context: the resumed state predates the call.
    */
@@ -999,6 +1050,8 @@ export class GeminiLiveSession implements RealtimeModelSession {
   } {
     this.unconfirmed = [];
     this.audioSinceHandle = [];
+    this.inputSinceHandle = '';
+    this.replayedInput = undefined;
     const callTurns: GeminiContentTurn[] = this.callLog.map((entry) => ({
       role: entry.role,
       parts: [{ text: entry.text }],
@@ -1484,6 +1537,8 @@ export class GeminiLiveSession implements RealtimeModelSession {
     }
     this.audioBacklog = [];
     this.audioSinceHandle = [];
+    this.inputSinceHandle = '';
+    this.replayedInput = undefined;
     if (this.videoInput) {
       const { framesSent, framesResent } = this.videoInput.stats();
       this.span.setAttributes({
@@ -1697,6 +1752,14 @@ function resumeConflict(details: CloseDetails): boolean {
     details.closeReason !== undefined &&
     RESUME_CONFLICT_PATTERN.test(details.closeReason)
   );
+}
+
+/** Letters and digits only, so re-segmented or re-punctuated text still matches. */
+function transcriptKey(text: string): string {
+  return text
+    .normalize('NFKC')
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, '');
 }
 
 function audioMessage(data: string): object {

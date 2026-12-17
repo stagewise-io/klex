@@ -383,6 +383,53 @@ describe('spoken deliveries', () => {
     await playback;
   });
 
+  it('adds a result that timed out during model speech as context on barge-in', async () => {
+    const { socket, processor, controller } = await activate(
+      undefined,
+      undefined,
+      gate,
+    );
+    vi.useFakeTimers();
+    try {
+      socket.message({
+        serverContent: { outputTranscription: { text: 'So' } },
+      });
+      await processor.sendDelivery!(delivery('Ticket created', 'when-idle'));
+      vi.advanceTimersByTime(10_000);
+      expect(spoken(socket)).toHaveLength(0);
+      socket.message({ serverContent: { interrupted: true } });
+      expect(spoken(socket)).toHaveLength(1);
+      expect(spoken(socket)[0].clientContent.turnComplete).toBe(false);
+    } finally {
+      vi.useRealTimers();
+      controller.abort();
+    }
+  });
+
+  it('releases held results into a queue already full of silent context', async () => {
+    const { socket, processor, controller } = await activate(
+      undefined,
+      undefined,
+      gate,
+    );
+    vi.useFakeTimers();
+    try {
+      socket.message({
+        serverContent: { outputTranscription: { text: 'So' } },
+      });
+      await processor.sendDelivery!(delivery('Ticket created', 'when-idle'));
+      for (let index = 0; index < 256; index++)
+        await processor.sendDelivery!(delivery(`note ${index}`, 'silent'));
+      vi.advanceTimersByTime(10_000);
+      socket.message({ serverContent: { turnComplete: true } });
+      expect(spoken(socket)).toHaveLength(1);
+      expect(spoken(socket)[0].clientContent.turnComplete).toBe(true);
+    } finally {
+      vi.useRealTimers();
+      controller.abort();
+    }
+  });
+
   it('adds the fact as silent context when the caller talks past the max wait', async () => {
     const { socket, processor, controller } = await activate(
       undefined,

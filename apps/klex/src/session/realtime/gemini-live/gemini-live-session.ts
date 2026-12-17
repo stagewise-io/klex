@@ -318,8 +318,10 @@ export class GeminiLiveSession implements RealtimeModelSession {
   ): void {
     if (this.settled) return;
     try {
+      // Bypasses the capacity check: the gate already bounds these items, and
+      // sendDelivery has accepted them.
       for (const { update, isCurrent } of held)
-        this.schedule({
+        this.scheduled.push({
           // Facts stay known to the model; it mentions them when it next replies.
           update: callerSpeaking ? { ...update, delivery: 'silent' } : update,
           isCurrent,
@@ -780,7 +782,7 @@ export class GeminiLiveSession implements RealtimeModelSession {
           this.playoutUntil = 0;
           this.interrupt();
           this.videoInput?.modelIdle();
-          this.flushScheduled();
+          this.flushScheduled({ callerSpeaking: true });
           break;
         case 'input-transcript':
           this.handleCurrent = false;
@@ -925,7 +927,7 @@ export class GeminiLiveSession implements RealtimeModelSession {
    * Releases deliveries held while the model was speaking as one message:
    * each further client message would interrupt the turn the first one starts.
    */
-  private flushScheduled(): void {
+  private flushScheduled({ callerSpeaking = false } = {}): void {
     // During an outage the reconnect rechecks and folds held facts itself.
     if (this.settled || this.outage) return;
     const texts: string[] = [];
@@ -936,7 +938,8 @@ export class GeminiLiveSession implements RealtimeModelSession {
       const text = this.recordUpdate(envelope);
       if (text === undefined) continue;
       texts.push(text);
-      turnComplete ||= envelope.requestResponse;
+      // Speech requested over a talking caller becomes context for the reply.
+      turnComplete ||= envelope.requestResponse && !callerSpeaking;
     }
     if (texts.length === 0) return;
     try {

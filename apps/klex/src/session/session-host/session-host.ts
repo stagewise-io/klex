@@ -249,8 +249,8 @@ class SessionHostModule implements SessionHost {
         const observation = isTranscriptEvent(event)
           ? { callId: attachment.id, line: toTranscriptLine(event) }
           : { message: toCanonicalMessage(event) };
-        const session = this._session;
-        if (!session || session.status === 'terminated') {
+        const session = this.orderedSession();
+        if (!session) {
           const last = this.pendingObservations.at(-1);
           const line = 'line' in observation ? observation.line : undefined;
           if (
@@ -285,9 +285,8 @@ class SessionHostModule implements SessionHost {
         },
         detach: (reason) => {
           recording.detach(reason);
-          const session = this._session;
-          if (session && session.status !== 'terminated')
-            session.closeRealtimeTranscript(attachment.id);
+          const session = this.orderedSession();
+          if (session) session.closeRealtimeTranscript(attachment.id);
           else this.pendingObservations.push({ closeCallId: attachment.id });
         },
         record: recording.record,
@@ -502,6 +501,17 @@ class SessionHostModule implements SessionHost {
         },
       });
     }
+  }
+
+  /**
+   * The session to apply recordings to directly. While earlier recordings
+   * still wait for a replacement session to finish starting, new ones queue
+   * behind them so a call's lines and its close keep their order.
+   */
+  private orderedSession(): AgentSession | undefined {
+    const session = this._session;
+    if (!session || session.status === 'terminated') return undefined;
+    return this.pendingObservations.length ? undefined : session;
   }
 
   private applyObservation(

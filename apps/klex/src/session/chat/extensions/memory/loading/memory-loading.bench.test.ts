@@ -2,10 +2,9 @@ import { setTimeout as sleep } from 'node:timers/promises';
 
 import { describe, it } from 'vitest';
 
-import { toCanonicalMessage } from '@/session/interaction/commit-messages';
-
 import {
   createRealisticSession,
+  legacyTranscriptMessage,
   type RealisticStepResult,
 } from './realistic-session.fixture';
 
@@ -152,14 +151,11 @@ describe.runIf(process.env.KLEX_MEMORY_BENCH === '1')(
       const during: { ms: number; block: number }[] = [];
       for (let index = 0; index < fragments; index++) {
         session.history.push(
-          toCanonicalMessage({
-            type: 'user-transcript',
-            eventId: `fragment-${index}`,
-            timestamp: new Date(
-              1_800_000_000_000 + index * 2_700,
-            ).toISOString(),
-            text: Array.from({ length: 4 }, word).join(' '),
-          }),
+          legacyTranscriptMessage(
+            `fragment-${index}`,
+            new Date(1_800_000_000_000 + index * 2_700).toISOString(),
+            Array.from({ length: 4 }, word).join(' '),
+          ),
         );
         if ((index + 1) % perStep === 0) {
           const { value, longest } = await probed(() => session.step());

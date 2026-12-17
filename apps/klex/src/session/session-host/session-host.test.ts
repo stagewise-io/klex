@@ -72,6 +72,8 @@ function createFakeSession(options: {
     restorePendingEvents: vi.fn(),
     getMessages: vi.fn(() => []),
     recordRealtimeObservation: vi.fn(),
+    recordRealtimeTranscript: vi.fn(),
+    closeRealtimeTranscript: vi.fn(),
     prepareRealtimeContext: vi.fn(),
     getSessionInfo: vi.fn(
       (): SessionInfo => ({
@@ -188,7 +190,13 @@ describe('SessionHost', () => {
     await Promise.resolve();
     ready();
     await replacing;
-    expect(sessions[1]!.recordRealtimeObservation).toHaveBeenCalledOnce();
+    expect(
+      sessions[1]!.recordRealtimeTranscript,
+    ).toHaveBeenCalledExactlyOnceWith(call.id, {
+      speaker: 'user',
+      text: 'Keep going',
+      timestamp: 'now',
+    });
     expect(sessions[1]!.inbox.send).not.toHaveBeenCalled();
     expect(host.hasActiveRealtimeCall()).toBe(true);
     await host.close();
@@ -217,7 +225,10 @@ describe('SessionHost', () => {
       timestamp: 'now',
       text: 'Hello',
     });
-    expect(session.recordRealtimeObservation).toHaveBeenCalledOnce();
+    expect(session.recordRealtimeTranscript).toHaveBeenCalledExactlyOnceWith(
+      attachment.id,
+      { speaker: 'user', text: 'Hello', timestamp: 'now' },
+    );
     host.beginDrain();
     expect(() =>
       attachment.submit({
@@ -258,8 +269,15 @@ describe('SessionHost', () => {
     expect(interaction.activeCallId).toBeUndefined();
     expect(host.hasActiveRealtimeCall()).toBe(true);
     attachment.record(final);
-    expect(session.recordRealtimeObservation).toHaveBeenCalledOnce();
+    expect(session.recordRealtimeTranscript).toHaveBeenCalledExactlyOnceWith(
+      attachment.id,
+      { speaker: 'assistant', text: 'Goodbye', timestamp: 'now' },
+    );
+    expect(session.closeRealtimeTranscript).not.toHaveBeenCalled();
     attachment.detach();
+    expect(session.closeRealtimeTranscript).toHaveBeenCalledExactlyOnceWith(
+      attachment.id,
+    );
     expect(host.hasActiveRealtimeCall()).toBe(false);
     expect(() => attachment.record(final)).toThrow('detached');
     await host.close();

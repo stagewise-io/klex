@@ -407,7 +407,7 @@ The log is append-only and addressed by `message_id` plus a per-`session_id` mon
 `scheduleTranscriptSync()` hands the recorder a getter and does not wait for the write. The recorder merges calls that arrive in quick succession and tracks the window by ID (`messageId → { ord, hash }`):
 
 - A new ID is inserted with the next `ord`.
-- A known ID whose content hash changed is updated in place. It compares content, not object identity, because history repair mutates older messages in place.
+- A known ID whose content hash changed is updated in place. Serializing and hashing the whole window on every sync dominated its cost, so the recorder remembers the hash and in-place revision it last wrote for each message object and skips both while they are unchanged. Code that mutates a message already in the window in place must call `markMessageChanged` (`utils/message-revision.ts`); replacing the object needs no call. History repair, OpenAI item-reference stripping, tool-result reconciliation and annotation commits on the latest message do so. The latest message is always hashed, and checkpoint commits, the final sync and every 50th sync hash every message, so a missed call delays a write rather than losing it.
 - An ID passed to `markTrimmed` (checkpoint apply) is forgotten; its row stays.
 - Any other ID that disappears (provisional rollback) has its row deleted, so restore never resurrects rolled-back context.
 

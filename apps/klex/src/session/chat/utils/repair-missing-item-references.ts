@@ -3,6 +3,7 @@ import type { ModelMessage } from 'ai';
 import { isContextOverflowError } from '@/utils/llm';
 
 import type { ExtendedUIMessage } from '../message-types';
+import { markMessageChanged } from './message-revision';
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -201,6 +202,7 @@ function stripMessage(message: ExtendedUIMessage, mode: StripMode): boolean {
     if (result.remove) message.parts.splice(i, 1);
     modified = result.modified || modified;
   }
+  if (modified) markMessageChanged(message);
   return modified;
 }
 

@@ -21,6 +21,7 @@ import {
 import type { ExtendedUIMessage } from '@/session/chat/message-types';
 import { convertToModelMessagesExtended } from '@/session/chat/utils/convert-to-model-messages';
 import { createTranscriptHistoryView } from '@/session/chat/utils/history-view';
+import { markMessageChanged } from '@/session/chat/utils/message-revision';
 import type { ContextDataUIPart } from '@/session/inbox';
 
 import { summarizeGenerationFailure } from './generation-health';
@@ -1820,6 +1821,7 @@ describe('session history sync', () => {
 
     // History repair mutates an older message after newer input arrived.
     repaired.parts = [{ type: 'text', text: 'repaired' }];
+    markMessageChanged(repaired);
     messages.push(message('c'));
     recorder.scheduleSync(() => messages);
     await history.flush();
@@ -1830,6 +1832,90 @@ describe('session history sync', () => {
       [{ type: 'text', text: 'b' }],
       [{ type: 'text', text: 'c' }],
     ]);
+  });
+
+  it('serializes only new, replaced and marked messages', async () => {
+    const { history } = await setup();
+    const recorder = history.openRecorder(meta());
+    const serialized = new Map<string, number>();
+    const counted = (id: string, text = id) => {
+      const plain = message(id, text);
+      return Object.assign(plain, {
+        toJSON: () => {
+          serialized.set(id, (serialized.get(id) ?? 0) + 1);
+          return { id: plain.id, role: plain.role, parts: plain.parts };
+        },
+      });
+    };
+    const messages = [counted('a'), counted('b'), counted('c')];
+    recorder.scheduleSync(() => messages);
+    await history.flush();
+    expect(Object.fromEntries(serialized)).toEqual({ a: 1, b: 1, c: 1 });
+
+    messages.push(counted('d'));
+    recorder.scheduleSync(() => messages);
+    await history.flush();
+    expect(Object.fromEntries(serialized)).toEqual({ a: 1, b: 1, c: 1, d: 1 });
+
+    messages[0]!.parts = [{ type: 'text', text: 'repaired' }];
+    markMessageChanged(messages[0]!);
+    messages[1] = counted('b', 'replaced');
+    messages.push(counted('e'));
+    recorder.scheduleSync(() => messages);
+    await history.flush();
+    expect(Object.fromEntries(serialized)).toEqual({
+      a: 2,
+      b: 2,
+      c: 1,
+      d: 1,
+      e: 1,
+    });
+    expect(
+      (await history.getMessages(recorder.instanceId, { limit: 10 }))?.messages
+        .map((entry) => entry.message.parts)
+        .slice(0, 2),
+    ).toEqual([
+      [{ type: 'text', text: 'repaired' }],
+      [{ type: 'text', text: 'replaced' }],
+    ]);
+    expect(await storedIds(history, recorder.instanceId)).toEqual([
+      'a',
+      'b',
+      'c',
+      'd',
+      'e',
+    ]);
+  });
+
+  it('persists an unmarked in-place mutation at the next full pass', async () => {
+    const { history } = await setup();
+    const recorder = history.openRecorder(meta());
+    const older = message('a', 'before');
+    const messages = [older, message('b')];
+    recorder.scheduleSync(() => messages);
+    await history.flush();
+    const storedText = async () =>
+      (await history.getMessages(recorder.instanceId, { limit: 10 }))
+        ?.messages[0]?.message.parts;
+
+    older.parts = [{ type: 'text', text: 'after' }];
+    recorder.scheduleSync(() => messages);
+    await history.flush();
+    expect(await storedText()).toEqual([{ type: 'text', text: 'before' }]);
+
+    // Syncs up to the 49th skip the unmarked message; the 50th hashes all.
+    for (let index = 0; index < 47; index++) {
+      recorder.scheduleSync(() => messages);
+      await history.flush();
+    }
+    expect(await storedText()).toEqual([{ type: 'text', text: 'before' }]);
+    recorder.scheduleSync(() => messages);
+    await history.flush();
+    expect(await storedText()).toEqual([{ type: 'text', text: 'after' }]);
+
+    older.parts = [{ type: 'text', text: 'final' }];
+    await recorder.end('test');
+    expect(await storedText()).toEqual([{ type: 'text', text: 'final' }]);
   });
 
   it('lazily inserts the session and appends messages', async () => {

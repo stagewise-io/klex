@@ -354,7 +354,7 @@ class PcmAudioPlayoutBufferModule implements PcmAudioPlayoutBuffer {
     let trimmed = false;
     while (this.frames.length > trimAbove) {
       const next = this.frames[0];
-      if (next === undefined || !isSilent(next, this.silenceRmsThreshold))
+      if (next === undefined || !isSilentPcm16(next, this.silenceRmsThreshold))
         break;
       this.frames.shift();
       this.trimmedSilenceCount += 1;
@@ -370,7 +370,7 @@ class PcmAudioPlayoutBufferModule implements PcmAudioPlayoutBuffer {
       padBelow !== undefined &&
       next !== undefined &&
       this.frames.length < padBelow + this.backoffFrames &&
-      isSilent(next, this.silenceRmsThreshold)
+      isSilentPcm16(next, this.silenceRmsThreshold)
     );
   }
 
@@ -462,7 +462,8 @@ function validateDuration(name: string, durationMs: number): void {
     throw new Error(`${name} must be a positive multiple of 20 ms`);
 }
 
-function isSilent(data: Uint8Array, rmsThreshold: number): boolean {
+/** True when little-endian PCM16 `data` has an RMS below `rmsThreshold`. */
+export function isSilentPcm16(data: Uint8Array, rmsThreshold: number): boolean {
   const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
   const samples = data.byteLength / 2;
   const limit = rmsThreshold * rmsThreshold * samples;

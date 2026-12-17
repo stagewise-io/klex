@@ -18,6 +18,7 @@ import type {
   AudioSource,
   RealtimeEndpointClosure,
 } from '@/media-transport';
+import { isSilentPcm16 } from '@/media-transport';
 import {
   BoundedAsyncQueue,
   QueueWriteCancelledError,
@@ -184,6 +185,8 @@ const MAX_REPLAYED_AUDIO_CHUNKS = 3_000;
  * their state lacks that speech.
  */
 const MAX_PRE_HANDLE_AUDIO_CHUNKS = 150;
+/** Matches the mixer's silence threshold. */
+const SPEECH_RMS_THRESHOLD = 100;
 const INPUT_CHUNK_MS = 20;
 const MAX_UNCONFIRMED_ITEMS = 256;
 /**
@@ -332,10 +335,11 @@ export class GeminiLiveSession implements RealtimeModelSession {
   /** Input since the latest handle, plus untranscribed speech just before it. */
   private audioSinceHandle: string[] = [];
   private audioChunksSinceTranscript = 0;
+  private audioChunksSinceSpeech = Number.POSITIVE_INFINITY;
   /**
-   * True from a resume that replayed audio until a caller transcript or a
-   * model turn shows the replay was processed; handles in between may
-   * predate it.
+   * True from a resume that replayed untranscribed speech until a caller
+   * transcript or a model turn shows the replay was processed; handles in
+   * between may predate it.
    */
   private replayUnprocessed = false;
   /** When each chunk of `audioSinceHandle` was captured. */
@@ -526,6 +530,12 @@ export class GeminiLiveSession implements RealtimeModelSession {
     this.audioSinceHandle.push(data);
     this.audioSinceHandleAt.push(Date.now());
     this.audioChunksSinceTranscript += 1;
+    this.audioChunksSinceSpeech = isSilentPcm16(
+      frame.data,
+      SPEECH_RMS_THRESHOLD,
+    )
+      ? this.audioChunksSinceSpeech + 1
+      : 0;
     if (this.audioSinceHandle.length > MAX_REPLAYED_AUDIO_CHUNKS) {
       this.audioSinceHandle.shift();
       this.audioSinceHandleAt.shift();
@@ -1027,7 +1037,9 @@ export class GeminiLiveSession implements RealtimeModelSession {
             }
           : undefined;
       bufferedAudioChunks = this.flushAudioBacklog(token, true);
-      this.replayUnprocessed = bufferedAudioChunks > 0;
+      this.replayUnprocessed =
+        this.audioChunksSinceSpeech <
+        Math.min(bufferedAudioChunks, this.audioChunksSinceTranscript);
       replayedItems = this.replayUnconfirmed(token);
     } else {
       const seed = this.freshSessionSeed();

@@ -60,6 +60,7 @@ import {
 import { KLEX_VERSION, resolveReleaseTarget } from '@/release';
 import { discoverManagedInstallation, UpdateManager } from '@/self-update';
 import { createChatSession } from '@/session/chat';
+import { createAiDisclosureExt } from '@/session/chat/extensions/ai-disclosure';
 import { createAudioInputOptimizerExt } from '@/session/chat/extensions/audio-input-optimizer';
 import { createConsultExt } from '@/session/chat/extensions/consult';
 import { createContextCompactionExt } from '@/session/chat/extensions/context-compaction';
@@ -775,6 +776,7 @@ class ApplicationModule implements Application {
     const defaultSessionFactory = makeSessionFactory([
       createEffortExt,
       createNameLoaderExt,
+      createAiDisclosureExt,
       createSoulExt,
       createRealtimeBridgeExt(interaction),
       createJsReplSandboxExt,

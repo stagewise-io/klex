@@ -8,6 +8,7 @@ import type { ProviderRegistry } from '@/provider-registry';
 import {
   agentIdentityPatchSchema,
   agentIdentityResponseSchema,
+  aiDisclosureSettingsSchema,
   errorResponseSchema,
   mcpSettingsSchema,
   modelSelectionPatchResponseSchema,
@@ -309,6 +310,79 @@ export function patchMcpSettings(
       deps.logger.error({ error }, 'MCP policy update failed');
       return c.json(
         { error: 'Failed to update MCP policy', code: 'internal_error' },
+        500,
+      );
+    }
+  };
+}
+
+export const getAiDisclosureSettingsRoute = createRoute({
+  method: 'get',
+  path: '/v1/settings/ai-disclosure',
+  tags: ['Settings'],
+  summary: 'Get AI disclosure setting',
+  responses: {
+    200: {
+      content: { 'application/json': { schema: aiDisclosureSettingsSchema } },
+      description: 'AI disclosure setting',
+    },
+  },
+});
+export function getAiDisclosureSettings(
+  deps: SettingsRouteDependencies,
+): RouteHandler<typeof getAiDisclosureSettingsRoute> {
+  return (c) =>
+    c.json(
+      {
+        aiDisclosure: deps.config.get().aiDisclosure === true,
+      },
+      200,
+    );
+}
+export const patchAiDisclosureSettingsRoute = createRoute({
+  method: 'patch',
+  path: '/v1/settings/ai-disclosure',
+  tags: ['Settings'],
+  summary: 'Update AI disclosure setting',
+  request: {
+    body: {
+      required: true,
+      content: { 'application/json': { schema: aiDisclosureSettingsSchema } },
+    },
+  },
+  responses: {
+    ...getAiDisclosureSettingsRoute.responses,
+    400: {
+      content: { 'application/json': { schema: errorResponseSchema } },
+      description: 'Invalid AI disclosure setting',
+    },
+    500: {
+      content: { 'application/json': { schema: errorResponseSchema } },
+      description: 'Internal server error',
+    },
+  },
+});
+export function patchAiDisclosureSettings(
+  deps: SettingsRouteDependencies,
+): RouteHandler<typeof patchAiDisclosureSettingsRoute> {
+  return async (c) => {
+    const patch = c.req.valid('json');
+    try {
+      const config = await deps.config.mutate((current) => ({
+        ...current,
+        ...patch,
+      }));
+      return c.json({ aiDisclosure: config.aiDisclosure }, 200);
+    } catch (error) {
+      if (error instanceof ConfigValidationError) {
+        return c.json({ error: error.message, code: 'invalid_request' }, 400);
+      }
+      deps.logger.error({ error }, 'AI disclosure setting update failed');
+      return c.json(
+        {
+          error: 'Failed to update AI disclosure setting',
+          code: 'internal_error',
+        },
         500,
       );
     }

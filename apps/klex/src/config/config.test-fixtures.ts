@@ -26,6 +26,7 @@ export const completeV2Config: KlexConfig = {
   configVersion: 2,
   allowAutonomousMcpServers: true,
   disableDiagnosticsAccess: false,
+  aiDisclosure: false,
   officialName: 'Fixture Agent',
   providers: {
     'openai-primary': {
@@ -103,6 +104,7 @@ const { instincts: _instincts, ...historicalModelSelection } =
   completeV2Config.modelSelection;
 
 const {
+  aiDisclosure: _aiDisclosure,
   allowAutonomousMcpServers: _allowAutonomousMcpServers,
   disableDiagnosticsAccess: _disableDiagnosticsAccess,
   instinct: _instinct,

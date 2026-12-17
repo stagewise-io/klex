@@ -62,6 +62,7 @@ describe('effort config forward migration', () => {
     const migrated = JSON.parse(await readFile(file, 'utf8'));
     expect({ ...migrated, _klex: undefined }).toEqual({
       ...original,
+      aiDisclosure: false,
       // Schema 11 lifts the released instinct timer defaults.
       instinct: {
         ...original.instinct,

@@ -1771,3 +1771,7 @@ export {
   usageResponseSchema,
   usageSplitBySchema,
 };
+
+export const aiDisclosureSettingsSchema = z
+  .object({ aiDisclosure: z.boolean() })
+  .openapi('AiDisclosureSettings');

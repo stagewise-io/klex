@@ -68,6 +68,7 @@ it('migrates the frozen v13 managed payload unchanged through startup, and is id
   const migrated = JSON.parse(bytes);
   expect(migrated).toEqual({
     ...original,
+    aiDisclosure: false,
     _klex: {
       ...original._klex,
       schemaVersion: CONFIG_STORE_DEFINITION.schemaVersion,
@@ -125,6 +126,7 @@ it('loads the frozen v14 Klex Cloud config with reserved realtime fields and env
     ...parsed,
     allowAutonomousMcpServers: true,
     disableDiagnosticsAccess: false,
+    aiDisclosure: false,
     _klex: {
       ...parsed._klex,
       schemaVersion: CONFIG_STORE_DEFINITION.schemaVersion,

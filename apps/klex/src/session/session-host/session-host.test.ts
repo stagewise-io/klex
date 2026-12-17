@@ -202,73 +202,77 @@ describe('SessionHost', () => {
     await host.close();
   });
 
-  it('joins Gemini deltas buffered during replacement instead of counting each', async () => {
-    const interaction = createInteraction();
-    interaction.registerEndpoint(() => undefined);
-    const sessions: FakeSession[] = [];
-    let ready!: () => void;
-    const starting = new Promise<void>((resolve) => {
-      ready = resolve;
-    });
-    const host = createHost(
-      (params) => {
-        const session = createFakeSession({
-          hooks: params.hooks,
-          start: sessions.length ? () => starting : undefined,
+  it.each(['before', 'while'] as const)(
+    'joins Gemini deltas buffered during replacement and closes a call ended %s the replacement starts',
+    async (detachTiming) => {
+      const interaction = createInteraction();
+      interaction.registerEndpoint(() => undefined);
+      const sessions: FakeSession[] = [];
+      let ready!: () => void;
+      const starting = new Promise<void>((resolve) => {
+        ready = resolve;
+      });
+      const host = createHost(
+        (params) => {
+          const session = createFakeSession({
+            hooks: params.hooks,
+            start: sessions.length ? () => starting : undefined,
+          });
+          sessions.push(session);
+          return session;
+        },
+        createFakeMcp(),
+        interaction,
+      );
+      await host.start();
+      const call = await host.attachRealtime({
+        mode: 'realtime',
+        namespace: 'voice',
+        externalSessionId: 'call',
+        signal: new AbortController().signal,
+        model: { modelId: 'voice', contextSize: 32_000, inputCapabilities: {} },
+      });
+      sessions[0]!.status = 'terminated';
+      for (let index = 0; index < 5_000; index++)
+        call.record({
+          type: 'user-transcript',
+          eventId: `fragment-${index}`,
+          timestamp: 'now',
+          text: index % 2 ? 'lo' : ' hal',
+          delta: true,
         });
-        sessions.push(session);
-        return session;
-      },
-      createFakeMcp(),
-      interaction,
-    );
-    await host.start();
-    const call = await host.attachRealtime({
-      mode: 'realtime',
-      namespace: 'voice',
-      externalSessionId: 'call',
-      signal: new AbortController().signal,
-      model: { modelId: 'voice', contextSize: 32_000, inputCapabilities: {} },
-    });
-    sessions[0]!.status = 'terminated';
-    for (let index = 0; index < 5_000; index++)
-      call.record({
-        type: 'user-transcript',
-        eventId: `fragment-${index}`,
+      if (detachTiming === 'before') call.detach('ended');
+      const replacing = sessions[0]!.hooks!.onTerminated!({
+        sessionId: 'default',
+        reason: 'fatal',
+        pendingEvents: [],
+      });
+      await vi.waitFor(() => expect(sessions).toHaveLength(2));
+      if (detachTiming === 'while') call.detach('ended');
+      ready();
+      await replacing;
+      expect(
+        sessions[1]!.recordRealtimeTranscript,
+      ).toHaveBeenCalledExactlyOnceWith(call.id, {
+        speaker: 'user',
+        text: ' hallo'.repeat(2_500),
         timestamp: 'now',
-        text: index % 2 ? 'lo' : ' hal',
         delta: true,
       });
-    call.detach('ended');
-    const replacing = sessions[0]!.hooks!.onTerminated!({
-      sessionId: 'default',
-      reason: 'fatal',
-      pendingEvents: [],
-    });
-    await Promise.resolve();
-    ready();
-    await replacing;
-    expect(
-      sessions[1]!.recordRealtimeTranscript,
-    ).toHaveBeenCalledExactlyOnceWith(call.id, {
-      speaker: 'user',
-      text: ' hallo'.repeat(2_500),
-      timestamp: 'now',
-      delta: true,
-    });
-    // The call ended during replacement; its transcript still closes.
-    expect(
-      sessions[1]!.closeRealtimeTranscript,
-    ).toHaveBeenCalledExactlyOnceWith(call.id);
-    expect(
-      vi.mocked(sessions[1]!.recordRealtimeTranscript).mock
-        .invocationCallOrder[0],
-    ).toBeLessThan(
-      vi.mocked(sessions[1]!.closeRealtimeTranscript).mock
-        .invocationCallOrder[0]!,
-    );
-    await host.close();
-  });
+      // The call ended during replacement; its transcript still closes.
+      expect(
+        sessions[1]!.closeRealtimeTranscript,
+      ).toHaveBeenCalledExactlyOnceWith(call.id);
+      expect(
+        vi.mocked(sessions[1]!.recordRealtimeTranscript).mock
+          .invocationCallOrder[0],
+      ).toBeLessThan(
+        vi.mocked(sessions[1]!.closeRealtimeTranscript).mock
+          .invocationCallOrder[0]!,
+      );
+      await host.close();
+    },
+  );
 
   it('keeps attachment admission separate from execution quiescence and drain', async () => {
     const interaction = createInteraction();

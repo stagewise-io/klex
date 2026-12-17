@@ -822,6 +822,72 @@ describe('Gemini live session durability', () => {
     expect(heard.join('')).toBe(' Ja, genau. Book the hotel please.');
   });
 
+  it.each([
+    ['a short word', [' Yes,', ' book the hotel', ' too.']],
+    ['the inside of a word', [' otel', ' book the hotel', ' too.']],
+  ])(
+    'keeps new speech after a resume that starts with %s heard before',
+    async (_, after) => {
+      const { sockets, processor, input } = await start();
+      processorUnderTest = processor;
+      const events = processor.events[Symbol.asyncIterator]();
+      const first = sockets[0] as FakeGeminiSocket;
+      first.message(handleUpdate('handle-1'));
+      await input.push(frame());
+      await vi.waitFor(() =>
+        expect(first.sent.some((message) => message.realtimeInput)).toBe(true),
+      );
+      const caller = (socket: FakeGeminiSocket, text: string) =>
+        socket.message({ serverContent: { inputTranscription: { text } } });
+      caller(first, ' Yes, book the hotel');
+      await events.next();
+
+      first.drop(1011, 'Internal error');
+      const second = await nextSocket(sockets, 1);
+      second.open();
+      second.message({ setupComplete: {} });
+      for (const text of after) caller(second, text);
+      const heard: string[] = [];
+      while (heard.length < after.length) {
+        const event = (await events.next()).value;
+        if (event?.type === 'user-transcript') heard.push(event.text);
+      }
+
+      expect(heard).toEqual(after);
+    },
+  );
+
+  it('keeps new speech matching only what was heard before the replayed audio', async () => {
+    const { sockets, processor, input } = await start();
+    processorUnderTest = processor;
+    const events = processor.events[Symbol.asyncIterator]();
+    const first = sockets[0] as FakeGeminiSocket;
+    first.message(handleUpdate('handle-1'));
+    first.message({
+      serverContent: { inputTranscription: { text: ' Turn on the lights' } },
+    });
+    await events.next();
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    // More audio than a resume replays, so the transcript predates the replay.
+    for (let index = 0; index < 251; index++) await input.push(frame());
+    await vi.waitFor(() =>
+      expect(first.sent.some((message) => message.realtimeInput)).toBe(true),
+    );
+
+    first.drop(1011, 'Internal error');
+    const second = await nextSocket(sockets, 1);
+    second.open();
+    second.message({ setupComplete: {} });
+    second.message({
+      serverContent: { inputTranscription: { text: ' lights' } },
+    });
+    let next = (await events.next()).value;
+    while (next && next.type !== 'user-transcript')
+      next = (await events.next()).value;
+
+    expect(next).toMatchObject({ type: 'user-transcript', text: ' lights' });
+  });
+
   it('falls back to a fresh session seeded with history and the call so far when the handle is rejected', async () => {
     const { sockets, processor } = await start();
     processorUnderTest = processor;

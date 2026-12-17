@@ -857,6 +857,36 @@ describe('Gemini live session durability', () => {
     },
   );
 
+  it('keeps repeated speech once the model answered after a resume', async () => {
+    const { sockets, processor, input } = await start();
+    processorUnderTest = processor;
+    const events = processor.events[Symbol.asyncIterator]();
+    const first = sockets[0] as FakeGeminiSocket;
+    first.message(handleUpdate('handle-1'));
+    await input.push(frame());
+    await vi.waitFor(() =>
+      expect(first.sent.some((message) => message.realtimeInput)).toBe(true),
+    );
+    first.message({
+      serverContent: { inputTranscription: { text: ' Book the hotel' } },
+    });
+    await events.next();
+
+    first.drop(1011, 'Internal error');
+    const second = await nextSocket(sockets, 1);
+    second.open();
+    second.message({ setupComplete: {} });
+    second.message({ serverContent: { turnComplete: true } });
+    second.message({
+      serverContent: { inputTranscription: { text: ' the hotel' } },
+    });
+    let next = (await events.next()).value;
+    while (next && next.type !== 'user-transcript')
+      next = (await events.next()).value;
+
+    expect(next).toMatchObject({ type: 'user-transcript', text: ' the hotel' });
+  });
+
   it('keeps new speech matching only what was heard before the replayed audio', async () => {
     const { sockets, processor, input } = await start();
     processorUnderTest = processor;

@@ -218,6 +218,26 @@ describe('ChatSession voice transcripts', () => {
     }
   });
 
+  it('keeps speech queued before the loop starts a turn when closing', async () => {
+    const session = createSession();
+    await session.start();
+    session.inbox.sendMessage(
+      {
+        id: 'delegation',
+        role: 'user',
+        parts: [{ type: 'text', text: 'delegation' }],
+      } as ExtendedUIMessage,
+      SessionInboxUrgency.Default,
+    );
+    // The loop is active but has not reached its first turn yet.
+    say(session, 'user', 'Never mind, bye.');
+    await session.close();
+    expect(createTurn).not.toHaveBeenCalled();
+    expect(transcripts(session.getMessages())).toEqual([
+      '[Voice call transcript]\nCaller: Never mind, bye.',
+    ]);
+  });
+
   it('writes open lines on graceful close', async () => {
     const session = createSession();
     await session.start();

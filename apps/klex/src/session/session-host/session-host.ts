@@ -108,6 +108,7 @@ class SessionHostModule implements SessionHost {
   private pendingObservations: (
     | { message: ExtendedUIMessage }
     | { callId: string; line: RealtimeTranscriptLine }
+    | { closeCallId: string }
   )[] = [];
 
   /**
@@ -287,6 +288,7 @@ class SessionHostModule implements SessionHost {
           const session = this._session;
           if (session && session.status !== 'terminated')
             session.closeRealtimeTranscript(attachment.id);
+          else this.pendingObservations.push({ closeCallId: attachment.id });
         },
         record: recording.record,
         bootstrap: async () => {
@@ -506,7 +508,9 @@ class SessionHostModule implements SessionHost {
     session: AgentSession,
     observation: SessionHostModule['pendingObservations'][number],
   ): void {
-    if ('line' in observation)
+    if ('closeCallId' in observation)
+      session.closeRealtimeTranscript(observation.closeCallId);
+    else if ('line' in observation)
       session.recordRealtimeTranscript(observation.callId, observation.line);
     else session.recordRealtimeObservation(observation.message);
   }

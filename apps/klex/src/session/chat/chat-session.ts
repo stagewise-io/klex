@@ -2618,6 +2618,9 @@ class ChatSessionModule implements AgentSession {
         // An aborted step can still commit; let it land before the recorder
         // ends, because later schedules are ignored.
         if (this.transcriptRecorder) await this.waitForLoopToSettle();
+        // Input queued behind a step that never committed still belongs in
+        // the history the recorder saves last.
+        if (!this.loopActive) this.flushPendingImmediate();
         await this.transcriptRecorder
           ?.end(this.endReason)
           .catch((error: unknown) => {

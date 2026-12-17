@@ -239,6 +239,7 @@ describe('SessionHost', () => {
         text: index % 2 ? 'lo' : ' hal',
         delta: true,
       });
+    call.detach('ended');
     const replacing = sessions[0]!.hooks!.onTerminated!({
       sessionId: 'default',
       reason: 'fatal',
@@ -255,6 +256,17 @@ describe('SessionHost', () => {
       timestamp: 'now',
       delta: true,
     });
+    // The call ended during replacement; its transcript still closes.
+    expect(
+      sessions[1]!.closeRealtimeTranscript,
+    ).toHaveBeenCalledExactlyOnceWith(call.id);
+    expect(
+      vi.mocked(sessions[1]!.recordRealtimeTranscript).mock
+        .invocationCallOrder[0],
+    ).toBeLessThan(
+      vi.mocked(sessions[1]!.closeRealtimeTranscript).mock
+        .invocationCallOrder[0]!,
+    );
     await host.close();
   });
 

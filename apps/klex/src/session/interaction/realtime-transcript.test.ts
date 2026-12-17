@@ -169,7 +169,11 @@ describe('OpenRealtimeTranscript', () => {
     const message = transcript.render();
     expect(transcript.dirty).toBe(false);
     transcript.append({ speaker: 'assistant', text: 'Hello', timestamp });
+    expect(transcript.dirty).toBe(true);
     expect(transcript.render()).toBe(message);
+    expect(text(transcript)).toBe(
+      '[Voice call transcript]\nCaller: Hi\nYou (voice): Hello',
+    );
   });
 
   it('reports full at the size bound', () => {

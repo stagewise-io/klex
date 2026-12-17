@@ -12,6 +12,7 @@ import type {
 } from '@/mcp';
 import {
   createInteraction,
+  guardRecording,
   type InteractionLeaseRequest,
   type RealtimeCommitEvent,
   type RealtimeConversationAttachment,
@@ -105,13 +106,18 @@ function setup(
     acquireInteractionLease: vi.fn(async () => {
       throw new Error('Exclusive execution forbidden');
     }),
-    attachRealtime: vi.fn(async (_request: InteractionLeaseRequest) => ({
-      ...interaction.attach('call'),
-      bootstrap,
-      record: (event: RealtimeCommitEvent) => {
+    attachRealtime: vi.fn(async (_request: InteractionLeaseRequest) => {
+      const attachment = interaction.attach('call');
+      const recording = guardRecording(attachment, (event) => {
         records.push(event);
-      },
-    })),
+      });
+      return {
+        ...attachment,
+        bootstrap,
+        record: recording.record,
+        detach: recording.detach,
+      };
+    }),
   };
   const connector = createDeterministicMediaTransportConnector();
   const processors = createDeterministicEchoProcessorFactory();
@@ -512,6 +518,111 @@ describe('realtime attachment coordinator', () => {
     expect(h.end).not.toHaveBeenCalled();
   });
 
+  it('records the final transcript and end marker after the agent hangs up', async () => {
+    const h = setup();
+    await h.coordinator.start();
+    await h.notify('session-offered');
+    const processor = await h.processors.nextProcessor();
+    await vi.waitFor(() => expect(h.accept).toHaveBeenCalledOnce());
+    await processor.emit({
+      type: 'user-transcript',
+      eventId: 'bye',
+      text: 'Thanks, bye',
+    });
+    processor.emitOnClose({
+      type: 'assistant-transcript',
+      eventId: 'final',
+      text: 'Goodbye',
+    });
+    await vi.waitFor(() => expect(h.records).toHaveLength(2));
+    expect(h.endpoint.endCall('call')).toBe('accepted');
+    expect(h.interaction.activeCallId).toBeUndefined();
+    expect(() => h.interaction.attach('next')).toThrow('already active');
+    await vi.waitFor(() =>
+      expect(h.coordinator.getActiveSessionCount()).toBe(0),
+    );
+    expect(h.records.map((event) => event.type)).toEqual([
+      'session-started',
+      'user-transcript',
+      'assistant-transcript',
+      'session-ended',
+    ]);
+    expect(h.end).toHaveBeenCalledOnce();
+    await h.coordinator.close();
+  });
+
+  it('records the final transcript when Chat publishes during a remote hangup', async () => {
+    const h = setup();
+    await h.coordinator.start();
+    await h.notify('session-offered');
+    const processor = await h.processors.nextProcessor();
+    await vi.waitFor(() => expect(h.accept).toHaveBeenCalledOnce());
+    await processor.emit({
+      type: 'tool-call',
+      eventId: 'task',
+      request: {
+        executionId: 'task',
+        name: 'act',
+        input: { intent: 'task', text: 'Look up the time' },
+      },
+    });
+    await vi.waitFor(() => expect(h.accepted).toHaveBeenCalledOnce());
+    const request = h.interaction.requests()[0]!;
+    processor.emitOnClose({
+      type: 'assistant-transcript',
+      eventId: 'final',
+      text: 'Goodbye',
+    });
+    const ended = h.notify('session-ended');
+    h.endpoint.publish({
+      callId: request.callId,
+      requestId: request.requestId,
+      revision: request.revision,
+      eventId: 'late',
+      kind: 'progress',
+      text: 'Still checking',
+      delivery: 'silent',
+    });
+    await ended;
+    await vi.waitFor(() =>
+      expect(h.coordinator.getActiveSessionCount()).toBe(0),
+    );
+    expect(h.records.map((event) => event.type)).toEqual([
+      'session-started',
+      'assistant-transcript',
+      'session-ended',
+    ]);
+    await h.coordinator.close();
+  });
+
+  it('keeps recording long calls and deduplicates recent transcript ids', async () => {
+    const h = setup();
+    await h.coordinator.start();
+    await h.notify('session-offered');
+    const processor = await h.processors.nextProcessor();
+    await vi.waitFor(() => expect(h.accept).toHaveBeenCalledOnce());
+    for (let index = 0; index <= 4096; index++)
+      await processor.emit({
+        type: 'user-transcript',
+        eventId: `speech-${index}`,
+        text: 'More',
+      });
+    await processor.emit({
+      type: 'user-transcript',
+      eventId: 'speech-4096',
+      text: 'More',
+    });
+    processor.emitOnClose({
+      type: 'assistant-transcript',
+      eventId: 'final',
+      text: 'Goodbye',
+    });
+    await h.stop();
+    expect(h.records).toHaveLength(4100);
+    expect(h.records.at(-1)?.type).toBe('session-ended');
+    expect(h.records.at(-1)).not.toHaveProperty('reason');
+  });
+
   it('rejects late delegation during close and admits a fresh call afterwards', async () => {
     const h = setup();
     await h.coordinator.start();
@@ -747,6 +858,7 @@ describe('realtime attachment coordinator', () => {
     expect(h.interaction.activeCallId).toBeUndefined();
     expect(h.accept).toHaveBeenCalledOnce();
     expect(rollback).toHaveBeenCalledOnce();
+    expect(h.records).toEqual([]);
     expect(h.reject).toHaveBeenCalledOnce();
     expect(h.end).not.toHaveBeenCalled();
     await h.coordinator.close();

@@ -251,6 +251,35 @@ it('treats output after a barge-in in the same message as cut off', async () => 
   controller.abort();
 });
 
+it('drops leaked reasoning and spaces the speech around a tool call', async () => {
+  const { socket, processor, controller } = await activate();
+  const eventsIterator = processor.events[Symbol.asyncIterator]();
+  const say = (text: string) =>
+    socket.message({ serverContent: { outputTranscription: { text } } });
+  say('Just a');
+  say(' sec.');
+  socket.message({
+    toolCall: {
+      functionCalls: [
+        { id: 'todo', name: 'act', args: { intent: 'task', text: 'X' } },
+      ],
+    },
+  });
+  expect((await eventsIterator.next()).value).toMatchObject({
+    type: 'tool-call',
+  });
+  say(
+    'internal thinking\nThe caller wants a to-do (e.g. the hotel). I should confirm it briefly.Added that',
+  );
+  say(' for you.');
+  socket.message({ serverContent: { turnComplete: true } });
+  expect((await eventsIterator.next()).value).toMatchObject({
+    type: 'assistant-transcript',
+    text: 'Just a sec. Added that for you.',
+  });
+  controller.abort();
+});
+
 it('sends interrupt facts while the model speaks', async () => {
   const { socket, processor, controller } = await activate();
   socket.message({ serverContent: { outputTranscription: { text: 'So' } } });

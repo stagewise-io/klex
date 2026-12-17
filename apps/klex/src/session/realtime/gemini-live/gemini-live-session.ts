@@ -51,6 +51,10 @@ import {
   type GeminiContentTurn,
   toGeminiContentTurns,
 } from './conversation-items';
+import {
+  appendOutputTranscript,
+  stripLeakedThinking,
+} from './output-transcript';
 import { type GeminiLiveThinking, geminiLiveThinking } from './thinking';
 import { GeminiLiveVideoInput } from './video-input';
 import {
@@ -168,14 +172,31 @@ const COMPRESSION_TRIGGER_RATIO = 0.75;
 const COMPRESSION_TARGET_RATIO = 0.5;
 /** One second of 20 ms input frames. */
 const MAX_BUFFERED_AUDIO_CHUNKS = 50;
-/** Five seconds of input sent after the latest handle, replayed on resume. */
-const MAX_REPLAYED_AUDIO_CHUNKS = 250;
+/**
+ * One minute of input sent after the latest handle, replayed on resume.
+ * Google issues no handle while the caller speaks and transcribes only at the
+ * end of an utterance, so this bounds the longest utterance a resume keeps whole.
+ */
+const MAX_REPLAYED_AUDIO_CHUNKS = 3_000;
+/**
+ * Untranscribed input from before a handle, kept for replay. Google still
+ * issues handles for about a second after the caller starts speaking, and
+ * their state lacks that speech.
+ */
+const MAX_PRE_HANDLE_AUDIO_CHUNKS = 150;
+const INPUT_CHUNK_MS = 20;
 const MAX_UNCONFIRMED_ITEMS = 256;
-/** How long after a resume input transcripts may still describe replayed audio. */
+/**
+ * How long input transcripts may still describe replayed audio, beyond the
+ * replayed audio's own duration.
+ */
 const REPLAYED_TRANSCRIPT_WINDOW_MS = 10_000;
+/** Above the 2,400 normalized characters a full minute of replay can match. */
 const MAX_INPUT_SINCE_HANDLE_CHARS = 4_000;
 /** More normalized characters than five seconds of replayed speech produce. */
 const REPLAYED_INPUT_TAIL_CHARS = 200;
+/** The same rate, for replays longer than five seconds. */
+const REPLAYED_INPUT_CHARS_PER_SECOND = 40;
 /** Shorter words ("yes", "okay") are too common to tell a replay from new speech. */
 const MIN_REPLAY_MATCH_CHARS = 5;
 const MAX_HEARD_ARRIVALS = 1_000;
@@ -308,7 +329,9 @@ export class GeminiLiveSession implements RealtimeModelSession {
   private closeEventTimer: ReturnType<typeof setTimeout> | undefined;
   private debugTimers: ReturnType<typeof setTimeout>[] = [];
   private audioBacklog: string[] = [];
+  /** Input since the latest handle, plus untranscribed speech just before it. */
   private audioSinceHandle: string[] = [];
+  private audioChunksSinceTranscript = 0;
   /** When each chunk of `audioSinceHandle` was captured. */
   private audioSinceHandleAt: number[] = [];
   private inputSinceHandle = new HeardInput();
@@ -496,6 +519,7 @@ export class GeminiLiveSession implements RealtimeModelSession {
     );
     this.audioSinceHandle.push(data);
     this.audioSinceHandleAt.push(Date.now());
+    this.audioChunksSinceTranscript += 1;
     if (this.audioSinceHandle.length > MAX_REPLAYED_AUDIO_CHUNKS) {
       this.audioSinceHandle.shift();
       this.audioSinceHandleAt.shift();
@@ -740,6 +764,7 @@ export class GeminiLiveSession implements RealtimeModelSession {
           break;
         case 'input-transcript':
           this.handleCurrent = false;
+          this.audioChunksSinceTranscript = 0;
           if (this.isReplayedInput(event.transcript)) break;
           this.inputSinceHandle.append(event.transcript);
           this.appendCallLog('user', 'transcript', event.transcript);
@@ -753,12 +778,21 @@ export class GeminiLiveSession implements RealtimeModelSession {
         case 'model-thought':
           if (!interrupted) this.markModelOutput();
           break;
-        case 'output-transcript':
+        case 'output-transcript': {
           if (interrupted) break;
           this.markModelOutput();
-          this.activeTranscript =
-            (this.activeTranscript ?? '') + event.transcript;
+          const spoken = stripLeakedThinking(event.transcript);
+          if (spoken.length < event.transcript.length)
+            this.logger.debug(
+              { characters: event.transcript.length - spoken.length },
+              'Dropped leaked reasoning from the output transcript',
+            );
+          this.activeTranscript = appendOutputTranscript(
+            this.activeTranscript,
+            spoken,
+          );
           break;
+        }
         case 'output-audio-delta': {
           if (!this.connectionReady) this.handleSetupComplete(token, true);
           if (interrupted) break;
@@ -848,8 +882,7 @@ export class GeminiLiveSession implements RealtimeModelSession {
             this.resumptionHandle = event.newHandle;
             this.handleCurrent = true;
             this.unconfirmed = [];
-            this.audioSinceHandle = [];
-            this.audioSinceHandleAt = [];
+            this.keepUntranscribedAudio();
             this.inputSinceHandle.clear();
             this.maybeReconnectForGoAway();
           }
@@ -863,6 +896,20 @@ export class GeminiLiveSession implements RealtimeModelSession {
     }
     if (interactionIdled && token === this.connectionToken && !this.settled)
       this.maybeReconnectForGoAway();
+  }
+
+  /**
+   * Trims replay audio at a new handle to the input sent since the last
+   * caller transcript, which the handle's state may lack, within a bound.
+   */
+  private keepUntranscribedAudio(): void {
+    const kept = Math.min(
+      this.audioChunksSinceTranscript,
+      MAX_PRE_HANDLE_AUDIO_CHUNKS,
+    );
+    this.audioSinceHandle = kept > 0 ? this.audioSinceHandle.slice(-kept) : [];
+    this.audioSinceHandleAt =
+      kept > 0 ? this.audioSinceHandleAt.slice(-kept) : [];
   }
 
   private finishInteraction(): void {
@@ -947,16 +994,23 @@ export class GeminiLiveSession implements RealtimeModelSession {
     let bufferedAudioChunks: number;
     if (resumed) {
       const replayFrom = this.audioSinceHandleAt[0];
+      const replayMs = this.audioSinceHandle.length * INPUT_CHUNK_MS;
       const heard =
         replayFrom === undefined
           ? undefined
-          : this.inputSinceHandle.snapshot(replayFrom);
+          : this.inputSinceHandle.snapshot(
+              replayFrom,
+              Math.max(
+                REPLAYED_INPUT_TAIL_CHARS,
+                Math.ceil((replayMs / 1_000) * REPLAYED_INPUT_CHARS_PER_SECOND),
+              ),
+            );
       this.replayedInput =
         heard && heard.from < heard.text.length
           ? {
               heard,
               cursor: 0,
-              until: Date.now() + REPLAYED_TRANSCRIPT_WINDOW_MS,
+              until: Date.now() + replayMs + REPLAYED_TRANSCRIPT_WINDOW_MS,
             }
           : undefined;
       bufferedAudioChunks = this.flushAudioBacklog(token, true);
@@ -1096,9 +1150,9 @@ export class GeminiLiveSession implements RealtimeModelSession {
   }
 
   /**
-   * Sends input captured during the outage. A resumed state predates
-   * everything since its handle, so that audio is replayed too; the gap
-   * backlog is its tail and is not sent twice.
+   * Sends input captured during the outage. A resumed state lacks the
+   * replay audio, so it is sent too; the gap backlog is its tail and is not
+   * sent twice.
    */
   private flushAudioBacklog(token: number, resumed: boolean): number {
     const audio = resumed ? this.audioSinceHandle : this.audioBacklog;
@@ -1784,7 +1838,7 @@ function resumeConflict(details: CloseDetails): boolean {
 
 interface HeardInputSnapshot {
   readonly text: string;
-  /** Offset of the first text heard at or after the snapshot's start time. */
+  /** Offset where text a replay may repeat starts. */
   readonly from: number;
   readonly wordStarts: ReadonlySet<number>;
 }
@@ -1833,11 +1887,15 @@ class HeardInput {
     this.atWordBoundary = true;
   }
 
-  snapshot(since: number): HeardInputSnapshot {
+  /** Text heard since `since`, at most its last `maxChars` characters. */
+  snapshot(since: number, maxChars: number): HeardInputSnapshot {
     const arrival = this.arrivals.find((entry) => entry.at >= since);
     return {
       text: this.text,
-      from: arrival?.offset ?? this.text.length,
+      from: Math.max(
+        arrival?.offset ?? this.text.length,
+        this.text.length - maxChars,
+      ),
       wordStarts: new Set(this.wordStarts),
     };
   }
@@ -1845,10 +1903,7 @@ class HeardInput {
 
 function findReplayStart(heard: HeardInputSnapshot, key: string): number {
   if (key.length < MIN_REPLAY_MATCH_CHARS) return -1;
-  let index = heard.text.indexOf(
-    key,
-    Math.max(heard.from, heard.text.length - REPLAYED_INPUT_TAIL_CHARS),
-  );
+  let index = heard.text.indexOf(key, heard.from);
   while (index >= 0 && !heard.wordStarts.has(index))
     index = heard.text.indexOf(key, index + 1);
   return index;

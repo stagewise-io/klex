@@ -15,6 +15,7 @@ import { MEMORY_DATA_PART_TRANSFORMERS } from '@/session/chat/extensions/memory/
 import type { ExtendedUIMessage } from '@/session/chat/message-types';
 import { cloneHistory } from '@/session/chat/utils/clone-history';
 import { convertToModelMessagesExtended } from '@/session/chat/utils/convert-to-model-messages';
+import { toCanonicalMessage } from '@/session/interaction/commit-messages';
 import type { Skill } from '@/skills';
 
 import { createMemoryLoader } from './loading';
@@ -31,6 +32,12 @@ export interface RealisticSessionOptions {
   skills?: number;
   /** Append bulky tool results, like a coding or search-heavy session. */
   toolOutputBytes?: number;
+  /** Short voice transcript fragments per turn, shaped like Gemini Live input. */
+  transcriptFragments?: number;
+  /** Edit entity and skill load rules every few turns. */
+  ruleChanges?: boolean;
+  /** Let the session go idle after every this many steps. */
+  idleEvery?: number;
 }
 export interface RealisticStepResult {
   modelMessages: ModelMessage[];
@@ -295,6 +302,7 @@ export function createRealisticSession(
             loader.commit(parts);
             return undefined;
           },
+          onIdle: (history) => loader.idle(history),
         }),
       },
     ],
@@ -402,6 +410,31 @@ export function createRealisticSession(
       } as unknown as ExtendedUIMessage['parts'][number]);
     }
     history.push({ id: messageId(), role: 'assistant', parts });
+    for (let index = 0; index < (options.transcriptFragments ?? 0); index++) {
+      const words = 1 + Math.floor(next() * 4);
+      history.push(
+        toCanonicalMessage({
+          type: 'user-transcript',
+          eventId: messageId(),
+          timestamp: new Date(1_800_000_000_000 + id * 400).toISOString(),
+          text: sentence(words, next() < 0.05 ? mentioned : undefined),
+        }),
+      );
+    }
+    if (options.ruleChanges && turn % 12 === 0) {
+      const entity = entities[Math.floor(next() * entityCount)]!;
+      const rules = entity.frontmatter.LoadOn;
+      entity.frontmatter.LoadOn =
+        rules.length > 1
+          ? rules.slice(0, -1)
+          : [...rules, { type: 'contentPattern', pattern: pick(WORDS) }];
+      if (turn % 24 === 0) {
+        const skill = skills[Math.floor(next() * skills.length)]!;
+        skill.metadata.loadOn = [
+          { type: 'contentPattern', pattern: `${pick(WORDS)} ${pick(WORDS)}` },
+        ];
+      }
+    }
     if (turn % 10 === 0) {
       const entity = entities[names.indexOf(mentioned)]!;
       entity.sections.General!.push(fact(sentence(14)));
@@ -409,10 +442,13 @@ export function createRealisticSession(
     }
   }
 
+  let steps = 0;
   async function step(): Promise<RealisticStepResult> {
     const started = performance.now();
     await handler.prepareHistoryAnnotations(history, model);
     const annotated = performance.now();
+    if (options.idleEvery && ++steps % options.idleEvery === 0)
+      handler.runIdleHooks(history);
     const copy = cloneHistory(history);
     const copied = performance.now();
     const modelMessages = await convertToModelMessagesExtended(

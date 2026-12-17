@@ -39,6 +39,16 @@ const GOLDEN: Record<
     steps: 45,
     digest: '7408de46a7194f68fa8634f96559b7c689b4b9f874b3bfc9dbd523320ff99457',
   },
+  'voice fragments with rule changes and idle': {
+    options: {
+      seed: 3,
+      transcriptFragments: 6,
+      ruleChanges: true,
+      idleEvery: 5,
+    },
+    steps: 80,
+    digest: '9f56729cbcecbab6c3f95980d6f3017bcf06145d3229192803658c001493bc8c',
+  },
 };
 
 async function digest(options: RealisticSessionOptions, steps: number) {

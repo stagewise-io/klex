@@ -1,0 +1,41 @@
+{
+  "_klex": {
+    "store": "config",
+    "schemaVersion": 17,
+    "compatibilityVersion": 8,
+    "minimumKlexVersion": "0.50.0",
+    "writtenByKlexVersion": "0.50.0"
+  },
+  "configVersion": 2,
+  "officialName": "  Example Bot  ",
+  "allowAutonomousMcpServers": false,
+  "disableDiagnosticsAccess": true,
+  "timezone": "Europe/Berlin",
+  "providers": {
+    "primary": {
+      "type": "openai",
+      "settings": { "apiKey": "${env:PRIMARY_API_KEY}" }
+    }
+  },
+  "modelSelection": {
+    "chat": [
+      {
+        "providerId": "primary",
+        "modelId": "example-model",
+        "providerOptions": {
+          "openai": { "reasoningEffort": "medium", "futureOption": true }
+        }
+      }
+    ],
+    "voice": { "sts": [] }
+  },
+  "mcpServers": {
+    "pending": {
+      "type": "http",
+      "url": "https://example.com/mcp",
+      "approvalRequired": true,
+      "headers": { "Authorization": "${env:MCP_TOKEN}" }
+    }
+  },
+  "effort": { "mode": "shadow", "floor": "low", "ceiling": "high" }
+}

@@ -3,19 +3,23 @@ import { describe, expect, it, vi } from 'vitest';
 
 import type { ModuleLogger } from '@stagewise/logger';
 
-import type { Config, KlexConfig } from '@/config';
+import { type Config, ConfigValidationError, type KlexConfig } from '@/config';
 import { defaultInstinctConfig } from '@/config/config.test-fixtures';
 import type { ProviderRegistry } from '@/provider-registry';
 
 import {
   getAgentIdentity,
   getAgentIdentityRoute,
+  getAiDisclosureSettings,
+  getAiDisclosureSettingsRoute,
   getMcpSettings,
   getMcpSettingsRoute,
   getModelSelection,
   getModelSelectionRoute,
   patchAgentIdentity,
   patchAgentIdentityRoute,
+  patchAiDisclosureSettings,
+  patchAiDisclosureSettingsRoute,
   patchMcpSettings,
   patchMcpSettingsRoute,
   patchModelSelection,
@@ -30,6 +34,7 @@ const baseConfig: KlexConfig = {
   configVersion: 2,
   allowAutonomousMcpServers: true,
   disableDiagnosticsAccess: false,
+  aiDisclosure: false,
   instinct: defaultInstinctConfig,
   officialName: 'Agent',
   providers: {
@@ -73,6 +78,11 @@ function app(
     providerRegistry: providerRegistry as ProviderRegistry,
   };
   return setupTestApp((route) => {
+    route.openapi(getAiDisclosureSettingsRoute, getAiDisclosureSettings(deps));
+    route.openapi(
+      patchAiDisclosureSettingsRoute,
+      patchAiDisclosureSettings(deps),
+    );
     route.openapi(getMcpSettingsRoute, getMcpSettings(deps));
     route.openapi(patchMcpSettingsRoute, patchMcpSettings(deps));
     route.openapi(getAgentIdentityRoute, getAgentIdentity(deps));
@@ -243,4 +253,64 @@ it('shares MCP policy between dedicated and agent settings and validates input',
       })
     ).status,
   ).toBe(400);
+});
+
+it('gets default AI disclosure and persists both toggle values', async () => {
+  let current = { ...baseConfig };
+  const config = {
+    get: () => current,
+    mutate: vi.fn(async (fn) => {
+      current = fn(current);
+      return current;
+    }),
+  } as unknown as Config;
+  const api = app(config);
+  expect(
+    await (await api.request('/v1/settings/ai-disclosure')).json(),
+  ).toEqual({ aiDisclosure: false });
+  for (const aiDisclosure of [true, false]) {
+    const response = await api.request('/v1/settings/ai-disclosure', {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ aiDisclosure }),
+    });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ aiDisclosure });
+    expect(
+      await (await api.request('/v1/settings/ai-disclosure')).json(),
+    ).toEqual({ aiDisclosure });
+    expect(current).toEqual({ ...baseConfig, aiDisclosure });
+  }
+});
+it.each([{}, { aiDisclosure: 'true' }, { aiDisclosure: null }])(
+  'rejects invalid disclosure body %j before mutation',
+  async (body) => {
+    const mutate = vi.fn();
+    const response = await app({
+      get: () => baseConfig,
+      mutate,
+    } as unknown as Config).request('/v1/settings/ai-disclosure', {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    expect(response.status).toBe(400);
+    expect(mutate).not.toHaveBeenCalled();
+  },
+);
+it.each([
+  [new ConfigValidationError('Invalid config'), 400, 'invalid_request'],
+  [new Error('write failed'), 500, 'internal_error'],
+])('handles disclosure update failure %s', async (error, status, code) => {
+  const config = {
+    get: () => baseConfig,
+    mutate: vi.fn().mockRejectedValue(error),
+  } as unknown as Config;
+  const response = await app(config).request('/v1/settings/ai-disclosure', {
+    method: 'PATCH',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ aiDisclosure: true }),
+  });
+  expect(response.status).toBe(status);
+  expect(await response.json()).toMatchObject({ code });
 });

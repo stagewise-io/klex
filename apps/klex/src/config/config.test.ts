@@ -217,7 +217,7 @@ describe('config v2', () => {
 
   it('advances compatibility metadata for consult model selection', async () => {
     expect(CONFIG_STORE_DEFINITION.compatibilityVersion).toBe(8);
-    expect(CONFIG_STORE_DEFINITION.minimumKlexVersion).toBe('0.50.0');
+    expect(CONFIG_STORE_DEFINITION.minimumKlexVersion).toBe('0.51.0');
 
     const dataDirectory = await directory();
     await writeFile(
@@ -663,6 +663,7 @@ describe('config v2', () => {
       const bytes = await readFile(configPath, 'utf8');
       expect(JSON.parse(bytes)).toEqual({
         ...original,
+        aiDisclosure: false,
         modelSelection: { ...original.modelSelection, voice: { sts } },
         // Custom timers stay; schema 12 only adds the new fields.
         instinct: {
@@ -1072,7 +1073,7 @@ describe('config v2', () => {
 
   it('records the current config compatibility metadata', async () => {
     expect(CONFIG_STORE_DEFINITION.compatibilityVersion).toBe(8);
-    expect(CONFIG_STORE_DEFINITION.minimumKlexVersion).toBe('0.50.0');
+    expect(CONFIG_STORE_DEFINITION.minimumKlexVersion).toBe('0.51.0');
 
     const dataDirectory = await directory();
     await writeFile(

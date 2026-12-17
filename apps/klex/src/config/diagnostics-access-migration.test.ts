@@ -78,6 +78,7 @@ it('migrates frozen v15 through startup, persists the override, and blocks older
   const migrated = JSON.parse(await readFile(path, 'utf8'));
   expect(migrated).toEqual({
     ...payload,
+    aiDisclosure: false,
     _klex: {
       ..._klex,
       schemaVersion: CONFIG_STORE_DEFINITION.schemaVersion,

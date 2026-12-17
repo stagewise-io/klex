@@ -60,6 +60,7 @@ it('migrates the frozen v12 payload unchanged through startup, and is idempotent
   const migrated = JSON.parse(bytes);
   expect(migrated).toEqual({
     ...original,
+    aiDisclosure: false,
     _klex: {
       ...original._klex,
       schemaVersion: CONFIG_STORE_DEFINITION.schemaVersion,
@@ -123,6 +124,7 @@ it('loads the frozen v13 Langdock config with environment references and selecti
     ...parsed,
     allowAutonomousMcpServers: true,
     disableDiagnosticsAccess: false,
+    aiDisclosure: false,
     _klex: {
       ...parsed._klex,
       schemaVersion: CONFIG_STORE_DEFINITION.schemaVersion,

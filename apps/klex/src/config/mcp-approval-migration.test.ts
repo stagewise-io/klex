@@ -63,6 +63,7 @@ it('migrates frozen v14 through startup, persists approval policy, and blocks ol
   const migrated = JSON.parse(await readFile(path, 'utf8'));
   expect(migrated).toEqual({
     ...payload,
+    aiDisclosure: false,
     _klex: {
       ..._klex,
       schemaVersion: CONFIG_STORE_DEFINITION.schemaVersion,

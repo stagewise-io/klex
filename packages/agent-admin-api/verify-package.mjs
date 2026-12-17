@@ -68,6 +68,21 @@ void client.v1.providers.$get;
 void client.v1.providers[':id'].$patch;
 void client.v1['mcp-servers'].$get;
 void client.v1.introspect.$path;
+async function validateAiDisclosure() {
+  const settings = client.v1.settings['ai-disclosure'];
+  const current = await settings.$get();
+  const enabled: boolean = (await current.json()).aiDisclosure;
+  const response = await settings.$patch({ json: { aiDisclosure: !enabled } });
+  if (response.status === 200) {
+    const updated: boolean = (await response.json()).aiDisclosure;
+    void updated;
+  }
+  // @ts-expect-error Disclosure accepts only a boolean.
+  void settings.$patch({ json: { aiDisclosure: 'true' } });
+  // @ts-expect-error Disclosure is required in patch requests.
+  void settings.$patch({ json: {} });
+}
+void validateAiDisclosure;
 async function validateMemory() {
   const response = await client.v1.memory.entities.$get({ query: {
     q: 'Ada', searchFacts: 'true', sortBy: 'title', limit: '25',

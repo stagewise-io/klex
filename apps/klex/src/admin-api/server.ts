@@ -129,6 +129,8 @@ import {
 import {
   getAgentIdentity,
   getAgentIdentityRoute,
+  getAiDisclosureSettings,
+  getAiDisclosureSettingsRoute,
   getMcpSettings,
   getMcpSettingsRoute,
   getModelSelection,
@@ -137,6 +139,8 @@ import {
   getTimezoneRoute,
   patchAgentIdentity,
   patchAgentIdentityRoute,
+  patchAiDisclosureSettings,
+  patchAiDisclosureSettingsRoute,
   patchMcpSettings,
   patchMcpSettingsRoute,
   patchModelSelection,
@@ -251,6 +255,8 @@ export function createAdminApp(deps: AdminAppDependencies) {
     .openapi(putDiagnosticsAccessRoute, putDiagnosticsAccess(deps))
     .openapi(getDiagnosticsIssuesRoute, getDiagnosticsIssues(deps))
     .openapi(getDiagnosticsDebugLogRoute, getDiagnosticsDebugLog(deps))
+    .openapi(getAiDisclosureSettingsRoute, getAiDisclosureSettings(deps))
+    .openapi(patchAiDisclosureSettingsRoute, patchAiDisclosureSettings(deps))
     .openapi(getMcpSettingsRoute, getMcpSettings(deps))
     .openapi(patchMcpSettingsRoute, patchMcpSettings(deps))
     .openapi(approveMcpServerRoute, approveMcpServer(deps))

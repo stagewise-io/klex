@@ -90,10 +90,11 @@ it('migrates frozen v16 through startup unchanged and blocks older readers from 
   const migrated = JSON.parse(await readFile(path, 'utf8'));
   expect(migrated).toEqual({
     ...payload,
+    aiDisclosure: false,
     _klex: {
       ..._klex,
-      schemaVersion: 17,
-      minimumKlexVersion: '0.50.0',
+      schemaVersion: CONFIG_STORE_DEFINITION.schemaVersion,
+      minimumKlexVersion: CONFIG_STORE_DEFINITION.minimumKlexVersion,
       writtenByKlexVersion: '0.50.0',
     },
   });
@@ -108,7 +109,9 @@ it('migrates frozen v16 through startup unchanged and blocks older readers from 
   await config.close();
   const saved = await readFile(path, 'utf8');
   const { _klex: _savedMetadata, ...savedPayload } = JSON.parse(saved);
-  configV17Schema.parse(savedPayload);
+  const { aiDisclosure, ...v17Payload } = savedPayload;
+  expect(aiDisclosure).toBe(false);
+  configV17Schema.parse(v17Payload);
   const before = (await stat(path)).mtimeMs;
   await start();
   expect(await readFile(path, 'utf8')).toBe(saved);
@@ -149,7 +152,9 @@ it('restores a failed native Gemini migration and retries cleanly', async () => 
   ).rejects.toThrow(/restored/);
   expect(await readFile(path, 'utf8')).toBe(bytes);
   await start();
-  expect(JSON.parse(await readFile(path, 'utf8'))._klex.schemaVersion).toBe(17);
+  expect(JSON.parse(await readFile(path, 'utf8'))._klex.schemaVersion).toBe(
+    CONFIG_STORE_DEFINITION.schemaVersion,
+  );
 });
 
 it.each(['invalid', 'newer'])(

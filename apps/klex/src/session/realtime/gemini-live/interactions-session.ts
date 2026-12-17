@@ -80,6 +80,7 @@ const MAX_PENDING_CONTEXT_CHARS = 16_000;
 const MAX_SEEN_CALLS = 4_096;
 /** How long a detached `interaction.complete` may take before it is abandoned. */
 const DETACHED_COMPLETE_TIMEOUT_MS = 5_000;
+const DETACHED_RELEASE_TIMEOUT_MS = 1_000;
 const CANONICAL_BASE64 =
   /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
 /** Gateway refusals that a replacement connection would get too. */
@@ -794,6 +795,28 @@ export class GeminiLiveInteractionsSession implements RealtimeModelSession {
   }
 
   /**
+   * A pending reconnect may still hold the interaction, which would refuse a
+   * second `interaction.connect`, so completion waits for it to close.
+   */
+  private completeAfterRelease(
+    socket: GeminiRealtimeWebSocket | undefined,
+  ): void {
+    if (!socket) {
+      this.completeDetached();
+      return;
+    }
+    let started = false;
+    const start = () => {
+      if (started) return;
+      started = true;
+      clearTimeout(timer);
+      this.completeDetached();
+    };
+    const timer = setTimeout(start, DETACHED_RELEASE_TIMEOUT_MS);
+    socket.on('close', start);
+  }
+
+  /**
    * Completes an interaction that has no ready connection, such as during a
    * reconnect outage, on a short-lived connection of its own.
    */
@@ -858,11 +881,9 @@ export class GeminiLiveInteractionsSession implements RealtimeModelSession {
     if (this.settled) return;
     // Ends billing now: otherwise Google runs Duplex 1 until its idle timeout
     // and the Klex Cloud gateway bills an estimated tail.
-    if (
+    const completeDetached =
       (closure.type === 'failed' || !closure.reason?.startsWith('remote-')) &&
-      !this.sendLive({ event_type: 'interaction.complete' })
-    )
-      this.completeDetached();
+      !this.sendLive({ event_type: 'interaction.complete' });
     this.settled = true;
     clearTimeout(this.startupTimer);
     clearTimeout(this.attemptTimer);
@@ -889,8 +910,10 @@ export class GeminiLiveInteractionsSession implements RealtimeModelSession {
     this.eventQueue.close(
       closure.type === 'failed' ? closure.error : undefined,
     );
-    closeSocket(this.socket);
+    const socket = this.socket;
+    closeSocket(socket);
     this.socket = undefined;
+    if (completeDetached) this.completeAfterRelease(socket);
     this.span.setAttribute('gemini_live.connections', this.connectionCount);
     if (closure.type === 'failed') {
       this.span.recordException(

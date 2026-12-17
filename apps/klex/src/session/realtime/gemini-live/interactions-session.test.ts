@@ -333,6 +333,9 @@ describe('GeminiLiveInteractionsSession', () => {
     await vi.waitFor(() => expect(sockets[1]!.listenerCount('open')).toBe(1));
     await session.close();
     const detached = sockets[2]!;
+    expect(detached.listenerCount('open')).toBe(0);
+    sockets[1]!.remoteClose(1006);
+    expect(detached.listenerCount('open')).toBe(1);
     detached.open();
     expect(detached.events()).toEqual([
       {

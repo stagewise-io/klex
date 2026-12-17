@@ -146,6 +146,8 @@ interface Outage {
 interface HeldDelivery {
   readonly update: RealtimeDelivery;
   isCurrent(): boolean;
+  /** Released by the turn gate, which already bounds these items. */
+  readonly released?: true;
 }
 
 interface CloseDetails {
@@ -291,8 +293,9 @@ export class GeminiLiveSession implements RealtimeModelSession {
   }
 
   private schedule(held: HeldDelivery): void {
-    if (this.scheduled.length >= 256)
-      throw new Error('Voice delivery capacity exceeded');
+    let direct = 0;
+    for (const item of this.scheduled) if (!item.released) direct += 1;
+    if (direct >= 256) throw new Error('Voice delivery capacity exceeded');
     this.scheduled.push(held);
   }
 
@@ -318,13 +321,13 @@ export class GeminiLiveSession implements RealtimeModelSession {
   ): void {
     if (this.settled) return;
     try {
-      // Bypasses the capacity check: the gate already bounds these items, and
-      // sendDelivery has accepted them.
+      // Bypasses the capacity check: sendDelivery has accepted these items.
       for (const { update, isCurrent } of held)
         this.scheduled.push({
           // Facts stay known to the model; it mentions them when it next replies.
           update: callerSpeaking ? { ...update, delivery: 'silent' } : update,
           isCurrent,
+          released: true,
         });
       // A release that timed out during speech waits for the turn to end.
       if (!this.modelTurnActive) this.flushScheduled();
@@ -934,12 +937,14 @@ export class GeminiLiveSession implements RealtimeModelSession {
     let turnComplete = false;
     for (const { update, isCurrent } of this.scheduled.splice(0)) {
       if (!isCurrent()) continue;
-      const envelope = deliveryEnvelope(update);
+      // Speech requested over a talking caller becomes context for the reply.
+      const envelope = deliveryEnvelope(
+        callerSpeaking ? { ...update, delivery: 'silent' } : update,
+      );
       const text = this.recordUpdate(envelope);
       if (text === undefined) continue;
       texts.push(text);
-      // Speech requested over a talking caller becomes context for the reply.
-      turnComplete ||= envelope.requestResponse && !callerSpeaking;
+      turnComplete ||= envelope.requestResponse;
     }
     if (texts.length === 0) return;
     try {

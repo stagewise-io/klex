@@ -400,6 +400,14 @@ describe('spoken deliveries', () => {
       socket.message({ serverContent: { interrupted: true } });
       expect(spoken(socket)).toHaveLength(1);
       expect(spoken(socket)[0].clientContent.turnComplete).toBe(false);
+      // No reply is owed, so the next result waits only for the quiet window.
+      await processor.sendDelivery!(delivery('Follow-up', 'when-idle'));
+      const followUp = () =>
+        socket.sent.filter((raw) => raw.includes('Follow-up'));
+      vi.advanceTimersByTime(999);
+      expect(followUp()).toHaveLength(0);
+      vi.advanceTimersByTime(1);
+      expect(followUp()).toHaveLength(1);
     } finally {
       vi.useRealTimers();
       controller.abort();
@@ -424,6 +432,31 @@ describe('spoken deliveries', () => {
       socket.message({ serverContent: { turnComplete: true } });
       expect(spoken(socket)).toHaveLength(1);
       expect(spoken(socket)[0].clientContent.turnComplete).toBe(true);
+    } finally {
+      vi.useRealTimers();
+      controller.abort();
+    }
+  });
+
+  it('accepts silent context while released results fill the queue', async () => {
+    const { socket, processor, controller } = await activate(
+      undefined,
+      undefined,
+      gate,
+    );
+    vi.useFakeTimers();
+    try {
+      socket.message({
+        serverContent: { outputTranscription: { text: 'So' } },
+      });
+      for (let index = 0; index < 256; index++)
+        await processor.sendDelivery!(
+          delivery(`Ticket created ${index}`, 'when-idle'),
+        );
+      vi.advanceTimersByTime(10_000);
+      await expect(
+        processor.sendDelivery!(delivery('note', 'silent')),
+      ).resolves.toBeUndefined();
     } finally {
       vi.useRealTimers();
       controller.abort();

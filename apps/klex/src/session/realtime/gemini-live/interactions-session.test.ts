@@ -274,8 +274,77 @@ describe('GeminiLiveInteractionsSession', () => {
       sequence: 0,
     });
     expect((frame.value as AudioFrame).data.byteLength).toBe(1_920);
+
+    socket.message({
+      event_type: 'output.audio.append',
+      data: Buffer.from(pcm(480 * 3, 2_000)).toString('base64'),
+    });
+    await new Promise((resolve) => setTimeout(resolve, 10));
     socket.message({ event_type: 'output.interrupted' });
+    socket.message({
+      event_type: 'output.audio.append',
+      data: Buffer.from(pcm(480, 3_000)).toString('base64'),
+    });
+    const next = (await iterator.next()).value as AudioFrame;
+    const view = new DataView(next.data.buffer, next.data.byteOffset);
+    expect(view.getInt16(0, true)).toBe(3_000);
     controller.abort();
+  });
+
+  it('fails on malformed model audio', async () => {
+    const { socket, session } = await ready();
+    socket.message({ event_type: 'output.audio.append', data: 'AAA*AAAA' });
+    const closure = await session.closed;
+    expect(String((closure as { error: unknown }).error)).toContain(
+      'invalid PCM16',
+    );
+  });
+
+  it('caps a single oversized update to the held-context budget', async () => {
+    const { socket, session, controller } = await ready();
+    await session.sendUpdate({
+      sequence: 1,
+      eventId: 'big',
+      requestResponse: false,
+      modelText: 'x'.repeat(40_000),
+      event: {} as SessionInboxEvent,
+    });
+    socket.message({
+      event_type: 'function_call',
+      call_id: 'c1',
+      name: 'act',
+      arguments: {},
+    });
+    await session.sendToolResult({
+      executionId: 'c1',
+      status: 'success',
+      output: {},
+    });
+    const [result] = socket.ofType('function_result');
+    const updates = (result!.result as { updates: string[] }).updates;
+    expect(updates).toHaveLength(1);
+    expect(updates[0]!.length).toBeLessThanOrEqual(16_000);
+    controller.abort();
+  });
+
+  it('completes the interaction on its own connection when closed mid-outage', async () => {
+    const { sockets, socket, session } = await ready({ sockets: 3 });
+    socket.remoteClose(1006);
+    await vi.waitFor(() => expect(sockets[1]!.listenerCount('open')).toBe(1));
+    await session.close();
+    const detached = sockets[2]!;
+    detached.open();
+    expect(detached.events()).toEqual([
+      {
+        event_type: 'interaction.connect',
+        id: 'int-1',
+        model: 'gemini-live-duplex-1',
+      },
+    ]);
+    detached.message({ event_type: 'interaction.connected' });
+    expect(detached.ofType('interaction.complete')).toHaveLength(1);
+    detached.message({ event_type: 'interaction.completed' });
+    expect(detached.close).toHaveBeenCalled();
   });
 
   it('emits final transcripts per stream and ignores interim deltas', async () => {

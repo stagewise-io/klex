@@ -957,6 +957,41 @@ describe('Gemini live session durability', () => {
     }
   });
 
+  it('keeps an unprocessed replay whole across a handle and a second drop', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const { sockets, processor, input } = await start();
+      processorUnderTest = processor;
+      const first = sockets[0] as FakeGeminiSocket;
+      const audio = (socket: FakeGeminiSocket) =>
+        socket.sent.filter((message) => message.realtimeInput?.audio).length;
+      const speech = { ...frame(), data: new Uint8Array(960 * 2).fill(16) };
+      first.message(handleUpdate('handle-1'));
+      for (let index = 0; index < 400; index++) {
+        await input.push(speech);
+        await vi.advanceTimersByTimeAsync(20);
+      }
+      await vi.waitFor(() => expect(audio(first)).toBe(400));
+
+      first.drop(1011, 'Internal error');
+      const second = await nextSocket(sockets, 1);
+      second.open();
+      second.message({ setupComplete: {} });
+      expect(audio(second)).toBe(400);
+      // A handle before Google transcribed the replay predates it.
+      second.message(handleUpdate('handle-2'));
+
+      second.drop(1011, 'Internal error');
+      const third = await nextSocket(sockets, 2);
+      third.open();
+      expect(third.setup.sessionResumption).toEqual({ handle: 'handle-2' });
+      third.message({ setupComplete: {} });
+      expect(audio(third)).toBe(400);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('replays a long utterance whole and drops its repeat for as long as the replay lasts', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {

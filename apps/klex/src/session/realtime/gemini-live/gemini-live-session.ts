@@ -332,6 +332,12 @@ export class GeminiLiveSession implements RealtimeModelSession {
   /** Input since the latest handle, plus untranscribed speech just before it. */
   private audioSinceHandle: string[] = [];
   private audioChunksSinceTranscript = 0;
+  /**
+   * True from a resume that replayed audio until a caller transcript or a
+   * model turn shows the replay was processed; handles in between may
+   * predate it.
+   */
+  private replayUnprocessed = false;
   /** When each chunk of `audioSinceHandle` was captured. */
   private audioSinceHandleAt: number[] = [];
   private inputSinceHandle = new HeardInput();
@@ -765,6 +771,7 @@ export class GeminiLiveSession implements RealtimeModelSession {
         case 'input-transcript':
           this.handleCurrent = false;
           this.audioChunksSinceTranscript = 0;
+          this.replayUnprocessed = false;
           if (this.isReplayedInput(event.transcript)) break;
           this.inputSinceHandle.append(event.transcript);
           this.appendCallLog('user', 'transcript', event.transcript);
@@ -830,6 +837,7 @@ export class GeminiLiveSession implements RealtimeModelSession {
           // Replayed audio is transcribed before the model answers it, so
           // later caller transcripts are new speech.
           this.replayedInput = undefined;
+          this.replayUnprocessed = false;
           this.finishAssistantTranscript(false);
           if (!this.interactionInProgress) this.finishInteraction();
           break;
@@ -900,12 +908,15 @@ export class GeminiLiveSession implements RealtimeModelSession {
 
   /**
    * Trims replay audio at a new handle to the input sent since the last
-   * caller transcript, which the handle's state may lack, within a bound.
+   * caller transcript, which the handle's state may lack: all of it while a
+   * replay is unprocessed, otherwise within a bound.
    */
   private keepUntranscribedAudio(): void {
     const kept = Math.min(
       this.audioChunksSinceTranscript,
-      MAX_PRE_HANDLE_AUDIO_CHUNKS,
+      this.replayUnprocessed
+        ? MAX_REPLAYED_AUDIO_CHUNKS
+        : MAX_PRE_HANDLE_AUDIO_CHUNKS,
     );
     this.audioSinceHandle = kept > 0 ? this.audioSinceHandle.slice(-kept) : [];
     this.audioSinceHandleAt =
@@ -1014,6 +1025,7 @@ export class GeminiLiveSession implements RealtimeModelSession {
             }
           : undefined;
       bufferedAudioChunks = this.flushAudioBacklog(token, true);
+      this.replayUnprocessed = bufferedAudioChunks > 0;
       replayedItems = this.replayUnconfirmed(token);
     } else {
       const seed = this.freshSessionSeed();
@@ -1133,6 +1145,7 @@ export class GeminiLiveSession implements RealtimeModelSession {
     this.audioSinceHandleAt = [];
     this.inputSinceHandle.clear();
     this.replayedInput = undefined;
+    this.replayUnprocessed = false;
     const callTurns: GeminiContentTurn[] = this.callLog.map((entry) => ({
       role: entry.role,
       parts: [{ text: entry.text }],

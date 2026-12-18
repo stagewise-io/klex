@@ -349,6 +349,28 @@ describe('Gemini voice catalogs', () => {
     expect(fetcher.mock.calls[0]?.[1].signal).toBeInstanceOf(AbortSignal);
   });
 
+  it('reports Fola as the default for Live Interactions models only', async () => {
+    const catalog = () =>
+      Response.json({
+        voices: [
+          { id: 'kore', type: 'prebuilt' },
+          { id: 'en-us-fola', type: 'prebuilt', display_name: 'Fola' },
+        ],
+      });
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockImplementation(async () => catalog()),
+    );
+    for (const [modelId, defaultVoiceId] of [
+      ['gemini-live-duplex-1', 'en-us-fola'],
+      ['models/gemini-live-1', 'en-us-fola'],
+      ['gemini-4-live', undefined],
+    ] as const) {
+      const result = await discoverGeminiVoices(instance, modelId, signal());
+      expect(result.ok && result.value.defaultVoiceId).toBe(defaultVoiceId);
+    }
+  });
+
   it('returns discovery errors rather than fixed fallback voices and preserves authentication errors', async () => {
     for (const status of [404, 405, 501, 503]) {
       vi.stubGlobal(

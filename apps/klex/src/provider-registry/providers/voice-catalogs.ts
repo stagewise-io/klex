@@ -27,6 +27,11 @@ const GEMINI_MODELS = new Set([
   'gemini-2.5-flash-native-audio-preview-12-2025',
   'gemini-2.5-flash-native-audio-preview-09-2025',
 ]);
+const GEMINI_FOLA_DEFAULT_MODELS = new Set([
+  'gemini-live-1',
+  'gemini-live-duplex-1',
+]);
+const GEMINI_FOLA_VOICE_ID = 'en-us-fola';
 
 export function openAiVoiceProfile(
   modelId: string,
@@ -304,6 +309,11 @@ export async function discoverGeminiVoices(
     if (!voices.size)
       return unavailable('discovery_failed', 'Missing prebuilt voices');
     return available({
+      // Live Interactions models speak as Fola when no voice is sent.
+      ...(GEMINI_FOLA_DEFAULT_MODELS.has(modelId.replace(/^models\//, '')) &&
+        voices.has(GEMINI_FOLA_VOICE_ID) && {
+          defaultVoiceId: GEMINI_FOLA_VOICE_ID,
+        }),
       voices: [...voices.values()],
     });
   } catch {

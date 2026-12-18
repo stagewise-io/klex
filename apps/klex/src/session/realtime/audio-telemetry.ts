@@ -28,7 +28,7 @@ export interface RealtimeAudioMonitor {
 export function monitorRealtimeAudio(options: {
   readonly provider: RealtimeAudioProvider;
   readonly mixer: PcmAudioMixer;
-  readonly playout?: PcmAudioPlayoutBuffer;
+  readonly playout?: Pick<PcmAudioPlayoutBuffer, 'stats'>;
   /** Model audio queued for output, for adapters without a playout buffer. */
   readonly outputBufferedMs?: () => number;
   readonly logger?: ModuleLogger;

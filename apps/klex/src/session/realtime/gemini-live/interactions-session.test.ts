@@ -24,6 +24,8 @@ class FakeSocket extends EventEmitter implements GeminiRealtimeWebSocket {
   terminate = vi.fn(() => {
     this.readyState = 3;
   });
+  pause = vi.fn();
+  resume = vi.fn();
   send(data: string): void {
     this.sent.push(data);
   }
@@ -131,6 +133,40 @@ function pcm(samples: number, value = 1_000): Uint8Array {
   for (let index = 0; index < samples; index += 1)
     view.setInt16(index * 2, value, true);
   return data;
+}
+
+/** Sends `ms` of 24 kHz model audio as 40 ms deltas, like Duplex 1. */
+function streamAudio(socket: FakeSocket, ms: number, value: number): void {
+  for (let sent = 0; sent < ms; sent += 40)
+    socket.message({
+      event_type: 'output.audio.append',
+      data: Buffer.from(pcm(Math.min(40, ms - sent) * 24, value)).toString(
+        'base64',
+      ),
+    });
+}
+
+function lastSample(frame: AudioFrame): number {
+  return new DataView(frame.data.buffer, frame.data.byteOffset).getInt16(
+    frame.data.byteLength - 2,
+    true,
+  );
+}
+
+/** Reads frames until `until` matches one, returning the frames read. */
+async function readUntil(
+  iterator: AsyncIterator<AudioFrame>,
+  until: (frame: AudioFrame) => boolean,
+  limit = 500,
+): Promise<AudioFrame[]> {
+  const frames: AudioFrame[] = [];
+  for (let index = 0; index < limit; index += 1) {
+    const next = await iterator.next();
+    if (next.done) break;
+    frames.push(next.value);
+    if (until(next.value)) break;
+  }
+  return frames;
 }
 
 function source(queue: BoundedAsyncQueue<AudioFrame>): AudioSource {
@@ -262,32 +298,74 @@ describe('GeminiLiveInteractionsSession', () => {
 
   it('plays 24 kHz model audio as 48 kHz frames and drops it on interruption', async () => {
     const { socket, session, controller } = await ready();
-    socket.message({
-      event_type: 'output.audio.append',
-      data: Buffer.from(pcm(480)).toString('base64'),
-    });
+    streamAudio(socket, 120, 1_000);
     const iterator = session.audioOutput[Symbol.asyncIterator]();
-    const frame = await iterator.next();
-    expect(frame.value).toMatchObject({
-      sampleRateHz: 48_000,
-      channels: 1,
-      sequence: 0,
-    });
-    expect((frame.value as AudioFrame).data.byteLength).toBe(1_920);
+    const frame = (await iterator.next()).value as AudioFrame;
+    expect(frame).toMatchObject({ sampleRateHz: 48_000, channels: 1 });
+    expect(frame.data.byteLength).toBe(1_920);
 
-    socket.message({
-      event_type: 'output.audio.append',
-      data: Buffer.from(pcm(480 * 3, 2_000)).toString('base64'),
-    });
-    await new Promise((resolve) => setTimeout(resolve, 10));
+    streamAudio(socket, 120, 2_000);
     socket.message({ event_type: 'output.interrupted' });
-    socket.message({
-      event_type: 'output.audio.append',
-      data: Buffer.from(pcm(480, 3_000)).toString('base64'),
-    });
-    const next = (await iterator.next()).value as AudioFrame;
-    const view = new DataView(next.data.buffer, next.data.byteOffset);
-    expect(view.getInt16(0, true)).toBe(3_000);
+    streamAudio(socket, 200, 3_000);
+    const played = await readUntil(
+      iterator,
+      (next) => Math.abs(lastSample(next) - 3_000) < 50,
+    );
+    expect(played.some((next) => Math.abs(lastSample(next) - 2_000) < 50)).toBe(
+      false,
+    );
+    expect(lastSample(played.at(-1)!)).toBeCloseTo(3_000, -2);
+    controller.abort();
+  });
+
+  it('caps queued output and drops the oldest audio while the sink stalls', async () => {
+    const { socket, session, controller } = await ready();
+    streamAudio(socket, 1_000, 1_000);
+    streamAudio(socket, 2_000, 2_000);
+    expect(socket.pause).toHaveBeenCalledTimes(1);
+    const iterator = session.audioOutput[Symbol.asyncIterator]();
+    const played = await readUntil(
+      iterator,
+      (next) => lastSample(next) === 0,
+      400,
+    );
+    const speech = played.filter((next) => lastSample(next) !== 0);
+    // The playout buffer (160 ms), the frame in flight and at most 1 s held
+    // behind it; the 1.8 s in between was stale and dropped.
+    expect(speech.length * 20).toBeLessThanOrEqual(1_200);
+    const oldest = speech.filter(
+      (next) => Math.abs(lastSample(next) - 1_000) < 50,
+    );
+    expect(oldest.length * 20).toBeLessThanOrEqual(200);
+    expect(socket.resume).toHaveBeenCalled();
+    controller.abort();
+  });
+
+  it('pauses the socket while the playout buffer is full and plays every frame', async () => {
+    const { socket, session, controller } = await ready();
+    const iterator = session.audioOutput[Symbol.asyncIterator]();
+    const reading = readUntil(iterator, (next) => lastSample(next) === 0, 200);
+    streamAudio(socket, 600, 1_000);
+    expect(socket.pause).toHaveBeenCalledTimes(1);
+    expect(socket.resume).not.toHaveBeenCalled();
+    const played = await reading;
+    const speech = played.filter((next) => lastSample(next) !== 0);
+    expect(speech.length).toBeGreaterThanOrEqual(29);
+    expect(socket.resume).toHaveBeenCalledTimes(1);
+    controller.abort();
+  });
+
+  it('trims queued silence so speech after a burst plays without the backlog', async () => {
+    const { socket, session, controller } = await ready();
+    const iterator = session.audioOutput[Symbol.asyncIterator]();
+    streamAudio(socket, 120, 1_000);
+    await iterator.next();
+    streamAudio(socket, 1_500, 0);
+    const sentAt = Date.now();
+    streamAudio(socket, 200, 3_000);
+    await readUntil(iterator, (next) => lastSample(next) > 2_500);
+    // Playing the backlog in full would take 1.5 s.
+    expect(Date.now() - sentAt).toBeLessThan(900);
     controller.abort();
   });
 

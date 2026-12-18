@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { trace } from '@opentelemetry/api';
 import {
   APICallError,
+  EmptyResponseBodyError,
   type LanguageModel,
   type ModelMessage,
   NoOutputGeneratedError,
@@ -14,6 +15,7 @@ import type { ModuleLogger } from '@stagewise/logger';
 import type { ExtendedUIMessage } from '../message-types';
 import { testLogger as logger } from '../test-helpers';
 import type { AgentTools } from '../tools';
+import { EmptyStopError } from '../utils/empty-stop-error';
 import { ModelFallbackManager } from '../utils/model-fallback-manager';
 import { repairPartialMessage } from '../utils/repair-partial-message';
 import {
@@ -571,6 +573,30 @@ describe('GenerationRunner — success', () => {
       expect(deps.messages).toEqual([]);
     },
   );
+
+  it('reports an unexpected empty stop with its model fallback', async () => {
+    const deps = makeDeps({ allowEmptyStop: false });
+    const fallback = vi.spyOn(deps.fallbackManager, 'fallbackToNextModel');
+    vi.mocked(runStreamedGeneration).mockRejectedValueOnce(
+      new EmptyStopError(),
+    );
+    const result = await new GenerationRunner(deps).run();
+    expect(result).toMatchObject({
+      modelFallbackOccurred: true,
+      unexpectedEmptyStop: true,
+      generation: null,
+    });
+    expect(fallback).toHaveBeenCalledOnce();
+  });
+
+  it('does not report other empty responses as empty stops', async () => {
+    vi.mocked(runStreamedGeneration).mockRejectedValueOnce(
+      new EmptyResponseBodyError(),
+    );
+    const result = await new GenerationRunner(makeDeps()).run();
+    expect(result.modelFallbackOccurred).toBe(true);
+    expect(result.unexpectedEmptyStop).toBeUndefined();
+  });
 
   it.each(['thrown', 'stream'])(
     'carries sanitized post-classification details for a %s provider failure',

@@ -428,6 +428,7 @@ On startup, any instance that has no end marker is marked as ended with reason `
 
 - **Model errors** (5xx, 408, 429, 401/403, timeouts, no output) → fallback to next model, retry
 - **Stalls** — a `GenerationStallError` is a model error. Before the first usable part, the message holds at most empty parts and is discarded; after it, the partial message is salvaged
+- **Empty stops** — a clean `stop` without output completes the turn silently after resolved tool calls, or when every user message since the last assistant message is marked `replyOptional` (todo triggers, persistent instinct context). Anywhere else it is a model error, retried once on the next model; a second consecutive one ends the turn quietly (`empty_response`) with a transient issue, no backoff
 - **Request rejections** (other 4xx, including 400 and 404) → no fallback within the step; extensions degrade injected content, the turn retries within its failure budget, then ends without session backoff
 - **Context-window rejections** → a request rejection flagged `contextOverflow`; context compaction summarizes the window inside the awaited step-complete hook, so the checkpoint applies at the step boundary before the turn's retry
 - **Fatal errors** (invalid prompt, raised locally before any request) → terminate session

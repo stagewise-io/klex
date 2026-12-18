@@ -314,6 +314,7 @@ class StepModule implements Step {
         // and before model resolution. Persistent parts are committed here
         // synchronously; provisional and ephemeral parts are applied below.
         if (this.stepAbort.signal.aborted) return abortPreparation();
+        const replyOptional = this.isReplyOptionalInput();
         const instinct = await this.runInstinct(stepSpan);
         instinctSummary =
           instinct.status !== 'skipped' ? instinct.summary : undefined;
@@ -528,7 +529,7 @@ class StepModule implements Step {
           ...instinctProvisional,
           ...provisionalContext.parts,
         ];
-        const allowEmptyStop = this.isPostToolContinuation();
+        const allowEmptyStop = this.isPostToolContinuation() || replyOptional;
         const provisionalMessageId =
           provisionalParts.length > 0 ? randomUUID() : null;
         if (provisionalMessageId !== null) {
@@ -953,6 +954,18 @@ class StepModule implements Step {
     }
 
     return false;
+  }
+
+  /** Whether every user message since the last assistant message needs no reply. */
+  private isReplyOptionalInput(): boolean {
+    let found = false;
+    for (let i = this.deps.messages.length - 1; i >= 0; i--) {
+      const message = this.deps.messages[i];
+      if (message?.role !== 'user') break;
+      if (message.metadata?.replyOptional !== true) return false;
+      found = true;
+    }
+    return found;
   }
 
   // ---------------------------------------------------------------------------

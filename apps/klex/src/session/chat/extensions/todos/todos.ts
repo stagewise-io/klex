@@ -198,11 +198,16 @@ class TodosExtension implements Extension {
     );
     const todos = [...this.todoList.getTodos()];
     this.syncReminders(todos);
-    if (this.claimStartupTrigger() && todos.length > 0) {
+    if (
+      this.claimStartupTrigger() &&
+      todos.length > 0 &&
+      !this.endsWithUnansweredTodos(todos)
+    ) {
       this.deps.inbox.sendMessage(
         {
           id: randomUUID(),
           role: 'user',
+          metadata: { replyOptional: true },
           parts: [createDataPart(TODOS_KEY, { todos })],
         } as unknown as ExtendedUIMessage,
         SessionInboxUrgency.Default,
@@ -212,6 +217,19 @@ class TodosExtension implements Extension {
       { pendingTodos: todos.length },
       'Todos extension started',
     );
+  }
+
+  /**
+   * Whether the user messages after the last assistant message already show
+   * this exact list, e.g. a startup trigger the model answered with silence.
+   */
+  private endsWithUnansweredTodos(todos: readonly Todo[]): boolean {
+    const history = this.deps.getHistory();
+    const lastReply = history.findLastIndex(
+      (message) => message.role !== 'user',
+    );
+    const pending = collectTodoParts(history.slice(lastReply + 1)).at(-1);
+    return pending !== undefined && todosEqual(pending.todos, todos);
   }
 
   async onClose(): Promise<void> {
@@ -561,6 +579,7 @@ class TodosExtension implements Extension {
       {
         id: randomUUID(),
         role: 'user',
+        metadata: { replyOptional: true },
         parts: [createDataPart(TODOS_KEY, { todos, reminderTodoId: id })],
       } as unknown as ExtendedUIMessage,
       SessionInboxUrgency.Default,

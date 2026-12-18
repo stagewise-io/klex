@@ -2190,6 +2190,19 @@ class ChatSessionModule implements AgentSession {
         } else if (turnResult.stopReason === 'completed') {
           await this.transcriptRecorder?.clearGenerationFailure();
           this.deps.issues?.resolve(this.issueScope());
+        } else if (turnResult.stopReason === 'empty_response') {
+          // The models chose to say nothing. Not a failure: no backoff and
+          // no step toward termination.
+          this.reportIssue({
+            kind: 'turn_failed',
+            severity: 'transient',
+            component: 'generation',
+            category: 'empty_response',
+            error: turnResult.generationCause,
+            detail:
+              'Models stopped without producing any content; the turn ended without a reply',
+            context: { stepCount: turnResult.stepCount },
+          });
         }
 
         // Fatal error — terminate the session.

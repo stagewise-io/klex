@@ -216,7 +216,10 @@ function spokenPrompt(language, key) {
           ],
           Buffer.from(audio, 'base64'),
         );
-      })(),
+      })().catch((error) => {
+        prompts.delete(language.prompt);
+        throw error;
+      }),
     );
   return prompts.get(language.prompt);
 }

@@ -1,0 +1,42 @@
+diff --git a/src/inflate/renderer.ts b/src/inflate/renderer.ts
+index d14126dca009f79bf5745756e17751c3fbd4b812..d373c26d2bb909da93f32ca34b6a67e6644fbdaa 100644
+--- a/src/inflate/renderer.ts
++++ b/src/inflate/renderer.ts
+@@ -460,7 +460,27 @@ export function createInflateRenderer(
+           }
+           schedule();
+         });
++  // A browser can hand a canvas back without what was drawn into it, e.g.
++  // after discarding it in a hidden tab or a GPU reset, and only part of it
++  // is cleared before the next copy. A held character draws no next frame, so
++  // every tile repaints its whole canvas.
++  function repaint() {
++    for (const bot of bots) {
++      if (!bot.canvas) continue;
++      bot.drawn = [0, 0, bot.canvas.width, bot.canvas.height];
++      bot.dirty = Boolean(bot.frame);
++    }
++    schedule();
++  }
++  function repaintShown() {
++    if (document.visibilityState === 'visible') repaint();
++  }
++  if (!still && typeof document !== 'undefined')
++    document.addEventListener('visibilitychange', repaintShown);
++
+   function watch(bot: Bot, output: HTMLCanvasElement | null) {
++    bot.canvas?.removeEventListener('contextrestored', repaint);
++    output?.addEventListener('contextrestored', repaint);
+     if (bot.canvas && unseenCanvases.get(bot.canvas) === bot) {
+       unseenCanvases.delete(bot.canvas);
+       layoutObserver?.unobserve(bot.canvas);
+@@ -1161,6 +1181,9 @@ export function createInflateRenderer(
+       return lost;
+     },
+     destroy() {
++      if (!still && typeof document !== 'undefined')
++        document.removeEventListener('visibilitychange', repaintShown);
++      for (const bot of bots) bot.canvas?.removeEventListener('contextrestored', repaint);
+       freeTextures();
+       bots.clear();
+       layoutObserver?.disconnect();

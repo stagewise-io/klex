@@ -1,12 +1,13 @@
 import './principles.css';
 
-import { Klex, type KlexHandle } from '@klex/mascot';
+import type { KlexHandle } from '@klex/mascot';
 import { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 
 import { t } from '@/i18n';
 
 import { harryLook, heroLooks, klexLook } from '../../bot-looks';
+import { SpotlitKlex } from '../../mascot-spotlight';
 import { usePlayback } from '../../playback';
 import { mountOffice } from './office-team';
 
@@ -148,7 +149,8 @@ function HostingScene() {
           key={bot.id}
           style={{ top: 140 + (index % 2) * 14 }}
         >
-          <Klex
+          <SpotlitKlex
+            host={host}
             ref={(handle) => {
               bots.current[index] = handle;
             }}
@@ -222,7 +224,13 @@ function IsolationScene() {
       </svg>
       <div className="trust-orb">
         <div className="trust-orb-bot">
-          <Klex ref={bot} {...klexLook} size={100} layout="avatar" />
+          <SpotlitKlex
+            host={host}
+            ref={bot}
+            {...klexLook}
+            size={100}
+            layout="avatar"
+          />
         </div>
       </div>
     </div>
@@ -269,7 +277,8 @@ function MemoryScene() {
         </svg>
       </div>
       <div className="trust-memory-bot">
-        <Klex
+        <SpotlitKlex
+          host={host}
           ref={bot}
           {...klexLook}
           size={120}
@@ -330,7 +339,7 @@ function MemoryScene() {
               />
             </g>
           </svg>
-        </Klex>
+        </SpotlitKlex>
       </div>
       <div className="trust-memory-timeline">
         {[t('First day'), t('Update 01'), t('Update 02')].map(

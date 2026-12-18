@@ -1,1 +1,1 @@
-export { Klex as default } from '@klex/mascot';
+export { SpotlitKlex as default } from '../mascot-spotlight';

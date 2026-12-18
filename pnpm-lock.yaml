@@ -4,6 +4,9 @@ settings:
   autoInstallPeers: true
   excludeLinksFromLockfile: false
 
+patchedDependencies:
+  '@klex/mascot@0.14.0': 6d3776a1630631313018d0014ce2b769f1549bc328d69ce65b945d530cba2ff5
+
 importers:
 
   .:
@@ -321,7 +324,7 @@ importers:
     dependencies:
       '@klex/mascot':
         specifier: 0.14.0
-        version: 0.14.0(@stagewise/ui@0.12.1(@date-fns/tz@1.5.0)(@types/react-dom@19.3.0(@types/react@19.2.18))(@types/react@19.2.18)(date-fns@4.4.0)(react-dom@19.2.8(react@19.2.8))(react-is@19.2.8)(react@19.2.8)(redux@5.0.1)(tailwindcss@4.3.3))(gsap@3.15.0)(motion@13.4.0(react-dom@19.2.8(react@19.2.8))(react@19.2.8))(react-dom@19.2.8(react@19.2.8))(react@19.2.8)
+        version: 0.14.0(patch_hash=6d3776a1630631313018d0014ce2b769f1549bc328d69ce65b945d530cba2ff5)(@stagewise/ui@0.12.1(@date-fns/tz@1.5.0)(@types/react-dom@19.3.0(@types/react@19.2.18))(@types/react@19.2.18)(date-fns@4.4.0)(react-dom@19.2.8(react@19.2.8))(react-is@19.2.8)(react@19.2.8)(redux@5.0.1)(tailwindcss@4.3.3))(gsap@3.15.0)(motion@13.4.0(react-dom@19.2.8(react@19.2.8))(react@19.2.8))(react-dom@19.2.8(react@19.2.8))(react@19.2.8)
       '@stagewise/ui':
         specifier: ^0.12.1
         version: 0.12.1(@date-fns/tz@1.5.0)(@types/react-dom@19.3.0(@types/react@19.2.18))(@types/react@19.2.18)(date-fns@4.4.0)(react-dom@19.2.8(react@19.2.8))(react-is@19.2.8)(react@19.2.8)(redux@5.0.1)(tailwindcss@4.3.3)
@@ -11853,7 +11856,7 @@ snapshots:
       - utf-8-validate
       - zod
 
-  '@klex/mascot@0.14.0(@stagewise/ui@0.12.1(@date-fns/tz@1.5.0)(@types/react-dom@19.3.0(@types/react@19.2.18))(@types/react@19.2.18)(date-fns@4.4.0)(react-dom@19.2.8(react@19.2.8))(react-is@19.2.8)(react@19.2.8)(redux@5.0.1)(tailwindcss@4.3.3))(gsap@3.15.0)(motion@13.4.0(react-dom@19.2.8(react@19.2.8))(react@19.2.8))(react-dom@19.2.8(react@19.2.8))(react@19.2.8)':
+  '@klex/mascot@0.14.0(patch_hash=6d3776a1630631313018d0014ce2b769f1549bc328d69ce65b945d530cba2ff5)(@stagewise/ui@0.12.1(@date-fns/tz@1.5.0)(@types/react-dom@19.3.0(@types/react@19.2.18))(@types/react@19.2.18)(date-fns@4.4.0)(react-dom@19.2.8(react@19.2.8))(react-is@19.2.8)(react@19.2.8)(redux@5.0.1)(tailwindcss@4.3.3))(gsap@3.15.0)(motion@13.4.0(react-dom@19.2.8(react@19.2.8))(react@19.2.8))(react-dom@19.2.8(react@19.2.8))(react@19.2.8)':
     dependencies:
       '@stagewise/ui': 0.12.1(@date-fns/tz@1.5.0)(@types/react-dom@19.3.0(@types/react@19.2.18))(@types/react@19.2.18)(date-fns@4.4.0)(react-dom@19.2.8(react@19.2.8))(react-is@19.2.8)(react@19.2.8)(redux@5.0.1)(tailwindcss@4.3.3)
       gsap: 3.15.0

@@ -72,7 +72,7 @@ export function renderMarkdown(body: string, scrollWideTables = false): string {
     const name = marker.heading
       ? `aria-labelledby="${marker.heading}"`
       : 'aria-label="Policy table"';
-    return `<div class="legal-table-outer"><p class="legal-table-hint" id="${hint}">Scroll horizontally if needed to see all columns</p><div class="legal-table-scroll" role="region" tabindex="0" ${name} aria-describedby="${hint}">${table}`;
+    return `<div class="legal-table-outer"><p data-markdown="exclude" class="legal-table-hint" id="${hint}">Scroll horizontally if needed to see all columns</p><div class="legal-table-scroll" role="region" tabindex="0" ${name} aria-describedby="${hint}">${table}`;
   };
   parser.renderer.rules.table_close = (
     entries,

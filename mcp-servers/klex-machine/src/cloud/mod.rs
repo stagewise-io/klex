@@ -12,6 +12,7 @@ pub mod inspector;
 pub mod metrics;
 pub mod principal_router;
 pub mod proxy_daemon;
+pub mod resume;
 pub mod runtime;
 pub mod state;
 pub mod token_client;

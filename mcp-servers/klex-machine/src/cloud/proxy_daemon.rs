@@ -7,7 +7,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant, SystemTime};
+use std::time::Duration;
 
 use axum::body::Body;
 use axum::http::{Request, Response};
@@ -24,6 +24,7 @@ use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
 use tokio_tungstenite::tungstenite::{Message, http::HeaderValue};
 
 use super::http;
+use super::resume::{AbortOnDrop, watch_resumes};
 
 pub const PROXY_PROTOCOL_VERSION: u64 = 2;
 pub const MAX_PROXY_CHUNK_BYTES: usize = 64 * 1024;
@@ -31,11 +32,6 @@ const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(10);
 /// Two missed heartbeats. Without it a half-open link (a vanished Cloud pod
 /// or a dropped NAT mapping) would look connected until TCP gives up.
 const HEARTBEAT_TIMEOUT: Duration = Duration::from_secs(20);
-const RESUME_CHECK_INTERVAL: Duration = Duration::from_secs(1);
-/// Clock drift between two checks beyond which the host counts as resumed.
-/// NTP slews far slower; a pause or sleep moves the clocks apart by its whole
-/// length.
-const RESUME_GAP: Duration = Duration::from_secs(5);
 const CLOSE_TIMEOUT: Duration = Duration::from_secs(30);
 const RECONNECT_INITIAL_MS: f64 = 250.0;
 const RECONNECT_MAXIMUM_MS: f64 = 30_000.0;
@@ -130,61 +126,6 @@ fn reconnect_delay(attempt: u32) -> Duration {
     Duration::from_millis(delay as u64)
 }
 
-#[derive(Clone, Copy)]
-struct ClockSample {
-    monotonic: Instant,
-    wall: SystemTime,
-}
-
-impl ClockSample {
-    fn now() -> Self {
-        Self {
-            monotonic: Instant::now(),
-            wall: SystemTime::now(),
-        }
-    }
-}
-
-/// Whether the host was paused or asleep between two checks taken
-/// `interval` apart. A restored VM snapshot or a woken laptop resumes the
-/// monotonic clock where it stopped, and the wall clock jumps when it is
-/// resynced; where the monotonic clock counts the suspension instead, the
-/// check itself comes late.
-fn resumed_between(previous: ClockSample, current: ClockSample, interval: Duration) -> bool {
-    let monotonic = current
-        .monotonic
-        .saturating_duration_since(previous.monotonic);
-    let wall = current
-        .wall
-        .duration_since(previous.wall)
-        .unwrap_or(Duration::ZERO);
-    wall.saturating_sub(monotonic) > RESUME_GAP || monotonic.saturating_sub(interval) > RESUME_GAP
-}
-
-/// Counts resumes of the host. Every socket opened before a resume is dead:
-/// the peer dropped it while the host was frozen.
-fn watch_resumes() -> (watch::Receiver<u64>, tokio::task::JoinHandle<()>) {
-    let (resumed, receiver) = watch::channel(0u64);
-    let task = tokio::spawn(async move {
-        let mut ticks = tokio::time::interval(RESUME_CHECK_INTERVAL);
-        ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-        ticks.tick().await;
-        let mut previous = ClockSample::now();
-        loop {
-            ticks.tick().await;
-            let current = ClockSample::now();
-            if resumed_between(previous, current, RESUME_CHECK_INTERVAL) {
-                resumed.send_modify(|count| *count += 1);
-            }
-            previous = current;
-            if resumed.is_closed() {
-                return;
-            }
-        }
-    });
-    (receiver, task)
-}
-
 /// What the daemon's link to the Cloud proxy is doing right now. Connected
 /// means the proxy accepted the machine token and upgraded the WebSocket.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -206,7 +147,6 @@ impl ProxyDaemon {
         handler: ProxyHandler,
     ) -> Result<Self, String> {
         let (mut resumes, watcher) = watch_resumes();
-        let watcher = AbortOnDrop(watcher);
         let socket = loop {
             resumes.mark_unchanged();
             tokio::select! {
@@ -239,7 +179,7 @@ impl ProxyDaemon {
             None,
             Some(status),
             resumes,
-            Some(AbortOnDrop(watcher)),
+            Some(watcher),
         )
     }
 
@@ -314,14 +254,6 @@ impl ProxyDaemon {
         if let Some(task) = self.task.lock().await.take() {
             let _ = task.await;
         }
-    }
-}
-
-struct AbortOnDrop(tokio::task::JoinHandle<()>);
-
-impl Drop for AbortOnDrop {
-    fn drop(&mut self) {
-        self.0.abort();
     }
 }
 
@@ -858,30 +790,6 @@ mod tests {
             failure.detail,
             "Proxy connection failed: Cloud answered HTTP 401"
         );
-    }
-
-    #[test]
-    fn detects_a_resume_from_the_clocks() {
-        let start = ClockSample::now();
-        let after = |monotonic: u64, wall: u64| ClockSample {
-            monotonic: start.monotonic + Duration::from_millis(monotonic),
-            wall: start.wall + Duration::from_millis(wall),
-        };
-        let interval = Duration::from_secs(1);
-        assert!(!resumed_between(start, after(1_000, 1_000), interval));
-        assert!(!resumed_between(start, after(1_000, 5_900), interval));
-        // A restored snapshot: the monotonic clock stood still, then the
-        // wall clock was stepped forward by the pause.
-        assert!(resumed_between(start, after(1_000, 120_000), interval));
-        // A monotonic clock that counts the suspension: the check is late.
-        assert!(resumed_between(start, after(90_000, 90_000), interval));
-        assert!(!resumed_between(start, after(5_900, 5_900), interval));
-        // Stepping the wall clock back is no resume.
-        assert!(!resumed_between(
-            after(0, 60_000),
-            after(1_000, 1_000),
-            interval
-        ));
     }
 
     #[tokio::test]

@@ -1,7 +1,8 @@
 //! The daemon's outbound desktop link to Cloud: one control WebSocket for
 //! the control lease and stream requests, and one WebSocket per viewer
 //! stream that relays RFB to the provider's stream source. The desktop is
-//! offered only while the provider reports `stream`.
+//! offered only while the provider reports `stream`. After the host resumes
+//! from a pause or sleep the link drops its dead sockets and redials at once.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -21,6 +22,7 @@ use tokio_tungstenite::tungstenite::protocol::{CloseFrame, WebSocketConfig};
 use tokio_tungstenite::tungstenite::{Error as WsError, Message};
 
 use super::http;
+use super::resume::{AbortOnDrop, watch_resumes};
 use super::token_client::TokenClient;
 use crate::desktop::rfb::filter::RfbClientFilter;
 use crate::desktop::service::DesktopService;
@@ -175,6 +177,15 @@ impl KeepAlive {
 
 impl DesktopLink {
     pub fn start(options: DesktopLinkOptions) -> Self {
+        let (resumes, watcher) = watch_resumes();
+        Self::spawn(options, resumes, Some(watcher))
+    }
+
+    fn spawn(
+        options: DesktopLinkOptions,
+        resumes: watch::Receiver<u64>,
+        watcher: Option<AbortOnDrop>,
+    ) -> Self {
         let (outgoing, receiver) = mpsc::unbounded_channel();
         let base = to_websocket_base(&options.cloud_base_url);
         let shared = Arc::new(Shared {
@@ -186,7 +197,11 @@ impl DesktopLink {
             closed: AtomicBool::new(false),
             shutdown: watch::channel(false).0,
         });
-        let task = tokio::spawn(run(shared.clone(), receiver));
+        let shared_task = shared.clone();
+        let task = tokio::spawn(async move {
+            let _watcher = watcher;
+            run(shared_task, receiver, resumes).await;
+        });
         Self {
             shared,
             task: tokio::sync::Mutex::new(Some(task)),
@@ -248,7 +263,11 @@ impl Shared {
     }
 }
 
-async fn run(shared: Arc<Shared>, mut outgoing: mpsc::UnboundedReceiver<Value>) {
+async fn run(
+    shared: Arc<Shared>,
+    mut outgoing: mpsc::UnboundedReceiver<Value>,
+    mut resumes: watch::Receiver<u64>,
+) {
     let mut shutdown = shared.shutdown.subscribe();
     let logger = shared.logger().clone();
     let base = match &shared.base {
@@ -259,6 +278,7 @@ async fn run(shared: Arc<Shared>, mut outgoing: mpsc::UnboundedReceiver<Value>) 
         }
     };
     let mut attempt = 0u32;
+    resumes.mark_unchanged();
     loop {
         if shared.closed.load(Ordering::SeqCst) {
             return;
@@ -272,22 +292,39 @@ async fn run(shared: Arc<Shared>, mut outgoing: mpsc::UnboundedReceiver<Value>) 
         let delay = if !capabilities.stream {
             AVAILABILITY_POLL
         } else {
-            match connect_control(&shared, &base, &mut shutdown).await {
-                Err(None) => return,
-                Err(Some(())) => reconnect_delay(&mut attempt),
+            resumes.mark_unchanged();
+            match connect_control(&shared, &base, &mut resumes, &mut shutdown).await {
+                Err(Attempt::Shutdown) => return,
+                Err(Attempt::Failed) => reconnect_delay(&mut attempt),
+                // An attempt begun before the pause hangs on a dead route.
+                Err(Attempt::Resumed) => {
+                    attempt = 0;
+                    Duration::ZERO
+                }
                 Ok(socket) => {
                     let opened_at = Instant::now();
                     while outgoing.try_recv().is_ok() {}
-                    let code = control_session(
-                        &shared,
-                        socket,
-                        &capabilities,
-                        &mut outgoing,
-                        &mut withdrawn,
-                        &mut shutdown,
-                    )
-                    .await;
-                    logger.info(json!({ "code": code }), "Desktop control disconnected");
+                    let ended = tokio::select! {
+                        code = control_session(
+                            &shared,
+                            socket,
+                            &capabilities,
+                            &mut outgoing,
+                            &mut withdrawn,
+                            &mut shutdown,
+                        ) => Ended::Closed(code),
+                        // A close frame would only wait for an answer that never comes.
+                        Ok(()) = resumes.changed() => Ended::Resumed,
+                    };
+                    match ended {
+                        Ended::Closed(code) => {
+                            logger.info(json!({ "code": code }), "Desktop control disconnected");
+                        }
+                        Ended::Resumed => logger.info(
+                            json!({ "reason": "resumed" }),
+                            "Desktop control disconnected",
+                        ),
+                    }
                     // Cloud routes stream requests over this link and reopens them
                     // after a reconnect, so streams must not outlive it.
                     shared.close_streams(1001);
@@ -295,30 +332,55 @@ async fn run(shared: Arc<Shared>, mut outgoing: mpsc::UnboundedReceiver<Value>) 
                     if shared.closed.load(Ordering::SeqCst) {
                         return;
                     }
-                    if opened_at.elapsed() >= STABLE_CONNECTION {
+                    if ended == Ended::Resumed {
                         attempt = 0;
+                        Duration::ZERO
+                    } else {
+                        if opened_at.elapsed() >= STABLE_CONNECTION {
+                            attempt = 0;
+                        }
+                        reconnect_delay(&mut attempt)
                     }
-                    reconnect_delay(&mut attempt)
                 }
             }
         };
+        if delay.is_zero() {
+            continue;
+        }
         tokio::select! {
             () = tokio::time::sleep(delay) => {}
+            Ok(()) = resumes.changed() => attempt = 0,
             () = until_shutdown(&mut shutdown) => return,
         }
     }
 }
 
-/// `Err(None)` when the link is shutting down.
+/// Why no control socket was opened.
+enum Attempt {
+    Shutdown,
+    Failed,
+    Resumed,
+}
+
+/// How a control session ended.
+#[derive(PartialEq)]
+enum Ended {
+    Closed(u16),
+    /// The peer dropped the socket while the host was frozen.
+    Resumed,
+}
+
 async fn connect_control(
     shared: &Arc<Shared>,
     base: &str,
+    resumes: &mut watch::Receiver<u64>,
     shutdown: &mut watch::Receiver<bool>,
-) -> Result<Socket, Option<()>> {
+) -> Result<Socket, Attempt> {
     let logger = shared.logger();
     let token = tokio::select! {
         token = shared.options.tokens.get_token() => token,
-        () = until_shutdown(shutdown) => return Err(None),
+        Ok(()) = resumes.changed() => return Err(Attempt::Resumed),
+        () = until_shutdown(shutdown) => return Err(Attempt::Shutdown),
     };
     let token = match token {
         Ok(token) => token,
@@ -327,13 +389,14 @@ async fn connect_control(
                 json!({ "error": error }),
                 "Desktop link token request failed",
             );
-            return Err(Some(()));
+            return Err(Attempt::Failed);
         }
     };
     let url = format!("{base}/api/machine-desktop/control");
     let result = tokio::select! {
         result = connect(&url, &token, Some(MAX_CONTROL_MESSAGE_BYTES)) => result,
-        () = until_shutdown(shutdown) => return Err(None),
+        Ok(()) = resumes.changed() => return Err(Attempt::Resumed),
+        () = until_shutdown(shutdown) => return Err(Attempt::Shutdown),
     };
     match result {
         Ok(socket) => Ok(socket),
@@ -345,7 +408,7 @@ async fn connect_control(
                 json!({ "status": status }),
                 "Desktop control connection was refused",
             );
-            Err(Some(()))
+            Err(Attempt::Failed)
         }
         Err(ConnectError::Failed(error)) => {
             logger.log(
@@ -353,7 +416,7 @@ async fn connect_control(
                 json!({ "error": error }),
                 "Desktop control socket error",
             );
-            Err(Some(()))
+            Err(Attempt::Failed)
         }
     }
 }
@@ -743,22 +806,29 @@ mod tests {
 
     const STREAM: &str = "0b5e9c1a-1234-4abc-8def-0123456789ab";
 
-    fn shared() -> Arc<Shared> {
-        let options = DesktopLinkOptions {
-            cloud_base_url: "http://127.0.0.1:9".into(),
-            tokens: Arc::new(TokenClient::new(TokenClientOptions {
-                client_id: "machine".into(),
-                identity: MachineIdentity::generate().unwrap(),
-                token_endpoint: "http://127.0.0.1:9/token".into(),
-                resource: "http://127.0.0.1:9".into(),
-            })),
+    fn options(cloud_base_url: &str) -> DesktopLinkOptions {
+        DesktopLinkOptions {
+            cloud_base_url: cloud_base_url.into(),
+            tokens: Arc::new(TokenClient::with_token(
+                TokenClientOptions {
+                    client_id: "machine".into(),
+                    identity: MachineIdentity::generate().unwrap(),
+                    token_endpoint: "http://127.0.0.1:9/token".into(),
+                    resource: "http://127.0.0.1:9".into(),
+                },
+                "token",
+            )),
             desktop: Arc::new(DesktopService::new(Arc::new(FakeDesktopProvider::new(
                 FakeDesktopMode::Full,
                 None,
             )))),
             machine_version: "test".into(),
             logger: Logger::silent(),
-        };
+        }
+    }
+
+    fn shared() -> Arc<Shared> {
+        let options = options("http://127.0.0.1:9");
         Arc::new(Shared {
             base: to_websocket_base(&options.cloud_base_url),
             options,
@@ -800,6 +870,71 @@ mod tests {
         drop(streams);
         opener.join().unwrap();
         assert!(lock(&shared.streams).is_empty());
+    }
+
+    type ServerSocket = tokio_tungstenite::WebSocketStream<tokio::net::TcpStream>;
+
+    /// Accepts a control connection and waits for the daemon's hello.
+    async fn accept_control(listener: &tokio::net::TcpListener) -> ServerSocket {
+        let (stream, _) = listener.accept().await.unwrap();
+        let mut socket = tokio_tungstenite::accept_async(stream).await.unwrap();
+        match socket.next().await {
+            Some(Ok(Message::Text(text))) => assert!(text.contains(r#""type":"hello""#)),
+            other => panic!("expected a hello, got {other:?}"),
+        }
+        socket
+    }
+
+    async fn listen() -> (tokio::net::TcpListener, String) {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        (listener, base)
+    }
+
+    fn soon<F: std::future::Future>(future: F) -> tokio::time::Timeout<F> {
+        // Far below the 30 s ping that noticed a dead link before.
+        tokio::time::timeout(Duration::from_secs(2), future)
+    }
+
+    #[tokio::test]
+    async fn drops_the_control_socket_and_reconnects_at_once_after_a_resume() {
+        let (listener, base) = listen().await;
+        let (resumed, resumes) = watch::channel(0u64);
+        let link = DesktopLink::spawn(options(&base), resumes, None);
+        // The pre-pause socket: Cloud no longer answers on it.
+        let mut frozen = soon(accept_control(&listener)).await.unwrap();
+        let started = Instant::now();
+        resumed.send_modify(|count| *count += 1);
+        let mut socket = soon(accept_control(&listener))
+            .await
+            .expect("the link redials well before a ping could notice");
+        let reconnected = started.elapsed();
+        assert!(reconnected < Duration::from_secs(1), "{reconnected:?}");
+        // Dropped without waiting for a close handshake.
+        let dropped = soon(async { while let Some(Ok(_)) = frozen.next().await {} }).await;
+        assert!(dropped.is_ok());
+        link_close(&link, &mut socket).await;
+    }
+
+    #[tokio::test]
+    async fn a_resume_cuts_short_a_connection_attempt_begun_before_the_pause() {
+        let (listener, base) = listen().await;
+        let (resumed, resumes) = watch::channel(0u64);
+        let link = DesktopLink::spawn(options(&base), resumes, None);
+        // The attempt hangs: the upgrade request is never answered.
+        let (hung, _) = soon(listener.accept()).await.unwrap().unwrap();
+        resumed.send_modify(|count| *count += 1);
+        let mut socket = soon(accept_control(&listener))
+            .await
+            .expect("the link redials well before the attempt times out");
+        drop(hung);
+        link_close(&link, &mut socket).await;
+    }
+
+    /// Closes the link while Cloud answers its close frame.
+    async fn link_close(link: &DesktopLink, socket: &mut ServerSocket) {
+        let answering = async { while let Some(Ok(_)) = socket.next().await {} };
+        tokio::join!(link.close(), answering);
     }
 
     #[test]

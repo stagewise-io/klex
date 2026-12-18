@@ -313,6 +313,154 @@
             "sha256": "694753d5e41ac71921dfe5273647f8da339395947d7da7f5f4af241322a4a9f4"
           }
         },
+        "gemini-live-1": {
+          "en-us-arlo": {
+            "file": "de/gemini-live-1/en-us-arlo.mp3",
+            "bytes": 29136,
+            "durationMs": 4824,
+            "sha256": "a4fb7e24848f6e7ac6fe90994a95cbc1d2c1ab6ec38791cc2e1907844971393e"
+          },
+          "en-us-cleo": {
+            "file": "de/gemini-live-1/en-us-cleo.mp3",
+            "bytes": 28560,
+            "durationMs": 4728,
+            "sha256": "1d753f44497e5ed6b192b83e1dd43a866954db64698f19df80fce113fb1167f1"
+          },
+          "en-us-elio": {
+            "file": "de/gemini-live-1/en-us-elio.mp3",
+            "bytes": 31728,
+            "durationMs": 5256,
+            "sha256": "33205c89fa47808610c102cb965ffa30393801452f7136734f0b0e3155261037"
+          },
+          "en-us-fola": {
+            "file": "de/gemini-live-1/en-us-fola.mp3",
+            "bytes": 30576,
+            "durationMs": 5064,
+            "sha256": "45e93bcef2325c7383367052008cfd77529a103ef1904109e2ff119fcad69b1c"
+          },
+          "en-us-gero": {
+            "file": "de/gemini-live-1/en-us-gero.mp3",
+            "bytes": 28416,
+            "durationMs": 4704,
+            "sha256": "eca3510b5806529c7139b6f966c0a8e6754dcf6dfabdf1e6caf962fa454563df"
+          },
+          "en-us-hali": {
+            "file": "de/gemini-live-1/en-us-hali.mp3",
+            "bytes": 29568,
+            "durationMs": 4896,
+            "sha256": "f104eced2be2e80f4e31d145c1eda9ab24fbc8f9525c786e1f4be6944a62050f"
+          },
+          "en-us-jori": {
+            "file": "de/gemini-live-1/en-us-jori.mp3",
+            "bytes": 30432,
+            "durationMs": 5040,
+            "sha256": "9ca8ba8f850964a43d4054882a7391c8a328714515c5889f22cd84d9b7100cd3"
+          },
+          "en-us-kira": {
+            "file": "de/gemini-live-1/en-us-kira.mp3",
+            "bytes": 27408,
+            "durationMs": 4536,
+            "sha256": "43a8ec8affe1f34831a4ae34cdfcb00d5deda6a54daa69a163d0d39c81f8c2e8"
+          },
+          "en-us-knox": {
+            "file": "de/gemini-live-1/en-us-knox.mp3",
+            "bytes": 29712,
+            "durationMs": 4920,
+            "sha256": "4e1b971f737eeb37c0a0f28e53cbe9594aa99a927e1f3609b2d4bfa23a6f17f5"
+          },
+          "en-us-mako": {
+            "file": "de/gemini-live-1/en-us-mako.mp3",
+            "bytes": 29136,
+            "durationMs": 4824,
+            "sha256": "3e8f2100ec159d21ccc5c9f06f844263c8950aed19893494556b6738bea3de69"
+          },
+          "en-us-neno": {
+            "file": "de/gemini-live-1/en-us-neno.mp3",
+            "bytes": 33600,
+            "durationMs": 5568,
+            "sha256": "69f3a14d35f974a8102ced8a843c93f182204a8f363cbdce989511e6f3694e04"
+          },
+          "en-us-tari": {
+            "file": "de/gemini-live-1/en-us-tari.mp3",
+            "bytes": 33312,
+            "durationMs": 5520,
+            "sha256": "1b6cccebf1e9e41f27a44f03e23409b89c0b596688f38bf77f12c4c4b92ddd85"
+          }
+        },
+        "gemini-live-duplex-1": {
+          "en-us-arlo": {
+            "file": "de/gemini-live-duplex-1/en-us-arlo.mp3",
+            "bytes": 25392,
+            "durationMs": 4200,
+            "sha256": "d0a69c3436e2529e796dba59fe3ab95f9d1ab6f34b9c4237c6c69bcefa6b6c8f"
+          },
+          "en-us-cleo": {
+            "file": "de/gemini-live-duplex-1/en-us-cleo.mp3",
+            "bytes": 28560,
+            "durationMs": 4728,
+            "sha256": "7373739aa3ec4ff136f0460c491615e8319cebf648756a9660ae3deb0a3e6be8"
+          },
+          "en-us-elio": {
+            "file": "de/gemini-live-duplex-1/en-us-elio.mp3",
+            "bytes": 25968,
+            "durationMs": 4296,
+            "sha256": "4c2061f26d4bcf3cfb58a664873d3023908b3da2499f804c8e9d769f4522e1f8"
+          },
+          "en-us-fola": {
+            "file": "de/gemini-live-duplex-1/en-us-fola.mp3",
+            "bytes": 23232,
+            "durationMs": 3840,
+            "sha256": "9e795b7969fb278c79d2448f22d8aa61784b11d94056c025a2a97563fa40a7d9"
+          },
+          "en-us-gero": {
+            "file": "de/gemini-live-duplex-1/en-us-gero.mp3",
+            "bytes": 24816,
+            "durationMs": 4104,
+            "sha256": "9c577567991f6c5ea11ab48850d921590e2017263b2ddfec78f9e219862420e5"
+          },
+          "en-us-hali": {
+            "file": "de/gemini-live-duplex-1/en-us-hali.mp3",
+            "bytes": 25968,
+            "durationMs": 4296,
+            "sha256": "380e7883bcf8368b85b621764593462e3be26388fd152328845315f1171e7508"
+          },
+          "en-us-jori": {
+            "file": "de/gemini-live-duplex-1/en-us-jori.mp3",
+            "bytes": 27264,
+            "durationMs": 4512,
+            "sha256": "ad54dfcfcbd1645dad7f0b05fb4ef0b521bed67e8d7e359b2a3928b2caf386ad"
+          },
+          "en-us-kira": {
+            "file": "de/gemini-live-duplex-1/en-us-kira.mp3",
+            "bytes": 23664,
+            "durationMs": 3912,
+            "sha256": "316e7fe69ec0680f106c162a047e18d1b83b627a4bda6bc7b7aedac032933d4b"
+          },
+          "en-us-knox": {
+            "file": "de/gemini-live-duplex-1/en-us-knox.mp3",
+            "bytes": 27120,
+            "durationMs": 4488,
+            "sha256": "9ca88b583852ae194792cc8df0535191a8587a68c458a80d6357c001f5cd6566"
+          },
+          "en-us-mako": {
+            "file": "de/gemini-live-duplex-1/en-us-mako.mp3",
+            "bytes": 24240,
+            "durationMs": 4008,
+            "sha256": "df8f3a4f4ccfd9fa478491985c7ddc020028bd32ddbad8e0b2062a79ae1efad0"
+          },
+          "en-us-neno": {
+            "file": "de/gemini-live-duplex-1/en-us-neno.mp3",
+            "bytes": 28992,
+            "durationMs": 4800,
+            "sha256": "79d1fb44570d83237e4de04f9aa3f68d7743399d363c8166bdd2458b7b386e5e"
+          },
+          "en-us-tari": {
+            "file": "de/gemini-live-duplex-1/en-us-tari.mp3",
+            "bytes": 27984,
+            "durationMs": 4632,
+            "sha256": "05f6ff5def1d2cae2fbae8167faeb2716739e65fe637f6d22ae16e8ad3271255"
+          }
+        },
         "gpt-live-1": {
           "brise": {
             "file": "de/gpt-live-1/brise.mp3",
@@ -1062,6 +1210,154 @@
             "bytes": 26400,
             "durationMs": 4368,
             "sha256": "5ccbc514c066569b424891ef0f508efdd8f0eaf54394a38686d6eb478d739f86"
+          }
+        },
+        "gemini-live-1": {
+          "en-us-arlo": {
+            "file": "en/gemini-live-1/en-us-arlo.mp3",
+            "bytes": 27984,
+            "durationMs": 4632,
+            "sha256": "4c1418cf33ccc3018f3c587e29eb465e02b09d0f00d895452933a3c2509e1396"
+          },
+          "en-us-cleo": {
+            "file": "en/gemini-live-1/en-us-cleo.mp3",
+            "bytes": 25248,
+            "durationMs": 4176,
+            "sha256": "c9150aebe570b6b642ad1ead032f80eefaa1663c61ed5b0f6b394c7760f9b2f0"
+          },
+          "en-us-elio": {
+            "file": "en/gemini-live-1/en-us-elio.mp3",
+            "bytes": 25968,
+            "durationMs": 4296,
+            "sha256": "bd443994fa9471bcbe5e00fce600eb44d2d624b39c9c4e0864ef95a6dfbbf8f6"
+          },
+          "en-us-fola": {
+            "file": "en/gemini-live-1/en-us-fola.mp3",
+            "bytes": 24384,
+            "durationMs": 4032,
+            "sha256": "6397064b0b341c8f53f4bea79b484bea3d2abde96044dc56be28cf193e6afd05"
+          },
+          "en-us-gero": {
+            "file": "en/gemini-live-1/en-us-gero.mp3",
+            "bytes": 25248,
+            "durationMs": 4176,
+            "sha256": "218d60e1213b7de84a243f15e3024f73cc0b77b15f82947f34c5710dbf36b91c"
+          },
+          "en-us-hali": {
+            "file": "en/gemini-live-1/en-us-hali.mp3",
+            "bytes": 24096,
+            "durationMs": 3984,
+            "sha256": "5a611f6ed9cc2824ea047163b58f2714f15d9b54db7d20ff1df0bec2666782b4"
+          },
+          "en-us-jori": {
+            "file": "en/gemini-live-1/en-us-jori.mp3",
+            "bytes": 24096,
+            "durationMs": 3984,
+            "sha256": "acbe062092aa09b62b88eeb9dbbf2968e95aaefc3df765a4e02b0d5f9e7220a3"
+          },
+          "en-us-kira": {
+            "file": "en/gemini-live-1/en-us-kira.mp3",
+            "bytes": 25392,
+            "durationMs": 4200,
+            "sha256": "1768dde4a0adf15a42efcfabca4befa942f1561509d2978f31cfe22c3e18d294"
+          },
+          "en-us-knox": {
+            "file": "en/gemini-live-1/en-us-knox.mp3",
+            "bytes": 27408,
+            "durationMs": 4536,
+            "sha256": "679cdaa03d3e222bca3caa7bc951ada6b760524c6d0d24260b2b6e1d2ea8b1ed"
+          },
+          "en-us-mako": {
+            "file": "en/gemini-live-1/en-us-mako.mp3",
+            "bytes": 26544,
+            "durationMs": 4392,
+            "sha256": "d1c830cb7cfce0c2fe28a0a18461889c239f5c167a953d1812178a1547bedf9c"
+          },
+          "en-us-neno": {
+            "file": "en/gemini-live-1/en-us-neno.mp3",
+            "bytes": 29424,
+            "durationMs": 4872,
+            "sha256": "f9dbf48ca713594d2596508726d3bc629b0a25c0c1d273713d0fdf861ab24d06"
+          },
+          "en-us-tari": {
+            "file": "en/gemini-live-1/en-us-tari.mp3",
+            "bytes": 28560,
+            "durationMs": 4728,
+            "sha256": "1affb70f1b3f708723761edc5b841382a6c300d8b6345bbe33e6bcb9e772ec1b"
+          }
+        },
+        "gemini-live-duplex-1": {
+          "en-us-arlo": {
+            "file": "en/gemini-live-duplex-1/en-us-arlo.mp3",
+            "bytes": 25392,
+            "durationMs": 4200,
+            "sha256": "7bbd3d7858174d756e95fb8c50443f653067a2ff1c8200d1c47a5845ff292cc2"
+          },
+          "en-us-cleo": {
+            "file": "en/gemini-live-duplex-1/en-us-cleo.mp3",
+            "bytes": 23520,
+            "durationMs": 3888,
+            "sha256": "4117216b34d90b256b70de8304c8254e80511fe48c589f61d44e8840c9ed321d"
+          },
+          "en-us-elio": {
+            "file": "en/gemini-live-duplex-1/en-us-elio.mp3",
+            "bytes": 23376,
+            "durationMs": 3864,
+            "sha256": "79b8c54606104704e81f2e28c096ff6dd3208767b0ddbc02260269005e33afe6"
+          },
+          "en-us-fola": {
+            "file": "en/gemini-live-duplex-1/en-us-fola.mp3",
+            "bytes": 21216,
+            "durationMs": 3504,
+            "sha256": "1dd283b86ab532711364d7f8e5e30b191e1a9602a76520049b9ead3ebefb1e5f"
+          },
+          "en-us-gero": {
+            "file": "en/gemini-live-duplex-1/en-us-gero.mp3",
+            "bytes": 23232,
+            "durationMs": 3840,
+            "sha256": "510393098611e208a9fd7c2c36b60383ce6b4b5c6de26c3300b6c933d6204fb6"
+          },
+          "en-us-hali": {
+            "file": "en/gemini-live-duplex-1/en-us-hali.mp3",
+            "bytes": 22368,
+            "durationMs": 3696,
+            "sha256": "204b87ebdae874010eb3ef494e714366d71d9c50d21438458b49b2f51a84c77d"
+          },
+          "en-us-jori": {
+            "file": "en/gemini-live-duplex-1/en-us-jori.mp3",
+            "bytes": 21792,
+            "durationMs": 3600,
+            "sha256": "5eb747bd03064145cc2fdd3708035afba79ccac2ea6c567716f99c9718dbe082"
+          },
+          "en-us-kira": {
+            "file": "en/gemini-live-duplex-1/en-us-kira.mp3",
+            "bytes": 20928,
+            "durationMs": 3456,
+            "sha256": "7388889332dc61bba30f713a52b11e9b33e03f219bf77211e16122144e466663"
+          },
+          "en-us-knox": {
+            "file": "en/gemini-live-duplex-1/en-us-knox.mp3",
+            "bytes": 23808,
+            "durationMs": 3936,
+            "sha256": "7f3e3ac807216bf19476cf83cf26c73457912abf4beae82b5ab8f5f68249d456"
+          },
+          "en-us-mako": {
+            "file": "en/gemini-live-duplex-1/en-us-mako.mp3",
+            "bytes": 20784,
+            "durationMs": 3432,
+            "sha256": "fa1366c79f76d9d65be05ca5217c622066bc4de00194ad95343b9dfaf16a3108"
+          },
+          "en-us-neno": {
+            "file": "en/gemini-live-duplex-1/en-us-neno.mp3",
+            "bytes": 24240,
+            "durationMs": 4008,
+            "sha256": "fdce03df79dd23599852a57d7a67e5d6bac59ccc280d6e0a811334ca520a409d"
+          },
+          "en-us-tari": {
+            "file": "en/gemini-live-duplex-1/en-us-tari.mp3",
+            "bytes": 23232,
+            "durationMs": 3840,
+            "sha256": "a379ee8990ac6e3aaac1fe9609767beb5c8ced855e0c70c57d5cd952d26d0233"
           }
         },
         "gpt-live-1": {

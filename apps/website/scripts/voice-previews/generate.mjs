@@ -37,6 +37,7 @@ const RATE = 24_000;
 const MAX_PCM_BYTES = RATE * 2 * 15;
 const ATTEMPTS = 4;
 const debug = process.env.DEBUG === '1';
+const prompts = new Map();
 
 for (const locale of values.locale ?? [])
   if (!config.locales[locale]) throw new Error(`Unknown locale ${locale}`);
@@ -67,7 +68,9 @@ for (const [locale, language] of Object.entries(config.locales)) {
   entry.line = language.line;
   for (const [modelId, model] of Object.entries(config.models)) {
     if (values.model && !values.model.includes(modelId)) continue;
-    const key = model.protocol === 'gemini-live' ? keys.gemini : keys.openai;
+    const key = model.protocol.startsWith('gemini-live')
+      ? keys.gemini
+      : keys.openai;
     const voices = config.voiceSets[model.voiceSet].filter(
       (voice) => !values.voice || values.voice.includes(voice),
     );
@@ -169,21 +172,81 @@ async function exists(path) {
   );
 }
 
+/**
+ * The locale's prompt as 16 kHz PCM16 mono user speech, for models that take
+ * no text turns (Gemini Live Duplex 1).
+ */
+function spokenPrompt(language, key) {
+  if (!prompts.has(language.prompt))
+    prompts.set(
+      language.prompt,
+      (async () => {
+        const response = await fetch(
+          'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash-tts:generateContent',
+          {
+            method: 'POST',
+            headers: {
+              'content-type': 'application/json',
+              'x-goog-api-key': key,
+            },
+            body: JSON.stringify({
+              contents: [{ parts: [{ text: language.prompt }] }],
+              generationConfig: {
+                responseModalities: ['AUDIO'],
+                speechConfig: {
+                  languageCode: language.speechLanguage,
+                  voiceConfig: { prebuiltVoiceConfig: { voiceName: 'Charon' } },
+                },
+              },
+            }),
+          },
+        );
+        if (!response.ok)
+          throw new Error(`prompt speech failed with HTTP ${response.status}`);
+        const body = await response.json();
+        const audio = body.candidates?.[0]?.content?.parts?.find(
+          (part) => part.inlineData,
+        )?.inlineData?.data;
+        if (!audio) throw new Error('prompt speech returned no audio');
+        return run(
+          'ffmpeg',
+          [
+            ...['-hide_banner', '-loglevel', 'error', '-i', 'pipe:0'],
+            ...['-ar', '16000', '-ac', '1', '-f', 's16le', 'pipe:1'],
+          ],
+          Buffer.from(audio, 'base64'),
+        );
+      })(),
+    );
+  return prompts.get(language.prompt);
+}
+
 /** Opens one session, asks for the fixed line and collects 24 kHz PCM16 mono. */
-function synthesize(model, modelId, voiceId, key, language) {
+async function synthesize(model, modelId, voiceId, key, language) {
   const { protocol } = model;
   const instructions = `You are recording a short audition for a voice picker. Say only the following ${language.name} sentence, word for word, in a friendly voice at a natural pace. Do not add, translate or omit anything: ${language.line}`;
+  const interactions = protocol === 'gemini-live-interactions';
+  // Audio streams clocked PCM, including silence: wait for speech, then
+  // finish after 1 s without voiced audio.
+  const clocked = interactions || protocol === 'openai-live';
+  const prompt = interactions ? await spokenPrompt(language, key) : undefined;
   const url =
     protocol === 'gemini-live'
       ? `wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=${encodeURIComponent(key)}`
-      : protocol === 'openai-live'
-        ? 'wss://api.openai.com/v1/live/sessions'
-        : `wss://api.openai.com/v1/realtime?model=${encodeURIComponent(modelId)}`;
+      : interactions
+        ? 'wss://generativelanguage.googleapis.com/v1beta/interactions/live'
+        : protocol === 'openai-live'
+          ? 'wss://api.openai.com/v1/live/sessions'
+          : `wss://api.openai.com/v1/realtime?model=${encodeURIComponent(modelId)}`;
   const socket = new WebSocket(
     url,
     protocol === 'gemini-live'
       ? undefined
-      : { headers: { Authorization: `Bearer ${key}` } },
+      : {
+          headers: interactions
+            ? { 'x-goog-api-key': key }
+            : { Authorization: `Bearer ${key}` },
+        },
   );
   return new Promise((resolvePcm, reject) => {
     const chunks = [];
@@ -205,9 +268,7 @@ function synthesize(model, modelId, voiceId, key, language) {
     const send = (value) => socket.send(JSON.stringify(value));
     const append = (base64) => {
       const pcm = Buffer.from(base64, 'base64');
-      if (protocol === 'openai-live') {
-        // Live streams clocked PCM, including silence: wait for speech, then
-        // finish after 1 s without voiced audio.
+      if (clocked) {
         let energy = 0;
         for (let offset = 0; offset + 1 < pcm.length; offset += 2)
           energy += pcm.readInt16LE(offset) ** 2;
@@ -238,6 +299,20 @@ function synthesize(model, modelId, voiceId, key, language) {
               },
             },
             systemInstruction: { parts: [{ text: instructions }] },
+          },
+        });
+      else if (interactions)
+        send({
+          event_type: 'interaction.create',
+          model: modelId,
+          store: false,
+          // Duplex 1 ignores greet-first instructions too often to rely on.
+          system_instruction: `You are recording a short audition for a voice picker. Stay silent until the user speaks. When the user asks you to introduce yourself, reply with only the following ${language.name} sentence, word for word, in a friendly voice at a natural pace, then stop. Do not add, translate or omit anything: ${language.line}`,
+          generation_config: {
+            thinking_level: 'low',
+            speech_config: [
+              { voice: voiceId, language: language.speechLanguage },
+            ],
           },
         });
       else if (protocol === 'openai-live')
@@ -289,7 +364,11 @@ function synthesize(model, modelId, voiceId, key, language) {
                 : value,
             ).slice(0, 400),
           );
-        if (event.error || event.type === 'error')
+        if (
+          event.error ||
+          event.type === 'error' ||
+          event.event_type === 'error'
+        )
           throw new Error(
             `provider error: ${JSON.stringify(event.error ?? event).slice(0, 300)}`,
           );
@@ -322,6 +401,24 @@ function synthesize(model, modelId, voiceId, key, language) {
             if (part.inlineData?.mimeType?.startsWith('audio/pcm'))
               append(part.inlineData.data);
           if (content?.turnComplete) done();
+        } else if (interactions) {
+          if (event.event_type === 'interaction.created' && !started) {
+            started = true;
+            // Half a second of silence, the spoken prompt, then silence.
+            const input = Buffer.concat([Buffer.alloc(16_000), prompt]);
+            let offset = 0;
+            silence = setInterval(() => {
+              const chunk = Buffer.alloc(640);
+              if (offset < input.length)
+                input.copy(chunk, 0, offset, offset + 640);
+              offset += 640;
+              send({
+                event_type: 'input.audio.append',
+                data: chunk.toString('base64'),
+              });
+            }, 20);
+          }
+          if (event.event_type === 'output.audio.append') append(event.data);
         } else if (protocol === 'openai-live') {
           if (event.type === 'session.started' && !started) {
             started = true;

@@ -53,6 +53,8 @@ function serveSchema(body: unknown = schema()) {
 
 describe('OpenAI schema voice discovery', () => {
   it.each([
+    'gpt-live-1.2',
+    'gpt-live-1.2-2027-03-01',
     'gpt-live-1.1',
     'gpt-live-1.1-2027-01-15',
     'gpt-live-1',
@@ -61,7 +63,7 @@ describe('OpenAI schema voice discovery', () => {
     expect(openAiVoiceProfile(modelId)).toBe('live');
   });
 
-  it.each(['gpt-live-transcribe', 'gpt-live-2', 'gpt-live-1.2'])(
+  it.each(['gpt-live-transcribe', 'gpt-live-2', 'gpt-live-1.3'])(
     'has no OpenAI voice profile for %s',
     (modelId) => expect(openAiVoiceProfile(modelId)).toBeUndefined(),
   );

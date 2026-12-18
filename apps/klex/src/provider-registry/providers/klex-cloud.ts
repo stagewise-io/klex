@@ -77,8 +77,8 @@ const REALTIME_ONLY_PROTOCOLS = new Set<KlexCloudModelProtocol>([
 ]);
 
 // Dated snapshots share the base model's catalog entry, as realtime config
-// accepts them for `gpt-live-1` and `gpt-live-1.1`.
-const DATED_GPT_LIVE = /^(gpt-live-1(?:\.1)?)-\d{4}-\d{2}-\d{2}$/i;
+// accepts them for `gpt-live-1`, `gpt-live-1.1` and `gpt-live-1.2`.
+const DATED_GPT_LIVE = /^(gpt-live-1(?:\.[12])?)-\d{4}-\d{2}-\d{2}$/i;
 
 // Provider types whose catalogs an entry may borrow through `catalogType`.
 // Other values are ignored, so Cloud can name a type this release lacks.

@@ -78,11 +78,22 @@ export interface ResolvedGeminiLiveConfig {
 
 export type GeminiLiveApi = 'bidi-generate-content' | 'live-interactions';
 
+export const GPT_LIVE_SPEECH_EAGERNESS = ['low', 'medium', 'high'] as const;
+
+export type GPTLiveSpeechEagerness = (typeof GPT_LIVE_SPEECH_EAGERNESS)[number];
+
 export interface ResolvedOpenAILiveConfig {
   voiceId?: string;
   modelId: string;
   apiKey: string;
   baseUrl: string;
+  /** From `providerOptions.openai.live.speechEagerness`; startup only. */
+  speechEagerness?: GPTLiveSpeechEagerness;
+  /**
+   * `false` from `providerOptions.openai.live.video` keeps video-capable
+   * models on the audio-only WebSocket, which bills at the audio rate.
+   */
+  video?: boolean;
 }
 
 /**
@@ -434,6 +445,7 @@ class ConfigModule implements Config {
           modelId: resolved.modelId,
           apiKey,
           baseUrl: klexCloudRealtimeBaseUrl(resolved.settings),
+          ...resolveOpenAILiveOptions(resolved.providerOptions),
         },
       };
     }
@@ -465,7 +477,7 @@ class ConfigModule implements Config {
         },
       };
     }
-    if (/^gpt-live-1(?:\.1)?(?:-\d{4}-\d{2}-\d{2})?$/.test(resolved.modelId)) {
+    if (isOpenAILiveModelId(resolved.modelId)) {
       return {
         kind: 'openai-live',
         model,
@@ -476,6 +488,7 @@ class ConfigModule implements Config {
           modelId: resolved.modelId,
           apiKey,
           baseUrl,
+          ...resolveOpenAILiveOptions(resolved.providerOptions),
         },
       };
     }
@@ -787,6 +800,43 @@ export function klexCloudRealtimeBaseUrl(
   return root;
 }
 
+/** GPT-Live models (and their dated snapshots) on the direct OpenAI provider. */
+export function isOpenAILiveModelId(modelId: string): boolean {
+  return /^gpt-live-1(?:\.[12])?(?:-\d{4}-\d{2}-\d{2})?$/.test(modelId);
+}
+
+function resolveOpenAILiveOptions(
+  providerOptions:
+    | Readonly<Record<string, Record<string, unknown>>>
+    | undefined,
+): Pick<ResolvedOpenAILiveConfig, 'speechEagerness' | 'video'> {
+  const live = providerOptions?.openai?.live;
+  if (live === undefined) return {};
+  if (typeof live !== 'object' || live === null || Array.isArray(live)) {
+    throw new ConfigValidationError(
+      'GPT-Live provider option must be an object',
+    );
+  }
+  const { speechEagerness, video } = live as Record<string, unknown>;
+  if (
+    speechEagerness !== undefined &&
+    !GPT_LIVE_SPEECH_EAGERNESS.some((level) => level === speechEagerness)
+  ) {
+    throw new ConfigValidationError(
+      `GPT-Live speechEagerness must be one of ${GPT_LIVE_SPEECH_EAGERNESS.join(', ')}`,
+    );
+  }
+  if (video !== undefined && typeof video !== 'boolean') {
+    throw new ConfigValidationError('GPT-Live video must be a boolean');
+  }
+  return {
+    ...(speechEagerness !== undefined && {
+      speechEagerness: speechEagerness as GPTLiveSpeechEagerness,
+    }),
+    ...(video !== undefined && { video }),
+  };
+}
+
 function resolveGeminiLiveThinkingLevel(
   providerOptions:
     | Readonly<Record<string, Record<string, unknown>>>
@@ -866,6 +916,14 @@ export function openAIRealtimeWebSocketUrl(
 
 export function openAILiveWebSocketUrl(endpointUrl: string): string {
   return realtimeWebSocketUrl(endpointUrl, 'live/sessions').toString();
+}
+
+/** HTTP endpoint that creates a GPT-Live WebRTC session from an SDP offer. */
+export function openAILiveSessionsUrl(endpointUrl: string): string {
+  const url = realtimeWebSocketUrl(endpointUrl, 'live/sessions');
+  if (url.protocol === 'wss:') url.protocol = 'https:';
+  else if (url.protocol === 'ws:') url.protocol = 'http:';
+  return url.toString();
 }
 
 export function createConfig(deps: ConfigDependencies): Config {

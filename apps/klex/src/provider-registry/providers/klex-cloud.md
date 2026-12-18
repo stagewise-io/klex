@@ -60,7 +60,7 @@ which reads provider options from `providerOptions.google`, not the
 | `chat-completions` | `createOpenAICompatible` | `POST {baseUrl}/chat/completions` |
 | `anthropic-messages` | `createAnthropic({ authToken })` with prompt caching | `POST {baseUrl}/messages` |
 | `google-generative` | `createGoogle` with remote-input mapping, as the `google-generative` type | `POST {baseUrl}/models/{modelId}:generateContent` (or `:streamGenerateContent`) with the token as `x-goog-api-key` |
-| `openai-live` | GPT-Live realtime session (voice only) | WebSocket `{realtimeBaseUrl ?? baseUrl}/live/sessions` |
+| `openai-live` | GPT-Live realtime session | WebSocket `{realtimeBaseUrl ?? baseUrl}/live/sessions`; with video, WebRTC offer `POST` to the same path over HTTPS |
 | `gemini-live` | Gemini Live session (voice only) | WebSocket `{realtimeBaseUrl ?? baseUrl}/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent` |
 
 Responses function tools carry `strict: false` unless a tool sets `strict`, as
@@ -124,7 +124,7 @@ input, tools, no reasoning). Other provider types keep the `knownModels`-wins
 order in `config/README.md`.
 
 Models on the `openai-live` protocol are listed only when the catalog knows
-them as speech-to-speech: `gpt-live-1.1`, `gpt-live-1` and their dated
+them as speech-to-speech: `gpt-live-1.2`, `gpt-live-1.1`, `gpt-live-1` and their dated
 snapshots (which resolve to the base model's entry), with or without the
 `openai/` prefix. IDs are sent
 unchanged, so a prefixed ID works only if the gateway token allows it. They carry
@@ -158,7 +158,7 @@ controls on `anthropic-messages`. Responses and Chat Completions read the
 
 `modelSelection.voice.sts` accepts a `klex-cloud` model on the `openai-live`
 or `gemini-live` protocol that declares `voice.sts` (the catalogs do for
-`gpt-live-1.1`, `gpt-live-1` and the Gemini Live models). Other
+`gpt-live-1.2`, `gpt-live-1.1`, `gpt-live-1` and the Gemini Live models). Other
 `klex-cloud` models are rejected for realtime speech. A GPT-Live call reuses
 the `openai` GPT-Live session:
 
@@ -186,8 +186,8 @@ the `openai` GPT-Live session:
 
 The gateway checks `session.model` and the delegation model against the
 token's allowed models by exact ID, so the selection must use the IDs the
-token allows. Klex Cloud allows the bare `gpt-live-1.1`, `gpt-live-1` and
-`gpt-6-luna`. New selections should use `gpt-live-1.1`: OpenAI shuts down
+token allows. Klex Cloud allows the bare `gpt-live-1.2`, `gpt-live-1.1`,
+`gpt-live-1` and `gpt-6-luna`. New selections should use `gpt-live-1.2`: OpenAI shuts down
 `gpt-live-1` on 2027-06-01, after which a saved `gpt-live-1` selection fails
 until it is changed.
 
@@ -200,6 +200,18 @@ Gateway closes map as follows:
 | 1001 (drain), 4502 (upstream dropped) | One replacement connection, as for any lost GPT-Live socket. |
 | HTTP 4xx on the upgrade (401 bad token, 402 out of credits), except 408 and 429 | The call fails with the handshake status and body. No replacement connection is opened. |
 | HTTP 5xx on the upgrade (503 draining) | One replacement connection. |
+
+A `gpt-live-1.2` call that can carry video uses WebRTC instead: `POST
+{realtimeBaseUrl ?? baseUrl}/live/sessions` (`wss://` maps to `https://`) with
+OpenAI's body, `{session, transport: {type: "webrtc", sdp}}`, and the same
+bearer token. Media then flows directly to OpenAI, so the bot needs UDP egress
+to OpenAI's media servers; when media cannot connect, the call continues
+audio-only on the WebSocket. Rejections fail the call with a message naming
+the cause and no replacement: 400 (invalid setup), 401, 402 (out of credits),
+403 (policy, such as video on `gpt-live-1` or `gpt-live-1.1`) and OpenAI's
+other passed-through 4xx except 408 and 429. 502 (sideband attach failed) and
+other 5xx get one replacement. Set `providerOptions.openai.live.video` to
+`false` to keep a channel's calls on the audio-only WebSocket and its rate.
 
 A Gemini Live model on `gemini-live` reuses the `gemini` Live session instead.
 It connects to the gateway's `BidiGenerateContent` path on the same root with

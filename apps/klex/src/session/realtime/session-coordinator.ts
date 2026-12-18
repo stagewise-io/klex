@@ -413,6 +413,7 @@ class RealtimeSessionCoordinatorModule implements RealtimeSessionCoordinator {
       sessionId: session.sessionId,
       signal: session.controller.signal,
       context: handle.context,
+      video: this.deps.mcp.realtimeMediaVideoNegotiated(session.namespace),
     });
     session.processor = processor;
     if (session.controller.signal.aborted) {

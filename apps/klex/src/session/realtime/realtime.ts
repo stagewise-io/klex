@@ -129,6 +129,7 @@ class RealtimeModule implements Realtime {
         return createGPTLiveProcessorFactory({
           logging: this.deps.logging,
           config: provider.config,
+          video: provider.model.inputCapabilities.image !== undefined,
         });
       case 'openai-realtime':
         return createOpenAIRealtimeProcessorFactory({

@@ -36,7 +36,7 @@ const GEMINI_FOLA_VOICE_ID = 'en-us-fola';
 export function openAiVoiceProfile(
   modelId: string,
 ): 'live' | 'realtime' | undefined {
-  const live = /^gpt-live-1(?:\.1)?(?:-\d{4}-\d{2}-\d{2})?$/.test(modelId);
+  const live = /^gpt-live-1(?:\.[12])?(?:-\d{4}-\d{2}-\d{2})?$/.test(modelId);
   const realtime =
     /^(?:gpt-realtime(?:-(?:2\.1-mini|2\.1|2|1\.5|mini))?|gpt-4o(?:-mini)?-realtime-preview)(?:-\d{4}-\d{2}-\d{2})?$/.test(
       modelId,

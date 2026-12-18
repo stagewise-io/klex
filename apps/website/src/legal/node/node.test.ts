@@ -573,6 +573,24 @@ describe('generated HTML, Markdown and catalog', () => {
     ]);
     expect(ids.at(-1)).toBe('section-scope-5002');
   });
+  it('wraps only wide privacy tables without changing their content or headings', () => {
+    const body =
+      '## Scope\n\n| A | B | C |\n| --- | --- | --- |\n| 1 | 2 | 3 |\n\n## More\n\n| D | E |\n| --- | --- |\n| 4 | 5 |\n';
+    const original = renderMarkdown(body);
+    const wrapped = renderMarkdown(body, true);
+    expect(wrapped.match(/<table>[\s\S]*?<\/table>/g)).toEqual(
+      original.match(/<table>[\s\S]*?<\/table>/g),
+    );
+    expect(wrapped.match(/class="legal-table-scroll"/g)).toHaveLength(1);
+    expect(wrapped).toContain(
+      'role="region" tabindex="0" aria-labelledby="section-scope" aria-describedby="legal-scroll-hint-1"',
+    );
+    expect(wrapped).toContain(
+      'id="legal-scroll-hint-1">Scroll horizontally if needed to see all columns',
+    );
+    expect(wrapped).toContain('class="legal-table-rail" aria-hidden="true"');
+    expect(original).not.toContain('legal-table-scroll');
+  });
   it('escapes HTML, suppresses images/executable links and provides stable unique anchors', () => {
     const html = renderMarkdown(
       '## Scope\n\n<script>alert(1)</script>\n\n[bad](javascript:alert(1))\n\n![bad](https://evil.invalid/pixel)\n\n## Scope\n',

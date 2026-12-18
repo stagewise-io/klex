@@ -32,6 +32,10 @@ To turn off the update check in the interactive app, start Klex with `--no-updat
 
 Klex checks for an update before starting the Bot and periodically while running. After an update is installed during operation, it pauses new work and waits for current work before restarting. The wait has a ten-minute busy-time budget; an active realtime call pauses the timer. Work can be interrupted if it does not finish in time. Monitor logs and check the Bot after an update rather than assuming every task completed.
 
+Automatic updates wait for an active realtime call to end before installing. If the disk is nearly full, Klex removes old installed versions first and stops before downloading if there still is not enough space. Free disk space before retrying; after a disk-full failure, automatic updates pause for 30 minutes, with the pause doubling after each such failure up to six hours.
+
+After a successful update, Klex keeps the three newest installed versions, the active and previous versions, and versions used by running Bots it can see on the same machine. If Bots in separate containers share an installation, cleanup cannot see Bots in the other containers and may remove a version they are using.
+
 <a id="protect-self-hosted-data"></a>
 
 ### Back up data

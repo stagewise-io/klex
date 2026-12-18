@@ -11,7 +11,7 @@ One `JavaScriptTool` owns one Node Worker, QuickJS runtime, and QuickJS context 
 - `reset()` replaces the Worker/runtime/context and clears guest state while keeping the JavaScript tool usable.
 - `close()` aborts active work and disposes owned resources. The injected tool provider and logger are borrowed and are never closed by the JavaScript tool.
 
-Fatal failures such as cancellation, timeout, Worker exit, malformed protocol, or unrecoverable QuickJS failure invalidate the context. The next execution starts with a fresh empty context and the failed source is not retried. Ordinary guest exceptions and provider rejections fail only that execution and preserve the context.
+Fatal failures such as cancellation, CPU or overall wall-time timeout, Worker exit, malformed protocol, or unrecoverable QuickJS failure invalidate the context. The next execution starts with a fresh empty context and the failed source is not retried. Fatal reset errors explicitly warn that the sandbox worker was reset and globalThis state was cleared. Ordinary guest exceptions, provider rejections (including per-request timeouts), request-count/concurrency limits, and oversized inputs, responses, or output preserve the context. Provider errors are catchable with try/catch; uncaught rejections fail only that execution.
 
 ## Persistent state
 
@@ -120,17 +120,21 @@ Only returned values must be strict JSON: null, booleans, strings, finite number
 
 QuickJS receives no ambient Node authority: no `process`, `require`, module loader, filesystem, network, environment, credentials, timers, streams, host objects, or shared memory. External actions are possible only through injected capability wrappers.
 
-Fixed limits are exported as `JAVASCRIPT_SANDBOX_LIMITS`:
+Default limits are exported as `JAVASCRIPT_SANDBOX_LIMITS`:
 
-- 30-second wall time.
+- 10 seconds cumulative synchronous JavaScript CPU execution time, excluding async provider I/O waits.
+- 45 seconds per async provider request.
+- 180 seconds overall execution wall time.
 - 64 MiB QuickJS memory.
 - 256 KiB QuickJS stack.
 - 64 KiB source code.
 - 50 provider requests per execution.
 - 8 concurrent provider requests.
-- 1 MiB serialized provider response.
+- 1 MiB serialized provider response or invocation input.
 - 256 KiB normalized execution result, excluding attached image payloads.
 - 4 MiB of base64 image payloads attached as native images.
 - 64 MiB Worker old-generation V8 heap and constrained Worker stack.
 
 The result limit applies to the normalized aggregate so repeated small `console.log()` calls cannot bypass it. MCP image blocks and image resource blobs that the chat attaches as native image parts (at most 8 per result) count toward the image limit instead; further images stay JSON text and count as text. A request replays at most the newest 16 sandbox images from history; older payloads are dropped. Chat Completions adapters receive the images as a user message after the tool results, because their tool messages carry only text. Exceeding either limit rejects the execution with an error naming the bytes produced, and discards all of its output. JSON validation and byte limits are enforced at Worker and parent boundaries. Worker resource limits are defense in depth; QuickJS and the tool-provider boundary provide the primary guest isolation and authority control.
+
+Dependencies may supply partial `JavaScriptSandboxLimits` overrides; every resolved limit must be a positive finite number. Request-count and concurrency rejections carry code `SANDBOX_LIMIT_EXCEEDED`; individual request timeouts carry `PROVIDER_TIMEOUT`. Timed-out requests are aborted and late results are ignored, even if the provider ignores cancellation.

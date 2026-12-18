@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { encodingCases, encodingErrors } from './encoding.fixture';
 import {
   createQuickJsRuntime,
+  FatalQuickJsError,
   type PersistentQuickJsRuntime,
   type QuickJsExecutionOptions,
 } from './quickjs-runtime';
@@ -29,11 +30,75 @@ describe('QuickJS error ownership', () => {
       source,
       snapshot: { namespaces: [] },
       deadline: Date.now() + 5_000,
+      cpuTimeMs: 80,
       maximumOutputBytes: 262_144,
       maximumImageBytes: 4 * 1024 * 1024,
       request,
     });
   }
+
+  it('excludes asynchronous I/O waits from the CPU budget', async () => {
+    await expect(
+      execute(
+        'globalThis.saved = 42; await tools.search("slow"); return globalThis.saved',
+        async () => {
+          await new Promise((resolve) => setTimeout(resolve, 180));
+          return [];
+        },
+      ),
+    ).resolves.toBe(42);
+    await expect(execute('return globalThis.saved')).resolves.toBe(42);
+  });
+
+  it('accumulates CPU slices across asynchronous waits', async () => {
+    await expect(
+      execute(
+        `
+      for (let i = 0; i < 4; i++) {
+        const start = Date.now();
+        while (Date.now() - start < 30) {}
+        await tools.search("pause");
+      }
+    `,
+        async () => {
+          await new Promise((resolve) => setTimeout(resolve, 10));
+          return [];
+        },
+      ),
+    ).rejects.toThrow('JavaScript CPU time limit exceeded (80ms)');
+  });
+
+  it('interrupts synchronous CPU loops', async () => {
+    const started = performance.now();
+    await expect(execute('while (true) {}')).rejects.toThrow(
+      'JavaScript CPU time limit exceeded (80ms)',
+    );
+    expect(performance.now() - started).toBeLessThan(1500);
+  });
+
+  it.each(['', 'await Promise.resolve();'])(
+    'reports a caught fatal interrupt once and rejects its return (%s)',
+    async (prefix) => {
+      const onFatalLimit = vi.fn();
+      const execution = runtime.execute({
+        source: `${prefix} try { while (true) {} } catch {} return 'survived'`,
+        snapshot: { namespaces: [] },
+        deadline: Date.now() + 5000,
+        cpuTimeMs: 50,
+        maximumOutputBytes: 262_144,
+        maximumImageBytes: 4 * 1024 * 1024,
+        request: async () => null,
+        onFatalLimit,
+      });
+      await expect(execution).rejects.toThrow(
+        'JavaScript CPU time limit exceeded (50ms)',
+      );
+      expect(onFatalLimit).toHaveBeenCalledTimes(1);
+      const error = onFatalLimit.mock.calls[0]?.[0];
+      expect(error).toBeInstanceOf(FatalQuickJsError);
+      await expect(execution).rejects.toBe(error);
+    },
+  );
 
   it('preserves own __proto__ properties in provider results', async () => {
     const payload = JSON.parse('{"__proto__":{"polluted":true},"normal":1}');

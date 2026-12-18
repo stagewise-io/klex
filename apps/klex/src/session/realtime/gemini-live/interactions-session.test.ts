@@ -428,6 +428,39 @@ describe('GeminiLiveInteractionsSession', () => {
     expect(detached.close).toHaveBeenCalled();
   });
 
+  it('waits for a dropped socket to close and retries a refused completion', async () => {
+    const { sockets, socket, session } = await ready({ sockets: 3 });
+    socket.emit('error', new Error('reset'));
+    await session.close();
+    const detached = sockets[1]!;
+    expect(detached.listenerCount('open')).toBe(0);
+    socket.emit('close', 1006, Buffer.from(''));
+    expect(detached.listenerCount('open')).toBe(1);
+    detached.open();
+    detached.message({ event_type: 'error', error: { code: 409 } });
+    const retry = sockets[2]!;
+    await vi.waitFor(() => expect(retry.listenerCount('open')).toBe(1), {
+      timeout: 2_000,
+    });
+    retry.open();
+    retry.message({ event_type: 'interaction.connected' });
+    expect(retry.ofType('interaction.complete')).toHaveLength(1);
+  });
+
+  it('applies output backpressure to the replacement socket after a reconnect', async () => {
+    const { sockets, socket, controller } = await ready({ sockets: 2 });
+    streamAudio(socket, 1_000, 1_000);
+    expect(socket.pause).toHaveBeenCalledTimes(1);
+    socket.remoteClose(1006);
+    const replacement = sockets[1]!;
+    await vi.waitFor(() => expect(replacement.listenerCount('open')).toBe(1));
+    replacement.open();
+    replacement.message({ event_type: 'interaction.connected' });
+    streamAudio(replacement, 200, 2_000);
+    expect(replacement.pause).toHaveBeenCalledTimes(1);
+    controller.abort();
+  });
+
   it('emits final transcripts per stream and ignores interim deltas', async () => {
     const { socket, session, controller } = await ready();
     socket.message({

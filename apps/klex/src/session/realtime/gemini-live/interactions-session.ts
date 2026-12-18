@@ -55,6 +55,7 @@ export interface GeminiLiveInteractionsReconnectPolicy {
 }
 
 const OPEN = 1;
+const CLOSED = 3;
 const FRAME_BYTES = 960 * 2;
 /**
  * Duplex 1 streams continuous output, silence included, ahead of real time
@@ -108,6 +109,8 @@ const MAX_SEEN_CALLS = 4_096;
 /** How long a detached `interaction.complete` may take before it is abandoned. */
 const DETACHED_COMPLETE_TIMEOUT_MS = 5_000;
 const DETACHED_RELEASE_TIMEOUT_MS = 1_000;
+const DETACHED_COMPLETE_ATTEMPTS = 3;
+const DETACHED_COMPLETE_RETRY_MS = 500;
 const CANONICAL_BASE64 =
   /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
 /** Gateway refusals that a replacement connection would get too. */
@@ -184,6 +187,7 @@ export class GeminiLiveInteractionsSession implements RealtimeModelSession {
   private pendingOutputMs = 0;
   private outputPumping = false;
   private pausedSocket: GeminiRealtimeWebSocket | undefined;
+  private releasingSocket: GeminiRealtimeWebSocket | undefined;
   private pausedAt = 0;
   private pauseTimer: ReturnType<typeof setTimeout> | undefined;
   private intakeStalled = false;
@@ -738,6 +742,18 @@ export class GeminiLiveInteractionsSession implements RealtimeModelSession {
     );
   }
 
+  /** Closes a dropped socket, remembering it until it has finished closing. */
+  private releaseSocket(socket: GeminiRealtimeWebSocket | undefined): void {
+    if (!socket) return;
+    const closed = socket.readyState === CLOSED;
+    closeSocket(socket);
+    if (closed) return;
+    this.releasingSocket = socket;
+    socket.on('close', () => {
+      if (this.releasingSocket === socket) this.releasingSocket = undefined;
+    });
+  }
+
   private handleConnectionLoss(
     token: number,
     error: unknown,
@@ -750,7 +766,8 @@ export class GeminiLiveInteractionsSession implements RealtimeModelSession {
     this.videoInput?.connectionLost();
     clearTimeout(this.attemptTimer);
     this.attemptTimer = undefined;
-    closeSocket(this.socket);
+    this.resumeIntake();
+    this.releaseSocket(this.socket);
     this.socket = undefined;
     const reattachable =
       this.interactionId !== undefined &&
@@ -934,7 +951,7 @@ export class GeminiLiveInteractionsSession implements RealtimeModelSession {
    * Completes an interaction that has no ready connection, such as during a
    * reconnect outage, on a short-lived connection of its own.
    */
-  private completeDetached(): void {
+  private completeDetached(attempt = 1): void {
     const id = this.interactionId;
     if (id === undefined) return;
     let socket: GeminiRealtimeWebSocket;
@@ -948,9 +965,26 @@ export class GeminiLiveInteractionsSession implements RealtimeModelSession {
       () => closeSocket(socket),
       DETACHED_COMPLETE_TIMEOUT_MS,
     );
+    let connected = false;
+    let ended = false;
+    // Google keeps an interaction claimed briefly after its connection closes
+    // and refuses another attach meanwhile, so a refused attach is retried.
     const finish = () => {
+      if (ended) return;
+      ended = true;
       clearTimeout(timer);
       closeSocket(socket);
+      if (connected) return;
+      if (attempt < DETACHED_COMPLETE_ATTEMPTS)
+        setTimeout(
+          () => this.completeDetached(attempt + 1),
+          DETACHED_COMPLETE_RETRY_MS,
+        ).unref?.();
+      else
+        this.logger.warn(
+          { attempts: attempt },
+          'Gemini live could not complete interaction',
+        );
     };
     const send = (event: object) => {
       if (socket.readyState === OPEN) socket.send(JSON.stringify(event));
@@ -966,9 +1000,10 @@ export class GeminiLiveInteractionsSession implements RealtimeModelSession {
       } catch {
         return;
       }
-      if (type === 'interaction.connected')
+      if (type === 'interaction.connected') {
+        connected = true;
         send({ event_type: 'interaction.complete' });
-      else if (
+      } else if (
         type === 'interaction.completed' ||
         type === 'interaction.cancelled' ||
         type === 'error'
@@ -976,7 +1011,7 @@ export class GeminiLiveInteractionsSession implements RealtimeModelSession {
         finish();
     });
     socket.on('error', finish);
-    socket.on('close', () => clearTimeout(timer));
+    socket.on('close', finish);
   }
 
   private recordOutputSummary(): void {
@@ -1046,7 +1081,8 @@ export class GeminiLiveInteractionsSession implements RealtimeModelSession {
     const socket = this.socket;
     closeSocket(socket);
     this.socket = undefined;
-    if (completeDetached) this.completeAfterRelease(socket);
+    if (completeDetached)
+      this.completeAfterRelease(socket ?? this.releasingSocket);
     this.span.setAttribute('gemini_live.connections', this.connectionCount);
     if (closure.type === 'failed') {
       this.span.recordException(

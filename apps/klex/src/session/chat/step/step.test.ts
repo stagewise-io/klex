@@ -985,11 +985,19 @@ describe('Step — provisional step context', () => {
     ).toBe(allowed);
   });
 
-  it('allows an empty stop for reply-optional input despite persistent instinct context', async () => {
-    const committed: ExtendedUIMessage = {
+  it('allows an empty stop when marked instinct context follows reply-optional input', async () => {
+    const context: ExtendedUIMessage = {
       ...makeUserMessage('context'),
       metadata: { replyOptional: true },
     };
+    await createStep(makeDeps({ messages: [replyOptional(), context] })).run();
+    expect(
+      vi.mocked(createGenerationRunner).mock.calls[0]?.[0].allowEmptyStop,
+    ).toBe(true);
+  });
+
+  it('decides on an empty stop before this step commits instinct messages', async () => {
+    const committed = makeUserMessage('committed by instinct');
     const instinctRunner = {
       lastSummary: null,
       run: vi.fn(async () => ({
@@ -999,16 +1007,16 @@ describe('Step — provisional step context', () => {
         provisional: [],
         ephemeral: [],
         commit: (messages: ExtendedUIMessage[]) => {
-          messages.push(makeUserMessage('unmarked'));
+          messages.push(committed);
         },
       })),
     } as unknown as InstinctRunner;
     await createStep(
-      makeDeps({ messages: [replyOptional(), committed], instinctRunner }),
+      makeDeps({ messages: [replyOptional()], instinctRunner }),
     ).run();
-    expect(
-      vi.mocked(createGenerationRunner).mock.calls[0]?.[0].allowEmptyStop,
-    ).toBe(true);
+    const deps = vi.mocked(createGenerationRunner).mock.calls[0]?.[0];
+    expect(deps?.messages).toContain(committed);
+    expect(deps?.allowEmptyStop).toBe(true);
   });
 
   it('continues a compacted tool-heavy turn with its audio prompt and clock in the header', async () => {

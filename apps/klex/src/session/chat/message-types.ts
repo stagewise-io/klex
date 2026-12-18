@@ -17,6 +17,12 @@ export interface MessageProducer {
 export type UIMessageMetadata = {
   /** Set on assistant messages generated since replay scoping was added. */
   producer?: MessageProducer;
+  /**
+   * Set on synthetic user input that needs no reply, such as a todo
+   * reminder. When only such input follows the last assistant message, the
+   * model may end its turn without output.
+   */
+  replyOptional?: true;
 };
 
 /**

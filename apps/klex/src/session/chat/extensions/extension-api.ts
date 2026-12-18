@@ -415,6 +415,12 @@ export interface StepCompleteEvent {
    */
   modelFallbackOccurred: boolean;
   /**
+   * True when the fallback happened because the model stopped cleanly
+   * without output where an empty stop is not allowed. Re-sending the same
+   * input tends to get the same answer, so the turn retries only once.
+   */
+  unexpectedEmptyStop?: boolean;
+  /**
    * True when the provider rejected the request (4xx other than 401,
    * 403, 408, and 429), including rejections after partial content was
    * salvaged. No model fallback was performed. Extensions may drop

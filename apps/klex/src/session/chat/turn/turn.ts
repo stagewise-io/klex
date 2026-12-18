@@ -29,13 +29,21 @@ import { extractUsage } from '../utils/usage';
  */
 export const MAX_STEPS_WITHOUT_TODO_PROGRESS = 500;
 
+/**
+ * Consecutive unexpected empty stops after which the turn ends quietly. The
+ * first one is retried on the next model; walking every model would only
+ * repeat the same answer and fail the turn.
+ */
+export const MAX_CONSECUTIVE_EMPTY_STOPS = 2;
+
 /** Why a turn's step loop ended. Exposed for observability. */
 export type TurnStopReason =
   | 'completed'
   | 'failure_budget_exhausted'
   | 'todo_progress_stalled'
   | 'yielded'
-  | 'fatal';
+  | 'fatal'
+  | 'empty_response';
 
 export interface TurnDependencies {
   logger: ModuleLogger;
@@ -184,7 +192,7 @@ class TurnModule implements Turn {
     let totalStepCount = 0;
     let lastFailureWasRejection = false;
     let lastStepFailed = false;
-    let stopReason: TurnStopReason = 'completed';
+    let stopReason = 'completed' as TurnStopReason;
 
     try {
       await context.with(turnContext, async () => {
@@ -220,6 +228,7 @@ class TurnModule implements Turn {
         const failureBudget =
           Math.max(1, this.deps.fallbackManager.getChatModelCount()) + 1;
         let consecutiveFailedSteps = 0;
+        let consecutiveEmptyStops = 0;
         let rejectedSteps = 0;
 
         // Capture the fallback index at the start of the turn for
@@ -408,6 +417,23 @@ class TurnModule implements Turn {
             rejectedSteps = 0;
           }
 
+          consecutiveEmptyStops = stepResult.unexpectedEmptyStop
+            ? consecutiveEmptyStops + 1
+            : 0;
+          if (consecutiveEmptyStops >= MAX_CONSECUTIVE_EMPTY_STOPS) {
+            stopReason = 'empty_response';
+            markConsumed?.();
+            turnSpan.addEvent('turn.empty_response', {
+              'turn.steps': stepCount,
+              'turn.consecutiveEmptyStops': consecutiveEmptyStops,
+            });
+            this.deps.logger.warn(
+              { turnId: this.id, stepCount, consecutiveEmptyStops },
+              'Turn ended quietly: models stopped without producing any content',
+            );
+            break;
+          }
+
           if (stepFailed && consecutiveFailedSteps >= failureBudget) {
             stopReason = 'failure_budget_exhausted';
             turnSpan.addEvent('turn.failure_budget_exhausted', {
@@ -471,7 +497,10 @@ class TurnModule implements Turn {
       generationCause,
       fatalError,
       fatalErrorReason,
-      completeFailure: hadAnyFailure && (!hadAnySuccess || lastStepFailed),
+      completeFailure:
+        stopReason !== 'empty_response' &&
+        hadAnyFailure &&
+        (!hadAnySuccess || lastStepFailed),
       requestRejected: lastFailureWasRejection,
       stopReason,
       stepCount: totalStepCount,

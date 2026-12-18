@@ -951,6 +951,66 @@ describe('Step — provisional step context', () => {
     },
   );
 
+  const replyOptional = (): ExtendedUIMessage => ({
+    ...makeUserMessage('todos'),
+    metadata: { replyOptional: true },
+  });
+
+  it.each([
+    { name: 'reply-optional input', tail: [replyOptional()], allowed: true },
+    {
+      name: 'stacked reply-optional input',
+      tail: [replyOptional(), replyOptional()],
+      allowed: true,
+    },
+    {
+      name: 'reply-optional input after an answer',
+      tail: [makeUserMessage(), makeAssistantMessage(), replyOptional()],
+      allowed: true,
+    },
+    {
+      name: 'reply-optional input mixed with user input',
+      tail: [replyOptional(), makeUserMessage()],
+      allowed: false,
+    },
+    {
+      name: 'user input before reply-optional input',
+      tail: [makeUserMessage(), replyOptional()],
+      allowed: false,
+    },
+  ])('allows an empty stop for $name: $allowed', async ({ tail, allowed }) => {
+    await createStep(makeDeps({ messages: [...tail] })).run();
+    expect(
+      vi.mocked(createGenerationRunner).mock.calls[0]?.[0].allowEmptyStop,
+    ).toBe(allowed);
+  });
+
+  it('allows an empty stop for reply-optional input despite persistent instinct context', async () => {
+    const committed: ExtendedUIMessage = {
+      ...makeUserMessage('context'),
+      metadata: { replyOptional: true },
+    };
+    const instinctRunner = {
+      lastSummary: null,
+      run: vi.fn(async () => ({
+        status: 'ready',
+        summary: {},
+        persistent: [],
+        provisional: [],
+        ephemeral: [],
+        commit: (messages: ExtendedUIMessage[]) => {
+          messages.push(makeUserMessage('unmarked'));
+        },
+      })),
+    } as unknown as InstinctRunner;
+    await createStep(
+      makeDeps({ messages: [replyOptional(), committed], instinctRunner }),
+    ).run();
+    expect(
+      vi.mocked(createGenerationRunner).mock.calls[0]?.[0].allowEmptyStop,
+    ).toBe(true);
+  });
+
   it('continues a compacted tool-heavy turn with its audio prompt and clock in the header', async () => {
     const now = Math.floor(Date.now() / 1000);
     const old = makeUserMessage('previous turn');

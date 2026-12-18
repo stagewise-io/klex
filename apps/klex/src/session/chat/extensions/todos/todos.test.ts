@@ -565,6 +565,7 @@ describe('Todos extension', () => {
 
     expect(sendMessage).toHaveBeenCalledWith(
       expect.objectContaining({
+        metadata: { replyOptional: true },
         parts: [
           expect.objectContaining({
             type: 'data-todos',
@@ -697,6 +698,7 @@ describe('Todos extension', () => {
     expect(defaultSession.sendMessage).toHaveBeenCalledWith(
       expect.objectContaining({
         role: 'user',
+        metadata: { replyOptional: true },
         parts: [expect.objectContaining({ type: 'data-todos' })],
       }),
       SessionInboxUrgency.Default,
@@ -707,6 +709,64 @@ describe('Todos extension', () => {
     await replacementExt.onStart?.();
     expect(replacement.sendMessage).not.toHaveBeenCalled();
   });
+
+  it.each([
+    {
+      name: 'the same list is still unanswered',
+      change: false,
+      answered: false,
+      sends: false,
+    },
+    {
+      name: 'the list changed since',
+      change: true,
+      answered: false,
+      sends: true,
+    },
+    {
+      name: 'the list was answered',
+      change: false,
+      answered: true,
+      sends: true,
+    },
+  ])(
+    'startup trigger when $name: sends $sends',
+    async ({ change, answered, sends }) => {
+      const dataDirectory = mkdtempSync(join(tmpdir(), 'todos-ext-repeat-'));
+      const seed = createMockDeps([], dataDirectory);
+      const seedExt = todosExt.create(seed.deps);
+      const created = await callTool(seedExt, 'createTodo', {
+        description: 'Resume pending work',
+      });
+      const pending = {
+        id: 'previous-trigger',
+        role: 'user',
+        parts: [{ type: 'data-todos', data: { todos: created.todos } }],
+      } as unknown as ExtendedUIMessage;
+      const context = {
+        id: 'context',
+        role: 'user',
+        metadata: { replyOptional: true },
+        parts: [{ type: 'text', text: 'context' }],
+      } as ExtendedUIMessage;
+      const reply = {
+        id: 'reply',
+        role: 'assistant',
+        parts: [{ type: 'text', text: 'ok' }],
+      } as ExtendedUIMessage;
+      if (change) {
+        await callTool(seedExt, 'createTodo', { description: 'New work' });
+      }
+
+      const session = createMockDeps(
+        answered ? [pending, context, reply] : [pending, context],
+        dataDirectory,
+        DEFAULT_SESSION_ID,
+      );
+      await todosExt.create(session.deps).onStart?.();
+      expect(session.sendMessage).toHaveBeenCalledTimes(sends ? 1 : 0);
+    },
+  );
 
   it('does not trigger an ad-hoc session when persisted todos are open', async () => {
     const dataDirectory = mkdtempSync(join(tmpdir(), 'todos-ext-adhoc-'));

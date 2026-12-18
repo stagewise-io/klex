@@ -318,7 +318,12 @@ class InstinctRunnerModule implements InstinctRunner {
       if (parts.length > 0) {
         persistent.push({
           extensionIdentifier,
-          message: { id: randomUUID(), role: 'user', parts },
+          message: {
+            id: randomUUID(),
+            role: 'user',
+            metadata: { replyOptional: true },
+            parts,
+          },
         });
       }
       provisional.push(...operations.provisional);

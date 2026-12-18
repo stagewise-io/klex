@@ -27,6 +27,7 @@ import {
 import type { ToolCallInfo } from '../extensions/extension-api';
 import type { ExtendedUIMessage } from '../message-types';
 import type { AgentTools } from '../tools';
+import { EmptyStopError } from '../utils/empty-stop-error';
 import type { ModelFallbackManager } from '../utils/model-fallback-manager';
 import {
   extractMissingOpenAIItemId,
@@ -190,6 +191,7 @@ export class GenerationRunner {
     let fatalErrorReason: string | null = null;
     let generationFailed = false;
     let modelFallbackOccurred = false;
+    let unexpectedEmptyStop = false;
     let requestRejected = false;
     let salvagedRejection = false;
     let contextOverflow = false;
@@ -415,6 +417,8 @@ export class GenerationRunner {
           latestMessage,
           'exception',
         );
+        unexpectedEmptyStop =
+          outcome === 'fallback_new_step' && e instanceof EmptyStopError;
       } finally {
         watchdog.stop();
       }
@@ -550,6 +554,7 @@ export class GenerationRunner {
           : null,
       toolCalls,
       modelFallbackOccurred,
+      ...(unexpectedEmptyStop && { unexpectedEmptyStop: true }),
       requestRejected: salvagedRejection,
       ...(contextOverflow && { contextOverflow: true }),
     };

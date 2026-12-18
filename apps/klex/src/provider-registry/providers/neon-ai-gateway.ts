@@ -56,11 +56,11 @@ function headers(instance: ProviderInstance): Record<string, string> {
 }
 
 const isEvaluation = (id: string) =>
-  /^(?:databricks-)?(?:typesafeai-jev-|openjev-)/i.test(id);
+  /(?:^|\/)(?:typesafeai-jev-|openjev-)/i.test(unprefixed(id));
 const unprefixed = (id: string) => id.replace(/^databricks-/i, '');
 
 function metadata(modelId: string): ProviderModelMetadata | undefined {
-  const id = unprefixed(modelId);
+  const id = unprefixed(modelId).replace(/^[^/]+\//, '');
   if (isEvaluation(id)) {
     const jev = /^typesafeai-jev-(\d+)-(\d+)(?:-0)?$/i.exec(id);
     return {
@@ -73,8 +73,8 @@ function metadata(modelId: string): ProviderModelMetadata | undefined {
       provenance: [{ source: 'provider-exact' }],
     };
   }
-  if (/^claude-/i.test(id)) return resolveAnthropicModelMetadata(id);
-  if (/^gemini-/i.test(id)) return resolveGoogleModelMetadata(id);
+  if (/^claude(?:[-.]|$)/i.test(id)) return resolveAnthropicModelMetadata(id);
+  if (/^gemini(?:[-.]|$)/i.test(id)) return resolveGoogleModelMetadata(id);
   return resolveOpenAiModelMetadata(id) ?? resolveCatalogMetadata(id, [], id);
 }
 
@@ -104,7 +104,7 @@ export const neonAiGatewayProviderDefinition = {
     const apiKey = requiredSetting(instance, 'apiKey');
     const requestHeaders = headers(instance);
     const id = unprefixed(modelId);
-    if (/^claude-/i.test(id))
+    if (/(?:^|\/)claude(?:[-.]|$)/i.test(id))
       return withPromptCaching(
         createAnthropic({
           baseURL: `${root}/anthropic/v1`,
@@ -115,13 +115,20 @@ export const neonAiGatewayProviderDefinition = {
         'anthropic',
         ['neon-ai-gateway'],
       );
-    if (/^(?:gpt-(?!oss-|audio-)|chatgpt-|o[134](?:-|$))/i.test(id))
+    if (
+      /(?:^|\/)(?:gpt-(?!3\.5|oss-|audio-)|chatgpt-|o[134](?:-|$)|codex-)/i.test(
+        id,
+      )
+    )
       return createOpenAI({
         baseURL: `${root}/openai/v1`,
         apiKey,
         headers: requestHeaders,
       }).responses(modelId);
-    if (/^gemini-/i.test(id) && !/^gemini-4-hydrogen$/i.test(id))
+    if (
+      /(?:^|\/)gemini(?:[-.]|$)/i.test(id) &&
+      !/(?:^|\/)gemini-4-hydrogen$/i.test(id)
+    )
       return withRemoteInputMapping(
         createGoogle({
           baseURL: `${root}/gemini/v1beta`,

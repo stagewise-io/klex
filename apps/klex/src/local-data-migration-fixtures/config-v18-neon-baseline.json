@@ -3,10 +3,11 @@
     "store": "config",
     "schemaVersion": 18,
     "compatibilityVersion": 8,
-    "minimumKlexVersion": "0.50.1",
-    "writtenByKlexVersion": "0.50.1"
+    "minimumKlexVersion": "0.51.0",
+    "writtenByKlexVersion": "0.51.0"
   },
   "configVersion": 2,
+  "aiDisclosure": true,
   "officialName": "Frozen Upgrade Agent",
   "timezone": "UTC",
   "providers": {
@@ -20,23 +21,18 @@
           "kind": "text-to-speech"
         }
       }
-    },
-    "neon": {
-      "type": "neon-ai-gateway",
-      "settings": {
-        "apiKey": "${env:NEON_API_KEY}",
-        "baseUrl": "${env:NEON_URL}",
-        "headers": {
-          "X-Tenant": "${env:TENANT}"
-        }
-      }
     }
   },
   "modelSelection": {
     "chat": [
       {
-        "providerId": "neon",
-        "modelId": "claude-sonnet-4-6"
+        "providerId": "primary",
+        "modelId": "gpt-4.1",
+        "providerOptions": {
+          "openai": {
+            "reasoningEffort": "high"
+          }
+        }
       }
     ],
     "compaction": [],

@@ -98,6 +98,16 @@ describe('Neon AI Gateway', () => {
   it.each([
     ['claude-sonnet-4-6', '/anthropic/v1/messages', 'anthropic.messages'],
     [
+      'anthropic/claude-sonnet-4-5',
+      '/anthropic/v1/messages',
+      'anthropic.messages',
+    ],
+    [
+      'databricks-anthropic/claude-sonnet-4-5',
+      '/anthropic/v1/messages',
+      'anthropic.messages',
+    ],
+    [
       'databricks-claude-sonnet-4-6',
       '/anthropic/v1/messages',
       'anthropic.messages',
@@ -107,6 +117,10 @@ describe('Neon AI Gateway', () => {
       'gpt-5-5-pro',
       'gpt-5-4-mini',
       'gpt-5.4',
+      'openai/gpt-5.4',
+      'databricks-openai/gpt-5.4',
+      'codex-mini-latest',
+      'openai/codex-mini-latest',
       'gpt-5.4-pro',
       'gpt-5.3-codex',
       'gpt-6-custom',
@@ -123,6 +137,9 @@ describe('Neon AI Gateway', () => {
     ],
     ...[
       'gemini-4-hydrogen',
+      'google/gemini-4-hydrogen',
+      'gpt-3.5-turbo',
+      'openai/gpt-3.5-turbo',
       'gpt-oss-120b',
       'gpt-oss-20b',
       'gpt-audio-mini',
@@ -134,6 +151,13 @@ describe('Neon AI Gateway', () => {
       'deepseek-v3',
       'custom',
     ].map((id) => [id, '/v1/chat/completions', 'openai.chat']),
+    ...['google/gemini-2.5-pro', 'databricks-google/gemini-2.5-pro'].map(
+      (id) => [
+        id,
+        `/gemini/v1beta/${id}:generateContent`,
+        'google.generative-ai',
+      ],
+    ),
   ])(
     'sends %s to its native dialect with bearer authentication',
     async (id, path, sdk) => {
@@ -209,6 +233,8 @@ describe('Neon AI Gateway', () => {
     'openjev-qwen35-4b',
     'databricks-typesafeai-jev-custom',
     'databricks-openjev-custom',
+    'typesafe/typesafeai-jev-1-14-0',
+    'databricks-typesafe/openjev-qwen35-4b',
   ])('rejects evaluation-only %s as language', (id) => {
     expect(() => provider.createLanguageModel(instance, id)).toThrow(
       'Evaluation-only model cannot generate language',
@@ -244,6 +270,23 @@ describe('Neon AI Gateway', () => {
       expect(provider.resolveModelMetadata(`databricks-${id}`)).toEqual(
         provider.resolveModelMetadata(id),
       );
+  });
+
+  it.each([
+    ['anthropic', 'claude-sonnet-4-5'],
+    ['openai', 'gpt-5.4'],
+    ['google', 'gemini-2.5-pro'],
+    ['google', 'gemini-4-hydrogen'],
+    ['openai', 'gpt-3.5-turbo'],
+    ['typesafe', 'typesafeai-jev-1-14-0'],
+    ['typesafe', 'openjev-qwen35-4b'],
+  ])('resolves %s/%s metadata without the vendor prefix', (vendor, id) => {
+    const expected = provider.resolveModelMetadata(id);
+    expect(expected).toBeDefined();
+    expect(provider.resolveModelMetadata(`${vendor}/${id}`)).toEqual(expected);
+    expect(provider.resolveModelMetadata(`databricks-${vendor}/${id}`)).toEqual(
+      expected,
+    );
   });
 
   it('discovers enabled language and evaluation models, metadata and modalities', async () => {

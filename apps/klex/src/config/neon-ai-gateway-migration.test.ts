@@ -7,8 +7,8 @@ import { afterEach, expect, it } from 'vitest';
 import type { RootLogger } from '@stagewise/logger';
 
 import { createLocalData } from '@/local-data';
-import { configV17Schema } from '@/local-data-migrations/config/v17-to-v18/v17';
-import { configV18Schema } from '@/local-data-migrations/config/v17-to-v18/v18';
+import { configV18Schema } from '@/local-data-migrations/config/v18-to-v19/v18';
+import { configV19Schema } from '@/local-data-migrations/config/v18-to-v19/v19';
 
 import { createConfig } from './config';
 import { CONFIG_STORE_DEFINITION } from './storage-definition';
@@ -38,7 +38,7 @@ async function setup(bytes: string) {
     const localData = createLocalData({
       logging,
       dataDirectory: directory,
-      klexVersion: '0.50.1',
+      klexVersion: '0.52.0',
       stores: [store],
     });
     try {
@@ -50,10 +50,15 @@ async function setup(bytes: string) {
   return { directory, path, start };
 }
 
-it('migrates the frozen v17 payload unchanged through startup, and is idempotent', async () => {
-  const original = JSON.parse(await fixture('config-v17-neon-baseline'));
+it('migrates the frozen v18 payload unchanged through startup, and is idempotent', async () => {
+  expect(CONFIG_STORE_DEFINITION).toMatchObject({
+    schemaVersion: 19,
+    compatibilityVersion: 8,
+    minimumKlexVersion: '0.52.0',
+  });
+  const original = JSON.parse(await fixture('config-v18-neon-baseline'));
   const { _klex: _metadata, ...payload } = original;
-  configV17Schema.parse(payload);
+  configV18Schema.parse(payload);
   const { directory, path, start } = await setup(JSON.stringify(original));
   await start();
   const bytes = await readFile(path, 'utf8');
@@ -62,9 +67,9 @@ it('migrates the frozen v17 payload unchanged through startup, and is idempotent
     ...original,
     _klex: {
       ...original._klex,
-      schemaVersion: CONFIG_STORE_DEFINITION.schemaVersion,
-      minimumKlexVersion: CONFIG_STORE_DEFINITION.minimumKlexVersion,
-      writtenByKlexVersion: '0.50.1',
+      schemaVersion: 19,
+      minimumKlexVersion: '0.52.0',
+      writtenByKlexVersion: '0.52.0',
     },
   });
   const before = (await stat(path)).mtimeMs;
@@ -77,6 +82,7 @@ it('migrates the frozen v17 payload unchanged through startup, and is idempotent
     env: { PRIMARY_API_KEY: 'synthetic' },
   });
   await config.start();
+  expect(config.get().aiDisclosure).toBe(true);
   expect(config.get().modelSelection.chat[0]?.providerOptions).toEqual(
     original.modelSelection.chat[0].providerOptions,
   );
@@ -85,24 +91,24 @@ it('migrates the frozen v17 payload unchanged through startup, and is idempotent
   await expect(
     start({
       ...CONFIG_STORE_DEFINITION,
-      schemaVersion: 17,
+      schemaVersion: 18,
       versions: CONFIG_STORE_DEFINITION.versions.filter(
-        ({ version }) => version <= 17,
+        ({ version }) => version <= 18,
       ),
       migrations: CONFIG_STORE_DEFINITION.migrations.filter(
-        ({ to }) => to <= 17,
+        ({ to }) => to <= 18,
       ),
     }),
   ).rejects.toThrow();
   expect(await readFile(path, 'utf8')).toBe(beforeOlderReader);
 });
 
-it('loads the frozen v18 Neon config with environment references and selections intact', async () => {
-  const bytes = await fixture('config-v18-neon');
+it('loads the frozen v19 Neon config with environment references and selections intact', async () => {
+  const bytes = await fixture('config-v19-neon');
   const parsed = JSON.parse(bytes);
   const { _klex: _metadata, ...payload } = parsed;
-  configV18Schema.parse(payload);
-  expect(() => configV17Schema.parse(payload)).toThrow();
+  configV19Schema.parse(payload);
+  expect(() => configV18Schema.parse(payload)).toThrow();
   const { directory, path, start } = await setup(bytes);
   await start();
   const config = createConfig({
@@ -126,21 +132,21 @@ it('loads the frozen v18 Neon config with environment references and selections 
     disableDiagnosticsAccess: false,
     _klex: {
       ...parsed._klex,
-      schemaVersion: CONFIG_STORE_DEFINITION.schemaVersion,
-      minimumKlexVersion: CONFIG_STORE_DEFINITION.minimumKlexVersion,
+      schemaVersion: 19,
+      minimumKlexVersion: '0.52.0',
       writtenByKlexVersion: stored._klex.writtenByKlexVersion,
     },
   });
 });
 
-it('restores failed v17 migration bytes and retries cleanly', async () => {
-  const bytes = await fixture('config-v17-neon-baseline');
+it('restores failed v18 migration bytes and retries cleanly', async () => {
+  const bytes = await fixture('config-v18-neon-baseline');
   const { path, start } = await setup(bytes);
   await expect(
     start({
       ...CONFIG_STORE_DEFINITION,
       migrations: CONFIG_STORE_DEFINITION.migrations.map((step) =>
-        step.from === 17
+        step.from === 18
           ? {
               ...step,
               up: () => {
@@ -153,17 +159,14 @@ it('restores failed v17 migration bytes and retries cleanly', async () => {
   ).rejects.toThrow(/restored/);
   expect(await readFile(path, 'utf8')).toBe(bytes);
   await start();
-  expect(JSON.parse(await readFile(path, 'utf8'))._klex.schemaVersion).toBe(
-    CONFIG_STORE_DEFINITION.schemaVersion,
-  );
+  expect(JSON.parse(await readFile(path, 'utf8'))._klex.schemaVersion).toBe(19);
 });
 
 it.each(['invalid', 'newer'])(
   'rejects %s config without mutation',
   async (kind) => {
-    const value = JSON.parse(await fixture('config-v17-neon-baseline'));
-    if (kind === 'newer')
-      value._klex.schemaVersion = CONFIG_STORE_DEFINITION.schemaVersion + 1;
+    const value = JSON.parse(await fixture('config-v18-neon-baseline'));
+    if (kind === 'newer') value._klex.schemaVersion = 20;
     else value.providers.primary.settings.apiKey = 42;
     const bytes = JSON.stringify(value);
     const { path, start } = await setup(bytes);

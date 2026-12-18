@@ -2,6 +2,33 @@
 
 All notable Klex changes are documented here.
 
+## 0.52.0 (2026-12-18)
+
+### Features
+
+- add gpt-live-1.2 with WebRTC camera and screen video (cdc8a77)
+- report Fola as the default voice for Gemini Live 1 and Duplex 1 (01c7f41)
+- run Gemini Live Duplex 1 on the Live Interactions API (126d735)
+- support Gemini Live 1 realtime voice (55a5841)
+
+### Bug Fixes
+
+- keep GPT-Live silence sample-contiguous across stalls (a397c09)
+- keep GPT-Live RTP time across silence stalls (852a53c)
+- pace GPT-Live silence on the RTP clock and catch every media failure (9ae7d95)
+- keep GPT-Live WebRTC audio flowing and tighten media fallback (9cf25d5)
+- let todo triggers end silently and stop empty stops from failing turns (916cd04)
+- reset Duplex intake pause and wait for the dropped socket on reconnect (63ae40d)
+- bound Gemini Live Duplex output playout near 250 ms (bb34e86)
+- wait for a pending reconnect to close before detached completion (dd91c69)
+- harden the Gemini Live Interactions session (a79beb6)
+
+### Other Changes
+
+- assert empty-stop decision precedes instinct commit (8d3a5b3)
+- finish the retried detached completion (a3bdd8b)
+- scope the Live Interactions completion guarantee (c3e0830)
+
 ## 0.51.0 (2026-12-18)
 
 ### Features

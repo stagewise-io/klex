@@ -74,6 +74,9 @@ export interface GeminiRealtimeWebSocket {
   send(data: string): void;
   close(): void;
   terminate(): void;
+  /** Stops reading; events already received may still be emitted. */
+  pause?(): void;
+  resume?(): void;
 }
 
 export type GeminiRealtimeWebSocketConnector = (

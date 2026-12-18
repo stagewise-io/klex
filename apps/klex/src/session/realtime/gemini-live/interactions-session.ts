@@ -10,11 +10,9 @@ import type {
   AudioSource,
   RealtimeEndpointClosure,
 } from '@/media-transport';
-import {
-  BoundedAsyncQueue,
-  QueueWriteCancelledError,
-} from '@/media-transport/async-queue';
+import { BoundedAsyncQueue } from '@/media-transport/async-queue';
 import { createPcmAudioMixer } from '@/media-transport/pcm-audio-mixer';
+import { createPcmAudioPlayoutBuffer } from '@/media-transport/pcm-audio-playout-buffer';
 import { createPcmResampler } from '@/media-transport/pcm-resampler';
 import { googleInputSchema } from '@/provider-registry/google-input-schema';
 import { recallAnswerText } from '@/session/chat/extensions/memory/recall';
@@ -58,6 +56,35 @@ export interface GeminiLiveInteractionsReconnectPolicy {
 
 const OPEN = 1;
 const FRAME_BYTES = 960 * 2;
+/**
+ * Duplex 1 streams continuous output, silence included, ahead of real time
+ * and sends no `output.interrupted`, so a barge-in is only heard once the
+ * audio already queued here has played. Google asks for about 250 ms of
+ * client buffering: the queue here (at most 160 ms) plus the lead handed to
+ * LiveKit's publish queue (60 ms) and the one frame in flight stay within it.
+ * Silence above target is dropped, so latency falls back after a burst or a
+ * stalled sink instead of ratcheting up.
+ */
+export const GEMINI_LIVE_INTERACTIONS_OUTPUT_PLAYOUT = {
+  targetBufferMs: 100,
+  maxBufferMs: 160,
+  trimSilenceHeadroomMs: 20,
+  padSilenceBelowMs: 60,
+  underrunBackoff: { stepMs: 40, maxMs: 40, decayAfterMs: 300_000 },
+  leadMs: 60,
+} as const;
+/** Bytes per millisecond of 24 kHz PCM16 output. */
+const OUTPUT_BYTES_PER_MS = 48;
+/**
+ * Output waiting for the playout buffer while the socket is paused. Only
+ * reached when the sink stops pulling; the oldest audio is dropped past it.
+ */
+const MAX_PENDING_OUTPUT_MS = 1_000;
+/**
+ * Longest the socket stays paused for a full playout buffer. Past it the sink
+ * is stalled, so reading resumes to keep tool calls and transcripts moving.
+ */
+const MAX_INTAKE_PAUSE_MS = 2_000;
 const STARTUP_TIMEOUT_MS = 10_000;
 const DEFAULT_RECONNECT_POLICY: GeminiLiveInteractionsReconnectPolicy = {
   maxAttempts: 5,
@@ -114,7 +141,14 @@ type WireEvent = Record<string, unknown> & { readonly event_type: string };
  * is where they surface.
  */
 export class GeminiLiveInteractionsSession implements RealtimeModelSession {
-  private readonly outputQueue = new BoundedAsyncQueue<AudioFrame>(1);
+  private readonly outputPlayout = createPcmAudioPlayoutBuffer({
+    ...GEMINI_LIVE_INTERACTIONS_OUTPUT_PLAYOUT,
+    onEvent: (event) => {
+      if (event.type !== 'frame') return;
+      const depthMs = event.bufferedDurationMs + this.pendingOutputMs;
+      if (depthMs > this.maxOutputDepthMs) this.maxOutputDepthMs = depthMs;
+    },
+  });
   private readonly eventQueue = new BoundedAsyncQueue<RealtimeModelEvent>(32);
   private readonly closure = deferred<RealtimeEndpointClosure>();
   private readonly ready = deferred<void>();
@@ -146,7 +180,17 @@ export class GeminiLiveInteractionsSession implements RealtimeModelSession {
   private droppedAudioChunks = 0;
   private lastProviderError: string | undefined;
   private outputBuffer = new Uint8Array(0);
-  private outputWork = Promise.resolve();
+  private pendingOutput: Uint8Array[] = [];
+  private pendingOutputMs = 0;
+  private outputPumping = false;
+  private pausedSocket: GeminiRealtimeWebSocket | undefined;
+  private pausedAt = 0;
+  private pauseTimer: ReturnType<typeof setTimeout> | undefined;
+  private intakeStalled = false;
+  private outputPauses = 0;
+  private outputPausedMs = 0;
+  private droppedOutputMs = 0;
+  private maxOutputDepthMs = 0;
   private sequence = 0;
   private timestampUs = 0;
   private generation = 0;
@@ -157,7 +201,7 @@ export class GeminiLiveInteractionsSession implements RealtimeModelSession {
   readonly audioInputs = {
     attach: (source: AudioSource) => this.attachSource(source),
   };
-  readonly audioOutput = this.outputQueue;
+  readonly audioOutput = this.outputPlayout.audioOutput;
   readonly videoInput: GeminiLiveVideoInput | undefined;
   readonly events = this.eventQueue;
   readonly closed = this.closure.promise;
@@ -200,6 +244,15 @@ export class GeminiLiveInteractionsSession implements RealtimeModelSession {
     monitorRealtimeAudio({
       provider: 'gemini',
       mixer: this.inputMixer,
+      playout: {
+        stats: () => {
+          const stats = this.outputPlayout.stats();
+          return {
+            ...stats,
+            bufferedDurationMs: stats.bufferedDurationMs + this.pendingOutputMs,
+          };
+        },
+      },
       until: this.closed,
     });
     this.startupTimer = setTimeout(
@@ -551,10 +604,69 @@ export class GeminiLiveInteractionsSession implements RealtimeModelSession {
       this.fail(new Error('Gemini live audio delta contains invalid PCM16'));
       return;
     }
-    const generation = this.generation;
-    this.outputWork = this.outputWork
-      .then(() => this.emitAudio(decoded, generation))
-      .catch((error: unknown) => this.fail(error));
+    this.pendingOutput.push(decoded);
+    this.pendingOutputMs += decoded.byteLength / OUTPUT_BYTES_PER_MS;
+    while (
+      this.pendingOutputMs > MAX_PENDING_OUTPUT_MS &&
+      this.pendingOutput.length > 1
+    ) {
+      const dropped = this.pendingOutput.shift() as Uint8Array;
+      const droppedMs = dropped.byteLength / OUTPUT_BYTES_PER_MS;
+      this.pendingOutputMs -= droppedMs;
+      this.droppedOutputMs += droppedMs;
+    }
+    if (this.outputPumping) this.pauseIntake();
+    else void this.pumpOutput();
+  }
+
+  /** Moves received audio into the playout buffer at the pace it drains. */
+  private async pumpOutput(): Promise<void> {
+    this.outputPumping = true;
+    try {
+      while (!this.settled) {
+        const data = this.pendingOutput.shift();
+        if (data === undefined) break;
+        this.pendingOutputMs -= data.byteLength / OUTPUT_BYTES_PER_MS;
+        await this.emitAudio(data, this.generation);
+      }
+    } catch (error) {
+      this.fail(error);
+    } finally {
+      this.outputPumping = false;
+      this.intakeStalled = false;
+      this.resumeIntake();
+    }
+  }
+
+  /**
+   * The playout buffer is full: stop reading so Google's lead stays on its
+   * side of the connection instead of queueing here as stale audio.
+   */
+  private pauseIntake(): void {
+    const socket = this.socket;
+    if (this.pausedSocket || this.intakeStalled || !socket?.pause) return;
+    socket.pause();
+    this.pausedSocket = socket;
+    this.pausedAt = Date.now();
+    this.outputPauses += 1;
+    this.pauseTimer = setTimeout(() => {
+      this.intakeStalled = true;
+      this.logger.warn(
+        { pausedMs: MAX_INTAKE_PAUSE_MS },
+        'Gemini live output sink stalled; resuming intake',
+      );
+      this.resumeIntake();
+    }, MAX_INTAKE_PAUSE_MS);
+  }
+
+  private resumeIntake(): void {
+    const socket = this.pausedSocket;
+    if (socket === undefined) return;
+    clearTimeout(this.pauseTimer);
+    this.pauseTimer = undefined;
+    this.pausedSocket = undefined;
+    this.outputPausedMs += Date.now() - this.pausedAt;
+    socket.resume?.();
   }
 
   private handleFunctionCall(event: WireEvent): void {
@@ -752,7 +864,7 @@ export class GeminiLiveInteractionsSession implements RealtimeModelSession {
       if (generation !== this.generation || this.settled) return;
       const frameData = combined.slice(offset, offset + FRAME_BYTES);
       try {
-        await this.outputQueue.push({
+        await this.outputPlayout.write({
           encoding: 'pcm-s16le',
           sampleRateHz: 48_000,
           channels: 1,
@@ -761,7 +873,7 @@ export class GeminiLiveInteractionsSession implements RealtimeModelSession {
           data: frameData,
         });
       } catch (error) {
-        if (error instanceof QueueWriteCancelledError) return;
+        if (this.settled) return;
         throw error;
       }
       this.timestampUs += 20_000;
@@ -775,7 +887,9 @@ export class GeminiLiveInteractionsSession implements RealtimeModelSession {
     this.generation += 1;
     this.outputBuffer = new Uint8Array(0);
     this.outputResampler.reset();
-    this.outputQueue.clear({ discardPendingWriters: true });
+    this.pendingOutput = [];
+    this.pendingOutputMs = 0;
+    this.outputPlayout.reset();
   }
 
   private readonly handleAbort = (): void =>
@@ -865,6 +979,21 @@ export class GeminiLiveInteractionsSession implements RealtimeModelSession {
     socket.on('close', () => clearTimeout(timer));
   }
 
+  private recordOutputSummary(): void {
+    const stats = this.outputPlayout.stats();
+    const summary = {
+      max_depth_ms: Math.round(this.maxOutputDepthMs),
+      intake_pauses: this.outputPauses,
+      intake_paused_ms: this.outputPausedMs,
+      dropped_ms: Math.round(this.droppedOutputMs),
+      trimmed_silence_ms: stats.trimmedSilenceCount * 20,
+      underruns: stats.underrunCount,
+    };
+    this.logger.info({ output: summary }, 'Gemini live output playout summary');
+    for (const [key, value] of Object.entries(summary))
+      this.span.setAttribute(`gemini_live.output.${key}`, value);
+  }
+
   private resolveReady(): void {
     if (this.readySettled) return;
     this.readySettled = true;
@@ -904,9 +1033,13 @@ export class GeminiLiveInteractionsSession implements RealtimeModelSession {
           : new Error('Gemini live setup cancelled'),
       );
     }
-    this.outputQueue.close(
-      closure.type === 'failed' ? closure.error : undefined,
+    this.pendingOutput = [];
+    this.pendingOutputMs = 0;
+    this.resumeIntake();
+    void this.outputPlayout.close(
+      closure.type === 'failed' ? { error: closure.error } : {},
     );
+    this.recordOutputSummary();
     this.eventQueue.close(
       closure.type === 'failed' ? closure.error : undefined,
     );

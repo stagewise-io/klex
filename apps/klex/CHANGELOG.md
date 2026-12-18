@@ -2,6 +2,51 @@
 
 All notable Klex changes are documented here.
 
+## 0.51.0 (2026-12-18)
+
+### Features
+
+- add opt-in per-bot AI disclosure toggle (85e8c05)
+- batch voice transcripts into one open message per call (595e1c1)
+- align learned skill prompts with problem and outcome context (2fc0a49)
+
+### Bug Fixes
+
+- keep Gemini resumes, reasoning leaks and segment joins out of voice transcripts (7b4fd61)
+- use real timezone abbreviations instead of initials (74746b3)
+- answer MCP config errors by error code, not by route (4be02aa)
+- record voice observations until the attachment is released (5411c2d)
+- log resumed installs and state update limits precisely in docs (8e57d8c)
+- address review findings on update holds and macOS scan (4ed1dd3)
+- prune old installs and hold updates during calls and on full disks (6a33461)
+- pair history references in both directions when comparing (742ef17)
+- compare non-plain history values by structured serialization (b39f0bf)
+- compare history snapshots by structured-clone semantics (7492f24)
+- copy history messages holding non-plain values instead of comparing them (0846e0a)
+- bound memory caches and keep non-plain history values exact (1f2b936)
+- treat null-prototype history objects as plain when comparing snapshots (d091164)
+- address review findings on bounded log output (3ca2eb1)
+- bound console and diagnostics log output so it never blocks (9008a45)
+- count each discarded Gemini frame once and copy kept trimmed audio (2812eef)
+- trim caller silence only while a single source is attached (c99cda4)
+- keep silence trimming active at the mixer memory bound (622afba)
+- keep caller speech through event-loop stalls in realtime calls (5b6ac4c)
+
+### Other Changes
+
+- give the all-zone timezone checks a longer timeout (494a4b8)
+- cover timezone abbreviations in winter and without a CLDR name (e81a559)
+- cover MCP route answers for every config error code (e63865e)
+- skip skill rule edits in the memory fixture when it has no skills (d2ce7af)
+- make memory annotation incremental in message count (a722e02)
+- record a golden memory loading scenario with voice fragments, rule changes and idle, and benchmark a long voice call (7e9e6a4)
+- skip re-hashing unchanged messages in history sync (c0d9dba)
+- fix CI for update deferral mock and multi-call sleep holder (983fab9)
+- make per-step memory loading and history preparation incremental (3d79b60)
+- pin rendered memory context on a realistic session and add a step benchmark (73a2637)
+- note which realtime adapters record audio span events (b2292f8)
+- give OpenAI realtime test loggers an info method (75e323e)
+
 ## 0.50.0 (2026-12-15)
 
 ### Features

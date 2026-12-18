@@ -66,11 +66,11 @@ const MAX_ERROR_BODY_BYTES = 16_384;
 const ICE_GATHERING_TIMEOUT_MS = 2_000;
 const MEDIA_CONNECT_TIMEOUT_MS = 5_000;
 // Klex Cloud closes a WebRTC session whose caller audio stops reaching OpenAI
-// for 20 s, so silence fills any gap in the mixed input on the RTP clock.
+// for 20 s, so silence fills any gap in the mixed input at the frame rate.
 const SILENCE_FILL_AFTER_MS = 100;
 const SILENCE_FILL_INTERVAL_MS = 20;
 // A stalled event loop resumes the silence clock instead of bursting.
-const SILENCE_MAX_CATCH_UP_FRAMES = 10;
+const SILENCE_MAX_CATCH_UP_FRAMES = 3;
 const MAX_REASON_CHARACTERS = 300;
 /** Media never connected; the session does not retry WebRTC after this. */
 export const GPT_LIVE_MEDIA_UNREACHABLE_CLOSE_CODE = 4900;
@@ -274,19 +274,11 @@ export class GPTLiveWebRTCConnection
       if (!encoder || this.readyState !== OPEN) return;
       const now = performance.now();
       if (now - this.lastInputAt < SILENCE_FILL_AFTER_MS) return;
-      // The gap since the last input frame is filled too, so RTP time keeps
-      // pace with wall time.
-      let cursor = this.silenceCursor ?? this.lastInputAt;
-      if (now - cursor > SILENCE_MAX_CATCH_UP_FRAMES * OPUS_FRAME_MS) {
-        // Skipped frames still advance RTP time, leaving a gap the receiver
-        // conceals instead of a clock that lags wall time.
-        const skipped = Math.floor(
-          (now - OPUS_FRAME_MS - cursor) / OPUS_FRAME_MS,
-        );
-        this.audioTimestamp =
-          (this.audioTimestamp + skipped * OPUS_FRAME_SAMPLES) >>> 0;
-        cursor += skipped * OPUS_FRAME_MS;
-      }
+      // RTP time counts samples, as for speech: silence continues from now
+      // and never backfills or skips a stall, which buffered input may cover.
+      let cursor = this.silenceCursor ?? now - OPUS_FRAME_MS;
+      if (now - cursor > SILENCE_MAX_CATCH_UP_FRAMES * OPUS_FRAME_MS)
+        cursor = now - OPUS_FRAME_MS;
       while (cursor + OPUS_FRAME_MS <= now) {
         // Opus frames depend on encoder state, so each one is encoded fresh.
         this.writeOpus(encoder.encode(silence, OPUS_FRAME_SAMPLES));

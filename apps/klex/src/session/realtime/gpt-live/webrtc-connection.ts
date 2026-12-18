@@ -277,8 +277,16 @@ export class GPTLiveWebRTCConnection
       // The gap since the last input frame is filled too, so RTP time keeps
       // pace with wall time.
       let cursor = this.silenceCursor ?? this.lastInputAt;
-      if (now - cursor > SILENCE_MAX_CATCH_UP_FRAMES * OPUS_FRAME_MS)
-        cursor = now - OPUS_FRAME_MS;
+      if (now - cursor > SILENCE_MAX_CATCH_UP_FRAMES * OPUS_FRAME_MS) {
+        // Skipped frames still advance RTP time, leaving a gap the receiver
+        // conceals instead of a clock that lags wall time.
+        const skipped = Math.floor(
+          (now - OPUS_FRAME_MS - cursor) / OPUS_FRAME_MS,
+        );
+        this.audioTimestamp =
+          (this.audioTimestamp + skipped * OPUS_FRAME_SAMPLES) >>> 0;
+        cursor += skipped * OPUS_FRAME_MS;
+      }
       while (cursor + OPUS_FRAME_MS <= now) {
         // Opus frames depend on encoder state, so each one is encoded fresh.
         this.writeOpus(encoder.encode(silence, OPUS_FRAME_SAMPLES));

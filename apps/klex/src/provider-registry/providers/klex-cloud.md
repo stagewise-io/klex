@@ -60,7 +60,7 @@ which reads provider options from `providerOptions.google`, not the
 | `chat-completions` | `createOpenAICompatible` | `POST {baseUrl}/chat/completions` |
 | `anthropic-messages` | `createAnthropic({ authToken })` with prompt caching | `POST {baseUrl}/messages` |
 | `google-generative` | `createGoogle` with remote-input mapping, as the `google-generative` type | `POST {baseUrl}/models/{modelId}:generateContent` (or `:streamGenerateContent`) with the token as `x-goog-api-key` |
-| `openai-live` | GPT-Live realtime session | WebSocket `{realtimeBaseUrl ?? baseUrl}/live/sessions`; with video, WebRTC offer `POST` to the same path over HTTPS |
+| `openai-live` | GPT-Live realtime session | WebSocket `{realtimeBaseUrl ?? baseUrl}/live/sessions`; with video, WebRTC offer `POST` to the same path over HTTP(S) |
 | `gemini-live` | Gemini Live session (voice only) | WebSocket `{realtimeBaseUrl ?? baseUrl}/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent` |
 
 Responses function tools carry `strict: false` unless a tool sets `strict`, as

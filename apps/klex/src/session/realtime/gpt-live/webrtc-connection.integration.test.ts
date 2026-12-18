@@ -271,9 +271,13 @@ describe('GPT-Live WebRTC connection', () => {
     connection.send(
       JSON.stringify({ type: 'session.start', session: { model: 'm' } }),
     );
-    await vi.waitFor(() => expect(server.received.audio).toBeGreaterThan(20), {
+    await vi.waitFor(() => expect(server.received.audio).toBeGreaterThan(0), {
       timeout: 15_000,
     });
+    const before = server.received.audio;
+    await new Promise((resolve) => setTimeout(resolve, 1_000));
+    // Silence runs on the 20 ms RTP clock: about 50 frames a second.
+    expect(server.received.audio - before).toBeGreaterThanOrEqual(40);
   }, 30_000);
 
   it('closes as unreachable when media never connects', async () => {

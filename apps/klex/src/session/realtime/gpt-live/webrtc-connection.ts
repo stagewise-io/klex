@@ -59,15 +59,18 @@ const CLOSED = 3;
 const SAMPLE_RATE_HZ = 48_000;
 const OPUS_FRAME_SAMPLES = 960;
 const OPUS_FRAME_BYTES = OPUS_FRAME_SAMPLES * 2;
+const OPUS_FRAME_MS = 20;
 const OPUS_PAYLOAD_TYPE = 111;
 const MAX_QUEUED_EVENTS = 256;
 const MAX_ERROR_BODY_BYTES = 16_384;
 const ICE_GATHERING_TIMEOUT_MS = 2_000;
 const MEDIA_CONNECT_TIMEOUT_MS = 5_000;
 // Klex Cloud closes a WebRTC session whose caller audio stops reaching OpenAI
-// for 20 s, so silence fills any gap in the mixed input.
+// for 20 s, so silence fills any gap in the mixed input on the RTP clock.
 const SILENCE_FILL_AFTER_MS = 100;
 const SILENCE_FILL_INTERVAL_MS = 20;
+// A stalled event loop resumes the silence clock instead of bursting.
+const SILENCE_MAX_CATCH_UP_FRAMES = 10;
 const MAX_REASON_CHARACTERS = 300;
 /** Media never connected; the session does not retry WebRTC after this. */
 export const GPT_LIVE_MEDIA_UNREACHABLE_CLOSE_CODE = 4900;
@@ -153,7 +156,9 @@ export class GPTLiveWebRTCConnection
   private decoder: OpusScript | undefined;
   private rtp: typeof import('werift') | undefined;
   private inputBuffer: Uint8Array = new Uint8Array(0);
-  private lastAudioSentAt = 0;
+  private lastInputAt = 0;
+  private silenceCursor: number | undefined;
+  private remoteApplied = false;
   private silenceTimer: ReturnType<typeof setInterval> | undefined;
   private mediaUnreachable = false;
   private audioSequence = Math.floor(Math.random() * 0x10000);
@@ -230,6 +235,8 @@ export class GPTLiveWebRTCConnection
   sendAudio(pcm: Uint8Array): void {
     const encoder = this.encoder;
     if (!encoder || this.readyState !== OPEN) return;
+    this.lastInputAt = performance.now();
+    this.silenceCursor = undefined;
     let buffer =
       this.inputBuffer.byteLength === 0 ? pcm : concat(this.inputBuffer, pcm);
     while (buffer.byteLength >= OPUS_FRAME_BYTES) {
@@ -244,7 +251,6 @@ export class GPTLiveWebRTCConnection
     const track = this.audioTrack;
     const rtp = this.rtp;
     if (!track || !rtp) return;
-    this.lastAudioSentAt = performance.now();
     track.writeRtp(
       new rtp.RtpPacket(
         new rtp.RtpHeader({
@@ -260,17 +266,25 @@ export class GPTLiveWebRTCConnection
   }
 
   private startSilenceFill(): void {
-    const encoder = this.encoder;
-    if (!encoder || this.silenceTimer) return;
-    const silence = encoder.encode(
-      Buffer.alloc(OPUS_FRAME_BYTES),
-      OPUS_FRAME_SAMPLES,
-    );
-    this.lastAudioSentAt = performance.now();
+    if (this.silenceTimer) return;
+    const silence = Buffer.alloc(OPUS_FRAME_BYTES);
+    this.lastInputAt = performance.now();
     this.silenceTimer = setInterval(() => {
-      if (this.readyState !== OPEN) return;
-      if (performance.now() - this.lastAudioSentAt >= SILENCE_FILL_AFTER_MS)
-        this.writeOpus(silence);
+      const encoder = this.encoder;
+      if (!encoder || this.readyState !== OPEN) return;
+      const now = performance.now();
+      if (now - this.lastInputAt < SILENCE_FILL_AFTER_MS) return;
+      // The gap since the last input frame is filled too, so RTP time keeps
+      // pace with wall time.
+      let cursor = this.silenceCursor ?? this.lastInputAt;
+      if (now - cursor > SILENCE_MAX_CATCH_UP_FRAMES * OPUS_FRAME_MS)
+        cursor = now - OPUS_FRAME_MS;
+      while (cursor + OPUS_FRAME_MS <= now) {
+        // Opus frames depend on encoder state, so each one is encoded fresh.
+        this.writeOpus(encoder.encode(silence, OPUS_FRAME_SAMPLES));
+        cursor += OPUS_FRAME_MS;
+      }
+      this.silenceCursor = cursor;
     }, SILENCE_FILL_INTERVAL_MS);
   }
 
@@ -422,6 +436,7 @@ export class GPTLiveWebRTCConnection
       type: 'answer',
       sdp: answer.transport.sdp,
     });
+    this.remoteApplied = true;
   }
 
   private failUnreachable(): void {
@@ -507,6 +522,9 @@ export class GPTLiveWebRTCConnection
   private shutdown(code: number, reason: string): void {
     if (this.readyState === CLOSED) return;
     this.readyState = CLOSED;
+    // However it ends, an applied answer whose media never connected is
+    // treated as blocked UDP so the call can continue audio-only.
+    if (this.remoteApplied && !this.connected) this.mediaUnreachable = true;
     clearTimeout(this.connectTimer);
     clearInterval(this.silenceTimer);
     this.abort.abort();

@@ -6,7 +6,7 @@ export const CONFIG_STORE_DEFINITION: JsonStoreDefinition = {
   id: 'config',
   relativePath: 'config.json',
   required: true,
-  schemaVersion: 18,
+  schemaVersion: 19,
   // Schema 7 blocks older writers that still persist TTS/STT selections.
   // Schema 8 adds Codex `authMode`; the schema bump itself blocks older readers.
   // Schema 9 adds provider `displayName`, likewise blocked by the schema bump.
@@ -22,7 +22,8 @@ export const CONFIG_STORE_DEFINITION: JsonStoreDefinition = {
   // Schema 17 adds the Klex Cloud `google-generative` protocol and
   // `catalogType`, which older strict readers reject.
   // Schema 18 adds the opt-in aiDisclosure policy.
-  minimumKlexVersion: '0.51.0',
+  // Schema 19 adds Neon AI Gateway; older strict readers reject the provider.
+  minimumKlexVersion: '0.52.0',
   legacySchemaVersion: 1,
   versions: LOCAL_DATA_MIGRATIONS.config.versions,
   migrations: LOCAL_DATA_MIGRATIONS.config.migrations,

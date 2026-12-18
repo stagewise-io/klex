@@ -202,6 +202,18 @@ Config schema 9→10 adds optional effort policy (off/shadow/automatic, floor an
 
 ## Immutable migration history and CI
 
+Neon AI Gateway adds config schema 19 through a preserving 18→19 step.
+The released baseline is `origin/main` at `0b7955b2` (Klex 0.51.0),
+including schema 18 introduced by `85e8c05d` for AI disclosure.
+The new input snapshot matches released schema 18 byte for byte.
+This schema migration advances 18/8 to 19/8 (schema/compatibility), with
+minimum Klex version 0.52.0, the next feature release after 0.51.0.
+It adds the provider type with required environment-aware `baseUrl` and `apiKey`.
+All historical transitions and fixtures remain unchanged. Config stays in the
+local-data registry. Registered-startup tests cover payload preservation,
+AI disclosure, environment references, repeated startup, older-reader rejection,
+invalid/newer data, and rollback/retry. Valid installations require no manual recovery.
+
 KLEX-71 adds config schema 15 through the new 14→15 step, preserving the
 existing payload and all historical schemas and fixtures. Runtime parsing defaults
 `allowAutonomousMcpServers` to true; HTTP entries may carry `approvalRequired`.

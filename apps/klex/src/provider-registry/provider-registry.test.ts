@@ -65,7 +65,7 @@ afterEach(() => {
 
 function validSettings(type: ProviderType): Record<string, unknown> {
   if (type === 'ollama') return {};
-  if (type === 'klex-cloud')
+  if (type === 'klex-cloud' || type === 'neon-ai-gateway')
     return { baseUrl: 'https://gateway.example.test/v1', apiKey: 'sk_sw_key' };
   if (type === 'chatgpt-codex-subscription') return {};
   if (type === 'google-vertex')
@@ -144,6 +144,7 @@ describe('ProviderRegistry', () => {
       'azure-openai',
       'openrouter',
       'langdock',
+      'neon-ai-gateway',
       'klex-cloud',
       'moonshot',
       'alibaba-qwen',

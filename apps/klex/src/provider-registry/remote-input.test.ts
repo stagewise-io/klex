@@ -133,6 +133,7 @@ describe('Google recursive JSON input declarations (KLEX-89)', () => {
     'google-generative',
     'google-vertex',
     'langdock',
+    'neon-ai-gateway',
   ] as const)(
     '%s serializes safe declarations and dispatches native args in generate and stream',
     async (type) => {
@@ -343,6 +344,7 @@ describe('Google JSON tool result references (KLEX-61)', () => {
     'google-generative',
     'google-vertex',
     'langdock',
+    'neon-ai-gateway',
   ] as const)(
     '%s sends refs as lossless text for generation and streaming',
     async (type) => {
@@ -673,6 +675,7 @@ describe('remote input capability contract', () => {
       'google-vertex',
       'vercel-ai-gateway',
       'langdock',
+      'neon-ai-gateway',
       'klex-cloud',
     ].includes(type);
     const result = await prepareRemoteInput(model(type), capabilities, {
@@ -895,6 +898,7 @@ describe.each([false, true])(
       ['google-generative', 'application/pdf', 'google'],
       ['google-vertex', 'audio/wav', 'google'],
       ['langdock', 'application/pdf', 'google'],
+      ['neon-ai-gateway', 'application/pdf', 'google'],
     ] as const)(
       '%s maps %s to exact native content without downloading',
       async (type, mediaType, family) => {

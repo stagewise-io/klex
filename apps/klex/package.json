@@ -27,6 +27,7 @@
     "build:admin-api-types": "rm -rf .types/admin-api && tsc -p tsconfig.admin-api-types.json",
     "test": "vitest run",
     "test:livekit": "set -a; . ../../.env; set +a; vitest run src/media-transport/livekit-room/livekit-room.integration.test.ts src/media-transport/livekit-room/livekit-room-video.integration.test.ts src/media-transport/livekit-room/livekit-room-tiling.integration.test.ts --reporter=verbose",
+    "test:gpt-live": "set -a; . ../../.env; set +a; GPT_LIVE_INTEGRATION=1 vitest run src/session/realtime/gpt-live/gpt-live.real.integration.test.ts --reporter=verbose",
     "test:openai-realtime": "set -a; . ../../.env; set +a; vitest run src/session/realtime/openai-realtime/openai-realtime.integration.test.ts --reporter=verbose",
     "test:coverage": "vitest run --coverage",
     "clean": "rimraf dist"
@@ -90,10 +91,12 @@
     "jose": "6.2.10",
     "js-tiktoken": "1.0.21",
     "oauth4webapi": "3.8.7",
+    "opusscript": "0.1.1",
     "posthog-node": "5.52.5",
     "quickjs-wasi": "3.6.3",
     "react": "19.2.8",
     "sharp": "0.35.3",
+    "werift": "0.29.4",
     "ws": "8.18.1",
     "yaml": "2.9.0",
     "zod": "4.4.3"

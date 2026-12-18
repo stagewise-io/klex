@@ -390,6 +390,12 @@ describe('built-in provider model catalogs', () => {
       contextSize: 128_000,
       capabilities: { input: { image: {}, audio: {} }, voice: { sts: true } },
     });
+    expect(openai?.resolveModelMetadata?.('gpt-live-1.2')).toMatchObject({
+      kind: 'speech-to-speech',
+      displayName: 'GPT-Live-1.2',
+      contextSize: 128_000,
+      capabilities: { input: { image: {}, audio: {} }, voice: { sts: true } },
+    });
     expect(openai?.resolveModelMetadata?.('gpt-live-1.1')).toMatchObject({
       kind: 'speech-to-speech',
       displayName: 'GPT-Live-1.1',

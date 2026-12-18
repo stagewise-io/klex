@@ -84,5 +84,10 @@ export interface RealtimeModelSessionFactory {
     sessionId: string;
     signal: AbortSignal;
     context?: PreparedInferenceContext;
+    /**
+     * True when the call can carry video. Providers that bill for negotiated
+     * video only offer it then.
+     */
+    video?: boolean;
   }): Promise<RealtimeModelSession>;
 }

@@ -549,7 +549,7 @@ describe('GPT-Live startup configuration', () => {
     });
 
     expect(prepared.session).toMatchObject({
-      model: 'gpt-live-1.1',
+      model: 'gpt-live-1.2',
       instructions: `frontend voice policy\n\n${context.instructions}`,
       audio: {
         format: { type: 'audio/pcm', rate: 24_000 },
@@ -557,21 +557,32 @@ describe('GPT-Live startup configuration', () => {
       },
       delegation: { type: 'client' },
     });
+    expect(prepared.session).not.toHaveProperty('speech_eagerness');
     expect(context.instructions).toBe('backend business policy');
   });
 
-  it.each(['gpt-live-1', 'gpt-live-1-2026-10-01', 'gpt-live-1.1'])(
-    'preserves an explicit %s model with client delegation',
-    (modelId) => {
-      const prepared = buildGPTLiveSessionConfig(context, {
-        modelId,
-        responsesModel: 'gpt-5.2',
-        frontendInstructions: 'frontend voice policy',
-      });
-      expect(prepared.session.model).toBe(modelId);
-      expect(prepared.session.delegation).toEqual({ type: 'client' });
-    },
-  );
+  it('sends speech eagerness when configured', () => {
+    const prepared = buildGPTLiveSessionConfig(context, {
+      frontendInstructions: 'frontend voice policy',
+      speechEagerness: 'low',
+    });
+    expect(prepared.session.speech_eagerness).toBe('low');
+  });
+
+  it.each([
+    'gpt-live-1',
+    'gpt-live-1-2026-10-01',
+    'gpt-live-1.1',
+    'gpt-live-1.2',
+  ])('preserves an explicit %s model with client delegation', (modelId) => {
+    const prepared = buildGPTLiveSessionConfig(context, {
+      modelId,
+      responsesModel: 'gpt-5.2',
+      frontendInstructions: 'frontend voice policy',
+    });
+    expect(prepared.session.model).toBe(modelId);
+    expect(prepared.session.delegation).toEqual({ type: 'client' });
+  });
 
   it('does not require optional tool parameters through strict mode', () => {
     const prepared = buildGPTLiveSessionConfig(

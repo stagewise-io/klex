@@ -23,6 +23,7 @@ import {
   geminiLiveInteractionsWebSocketUrl,
   geminiLiveWebSocketUrl,
   interpolateEnvironment,
+  openAILiveSessionsUrl,
   openAILiveWebSocketUrl,
   openAIRealtimeWebSocketUrl,
 } from './config';
@@ -1922,6 +1923,8 @@ describe('config v2', () => {
   });
 
   it.each([
+    'gpt-live-1.2',
+    'gpt-live-1.2-2027-03-01',
     'gpt-live-1.1',
     'gpt-live-1.1-2027-01-15',
     'gpt-live-1',
@@ -1965,6 +1968,53 @@ describe('config v2', () => {
       }
     },
   );
+
+  it('resolves GPT-Live speech eagerness and the video opt-out', async () => {
+    const config = createConfig({
+      logging,
+      dataDirectory: await directory(true),
+    });
+    await config.start();
+    try {
+      await config.writeProviderInstance('voice', {
+        type: 'openai',
+        settings: { apiKey: 'live-key' },
+      });
+      const select = (live: Record<string, unknown>) =>
+        config.writeModelSelection({
+          ...emptyModelSelection,
+          voice: {
+            ...emptyModelSelection.voice,
+            sts: [
+              {
+                providerId: 'voice',
+                modelId: 'gpt-live-1.2',
+                providerOptions: { openai: { live } },
+              },
+            ],
+          },
+        });
+      await select({ speechEagerness: 'high', video: false });
+      expect(config.resolveRealtimeProvider()).toMatchObject({
+        kind: 'openai-live',
+        config: { speechEagerness: 'high', video: false },
+      });
+      await select({});
+      const resolved = config.resolveRealtimeProvider();
+      expect(resolved?.config).not.toHaveProperty('speechEagerness');
+      expect(resolved?.config).not.toHaveProperty('video');
+      await select({ speechEagerness: 'eager' });
+      expect(() => config.resolveRealtimeProvider()).toThrow(
+        'GPT-Live speechEagerness must be one of low, medium, high',
+      );
+      await select({ video: 'yes' });
+      expect(() => config.resolveRealtimeProvider()).toThrow(
+        'GPT-Live video must be a boolean',
+      );
+    } finally {
+      await config.close();
+    }
+  });
 
   it('resolves GPT-Live with Responses delegation options', async () => {
     const config = createConfig({
@@ -2450,6 +2500,24 @@ describe('realtime WebSocket URLs', () => {
   ])('resolves the gpt-live endpoint for %s', (root, expected) => {
     expect(openAILiveWebSocketUrl(root)).toBe(expected);
   });
+
+  it.each([
+    ['https://api.openai.com/v1', 'https://api.openai.com/v1/live/sessions'],
+    [
+      'wss://gateway.example/byok/key-1/v1',
+      'https://gateway.example/byok/key-1/v1/live/sessions',
+    ],
+    ['ws://127.0.0.1:3000/v1', 'http://127.0.0.1:3000/v1/live/sessions'],
+    [
+      'https://gateway.example/v1/live/sessions/',
+      'https://gateway.example/v1/live/sessions',
+    ],
+  ])(
+    'resolves the gpt-live WebRTC session endpoint for %s',
+    (root, expected) => {
+      expect(openAILiveSessionsUrl(root)).toBe(expected);
+    },
+  );
 
   it.each([
     [

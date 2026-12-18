@@ -97,6 +97,9 @@ const INPUT_SAMPLE_RATE_HZ = 48_000;
 const OUTPUT_FRAME_BYTES = 480 * 2;
 const OUTPUT_FRAME_DURATION_MS = 20;
 const STARTUP_TIMEOUT_MS = 10_000;
+// WebRTC startup adds ICE gathering, the offer POST and up to 5 s for media to
+// connect, which must expire before the session's own startup deadline.
+const WEBRTC_STARTUP_TIMEOUT_MS = 15_000;
 const CLOSE_TIMEOUT_MS = 2_000;
 const FINALIZATION_TIMEOUT_MS = 2_000;
 const EVENT_DRAIN_TIMEOUT_MS = 2_000;
@@ -218,6 +221,7 @@ class GPTLiveSession implements RealtimeModelSession {
   private finalUsageConfirmed = false;
   private readySettled = false;
   private closeTimer: ReturnType<typeof setTimeout> | undefined;
+  private videoNote: string | undefined;
   private latestVideo:
     | { frame: EncodedImageFrame; receivedAt: number }
     | undefined;
@@ -247,6 +251,7 @@ class GPTLiveSession implements RealtimeModelSession {
           write: async (frame) => this.writeVideo(frame),
           clear: () => {
             this.latestVideo = undefined;
+            this.videoNote = undefined;
           },
           describe: async (text) => this.describeVideo(text),
         }
@@ -873,8 +878,14 @@ class GPTLiveSession implements RealtimeModelSession {
   /** Source notes go in as silent thinking so they never prompt speech. */
   private describeVideo(text: string): void {
     const content = truncateToTokenBudget(text.trim(), MAX_THINKING_TOKENS);
-    if (!content || this.settled || !this.socketReady || !this.acceptingUpdates)
-      return;
+    if (!content || this.settled) return;
+    this.videoNote = content;
+    if (this.socketReady) this.sendVideoNote();
+  }
+
+  private sendVideoNote(): void {
+    const content = this.videoNote;
+    if (!content || !this.acceptingUpdates) return;
     this.recoverySafe = false;
     this.send({
       type: 'session.thinking.append',
@@ -926,6 +937,7 @@ class GPTLiveSession implements RealtimeModelSession {
     const latest = this.latestVideo;
     if (latest && Date.now() - latest.receivedAt <= VIDEO_RESEND_MAX_AGE_MS)
       this.socket.media?.sendVideo(latest.frame);
+    this.sendVideoNote();
     if (this.reconnectReady !== undefined) {
       this.replayUpdates();
       this.reconnectReady.resolve();
@@ -1168,7 +1180,9 @@ class GPTLiveSessionFactory implements RealtimeModelSessionFactory {
         reconnect,
         prepared.session,
         options.signal,
-        this.startupTimeoutMs,
+        video
+          ? Math.max(this.startupTimeoutMs, WEBRTC_STARTUP_TIMEOUT_MS)
+          : this.startupTimeoutMs,
         this.logger,
         span,
         video,

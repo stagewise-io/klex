@@ -256,6 +256,26 @@ describe('GPT-Live WebRTC connection', () => {
     expect(server.offer()).not.toContain('m=video');
   }, 30_000);
 
+  it('keeps the audio track flowing with silence when no input arrives', async () => {
+    const server = fakeOpenAI();
+    peers.push(server.peer);
+    const connection = new GPTLiveWebRTCConnection({
+      url: 'https://api.openai.com/v1/live/sessions',
+      apiKey: 'sk-test',
+      video: false,
+      logger,
+      fetch: server.fetch,
+    });
+    connections.push(connection);
+    await new Promise<void>((resolve) => connection.on('open', resolve));
+    connection.send(
+      JSON.stringify({ type: 'session.start', session: { model: 'm' } }),
+    );
+    await vi.waitFor(() => expect(server.received.audio).toBeGreaterThan(20), {
+      timeout: 15_000,
+    });
+  }, 30_000);
+
   it('closes as unreachable when media never connects', async () => {
     const server = fakeOpenAI({ connect: false });
     peers.push(server.peer);

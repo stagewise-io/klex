@@ -438,6 +438,7 @@ class OpenAIRealtimeSession implements RealtimeModelSession {
         this.handleAudioDelta(event);
         return;
       case 'speech-started':
+        this.emitEvent({ type: 'speech-started' });
         this.interrupt();
         return;
       case 'input-transcript-done':

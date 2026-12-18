@@ -145,6 +145,45 @@ describe('GPT-Live client delegation', () => {
     },
   );
 
+  it('opens an unseeded proactive call through a delayed commentary append', async () => {
+    const { socket, session, finish } = await setup();
+    const instruction =
+      'The callee picked up and has not spoken yet. Greet them briefly in the briefing language and explain why you called.';
+    expect(JSON.parse(socket.sent[0]!).session.input).not.toContainEqual(
+      expect.objectContaining({
+        content: [{ type: 'input_text', text: 'Hi' }],
+      }),
+    );
+    const sending = session.sendUpdate({
+      sequence: 0,
+      eventId: 'opening',
+      modelText: 'Hi',
+      requestResponse: true,
+      event: {
+        eventId: 'opening',
+        sourceEnv: 'realtime',
+        urgency: SessionInboxUrgency.Default,
+        context: {
+          sourceEnv: 'realtime',
+          metadata: { kind: 'realtime-proactive-opening' },
+          content: [{ type: 'text', text: instruction }],
+        },
+      },
+    });
+    await vi.waitFor(() =>
+      expect(JSON.parse(socket.sent.at(-1)!)).toMatchObject({
+        type: 'session.commentary.append',
+        content: instruction,
+      }),
+    );
+    socket.message({
+      type: 'session.commentary.appended',
+      client_event_id: 'opening:0',
+    });
+    await sending;
+    await finish();
+  });
+
   it('bounds a large passive MCP event to one quiet append, never commentary', async () => {
     const { socket, session, finish } = await setup();
     const sending = session.sendUpdate({
@@ -203,6 +242,7 @@ describe('GPT-Live client delegation', () => {
       end_ms: 1000,
       delta: 'Find a train',
     });
+    expect((await events.next()).value).toEqual({ type: 'speech-started' });
     expect((await events.next()).value).toMatchObject({
       type: 'tool-call',
       request: {
@@ -267,9 +307,10 @@ describe('GPT-Live client delegation', () => {
       offset_ms: 1000,
       delegation: { id: 'd1', target: 'client' },
     });
-    expect(
-      (await session.events[Symbol.asyncIterator]().next()).value,
-    ).toMatchObject({
+    const events = session.events[Symbol.asyncIterator]();
+    for (let index = 0; index < 3; index++)
+      expect((await events.next()).value).toEqual({ type: 'speech-started' });
+    expect((await events.next()).value).toMatchObject({
       type: 'tool-call',
       request: { input: { text: 'Find a train' } },
     });

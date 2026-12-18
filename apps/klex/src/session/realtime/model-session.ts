@@ -14,6 +14,7 @@ import type {
 } from '@/session/interaction';
 
 export type RealtimeModelEvent =
+  | { readonly type: 'speech-started' }
   | {
       readonly type: 'user-transcript' | 'assistant-transcript';
       readonly eventId: string;

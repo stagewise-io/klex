@@ -18,6 +18,7 @@ import {
   type RealtimeConversationAttachment,
 } from '@/session/interaction';
 
+import type { RealtimeModelEvent } from './model-session';
 import { createRealtimeSessionCoordinator } from './session-coordinator';
 import {
   createDeterministicEchoProcessorFactory,
@@ -39,6 +40,9 @@ function setup(
     accept?: () => Promise<unknown>;
     now?: () => number;
     video?: boolean;
+    waitForPickup?: boolean;
+    proactiveOpeningGraceMs?: number;
+    proactivePickupTimeoutMs?: number;
   } = {},
 ) {
   const interaction = createInteraction();
@@ -120,6 +124,14 @@ function setup(
     }),
   };
   const connector = createDeterministicMediaTransportConnector();
+  if (options.waitForPickup) {
+    const connect = connector.connect.bind(connector);
+    vi.spyOn(connector, 'connect').mockImplementation(async (...args) => {
+      const transport = await connect(...args);
+      await transport.audioSources[Symbol.asyncIterator]().next();
+      return transport;
+    });
+  }
   const processors = createDeterministicEchoProcessorFactory();
   const vision = {
     run: vi.fn(async () => undefined),
@@ -128,6 +140,8 @@ function setup(
   const createVision = vi.fn(() => vision);
   const coordinator = createRealtimeSessionCoordinator({
     createVision,
+    proactiveOpeningGraceMs: options.proactiveOpeningGraceMs,
+    proactivePickupTimeoutMs: options.proactivePickupTimeoutMs,
     logging,
     mcp,
     mediaTransportConnector: connector,
@@ -183,6 +197,286 @@ function setup(
 afterEach(() => vi.useRealTimers());
 
 describe('realtime attachment coordinator', () => {
+  const outboundContext = {
+    metadata: {
+      direction: 'outbound',
+      initiatedBy: 'agent',
+      callee: 'test-user',
+      reason: 'Discuss the requested project update',
+    },
+  };
+
+  async function outbound(context = outboundContext) {
+    vi.useFakeTimers();
+    const h = setup({ waitForPickup: true });
+    await h.coordinator.start();
+    await h.notify('session-offered', context);
+    const processor = await h.processors.nextProcessor();
+    const transport = await h.connector.nextTransport();
+    await vi.advanceTimersByTimeAsync(0);
+    return { ...h, processor, transport };
+  }
+
+  it('waits for pickup then exactly the opening grace, preserving call metadata', async () => {
+    const h = await outbound();
+    expect(h.host.attachRealtime.mock.calls[0]?.[0].externalContext).toEqual(
+      outboundContext,
+    );
+    expect(h.processor.context.startupUserGreeting).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(h.processor.receivedUpdates).toHaveLength(0);
+    await h.transport.addSource('callee');
+    await vi.advanceTimersByTimeAsync(2499);
+    expect(h.processor.receivedUpdates).toHaveLength(0);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(h.processor.receivedUpdates).toEqual([
+      expect.objectContaining({ requestResponse: true, modelText: 'Hallo' }),
+    ]);
+    await h.coordinator.close();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it.each(['when-idle', 'interrupt'] as const)(
+    'holds %s Chat delivery until the proactive opening finishes',
+    async (delivery) => {
+      const h = await outbound();
+      const opening = Promise.withResolvers<void>();
+      const sendUpdate = h.processor.sendUpdate.bind(h.processor);
+      vi.spyOn(h.processor, 'sendUpdate').mockImplementation(async (update) => {
+        await sendUpdate(update);
+        await opening.promise;
+      });
+      const sendDelivery = vi.spyOn(h.processor, 'sendDelivery');
+      const publish = (eventId: string) =>
+        h.endpoint.publish({
+          callId: 'call',
+          eventId,
+          kind: 'context',
+          text: 'The project update is ready.',
+          delivery,
+        });
+      expect(publish('before-pickup')).toBe('accepted');
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(sendDelivery).not.toHaveBeenCalled();
+      await h.transport.addSource('callee');
+      expect(publish('during-grace')).toBe('accepted');
+      await vi.advanceTimersByTimeAsync(2499);
+      expect(sendDelivery).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(h.processor.receivedUpdates).toHaveLength(1);
+      expect(h.processor.receivedUpdates[0]?.event.context.content).toEqual([
+        {
+          type: 'text',
+          text: 'The callee picked up and has not spoken yet. Greet them briefly in the briefing language and explain why you called.',
+        },
+      ]);
+      expect(sendDelivery).not.toHaveBeenCalled();
+      opening.resolve();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(sendDelivery).toHaveBeenCalledTimes(2);
+      await h.coordinator.close();
+    },
+  );
+
+  it.each(['speech-started', 'user-transcript'] as const)(
+    'holds queued Chat delivery when %s arrives during the proactive opening send',
+    async (type) => {
+      const h = await outbound();
+      const opening = Promise.withResolvers<void>();
+      const sendUpdate = h.processor.sendUpdate.bind(h.processor);
+      const openingSend = vi
+        .spyOn(h.processor, 'sendUpdate')
+        .mockImplementationOnce(async (update) => {
+          await opening.promise;
+          await sendUpdate(update);
+        });
+      const sendDelivery = vi.spyOn(h.processor, 'sendDelivery');
+      expect(
+        h.endpoint.publish({
+          callId: 'call',
+          eventId: 'queued',
+          kind: 'context',
+          text: 'The project update is ready.',
+          delivery: 'when-idle',
+        }),
+      ).toBe('accepted');
+      await h.transport.addSource('callee');
+      await vi.advanceTimersByTimeAsync(2500);
+      expect(openingSend).toHaveBeenCalledOnce();
+      expect(h.processor.receivedUpdates).toHaveLength(0);
+      await h.processor.emit(
+        type === 'speech-started'
+          ? { type }
+          : { type, eventId: 'hello', text: 'Hello' },
+      );
+      await vi.advanceTimersByTimeAsync(0);
+      expect(sendDelivery).not.toHaveBeenCalled();
+      opening.resolve();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(sendDelivery).toHaveBeenCalledOnce();
+      expect(h.processor.receivedUpdates[0]).toEqual(
+        expect.objectContaining({ requestResponse: true, modelText: 'Hallo' }),
+      );
+      await h.coordinator.close();
+    },
+  );
+
+  it.each(['speech-started', 'user-transcript'] as const)(
+    'releases queued Chat delivery when %s cancels the opening',
+    async (type) => {
+      const h = await outbound();
+      const sendDelivery = vi.spyOn(h.processor, 'sendDelivery');
+      expect(
+        h.endpoint.publish({
+          callId: 'call',
+          eventId: 'queued',
+          kind: 'context',
+          text: 'The project update is ready.',
+          delivery: 'when-idle',
+        }),
+      ).toBe('accepted');
+      await h.transport.addSource('callee');
+      await vi.advanceTimersByTimeAsync(100);
+      expect(sendDelivery).not.toHaveBeenCalled();
+      await h.processor.emit(
+        type === 'speech-started'
+          ? { type }
+          : { type, eventId: 'hello', text: 'Hello' },
+      );
+      await vi.advanceTimersByTimeAsync(0);
+      expect(sendDelivery).toHaveBeenCalledOnce();
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(h.processor.receivedUpdates).toHaveLength(1);
+      await h.coordinator.close();
+    },
+  );
+
+  it.each<RealtimeModelEvent>([
+    { type: 'speech-started' },
+    { type: 'user-transcript', eventId: 'hi', text: 'Hi' },
+    {
+      type: 'approximate-transcript-group',
+      eventId: 'hi',
+      speaker: 'user',
+      text: 'Hi',
+      startMs: 0,
+      endMs: 100,
+    },
+  ])('cancels the synthetic opening on $type', async (event) => {
+    const h = await outbound();
+    await h.transport.addSource('callee');
+    await vi.advanceTimersByTimeAsync(100);
+    await h.processor.emit(event);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(h.processor.receivedUpdates).toHaveLength(0);
+    await h.coordinator.close();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('uses pickup fallback for a muted callee and recognizes initiatedBy alone', async () => {
+    const h = await outbound({
+      metadata: { ...outboundContext.metadata, direction: 'unspecified' },
+    });
+    await vi.advanceTimersByTimeAsync(4499);
+    expect(h.processor.receivedUpdates).toHaveLength(0);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(h.processor.receivedUpdates).toHaveLength(1);
+    await h.coordinator.close();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it.each(['pickup', 'grace'] as const)(
+    'clears pending %s timers on close',
+    async (phase) => {
+      const h = await outbound();
+      if (phase === 'grace') {
+        await h.transport.addSource('callee');
+        await vi.advanceTimersByTimeAsync(0);
+      }
+      await h.coordinator.close();
+      expect(vi.getTimerCount()).toBe(0);
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(h.processor.receivedUpdates).toHaveLength(0);
+    },
+  );
+
+  it('forwards passive MCP context while waiting for pickup', async () => {
+    const h = await outbound();
+    await h.push({
+      namespace: 'voice',
+      event: {
+        eventId: 'waiting',
+        sourceId: 'room',
+        type: 'update',
+        createdAt: '2026-08-01T18:00:01Z',
+        content: [],
+      },
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(h.processor.receivedUpdates).toEqual([
+      expect.objectContaining({
+        eventId: 'voice:waiting',
+        requestResponse: false,
+      }),
+    ]);
+    await vi.advanceTimersByTimeAsync(4500);
+    expect(h.processor.receivedUpdates[1]?.requestResponse).toBe(true);
+    await h.coordinator.close();
+  });
+
+  it('opens inbound calls immediately even without an audio source', async () => {
+    vi.useFakeTimers();
+    const h = setup({ waitForPickup: true });
+    await h.coordinator.start();
+    await h.notify('session-offered');
+    const processor = await h.processors.nextProcessor();
+    await h.connector.nextTransport();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(processor.context.startupUserGreeting).toBe('Hallo');
+    expect(processor.receivedUpdates).toEqual([
+      expect.objectContaining({
+        sequence: 0,
+        modelText: 'Hallo',
+        requestResponse: true,
+      }),
+    ]);
+    await h.coordinator.close();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('handles an already available audio source with an injected grace', async () => {
+    vi.useFakeTimers();
+    const h = setup({
+      proactiveOpeningGraceMs: 10,
+      proactivePickupTimeoutMs: 20,
+    });
+    await h.coordinator.start();
+    await h.notify('session-offered', { metadata: { direction: 'outbound' } });
+    const processor = await h.processors.nextProcessor();
+    await h.connector.nextTransport();
+    await vi.advanceTimersByTimeAsync(9);
+    expect(processor.receivedUpdates).toHaveLength(0);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(processor.receivedUpdates).toHaveLength(1);
+    await h.coordinator.close();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it.each(['pickup', 'grace'] as const)(
+    'cancels %s when the remote call ends',
+    async (phase) => {
+      const h = await outbound();
+      if (phase === 'grace') await h.transport.addSource('callee');
+      await vi.advanceTimersByTimeAsync(0);
+      await h.notify('session-ended');
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(h.processor.receivedUpdates).toHaveLength(0);
+      expect(h.coordinator.getActiveSessionCount()).toBe(0);
+      expect(vi.getTimerCount()).toBe(0);
+      await h.coordinator.close();
+    },
+  );
+
   it('creates and closes negotiated video and accepts maximum-length delegation without a frame', async () => {
     const h = setup({ video: true });
     await h.coordinator.start();

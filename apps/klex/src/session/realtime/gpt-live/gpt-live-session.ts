@@ -243,17 +243,21 @@ class GPTLiveSession implements RealtimeModelSession {
     // Startup is seeded as a provider-local user hello, not commentary.
     if (update.event.context.metadata.kind === 'realtime-session-started')
       return;
+    const text =
+      update.event.context.metadata.kind === 'realtime-proactive-opening'
+        ? update.event.context.content
+            .filter((part) => part.type === 'text')
+            .map((part) => part.text)
+            .join('\n')
+        : (update.modelText ?? renderInteractionUpdateText(update.event));
     await this.sendDelivery({
       callId: '',
       eventId: update.eventId,
       sequence: update.sequence,
       kind: 'context',
       text: update.requestResponse
-        ? (update.modelText ?? renderInteractionUpdateText(update.event))
-        : truncateToTokenBudget(
-            update.modelText ?? renderInteractionUpdateText(update.event),
-            MAX_THINKING_TOKENS,
-          ),
+        ? text
+        : truncateToTokenBudget(text, MAX_THINKING_TOKENS),
       delivery: update.requestResponse ? 'when-idle' : 'silent',
     });
   }
@@ -442,6 +446,8 @@ class GPTLiveSession implements RealtimeModelSession {
         this.handleOutputAudio(event.delta);
         break;
       case 'transcript-delta':
+        if (event.speaker === 'user')
+          this.emitEvent({ type: 'speech-started' });
         this.recoverySafe = false;
         if (
           event.speaker === 'user' &&

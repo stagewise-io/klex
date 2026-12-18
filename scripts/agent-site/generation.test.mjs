@@ -86,6 +86,9 @@ it('filters docs aggregates and removes Markdown mirrors without removing HTML p
       '/bot/concepts/cognitive-architecture',
       '/de/bot/concepts/cognitive-architecture',
       '/guides/limit-blast-radius',
+      '/guides/getting-started/quickstart',
+      '/technical/guides/standalone-setup',
+      '/guides/understanding-klex/how-bots-work',
     ].map((route) => ({
       route,
       title: route === '/' ? 'Introduction' : route.slice(1),
@@ -95,6 +98,15 @@ it('filters docs aggregates and removes Markdown mirrors without removing HTML p
       locale: 'en',
     }));
     await save('docs/index.mdx', '# Introduction');
+    await save('docs/guides/getting-started/quickstart.mdx', '# First task');
+    await save(
+      'docs/technical/guides/07-standalone-setup.mdx',
+      '# Standalone setup',
+    );
+    await save(
+      'docs/guides/understanding-klex/how-bots-work.mdx',
+      '# How Bots work',
+    );
     await save('docs/bot/01-quickstart.mdx', '# Quickstart');
     await save('docs/de/bot/01-quickstart.mdx', '# Schnellstart');
     await save('docs/bot/concepts/01-how-bots-work.mdx', '# Architecture');
@@ -110,8 +122,11 @@ it('filters docs aggregates and removes Markdown mirrors without removing HTML p
     );
     await save('discovery.config.json', {
       sitemap: ['/bot/concepts/how-bots-work'],
-      agents: ['/bot/quickstart'],
-      markdown: ['/bot/concepts/how-bots-work'],
+      agents: ['/bot/quickstart', '/guides/understanding-klex/how-bots-work'],
+      markdown: [
+        '/bot/concepts/how-bots-work',
+        '/technical/guides/standalone-setup',
+      ],
     });
     await save('dist/blume-redirects.json', [
       ...['', '/de'].flatMap((prefix) =>
@@ -166,6 +181,21 @@ it('filters docs aggregates and removes Markdown mirrors without removing HTML p
     await createAgentBuild({ kind: 'docs', directory }).build();
     const llms = await readFile(join(directory, 'dist/llms.txt'), 'utf8');
     expect(llms).not.toContain('https://docs.klex.bot/bot/quickstart');
+    expect(llms).toContain(
+      '[First task](https://docs.klex.bot/guides/getting-started/quickstart.md)',
+    );
+    expect(llms).toContain(
+      '[Standalone setup](https://docs.klex.bot/technical/guides/standalone-setup)',
+    );
+    expect(llms).not.toContain(
+      '[Standalone setup](https://docs.klex.bot/technical/guides/standalone-setup.md)',
+    );
+    expect(llms).not.toContain(
+      'https://docs.klex.bot/guides/understanding-klex/how-bots-work',
+    );
+    expect(llms).not.toContain(
+      'Product operation requires your own configured Klex deployment',
+    );
     expect(llms).toContain('/guides/limit-blast-radius');
     expect(llms).toContain(
       '[bot/concepts/how-bots-work](https://docs.klex.bot/bot/concepts/how-bots-work)',

@@ -26,6 +26,25 @@ This website and the documentation API are public, read-only information sources
 - [Source repository](https://github.com/stagewise-io/klex): code and Apache-2.0 license
 `;
 
+// Docs and marketing deploy independently. Keep marketing's legacy links until
+// the refactored docs routes are live; the docs build can link to its own pages.
+const docsGuidance = `## When to use
+
+Use Klex to work with digital coworkers that can remember context and use connected tools. To get started, create a Bot and try a first task. You can use Klex Cloud or run a Bot yourself.
+
+This website and the documentation API are public, read-only information sources. They do not run tasks or administer Bots. The documentation does not expose a public MCP server.
+
+## Documentation
+
+- [First task](https://docs.klex.bot/guides/getting-started/quickstart.md): create a Bot and try a task
+- [Standalone setup](https://docs.klex.bot/technical/guides/standalone-setup.md): run a Bot without Cloud enrollment
+- [How Bots work](https://docs.klex.bot/guides/understanding-klex/how-bots-work.md): how Bots use memory and connected tools
+- [Documentation index](https://docs.klex.bot/llms.txt): all available documentation
+- [Documentation pages API](https://docs.klex.bot/api/docs/pages.json): enumerate real routes
+- [OpenAPI](https://docs.klex.bot/openapi.json): read-only docs operations and schemas
+- [Source repository](https://github.com/stagewise-io/klex): code and Apache-2.0 license
+`;
+
 class AgentBuild {
   constructor({ kind, directory }) {
     this.kind = kind;
@@ -38,7 +57,7 @@ class AgentBuild {
 
   guidance() {
     if (this.kind !== 'docs') return guidance;
-    return guidance
+    return docsGuidance
       .split('\n')
       .filter((line) => {
         const match = line.match(

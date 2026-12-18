@@ -64,6 +64,10 @@ const MAX_QUEUED_EVENTS = 256;
 const MAX_ERROR_BODY_BYTES = 16_384;
 const ICE_GATHERING_TIMEOUT_MS = 2_000;
 const MEDIA_CONNECT_TIMEOUT_MS = 5_000;
+// Klex Cloud closes a WebRTC session whose caller audio stops reaching OpenAI
+// for 20 s, so silence fills any gap in the mixed input.
+const SILENCE_FILL_AFTER_MS = 100;
+const SILENCE_FILL_INTERVAL_MS = 20;
 const MAX_REASON_CHARACTERS = 300;
 /** Media never connected; the session does not retry WebRTC after this. */
 export const GPT_LIVE_MEDIA_UNREACHABLE_CLOSE_CODE = 4900;
@@ -149,6 +153,9 @@ export class GPTLiveWebRTCConnection
   private decoder: OpusScript | undefined;
   private rtp: typeof import('werift') | undefined;
   private inputBuffer: Uint8Array = new Uint8Array(0);
+  private lastAudioSentAt = 0;
+  private silenceTimer: ReturnType<typeof setInterval> | undefined;
+  private mediaUnreachable = false;
   private audioSequence = Math.floor(Math.random() * 0x10000);
   private audioTimestamp = Math.floor(Math.random() * 0x1_0000_0000);
   private lastReceivedSequence: number | undefined;
@@ -175,7 +182,7 @@ export class GPTLiveWebRTCConnection
   failure: Error | undefined;
 
   get unreachable(): boolean {
-    return this.answered && !this.connected;
+    return this.mediaUnreachable;
   }
 
   constructor(private readonly options: GPTLiveWebRTCOptions) {
@@ -222,29 +229,49 @@ export class GPTLiveWebRTCConnection
 
   sendAudio(pcm: Uint8Array): void {
     const encoder = this.encoder;
-    const track = this.audioTrack;
-    const rtp = this.rtp;
-    if (!encoder || !track || !rtp || this.readyState !== OPEN) return;
+    if (!encoder || this.readyState !== OPEN) return;
     let buffer =
       this.inputBuffer.byteLength === 0 ? pcm : concat(this.inputBuffer, pcm);
     while (buffer.byteLength >= OPUS_FRAME_BYTES) {
       const frame = Buffer.from(buffer.subarray(0, OPUS_FRAME_BYTES));
       buffer = buffer.subarray(OPUS_FRAME_BYTES);
-      const payload = encoder.encode(frame, OPUS_FRAME_SAMPLES);
-      track.writeRtp(
-        new rtp.RtpPacket(
-          new rtp.RtpHeader({
-            payloadType: OPUS_PAYLOAD_TYPE,
-            sequenceNumber: this.audioSequence,
-            timestamp: this.audioTimestamp,
-          }),
-          payload,
-        ),
-      );
-      this.audioSequence = (this.audioSequence + 1) & 0xffff;
-      this.audioTimestamp = (this.audioTimestamp + OPUS_FRAME_SAMPLES) >>> 0;
+      this.writeOpus(encoder.encode(frame, OPUS_FRAME_SAMPLES));
     }
     this.inputBuffer = buffer.byteLength === 0 ? new Uint8Array(0) : buffer;
+  }
+
+  private writeOpus(payload: Buffer): void {
+    const track = this.audioTrack;
+    const rtp = this.rtp;
+    if (!track || !rtp) return;
+    this.lastAudioSentAt = performance.now();
+    track.writeRtp(
+      new rtp.RtpPacket(
+        new rtp.RtpHeader({
+          payloadType: OPUS_PAYLOAD_TYPE,
+          sequenceNumber: this.audioSequence,
+          timestamp: this.audioTimestamp,
+        }),
+        payload,
+      ),
+    );
+    this.audioSequence = (this.audioSequence + 1) & 0xffff;
+    this.audioTimestamp = (this.audioTimestamp + OPUS_FRAME_SAMPLES) >>> 0;
+  }
+
+  private startSilenceFill(): void {
+    const encoder = this.encoder;
+    if (!encoder || this.silenceTimer) return;
+    const silence = encoder.encode(
+      Buffer.alloc(OPUS_FRAME_BYTES),
+      OPUS_FRAME_SAMPLES,
+    );
+    this.lastAudioSentAt = performance.now();
+    this.silenceTimer = setInterval(() => {
+      if (this.readyState !== OPEN) return;
+      if (performance.now() - this.lastAudioSentAt >= SILENCE_FILL_AFTER_MS)
+        this.writeOpus(silence);
+    }, SILENCE_FILL_INTERVAL_MS);
   }
 
   onAudio(listener: (pcm: Uint8Array) => void): void {
@@ -299,6 +326,7 @@ export class GPTLiveWebRTCConnection
       if (state === 'connected') {
         this.connected = true;
         clearTimeout(this.connectTimer);
+        this.startSilenceFill();
         return;
       }
       if (state !== 'failed' && state !== 'closed') return;
@@ -397,6 +425,7 @@ export class GPTLiveWebRTCConnection
   }
 
   private failUnreachable(): void {
+    this.mediaUnreachable = true;
     this.failConnection(
       new Error(
         'GPT-Live media could not connect; UDP to OpenAI media servers may be blocked',
@@ -479,6 +508,7 @@ export class GPTLiveWebRTCConnection
     if (this.readyState === CLOSED) return;
     this.readyState = CLOSED;
     clearTimeout(this.connectTimer);
+    clearInterval(this.silenceTimer);
     this.abort.abort();
     this.queued.length = 0;
     this.pendingVideo = undefined;

@@ -445,6 +445,8 @@ describe('GeminiLiveInteractionsSession', () => {
     retry.open();
     retry.message({ event_type: 'interaction.connected' });
     expect(retry.ofType('interaction.complete')).toHaveLength(1);
+    retry.message({ event_type: 'interaction.completed' });
+    expect(retry.close).toHaveBeenCalled();
   });
 
   it('applies output backpressure to the replacement socket after a reconnect', async () => {

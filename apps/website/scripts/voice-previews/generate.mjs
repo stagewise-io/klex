@@ -263,6 +263,9 @@ async function synthesize(model, modelId, voiceId, key, language) {
       clearTimeout(quiet);
       clearInterval(silence);
       socket.onclose = socket.onerror = socket.onmessage = null;
+      // An open interaction keeps billing until the provider's idle timeout.
+      if (interactions && started && socket.readyState === WebSocket.OPEN)
+        send({ event_type: 'interaction.complete' });
       socket.close();
       if (error) reject(error);
       else if (!bytes) reject(new Error('no audio'));

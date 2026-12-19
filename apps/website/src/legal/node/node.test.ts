@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 
 import { createFooterMarkup } from '@/new/sections/footer';
 
+import { createSiteContent } from '../../../../../scripts/agent-site/content.mjs';
 import {
   fixtureSources,
   registry,
@@ -41,6 +42,23 @@ async function content() {
 const original = syntheticMarkdown('privacy', '2020-01-01');
 const parse = (bytes: Buffer) =>
   parseSource(bytes, 'privacy/2020-01-01.md', registry);
+
+describe('legal policy Markdown extraction', () => {
+  it('keeps table controls out while preserving all policy content', () => {
+    const body =
+      '## Use of data\n\n| Data | Purpose | Basis |\n| --- | --- | --- |\n| Account | Service | Contract |';
+    const extractor = createSiteContent();
+    const plain = '<main>' + renderMarkdown(body) + '</main>';
+    const wrapped = '<main>' + renderMarkdown(body, true) + '</main>';
+    const url = 'https://klex.bot/legal/privacy';
+    const actual = extractor.markdown(wrapped, url);
+    expect(actual).toBe(extractor.markdown(plain, url));
+    expect(actual).toContain('**Data:** Account');
+    expect(actual).toContain('**Purpose:** Service');
+    expect(actual).not.toContain('Scroll horizontally');
+    expect(actual).not.toContain('↔');
+  });
+});
 
 describe('checked-in legal policies', () => {
   it('publishes every registered policy with footer access and generated dates', async () => {
@@ -572,6 +590,24 @@ describe('generated HTML, Markdown and catalog', () => {
       'section-scope-4',
     ]);
     expect(ids.at(-1)).toBe('section-scope-5002');
+  });
+  it('wraps only wide privacy tables without changing their content or headings', () => {
+    const body =
+      '## Scope\n\n| A | B | C |\n| --- | --- | --- |\n| 1 | 2 | 3 |\n\n## More\n\n| D | E |\n| --- | --- |\n| 4 | 5 |\n';
+    const original = renderMarkdown(body);
+    const wrapped = renderMarkdown(body, true);
+    expect(wrapped.match(/<table>[\s\S]*?<\/table>/g)).toEqual(
+      original.match(/<table>[\s\S]*?<\/table>/g),
+    );
+    expect(wrapped.match(/class="legal-table-scroll"/g)).toHaveLength(1);
+    expect(wrapped).toContain(
+      'role="region" tabindex="0" aria-labelledby="section-scope" aria-describedby="legal-scroll-hint-1"',
+    );
+    expect(wrapped).toContain(
+      'id="legal-scroll-hint-1">Scroll horizontally if needed to see all columns',
+    );
+    expect(wrapped).toContain('class="legal-table-rail" aria-hidden="true"');
+    expect(original).not.toContain('legal-table-scroll');
   });
   it('escapes HTML, suppresses images/executable links and provides stable unique anchors', () => {
     const html = renderMarkdown(

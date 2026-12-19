@@ -30,7 +30,14 @@ try {
     ]) {
       await writeFile(
         join(contentRoot, policy, `${date}.md`),
-        syntheticMarkdown(policy, date),
+        policy === 'privacy'
+          ? Buffer.concat([
+              syntheticMarkdown(policy, date),
+              Buffer.from(
+                '\n## Information\n\n| Activity | Purpose | Recipients |\n| --- | --- | --- |\n| First | Second | Third |\n',
+              ),
+            ])
+          : syntheticMarkdown(policy, date),
       );
     }
   }
@@ -136,6 +143,70 @@ try {
             .locator('#section-scope')
             .evaluate((el) => el.getBoundingClientRect().top < innerHeight),
         );
+        if (policy === 'privacy') {
+          const region = page.getByRole('region', { name: 'Information' });
+          assert.equal(await region.count(), 1);
+          assert.equal(
+            await region.getAttribute('aria-describedby'),
+            'legal-scroll-hint-1',
+          );
+          assert.equal(await region.locator('table th').count(), 3);
+          for (let i = 0; i < 100; i++) {
+            await page.keyboard.press('Tab');
+            if (
+              await region.evaluate(
+                (element) => element === document.activeElement,
+              )
+            )
+              break;
+          }
+          assert(
+            await region.evaluate(
+              (element) => element === document.activeElement,
+            ),
+            'Table must be reachable by keyboard',
+          );
+          await page.keyboard.press('ArrowRight');
+          await page.waitForTimeout(200);
+          assert(
+            await region.evaluate((element) => element.scrollLeft > 0),
+            'Keyboard must scroll the table',
+          );
+          const rects = await region.evaluate((element) => ({
+            table: element.getBoundingClientRect().toJSON(),
+            rail: element.nextElementSibling.getBoundingClientRect().toJSON(),
+            viewport: innerWidth,
+          }));
+          assert(
+            rects.rail.left >= rects.table.right &&
+              rects.rail.right <= rects.viewport,
+            'Indicator must not obscure the table or overflow the page',
+          );
+          await page.setViewportSize({ width: 1440, height: 844 });
+          if (!javaScriptEnabled) {
+            await region.focus();
+            assert.equal(
+              await region.evaluate(
+                (element) => getComputedStyle(element).outlineStyle,
+              ),
+              'solid',
+            );
+          }
+          if (javaScriptEnabled)
+            await page.waitForFunction(
+              () =>
+                document
+                  .querySelector('.legal-table-scroll')
+                  ?.getAttribute('tabindex') === '-1',
+            );
+          await page.setViewportSize({ width: 390, height: 844 });
+          await page.waitForFunction(
+            () =>
+              document
+                .querySelector('.legal-table-scroll')
+                ?.getAttribute('tabindex') === '0',
+          );
+        }
         if (javaScriptEnabled) {
           await page.clock.install({ time: new Date('2100-01-01') });
           await page.clock.fastForward(86_400_000);

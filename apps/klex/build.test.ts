@@ -1,5 +1,5 @@
 import { once } from 'node:events';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import { runInNewContext } from 'node:vm';
@@ -55,8 +55,47 @@ describe('markdown loader parity', () => {
         expect(createBuildOptions(isSea)[target].loader?.['.so']).toBe(
           'binary',
         );
+        expect(createBuildOptions(isSea)[target].loader?.['.opus']).toBe(
+          'binary',
+        );
       }
     }
+  });
+
+  it('matches the production binary loader for call ambience sounds', async () => {
+    const path = resolve(
+      import.meta.dirname,
+      'src/session/realtime/ambience/sounds/ambience.opus',
+    );
+    const result = await build({
+      stdin: {
+        contents: `export { default } from ${JSON.stringify(path)};`,
+        loader: 'js',
+        resolveDir: import.meta.dirname,
+      },
+      loader: createBuildOptions(false).main.loader,
+      bundle: true,
+      write: false,
+      format: 'cjs',
+    });
+    const output = result.outputFiles[0];
+    if (!output) throw new Error('Missing bundled sound');
+    const module = { exports: {} as { default: Uint8Array } };
+    runInNewContext(output.text, {
+      module,
+      exports: module.exports,
+      Uint8Array,
+      atob,
+      Buffer,
+    });
+    const { default: vitestLoaded } = await import(
+      './src/session/realtime/ambience/sounds/ambience.opus'
+    );
+
+    expect(Array.from(module.exports.default)).toEqual(
+      Array.from(vitestLoaded),
+    );
+    expect(vitestLoaded.byteLength).toBe((await readFile(path)).byteLength);
   });
 
   it.each(Object.entries(prompts))(

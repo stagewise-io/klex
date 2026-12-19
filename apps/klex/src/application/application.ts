@@ -882,6 +882,7 @@ class ApplicationModule implements Application {
       resolveProvider: realtimeComposition.resolveProvider,
       ownedConnector: realtimeComposition.ownedConnector,
       conversationHost: sessionHost,
+      onToolActivity: (listener) => interaction.onToolActivity(listener),
     });
     cloudConnectivity.setTunnelRequestHandler(adminApi.handle.bind(adminApi));
     const runtime = await startRuntime({

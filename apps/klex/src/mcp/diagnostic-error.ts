@@ -1,3 +1,5 @@
+import { scrubCredentials } from '@stagewise/logger';
+
 /** Error name and message with bearer tokens and credentials redacted. */
 export function safeDiagnosticError(error: unknown): {
   name: string;
@@ -7,7 +9,7 @@ export function safeDiagnosticError(error: unknown): {
   const message = error instanceof Error ? error.message : String(error);
   return {
     name,
-    message: message
+    message: scrubCredentials(message)
       .replace(/Bearer\s+[^\s,;]+/gi, 'Bearer [REDACTED]')
       .replace(
         /(["']?(?:authorization|access_token|client_assertion)["']?\s*[:=]\s*["']?)[^\s,"';]+/gi,

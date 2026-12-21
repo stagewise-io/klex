@@ -333,7 +333,10 @@ describe('McpSkillCatalog', () => {
     let fail = false;
     let current = [skill('one')];
     const fake = client(() => {
-      if (fail) throw new Error('boom: Authorization: Bearer secret-token');
+      if (fail)
+        throw new Error(
+          'boom: Authorization: Bearer secret-token refresh_token=other-secret',
+        );
       return current;
     });
     const { catalog: skills } = catalog([{ name: 's', trust: 'external' }]);
@@ -346,6 +349,7 @@ describe('McpSkillCatalog', () => {
     expect(skills.list().map((entry) => entry.name)).toEqual(['one']);
     expect(skills.status('s')?.lastError).toMatch(/^boom: .*\[REDACTED\]/);
     expect(skills.status('s')?.lastError).not.toContain('secret-token');
+    expect(skills.status('s')?.lastError).not.toContain('other-secret');
     fail = false;
     current = [skill('two')];
     await vi.advanceTimersByTimeAsync(30_000);

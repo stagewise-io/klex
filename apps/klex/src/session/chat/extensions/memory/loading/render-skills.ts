@@ -7,13 +7,15 @@ import {
   tableField,
 } from '@/session/chat/utils/history-view';
 
-import { formatSkill, skillBody } from './format';
+import { formatSkill, skillBody, skillSource } from './format';
 import { diff } from './render';
 import { type MemorySnapshot, parseSnapshot } from './types';
 
 interface Listed {
   name: string;
   description: string;
+  origin?: string;
+  external?: boolean;
 }
 function table(key: string, skills: Listed[]) {
   return tableField(
@@ -22,6 +24,25 @@ function table(key: string, skills: Listed[]) {
     skills.map((skill) => [skill.name, skill.description]),
     'trusted',
   );
+}
+/** External skills list apart so their descriptions keep external provenance. */
+function externalTable(key: string, skills: Listed[]) {
+  return tableField(
+    key,
+    ['name', 'origin', 'description'],
+    skills.map((skill) => [skill.name, skill.origin ?? '', skill.description]),
+    'external',
+  );
+}
+function tables(key: string, skills: Listed[]) {
+  const external = skills.filter((skill) => skill.external);
+  return [
+    table(
+      key,
+      skills.filter((skill) => !skill.external),
+    ),
+    ...(external.length ? [externalTable(`${key}External`, external)] : []),
+  ];
 }
 /** Historical immutable snapshots render once; checkpoint carry becomes the new base. */
 export function materializeSkills(
@@ -58,28 +79,35 @@ export function materializeSkills(
           )
         )
           continue;
-        if (catalogue === undefined)
+        if (catalogue === undefined) {
+          const external = skills.filter((skill) => skill.external);
           prefix.push(
             renderDataBlock({
               type: 'available-skills',
-              fields: [],
+              fields: external.length
+                ? [externalTable('external', external)]
+                : [],
               body: tableField(
                 'skills',
                 ['name', 'description'],
-                skills.map((skill) => [skill.name, skill.description]),
+                skills
+                  .filter((skill) => !skill.external)
+                  .map((skill) => [skill.name, skill.description]),
                 'trusted',
               ),
             }),
           );
-        else if (JSON.stringify(catalogue) !== JSON.stringify(skills)) {
+        } else if (JSON.stringify(catalogue) !== JSON.stringify(skills)) {
+          const listing = (skill: Listed) =>
+            JSON.stringify([skill.description, skill.origin, skill.external]);
           const previous = new Map(
-            catalogue.map((skill) => [skill.name, skill.description]),
+            catalogue.map((skill) => [skill.name, listing(skill)]),
           );
           const added = skills.filter((skill) => !previous.has(skill.name));
           const changed = skills.filter(
             (skill) =>
               previous.has(skill.name) &&
-              previous.get(skill.name) !== skill.description,
+              previous.get(skill.name) !== listing(skill),
           );
           const removed = catalogue
             .filter(
@@ -92,8 +120,8 @@ export function materializeSkills(
               renderDataBlock({
                 type: 'available-skills-change',
                 fields: [
-                  table('added', added),
-                  table('changed', changed),
+                  ...tables('added', added),
+                  ...tables('changed', changed),
                   field('removed', removed, 'trusted'),
                 ],
               }),
@@ -170,9 +198,17 @@ export function materializeSkills(
                     ...(snapshot.section
                       ? [field('reference', snapshot.section, 'trusted')]
                       : []),
-                    ...(patch ? [field('patch', patch, 'bot')] : []),
+                    ...(patch
+                      ? [field('patch', patch, skillSource(snapshot))]
+                      : []),
                     ...(metadata
-                      ? [field('metadata', metadata.trim(), 'bot')]
+                      ? [
+                          field(
+                            'metadata',
+                            metadata.trim(),
+                            skillSource(snapshot),
+                          ),
+                        ]
                       : []),
                   ],
                 })

@@ -8,12 +8,21 @@ import {
   type ReadResourceResult,
   type Resource,
   type ResourceTemplateType,
+  SdkErrorCode,
+  SdkHttpError,
   type ServerCapabilities,
   StreamableHTTPClientTransport,
   type Transport,
   UnauthorizedError,
   type VersionNegotiationOptions,
 } from '@modelcontextprotocol/client';
+import {
+  SKILLS_EXTENSION_ID,
+  type Skill,
+  type SkillFile,
+  type SkillListing,
+  SkillsClient,
+} from '@modelcontextprotocol/client/ext/skills';
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
 
 import type { ModuleLogger } from '@stagewise/logger';
@@ -81,6 +90,17 @@ export interface McpServerMetadata {
   supportedVersions?: string[];
 }
 
+/** Host side of the MCP Skills extension (SEP-2640) for one connection. */
+export interface McpSkillsClient {
+  list(signal: AbortSignal): Promise<SkillListing>;
+  /** Reads one file of `skill` and verifies its size, digest and frontmatter. */
+  read(
+    skill: Skill,
+    ref: string | undefined,
+    signal: AbortSignal,
+  ): Promise<SkillFile>;
+}
+
 export interface McpConnection {
   /** A detached snapshot of metadata learned by the SDK during connection. */
   readonly metadata: McpServerMetadata;
@@ -95,6 +115,8 @@ export interface McpConnection {
   readonly supportsRealtimeMedia: boolean;
   /** Whether the server supports resource subscriptions (`resources.subscribe`). */
   readonly supportsResourceSubscription: boolean;
+  /** Present when the server declares the Skills extension. */
+  readonly skills?: McpSkillsClient;
   invoke(
     tool: McpToolDefinition,
     input: JsonObject,
@@ -141,6 +163,8 @@ export interface ConnectMcpServerOptions {
     connection: McpConnection,
     uri: string,
   ): void | Promise<void>;
+  /** `notifications/resources/list_changed`, the Skills extension's refresh signal. */
+  onResourcesListChanged?(connection: McpConnection): void;
   /** `unauthorized` when closed after a post-connect 401 the SDK could not fix. */
   onDisconnect(connection: McpConnection, reason?: 'unauthorized'): void;
   onAuthorizationStatus?(
@@ -160,6 +184,7 @@ export type McpConnectionFactory = (
 
 class McpServerConnection implements McpConnection {
   private closed = false;
+  readonly skills?: McpSkillsClient;
 
   constructor(
     readonly namespace: string,
@@ -175,7 +200,18 @@ class McpServerConnection implements McpConnection {
     readonly events: RegisteredEventsClient,
     readonly eventsStream: StreamPort,
     readonly supportsEvents: boolean,
-  ) {}
+    skills: SkillsClient,
+  ) {
+    if (skills.supported)
+      this.skills = {
+        list: (signal) =>
+          this.request(() => skills.list({}, { signal, timeout: 30_000 })),
+        read: (skill, ref, signal) =>
+          this.request(() =>
+            skills.read(skill, ref, { signal, timeout: 30_000 }),
+          ),
+      };
+  }
 
   get metadata(): McpServerMetadata {
     return structuredClone(this.serverMetadata);
@@ -278,6 +314,34 @@ class McpServerConnection implements McpConnection {
 export async function connectMcpServer(
   options: ConnectMcpServerOptions,
 ): Promise<McpConnection> {
+  try {
+    return await connectMcpServerOnce(options);
+  } catch (error) {
+    if (
+      !isProbeServerError(error) ||
+      resolveVersionNegotiation(options.config).mode !== 'auto'
+    )
+      throw error;
+    // Cloud's mcp-proxy answers the probe with 503 for a sleeping machine and
+    // serves the legacy handshake instead, but the SDK treats 5xx as fatal.
+    return connectMcpServerOnce({
+      ...options,
+      config: { ...options.config, versionNegotiation: 'legacy' },
+    });
+  }
+}
+
+function isProbeServerError(error: unknown): boolean {
+  return (
+    error instanceof SdkHttpError &&
+    error.code === SdkErrorCode.EraNegotiationFailed &&
+    error.status >= 500
+  );
+}
+
+async function connectMcpServerOnce(
+  options: ConnectMcpServerOptions,
+): Promise<McpConnection> {
   let connection: McpServerConnection | undefined;
   let expectedClose = false;
   const client = new Client(
@@ -302,9 +366,21 @@ export async function connectMcpServer(
               .catch(() => undefined);
           },
         },
+        resources: {
+          autoRefresh: false,
+          onChanged: (error) => {
+            if (error || !connection) return;
+            options.onResourcesListChanged?.(connection);
+          },
+        },
       },
     },
   );
+  client.registerCapabilities({
+    extensions: { [SKILLS_EXTENSION_ID]: {} },
+  });
+  // Invalid entries are reported per entry instead of failing the listing.
+  const skills = new SkillsClient(client, { skipInvalid: true });
   const events = registerEventsClient(client);
   const pushNotifications = registerPushNotificationsClient(client, {
     notifications: () =>
@@ -450,6 +526,7 @@ export async function connectMcpServer(
       events,
       createSdkStreamPort(client, eventsTap),
       supportsEvents,
+      skills,
     );
     const originalClose = connection.close.bind(connection);
     connection.close = async () => {

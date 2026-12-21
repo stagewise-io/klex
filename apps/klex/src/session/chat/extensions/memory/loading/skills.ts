@@ -36,8 +36,24 @@ export function resolveSkillReference(
   return value.replace(/^references\//u, '').replace(/\.md$/iu, '');
 }
 
-export type LoadingSkills = Pick<SkillRegistry, 'snapshot'> &
-  Partial<Pick<SkillRegistry, 'readReference' | 'recordRead'>>;
+/** A skill as the loader sees it; MCP skills carry their server as origin. */
+export interface LoadingSkill extends Skill {
+  origin?: string;
+  /** From a server whose skills render as external data. */
+  external?: boolean;
+}
+export interface LoadingSkills
+  extends Partial<Pick<SkillRegistry, 'readReference' | 'recordRead'>> {
+  snapshot(): Promise<readonly LoadingSkill[]>;
+  /** Fetches content that is not local yet; resolves to an error message on failure. */
+  prepare?(
+    id: string,
+    reference: string | undefined,
+    signal?: AbortSignal,
+  ): Promise<string | undefined>;
+}
+/** Bounds fetching remote bodies of active skills per preparation. */
+const HYDRATE_TIMEOUT_MS = 5_000;
 export interface SkillSubscriptions {
   version: 1;
   window?: string;
@@ -55,11 +71,13 @@ export interface SkillContext {
   eligible(messageId: string, projection: string): boolean;
   observe(evidence: readonly { id: string; projection: string }[]): void;
   idle(): void;
+  /** Fetches remote content of active skills before their snapshots render. */
+  hydrate(signal?: AbortSignal): Promise<void>;
   parts(
-    skills: readonly Skill[] | undefined,
+    skills: readonly LoadingSkill[] | undefined,
     window?: string,
   ): ExtendedUIMessage['parts'];
-  snapshots(skills: readonly Skill[], window?: string): SnapshotMap;
+  snapshots(skills: readonly LoadingSkill[], window?: string): SnapshotMap;
 }
 class SkillContextModule implements SkillContext {
   private initialized = false;
@@ -133,18 +151,21 @@ class SkillContextModule implements SkillContext {
         available: skills.map((item) => item.id),
       };
     const reference = resolveSkillReference(id, requested);
+    const unknownReference = {
+      error: 'Unknown reference',
+      skill: id,
+      available: skill.references ?? [],
+      hint: UNKNOWN_REFERENCE_HINT,
+    };
+    if (reference !== undefined && !skill.references?.includes(reference))
+      return unknownReference;
+    const failure = await this.registry.prepare?.(id, reference);
+    if (failure) return { error: failure, skill: id };
     if (
       reference !== undefined &&
-      (!skill.references?.includes(reference) ||
-        this.registry.readReference?.(id, reference) == null)
-    ) {
-      return {
-        error: 'Unknown reference',
-        skill: id,
-        available: skill.references ?? [],
-        hint: UNKNOWN_REFERENCE_HINT,
-      };
-    }
+      this.registry.readReference?.(id, reference) == null
+    )
+      return unknownReference;
     this.match(id);
     if (reference !== undefined) this.active.get(id)!.add(reference);
     try {
@@ -172,8 +193,21 @@ class SkillContextModule implements SkillContext {
     for (const item of this.evidence)
       this.consumed.set(item.id, item.projection);
   }
+  async hydrate(signal?: AbortSignal): Promise<void> {
+    const prepare = this.registry.prepare?.bind(this.registry);
+    if (!prepare || !this.active.size) return;
+    const timeout = AbortSignal.timeout(HYDRATE_TIMEOUT_MS);
+    const bounded = signal ? AbortSignal.any([signal, timeout]) : timeout;
+    await Promise.all(
+      [...this.active].flatMap(([id, refs]) =>
+        [undefined, ...refs].map((reference) =>
+          prepare(id, reference, bounded).catch(() => undefined),
+        ),
+      ),
+    );
+  }
   parts(
-    skills: readonly Skill[] | undefined,
+    skills: readonly LoadingSkill[] | undefined,
     window?: string,
   ): ExtendedUIMessage['parts'] {
     if (window !== undefined) this.window = window;
@@ -188,12 +222,24 @@ class SkillContextModule implements SkillContext {
         : [
             createDataPart(
               'availableSkills',
+              // Trusted MCP skills first in server order, then local, then external.
               skills
                 .map((skill) => ({
                   name: skill.id,
                   description: skill.description,
+                  ...(skill.origin === undefined
+                    ? {}
+                    : { origin: skill.origin }),
+                  ...(skill.external ? { external: true } : {}),
                 }))
-                .sort((a, b) => lexical(a.name, b.name)),
+                .sort((a, b) => {
+                  const rank = (item: typeof a) =>
+                    item.origin === undefined ? 1 : item.external ? 2 : 0;
+                  return (
+                    rank(a) - rank(b) ||
+                    (rank(a) === 1 ? lexical(a.name, b.name) : 0)
+                  );
+                }),
             ),
           ]),
       createDataPart('activeSkills', {
@@ -208,11 +254,16 @@ class SkillContextModule implements SkillContext {
       }),
     ] as unknown as ExtendedUIMessage['parts'];
   }
-  snapshots(skills: readonly Skill[], window?: string): SnapshotMap {
+  snapshots(skills: readonly LoadingSkill[], window?: string): SnapshotMap {
     const loaded: SnapshotMap = Object.create(null);
     for (const skill of skills) {
       const refs = this.active.get(skill.id);
-      if (!refs) continue;
+      // A remote body that could not be fetched yet renders on a later step.
+      if (!refs || !skill.body) continue;
+      const origin = {
+        ...(skill.origin === undefined ? {} : { origin: skill.origin }),
+        ...(skill.external ? { external: true } : {}),
+      };
       loaded[`skills/${skill.id}/SKILL.md`] = JSON.stringify({
         version: 1,
         kind: 'skill',
@@ -222,6 +273,7 @@ class SkillContextModule implements SkillContext {
         sections: [],
         body: skill.body,
         references: skill.references ?? [],
+        ...origin,
       });
       for (const reference of [...refs].sort(lexical)) {
         const body = this.registry.readReference?.(skill.id, reference);
@@ -238,6 +290,7 @@ class SkillContextModule implements SkillContext {
             section: reference,
             sections: [],
             body,
+            ...origin,
           });
       }
     }

@@ -130,6 +130,32 @@ Key invariants:
 - Only the current connection owns the namespace's event worker.
 - Late connections from superseded attempts close immediately.
 
+Version negotiation defaults to `auto`, which probes `server/discover` first.
+SDK 2.6 treats a 5xx probe answer as fatal, but Cloud's machine proxy answers
+the probe with 503 for a sleeping machine and serves the legacy handshake from
+its cache. In `auto` mode only, a 5xx probe failure retries once with `legacy`.
+
+## Skills extension (SEP-2640)
+
+Every connection declares `io.modelcontextprotocol/skills`. `skills/` holds a
+process-local `McpSkillCatalog` that exposes each enabled server's skills as
+the read-only namespace `mcp-<server>`.
+
+- Trust comes from `mcpSkillsTrust()`. The Klex Cloud server
+  (`<cloudBaseUrl>/api/integrations/cloud/`) is always `trusted`. Any other
+  server uses its `skills` setting and is `off` by default. Trusted skills are
+  listed first and are capped only by `trustedPerServer`. External skills are
+  capped per server and in total, filled in config order and then by name.
+  Dropped skills are logged and reported in the admin server status.
+- A listing refreshes on connect, on `resources/list_changed` (the SDK opens
+  its own `subscriptions/listen` for it, separate from the push stream), and
+  when the server's `ttlMs` cache hint expires. Bodies load lazily; the SDK
+  verifies their sha256 digest, and a mismatch is refused.
+- `ready()` waits, once and for at most 5 seconds, until every trusted server
+  has answered its first listing. The memory loader awaits it before its first
+  snapshot, so a Cloud cutover that empties the pushed template skills leaves
+  no turn without the replacement MCP skills.
+
 ## Server metadata
 
 Each connection snapshots the SDK's server identity, capabilities, instructions,

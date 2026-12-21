@@ -7,5 +7,6 @@ export {
   materializeMemories,
   materializeSkills,
 } from './loading';
-export { resolveSkillReference } from './skills';
+export { withMcpSkills } from './mcp-skills';
+export { type LoadingSkills, resolveSkillReference } from './skills';
 export { ENTITY_PREFIX } from './types';

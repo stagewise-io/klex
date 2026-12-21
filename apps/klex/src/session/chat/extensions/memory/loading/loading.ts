@@ -273,6 +273,7 @@ class MemoryLoaderModule implements MemoryLoader {
   async carry(history = this.lastHistory): Promise<ExtendedUIMessage['parts']> {
     this.skillContext.initialize(history);
     const window = randomUUID();
+    await this.skillContext.hydrate();
     // During registry outages, compact only if every active skill body can be retained.
     const skills = await this.deps.skills
       .snapshot()
@@ -314,6 +315,8 @@ class MemoryLoaderModule implements MemoryLoader {
     signal?.throwIfAborted();
     const skillContext = this.skillContext.fork();
     skillContext.initialize(history);
+    await skillContext.hydrate(signal);
+    signal?.throwIfAborted();
     const startedAt = performance.now();
     const cacheHitsBefore = this.matcher.cacheHits;
     const compiledHitsBefore = this.matcher.compiledCacheHits;

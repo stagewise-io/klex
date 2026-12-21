@@ -108,6 +108,7 @@ const noopDeps: BaseExtensionDeps = {
   },
   config: { get: () => ({}) } as unknown as BaseExtensionDeps['config'],
   modelResolver: {} as BaseExtensionDeps['modelResolver'],
+  getSessionModels: () => [],
   makeDecision: vi.fn(async () => ({ status: 'unavailable' as const })),
   generateText: vi.fn(() =>
     Promise.resolve({

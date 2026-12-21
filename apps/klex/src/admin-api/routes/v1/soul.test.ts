@@ -199,6 +199,13 @@ describe('Soul admin routes', () => {
     expect(soul.update).not.toHaveBeenCalled();
   });
 
+  it('PUT leaves the 10,000-character limit to the sanitized soul', async () => {
+    const { soul, mutate } = setup();
+    const wrapped = `<soul>${'x'.repeat(10_000)}</soul>`;
+    expect((await mutate('PUT', { soul: wrapped })).status).toBe(200);
+    expect(soul.put).toHaveBeenCalledWith(wrapped);
+  });
+
   it.each([
     {},
     { instructions: 'Be precise' },
@@ -206,7 +213,7 @@ describe('Soul admin routes', () => {
     { soul: '   ' },
     { soul: 1 },
     { soul: null },
-    { soul: 'x'.repeat(10_001) },
+    { soul: 'x'.repeat(20_001) },
   ])('PUT rejects a missing, empty or oversized soul (%#)', async (body) => {
     const { soul, mutate } = setup();
     const response = await mutate('PUT', body);

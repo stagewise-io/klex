@@ -140,12 +140,14 @@ export const putSoulRoute = createRoute({
   tags: ['Soul'],
   summary: 'Save a provided soul without a model call',
   description:
-    'Replaces any saved soul with the provided document immediately, with no chat model call. Removes nested soul tags and trims the document like a generated one, then requires 1–10,000 characters that are not a fenced code block. Clears the soul failure status, and chat turns run from the next step.',
+    'Replaces any saved soul with the provided document immediately, with no chat model call. Removes nested soul tags and trims the document like a generated one, then requires 1–10,000 characters that are not a fenced code block. The raw value may have up to 20,000 characters to leave room for removed tags. Clears the soul failure status, and chat turns run from the next step.',
   request: {
     body: {
       content: {
         'application/json': {
-          schema: z.object({ soul: z.string().trim().min(1).max(10_000) }),
+          // The 10,000-character limit applies after soul tags are removed;
+          // this bound leaves room for tags and caps sanitization work.
+          schema: z.object({ soul: z.string().trim().min(1).max(20_000) }),
         },
       },
       required: true,

@@ -15,6 +15,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { getSoulGenerationSystemPrompt } from './generation-system-prompt';
 import { createSoul, createSoulExt, type SoulDependencies } from './soul';
+import { readSoulState } from './state';
 
 vi.mock('ai', async (original) => ({
   ...(await original<typeof import('ai')>()),
@@ -477,13 +478,14 @@ describe('Soul put', () => {
   });
 
   it('clears a persisted generation failure like a successful generation', async () => {
-    const { soul, config } = setup();
+    const { soul, soulDirectory, config } = setup();
     config.getModelSelection.mockReturnValue([]);
     await expect(soul.create('Create')).rejects.toMatchObject({
       code: 'no_chat_models',
     });
     expect((await soul.getStatus()).failure).not.toBeNull();
     await soul.put('Template soul');
+    expect((await readSoulState(soulDirectory))?.payload.failure).toBeNull();
     expect(await soul.getStatus()).toEqual({ failure: null });
   });
 
@@ -493,6 +495,9 @@ describe('Soul put', () => {
       'x'.repeat(10_000),
     );
     expect(soul.get()).toBe('x'.repeat(10_000));
+    expect(await soul.put(`<soul>${'y'.repeat(10_000)}</soul>`)).toBe(
+      'y'.repeat(10_000),
+    );
     expect(await soul.put('A<so<soul>ul>B</so</soul>ul>')).toBe('AB');
     expect(soul.get()).toBe('AB');
   });

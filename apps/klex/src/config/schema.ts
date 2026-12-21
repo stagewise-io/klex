@@ -23,6 +23,7 @@ const modelIdSchema = nativeModelIdSchema;
 const providerTypeSchema = z.enum([
   'klex-cloud',
   'langdock',
+  'neon-ai-gateway',
   'openai',
   'anthropic',
   'google-gemini',
@@ -367,6 +368,9 @@ const providerSettingsSchemas = {
   }),
   'vercel-ai-gateway': vercelAiGatewaySettingsSchema,
   'typesafe-ai': openAiSettingsSchema,
+  'neon-ai-gateway': openAiSettingsSchema.extend({
+    baseUrl: environmentAwareUrlSchema,
+  }),
   openai: openAiSettingsSchema,
   anthropic: apiKeySettingsSchema,
   'google-gemini': apiKeySettingsSchema,
@@ -397,6 +401,7 @@ const providerSettingsSchemas = {
 const providerSecretSettings = {
   'klex-cloud': ['apiKey'],
   langdock: ['apiKey'],
+  'neon-ai-gateway': ['apiKey'],
   'vercel-ai-gateway': ['apiKey'],
   'typesafe-ai': ['apiKey'],
   openai: ['apiKey'],

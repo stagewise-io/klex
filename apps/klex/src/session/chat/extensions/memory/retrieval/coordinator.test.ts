@@ -30,7 +30,10 @@ const tools = vi.hoisted(() => ({
 }));
 
 vi.mock('@/session/chat/extensions/context-compaction', () => ({
-  createContextCompactionExtForPurpose: vi.fn(() => vi.fn(() => ({}))),
+  createContextCompactionExt: {
+    identifier: 'io.stagewise/context-compaction',
+    create: vi.fn(() => ({})),
+  },
 }));
 vi.mock('../../context-compaction/compaction-prompt.md', () => ({
   default: '',

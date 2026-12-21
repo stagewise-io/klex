@@ -15,7 +15,7 @@ import z from 'zod';
 import type { ModuleLogger, RootLogger } from '@stagewise/logger';
 
 import type { BotIssueReport, BotIssueReporter } from '@/bot-issues';
-import type { Config, ModelPurpose } from '@/config';
+import type { Config, ModelPurpose, ModelSelectionEntry } from '@/config';
 import type { IntrospectionScope } from '@/introspection';
 import type { Mcp } from '@/mcp';
 import type {
@@ -578,14 +578,7 @@ class ChatSessionModule implements AgentSession {
       logger: this.deps.logger,
       span: this.sessionSpan,
       sessionId: this.sessionId,
-      getChatModels: () => {
-        const { modelSelection } = this.deps.config.get();
-        const purposes = new Set([
-          this.deps.modelPurpose ?? 'chat',
-          ...(this.deps.fallbackModelPurposes ?? []),
-        ]);
-        return [...purposes].flatMap((purpose) => modelSelection[purpose]);
-      },
+      getChatModels: () => this.sessionModels(),
     });
 
     this.backoffManager = new BackoffManager({
@@ -695,6 +688,7 @@ class ChatSessionModule implements AgentSession {
       inbox: this.sessionInbox,
       config: this.deps.config,
       modelResolver: this.deps.modelResolver,
+      getSessionModels: () => this.sessionModels(),
       generateText: (args) => this.generateTextForExtension(args),
       makeDecision: (args, identifier) =>
         this.makeDecisionForExtension(args, identifier),
@@ -777,6 +771,20 @@ class ChatSessionModule implements AgentSession {
       });
       throw error;
     }
+  }
+
+  /**
+   * The models this session generates with, in fallback order: its own
+   * purpose, then its fallback purposes. The fallback manager and
+   * extensions (compaction sizing) both read this one list.
+   */
+  private sessionModels(): ModelSelectionEntry[] {
+    const { modelSelection } = this.deps.config.get();
+    const purposes = new Set([
+      this.deps.modelPurpose ?? 'chat',
+      ...(this.deps.fallbackModelPurposes ?? []),
+    ]);
+    return [...purposes].flatMap((purpose) => modelSelection[purpose]);
   }
 
   private recordExtensionUsage(identifier: string, usage: Usage): void {

@@ -983,6 +983,13 @@ export interface ExtensionDeps {
   modelResolver: ProviderModelResolver;
 
   /**
+   * The models this session generates with, in fallback order: its own
+   * model purpose, then its fallback purposes. Read from config on every
+   * call, so a changed model selection is visible.
+   */
+  getSessionModels: () => readonly ModelSelectionEntry[];
+
+  /**
    * Generates text using model fallback, proxied through the session so
    * that AI usage can be tracked at the session level. Tries each model ID
    * in order until one succeeds.

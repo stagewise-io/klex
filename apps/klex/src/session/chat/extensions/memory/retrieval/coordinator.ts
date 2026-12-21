@@ -9,7 +9,7 @@ import {
   migrateSqliteStore,
 } from '@/local-data';
 import { KLEX_VERSION } from '@/release';
-import { createContextCompactionExtForPurpose } from '@/session/chat/extensions/context-compaction';
+import { createContextCompactionExt } from '@/session/chat/extensions/context-compaction';
 import type { ExtensionDeps } from '@/session/chat/extensions/extension-api';
 import { createNameLoaderExt } from '@/session/chat/extensions/name-loader';
 import { createSoulExt } from '@/session/chat/extensions/soul';
@@ -474,7 +474,7 @@ class MemoryRetrievalCoordinatorImpl implements MemoryRetrievalCoordinator {
       extensions: [
         createNameLoaderExt,
         createSoulExt,
-        createContextCompactionExtForPurpose(modelPurpose),
+        createContextCompactionExt,
         createRetrievalToolsExt(options),
       ],
       basePrompt: `${retrievalPrompt.trimEnd()}\n\n${LINES_FORMAT_PROMPT}`,

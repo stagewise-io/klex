@@ -80,6 +80,23 @@ to the latest substantive user input only while that tail stays within half of
 the compaction threshold. A longer autonomous run since that input is
 summarized together with it.
 
+The threshold is 50% of the smallest context size among the models the
+session generates with (`deps.getSessionModels()`: its own model purpose, then
+its fallback purposes), capped at 100,000 tokens. A child session that runs on
+memory models is therefore sized for those models, not for the chat models.
+Zero, negative and non-finite sizes are ignored.
+
+## Child session tasks
+
+A child session (memory writer, consolidator, recall) is started for one task,
+given as its first user message. Compaction keeps that task verbatim:
+`getCheckpointCarry` copies its text and file parts into each new checkpoint
+header (and from that header into the next one), and the summarizer sees only
+the work after it. When the task is the only message a checkpoint would cover,
+compaction is skipped, and the overflow fallback never drops the task alone.
+The main session has no pinned task; its first user message is summarized as
+before.
+
 ## Extension identity
 
 Every extension has a unique **identifier** in reverse-domain notation (e.g. `"io.stagewise/context-compaction"`). This is a machine-readable ID, not a human-readable label. The handler enforces uniqueness at registration time — duplicate identifiers throw before any extension is instantiated.
@@ -126,6 +143,7 @@ All hooks are optional. An extension can implement any subset.
 | `insertMessageAfter(id, msg)` | Mutates the live history array — inserts a message after the one with the given ID. Returns `false` if not found or session is terminated. |
 | `inbox` | The session inbox — send buffered messages or context events. |
 | `config` | Application config. |
+| `getSessionModels()` | The models this session generates with, in fallback order (own purpose, then fallback purposes), read live from config. |
 | `generateText(args)` | Generates text via model fallback, routed through the session for usage tracking. Returns a discriminated union — `{ success: true, text, modelId, usage }` or `{ success: false, failureReason }`. |
 | `logger` | Module-scoped logger. |
 | `getDataDir(global?)` | Returns a per-extension storage directory. `global=false` → session-scoped; `global=true` → agent-wide. Not guaranteed to exist — the extension must create it. |

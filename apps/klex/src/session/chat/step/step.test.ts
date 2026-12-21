@@ -1081,6 +1081,8 @@ describe('Step — provisional step context', () => {
       logger,
       config: { getModelSelection: () => ['test:model'] },
       modelResolver: { resolveModelInfo: () => ({ contextSize: 20_000 }) },
+      getSessionModels: () => ['test:model'],
+      sessionContext: { kind: 'default', name: 'main', sessionId: 'step' },
       getHistory: () => messages,
       checkpoints: manager,
       generateText: vi.fn(async () => ({

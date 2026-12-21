@@ -41,6 +41,7 @@ export function makeDeps(overrides?: Partial<ExtensionDeps>): ExtensionDeps {
     },
     config,
     modelResolver,
+    getSessionModels: vi.fn(() => config.getModelSelection('chat')),
     generateText: vi.fn(),
     makeDecision: vi.fn(),
     logger: {

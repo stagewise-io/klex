@@ -2,6 +2,12 @@
 
 All notable Klex changes are documented here.
 
+## 0.52.2 (2026-12-21)
+
+### Bug Fixes
+
+- give tunneled soul writes Klex Cloud's 190 s budget (CLOUD-419) (e36384e)
+
 ## 0.52.1 (2026-12-21)
 
 ### Bug Fixes

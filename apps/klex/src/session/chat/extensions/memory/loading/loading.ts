@@ -315,8 +315,6 @@ class MemoryLoaderModule implements MemoryLoader {
     signal?.throwIfAborted();
     const skillContext = this.skillContext.fork();
     skillContext.initialize(history);
-    await skillContext.hydrate(signal);
-    signal?.throwIfAborted();
     const startedAt = performance.now();
     const cacheHitsBefore = this.matcher.cacheHits;
     const compiledHitsBefore = this.matcher.compiledCacheHits;
@@ -498,6 +496,11 @@ class MemoryLoaderModule implements MemoryLoader {
         else loaded[candidate.filename] = this.intern(candidate.content);
         ranked.push({ filename: candidate.filename, tier, recency });
       }
+    }
+    if (skills) {
+      // After every match, so newly matched remote skills are fetched too.
+      await skillContext.hydrate(signal);
+      signal?.throwIfAborted();
     }
     Object.assign(
       loaded,

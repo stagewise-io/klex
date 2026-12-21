@@ -50,6 +50,16 @@ const instructionsSchema = z.string().trim().max(10_000);
 
 /** Removes nested soul tags that could break the trusted prompt wrapper. */
 const SOUL_TAG_PATTERN = /<\/?soul\b[^>]*>/gi;
+
+/** Repeats until stable: removing one tag can join its neighbors into another. */
+function stripSoulTags(content: string): string {
+  let previous: string;
+  do {
+    previous = content;
+    content = content.replace(SOUL_TAG_PATTERN, '');
+  } while (content !== previous);
+  return content;
+}
 /** Reads current soul content without adopting the agent's identity or creating files. */
 export function readSoul(soulDirectory: string): string | null {
   let content: string;
@@ -67,6 +77,7 @@ export function readSoul(soulDirectory: string): string | null {
 
 export type SoulErrorCode =
   | 'invalid_instructions'
+  | 'invalid_soul'
   | 'soul_not_found'
   | 'operation_in_progress'
   | 'soul_changed'
@@ -91,6 +102,8 @@ export interface Soul {
   getStatus(): Promise<{ failure: SoulFailure | null }>;
   create(instructions: string, signal?: AbortSignal): Promise<string>;
   update(instructions: string, signal?: AbortSignal): Promise<string>;
+  /** Saves a provided soul without a model call. */
+  put(content: string): Promise<string>;
 }
 
 const SOUL_ISSUE_SCOPE = 'soul';
@@ -143,6 +156,44 @@ class SoulModule implements Soul {
     return this.write('update', instructions, signal);
   }
 
+  async put(content: string): Promise<string> {
+    const soul = stripSoulTags(content).trim();
+    if (!soul || soul.length > MAX_SOUL_LENGTH || /^```/u.test(soul)) {
+      throw new SoulError(
+        'invalid_soul',
+        'The soul must contain 1–10,000 characters and must not be a fenced code block',
+      );
+    }
+    if (this.writing) {
+      throw new SoulError(
+        'operation_in_progress',
+        'A soul operation is already in progress',
+      );
+    }
+    this.writing = true;
+    try {
+      await this.commit(soul);
+      return soul;
+    } finally {
+      this.writing = false;
+    }
+  }
+
+  /** Saves a validated soul exactly as a successful generation does. */
+  private async commit(content: string): Promise<void> {
+    // A failed generation or write never truncates the existing document.
+    saveSoul(this.deps.soulDirectory, content);
+    this.deps.issues?.resolve(SOUL_ISSUE_SCOPE);
+    try {
+      await writeSoulFailure(this.deps.soulDirectory, null);
+    } catch (error) {
+      this.deps.logger.warn(
+        { error },
+        'Soul saved but failed to clear generation failure status',
+      );
+    }
+  }
+
   private async write(
     mode: 'create' | 'update',
     instructions: string,
@@ -187,17 +238,7 @@ class SoulModule implements Soul {
           'The soul changed during generation; retry the request',
         );
       }
-      // A failed generation or write never truncates the existing document.
-      saveSoul(this.deps.soulDirectory, content);
-      this.deps.issues?.resolve(SOUL_ISSUE_SCOPE);
-      try {
-        await writeSoulFailure(this.deps.soulDirectory, null);
-      } catch (error) {
-        this.deps.logger.warn(
-          { error },
-          'Soul saved but failed to clear generation failure status',
-        );
-      }
+      await this.commit(content);
       return content;
     } catch (error) {
       if (signal?.aborted) {
@@ -285,7 +326,7 @@ class SoulModule implements Soul {
             }),
           attemptSignal,
         );
-        const content = result.text.replace(SOUL_TAG_PATTERN, '').trim();
+        const content = stripSoulTags(result.text).trim();
         if (
           result.finishReason !== 'stop' ||
           !content ||

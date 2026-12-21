@@ -134,6 +134,40 @@ export const patchSoulRoute = createRoute({
   },
 });
 
+export const putSoulRoute = createRoute({
+  method: 'put',
+  path: '/v1/soul',
+  tags: ['Soul'],
+  summary: 'Save a provided soul without a model call',
+  description:
+    'Replaces any saved soul with the provided document immediately, with no chat model call. Removes nested soul tags and trims the document like a generated one, then requires 1–10,000 characters that are not a fenced code block. Clears the soul failure status, and chat turns run from the next step.',
+  request: {
+    body: {
+      content: {
+        'application/json': {
+          schema: z.object({ soul: z.string().trim().min(1).max(10_000) }),
+        },
+      },
+      required: true,
+    },
+  },
+  responses: {
+    200: {
+      content: { 'application/json': { schema: soulSchema } },
+      description: 'The saved soul document',
+    },
+    400: {
+      content: { 'application/json': { schema: errorResponseSchema } },
+      description: 'Missing, empty, oversized, or fenced soul',
+    },
+    409: {
+      content: { 'application/json': { schema: errorResponseSchema } },
+      description: 'Another soul operation is in progress',
+    },
+    500: failureResponses[500],
+  },
+});
+
 export function getSoul(
   deps: SoulRouteDependencies,
 ): RouteHandler<typeof getSoulRoute> {
@@ -143,6 +177,7 @@ export function getSoul(
 function statusFor(error: SoulError): 400 | 404 | 409 | 502 | 503 {
   switch (error.code) {
     case 'invalid_instructions':
+    case 'invalid_soul':
       return 400;
     case 'soul_not_found':
       return 404;
@@ -180,6 +215,27 @@ export function createSoul(
               : {}),
           },
           statusFor(error),
+        );
+      throw error;
+    }
+  };
+}
+
+export function putSoul(
+  deps: SoulRouteDependencies,
+): RouteHandler<typeof putSoulRoute> {
+  return async (c) => {
+    try {
+      return c.json(await deps.soul.put(c.req.valid('json').soul), 200);
+    } catch (error) {
+      if (
+        error instanceof SoulError &&
+        (error.code === 'invalid_soul' ||
+          error.code === 'operation_in_progress')
+      )
+        return c.json(
+          { error: error.message, code: error.code },
+          error.code === 'invalid_soul' ? 400 : 409,
         );
       throw error;
     }

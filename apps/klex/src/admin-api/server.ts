@@ -181,6 +181,8 @@ import {
   getSoulStatusRoute,
   patchSoul,
   patchSoulRoute,
+  putSoul,
+  putSoulRoute,
 } from './routes/v1/soul';
 import {
   createTodo,
@@ -249,6 +251,7 @@ export function createAdminApp(deps: AdminAppDependencies) {
     .openapi(getSoulStatusRoute, getSoulStatus(deps))
     .openapi(createSoulRoute, createSoul(deps))
     .openapi(patchSoulRoute, patchSoul(deps))
+    .openapi(putSoulRoute, putSoul(deps))
     .openapi(getCloudStatusRoute, getCloudStatus(deps))
     .openapi(enrollCloudRoute, enrollCloud(deps))
     .openapi(getDiagnosticsAccessRoute, getDiagnosticsAccess(deps))

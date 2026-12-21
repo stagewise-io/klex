@@ -2,6 +2,13 @@
 
 All notable Klex changes are documented here.
 
+## 0.52.1 (2026-12-21)
+
+### Bug Fixes
+
+- refresh changed MCP tool lists only with the push capability (b04e522)
+- declare push on legacy-era MCP tool requests (2d7f19d)
+
 ## 0.52.0 (2026-12-18)
 
 ### Features

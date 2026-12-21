@@ -448,3 +448,85 @@ describe('Soul admin generation', () => {
     expect(regular.getTools).toBeUndefined();
   });
 });
+
+describe('Soul put', () => {
+  it('saves without a model call and unblocks chat turns immediately', async () => {
+    const { soul, soulDirectory, config } = setup();
+    config.getModelSelection.mockReturnValue([]);
+    const deps = { getDataDir: () => soulDirectory } as Parameters<
+      typeof createSoulExt.create
+    >[0];
+    const regular = createSoulExt.create(deps);
+    expect(regular.shouldRunStep!([])).toBe(false);
+    expect(await soul.put('Template soul')).toBe('Template soul');
+    expect(generate).not.toHaveBeenCalled();
+    expect(soul.get()).toBe('Template soul');
+    expect(regular.shouldRunStep!([])).toBe(true);
+    expect(regular.getSystemPromptPart!()).toContain('Template soul');
+    expect(readdirSync(soulDirectory)).toEqual(['SOUL.md']);
+  });
+
+  it('replaces an existing soul and can be refined by generation later', async () => {
+    const { soul } = setup();
+    await soul.create('First');
+    await soul.put('Template soul');
+    expect(soul.get()).toBe('Template soul');
+    await soul.update('Refine');
+    expect(generate.mock.lastCall?.[0].prompt).toContain('Template soul');
+    expect(soul.get()).toBe('Direct, not rude.');
+  });
+
+  it('clears a persisted generation failure like a successful generation', async () => {
+    const { soul, config } = setup();
+    config.getModelSelection.mockReturnValue([]);
+    await expect(soul.create('Create')).rejects.toMatchObject({
+      code: 'no_chat_models',
+    });
+    expect((await soul.getStatus()).failure).not.toBeNull();
+    await soul.put('Template soul');
+    expect(await soul.getStatus()).toEqual({ failure: null });
+  });
+
+  it('sanitizes like generated output and accepts the 10,000-character boundary', async () => {
+    const { soul } = setup();
+    expect(await soul.put(`  <soul>${'x'.repeat(10_000)}</soul>\n`)).toBe(
+      'x'.repeat(10_000),
+    );
+    expect(soul.get()).toBe('x'.repeat(10_000));
+    expect(await soul.put('A<so<soul>ul>B</so</soul>ul>')).toBe('AB');
+    expect(soul.get()).toBe('AB');
+  });
+
+  it.each([
+    '',
+    '   ',
+    '<soul></soul>',
+    '<so<soul>ul></so</soul>ul>',
+    'x'.repeat(10_001),
+    '```\nYou are Klex.\n```',
+  ])(
+    'rejects invalid content without touching the saved soul (%#)',
+    async (content) => {
+      const { soul } = setup();
+      await soul.put('Existing soul');
+      await expect(soul.put(content)).rejects.toMatchObject({
+        code: 'invalid_soul',
+      });
+      expect(soul.get()).toBe('Existing soul');
+    },
+  );
+
+  it('rejects a put while generation runs', async () => {
+    const { soul } = setup();
+    const pending =
+      Promise.withResolvers<Awaited<ReturnType<typeof generateText>>>();
+    generate.mockReturnValueOnce(pending.promise);
+    const first = soul.create('Create');
+    await expect(soul.put('Template soul')).rejects.toMatchObject({
+      code: 'operation_in_progress',
+    });
+    pending.resolve(output());
+    await first;
+    expect(soul.get()).toBe('Direct, not rude.');
+  });
+});

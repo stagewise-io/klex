@@ -33,11 +33,11 @@
     "verify": "node ../../scripts/verify-mcp-extension-packages.mjs"
   },
   "peerDependencies": {
-    "@modelcontextprotocol/client": "2.0.0-beta.4",
+    "@modelcontextprotocol/client": "2.6.0",
     "zod": "4.4.3"
   },
   "devDependencies": {
-    "@modelcontextprotocol/client": "2.0.0-beta.4",
+    "@modelcontextprotocol/client": "2.6.0",
     "@stagewise/typescript-config": "workspace:*",
     "@types/node": "24.10.1",
     "typescript": "7.0.2",

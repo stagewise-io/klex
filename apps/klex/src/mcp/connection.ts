@@ -26,6 +26,7 @@ import {
   type StreamPort,
 } from '@stagewise/mcp-extension-events/client';
 import type { PushNotificationNotification } from '@stagewise/mcp-extension-push-notifications';
+import { withPushNotificationsClientCapability } from '@stagewise/mcp-extension-push-notifications';
 import {
   type RegisteredPushNotificationsClient,
   registerPushNotificationsClient,
@@ -207,7 +208,11 @@ class McpServerConnection implements McpConnection {
   ): Promise<CallToolResult> {
     return this.request(() =>
       this.client.callTool(
-        { name: tool.name, arguments: input },
+        {
+          name: tool.name,
+          arguments: input,
+          ...legacyPushCapabilityParams(this.client),
+        },
         { signal, toolDefinition: tool },
       ),
     );
@@ -284,7 +289,9 @@ export async function connectMcpServer(
           onChanged: (error, _tool) => {
             if (error || !connection) return;
             void client
-              .listTools(undefined, { cacheMode: 'refresh' })
+              .listTools(legacyPushCapabilityParams(client), {
+                cacheMode: 'refresh',
+              })
               .then((result) => {
                 if (!connection) return;
                 connection.replaceTools(result.tools);
@@ -420,7 +427,9 @@ export async function connectMcpServer(
               request: { signal: options.signal },
             })
           : false,
-        client.listTools(undefined, { signal: options.signal }),
+        client.listTools(legacyPushCapabilityParams(client), {
+          signal: options.signal,
+        }),
       ]);
     const supportsEvents = await events.serverSupportsEvents({
       request: { signal: options.signal },
@@ -467,6 +476,19 @@ export async function connectMcpServer(
     await oauth?.session.close().catch(() => undefined);
     options.signal.removeEventListener('abort', onAbort);
   }
+}
+
+/**
+ * Legacy-era requests carry no per-request client capability envelope, and
+ * servers such as klex-machine list and accept push-only tools (watchers) only
+ * when the request itself declares the Push Notifications capability.
+ */
+function legacyPushCapabilityParams(
+  client: Client,
+): { _meta: Record<string, unknown> } | undefined {
+  return client.getProtocolEra() === 'legacy'
+    ? { _meta: withPushNotificationsClientCapability({}) }
+    : undefined;
 }
 
 function readServerMetadata(client: Client): McpServerMetadata {

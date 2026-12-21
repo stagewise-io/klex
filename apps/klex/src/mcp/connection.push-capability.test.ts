@@ -49,7 +49,7 @@ describe('MCP connection per-request push capability', () => {
             ? { resultType: 'complete', ttlMs: 0, cacheScope: 'private' }
             : {};
         const capabilities = {
-          tools: { listChanged: false },
+          tools: { listChanged: era === 'legacy' },
           extensions: { [PUSH_EXTENSION]: {} },
         };
         const serverInfo = { name: 'machine', version: '1.0.0' };
@@ -78,6 +78,22 @@ describe('MCP connection per-request push capability', () => {
             push: declaresPush(message.params),
           });
           result = { content: [], ...modern };
+          if (era === 'legacy') {
+            // The legacy era delivers a list change on the call's response stream.
+            response.writeHead(200, { 'Content-Type': 'text/event-stream' });
+            for (const event of [
+              {
+                jsonrpc: '2.0',
+                method: 'notifications/tools/list_changed',
+              },
+              { jsonrpc: '2.0', id: message.id, result },
+            ])
+              response.write(
+                `event: message\ndata: ${JSON.stringify(event)}\n\n`,
+              );
+            response.end();
+            return;
+          }
         } else {
           response.writeHead(400).end();
           return;
@@ -93,6 +109,10 @@ describe('MCP connection per-request push capability', () => {
       const address = server.address();
       if (!address || typeof address === 'string')
         throw new Error('Expected an IP address');
+      let toolsChanged!: () => void;
+      const refreshed = new Promise<void>((resolve) => {
+        toolsChanged = resolve;
+      });
       try {
         const connection = await connectMcpServer({
           namespace: 'machine',
@@ -102,7 +122,7 @@ describe('MCP connection per-request push capability', () => {
               era === 'legacy' ? 'legacy' : { pin: '2026-07-28' },
           },
           signal: AbortSignal.timeout(5_000),
-          onToolsChanged: () => undefined,
+          onToolsChanged: () => toolsChanged(),
           onDisconnect: () => undefined,
           onPushNotification: () => undefined,
           onRealtimeMediaNotification: () => undefined,
@@ -111,9 +131,11 @@ describe('MCP connection per-request push capability', () => {
         try {
           expect(connection.metadata.protocolEra).toBe(era);
           await connection.invoke(tool, {}, AbortSignal.timeout(5_000));
+          if (era === 'legacy') await refreshed;
           expect(seen).toEqual([
             { method: 'tools/list', push: true },
             { method: 'tools/call', push: true },
+            ...(era === 'legacy' ? [{ method: 'tools/list', push: true }] : []),
           ]);
         } finally {
           await connection.close();

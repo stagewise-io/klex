@@ -286,6 +286,8 @@ export async function connectMcpServer(
       versionNegotiation: resolveVersionNegotiation(options.config),
       listChanged: {
         tools: {
+          // The SDK's own refetch would omit the legacy push capability.
+          autoRefresh: false,
           onChanged: (error, _tool) => {
             if (error || !connection) return;
             void client

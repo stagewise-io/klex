@@ -17,8 +17,8 @@
   "packageManager": "pnpm@11.22.0",
   "dependencies": {
     "@hono/node-server": "2.0.10",
-    "@modelcontextprotocol/hono": "2.0.0-beta.4",
-    "@modelcontextprotocol/server": "2.0.0-beta.4",
+    "@modelcontextprotocol/hono": "2.0.2",
+    "@modelcontextprotocol/server": "2.6.0",
     "@stagewise/logger": "workspace:*",
     "hono": "4.12.30",
     "mathjs": "15.2.0",

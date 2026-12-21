@@ -284,4 +284,45 @@ describe('ChatSession transcript persistence', () => {
 
     await parent.close();
   });
+
+  it.each([
+    { firstMessageIsTask: true, expected: true },
+    { firstMessageIsTask: false, expected: false },
+    { firstMessageIsTask: undefined, expected: undefined },
+  ])(
+    'passes firstMessageIsTask=$firstMessageIsTask to the child session context',
+    async ({ firstMessageIsTask, expected }) => {
+      const { history } = fakeSessionHistory();
+      const capture = captureExtension();
+      let childContext: SessionContext | undefined;
+      const sessionFactory: SessionFactory = (params) => {
+        childContext = params.sessionContext;
+        throw new Error('stop after capture');
+      };
+      const parent = createSession({
+        sessionHistory: history,
+        extensions: [capture.factory],
+        sessionFactory,
+      });
+      await parent.start();
+
+      await expect(
+        capture.deps().createChildSession({
+          name: 'test-child',
+          extensionIdentifier: 'test-extension',
+          extensions: [],
+          basePrompt: 'You are a child.',
+          ...(firstMessageIsTask !== undefined && { firstMessageIsTask }),
+        }),
+      ).rejects.toThrow('stop after capture');
+      expect(childContext?.kind).toBe('child');
+      expect(childContext?.firstMessageIsTask).toBe(expected);
+      // Unset stays absent, so the child does not pin by default.
+      expect(
+        childContext !== undefined && 'firstMessageIsTask' in childContext,
+      ).toBe(firstMessageIsTask !== undefined);
+
+      await parent.close();
+    },
+  );
 });

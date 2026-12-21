@@ -349,15 +349,18 @@ class ContextCompactionExt implements Extension {
   }
 
   /**
-   * A child session is started for one task, given as its first user
-   * message (the memory writer's request and source material, a recall
-   * question). Summarizing that message would leave the child working
-   * without it, so compaction keeps it verbatim: {@link getCheckpointCarry}
-   * copies its content into every new checkpoint header, and summaries
-   * cover only the work after it.
+   * A child whose creator sets `firstMessageIsTask` is started for one task,
+   * given as its first user message (the memory writer's request and source
+   * material, a recall question). Summarizing that message would leave the
+   * child working without it, so compaction keeps it verbatim:
+   * {@link getCheckpointCarry} copies its content into every new checkpoint
+   * header, and summaries cover only the work after it. A long-lived child
+   * fed a stream of requests (memory retrieval) leaves the flag unset: its
+   * first request is summarized like any other message.
    */
   private pinsTask(): boolean {
-    return this.deps.sessionContext.kind === 'child';
+    const { kind, firstMessageIsTask } = this.deps.sessionContext;
+    return kind === 'child' && firstMessageIsTask === true;
   }
 
   /** Index of the not-yet-compacted task message in `window`, or -1. */

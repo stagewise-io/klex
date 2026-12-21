@@ -2805,6 +2805,9 @@ class ChatSessionModule implements AgentSession {
       ...(options.boundedConversation !== undefined && {
         boundedConversation: options.boundedConversation,
       }),
+      ...(options.firstMessageIsTask !== undefined && {
+        firstMessageIsTask: options.firstMessageIsTask,
+      }),
     };
 
     // Create a child-sessions introspection scope lazily.

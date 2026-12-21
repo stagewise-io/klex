@@ -294,6 +294,12 @@ export interface SessionContext {
    * `default` and `memory-retrieval` sessions.
    */
   boundedConversation?: boolean;
+  /**
+   * The child's first user message is its whole task, as declared by its
+   * creator. Context compaction keeps that message verbatim instead of
+   * summarizing it.
+   */
+  firstMessageIsTask?: boolean;
 }
 
 /**
@@ -326,6 +332,13 @@ export interface ChildSessionOptions {
    * sessions so telemetry stays well below backend conversation limits.
    */
   boundedConversation?: boolean;
+  /**
+   * Set when the first user message sent to this child is its whole task
+   * (one job per child). Context compaction then keeps that message
+   * verbatim. Leave unset for a long-lived child that receives a stream of
+   * requests: its first one is not a standing task.
+   */
+  firstMessageIsTask?: boolean;
 }
 
 /**

@@ -798,6 +798,10 @@ describe('oldest-first memory writer', () => {
       'memory-consolidator',
       'memory-writer',
     ]);
+    // Writers and the consolidator each get one job: compaction keeps it.
+    for (const [options] of f.createChildSession.mock.calls) {
+      expect(options.firstMessageIsTask).toBe(true);
+    }
   });
   it('renders the configured name as a trusted single value', async () => {
     const f = await fixture('normal', '  Ada\nLovelace  ');
@@ -980,6 +984,8 @@ describe('oldest-first memory writer', () => {
         modelPurpose: 'memory',
         fallbackModelPurposes: ['chat'],
         basePrompt: expect.stringContaining('Model data block format:'),
+        // One child per job, whose only user message is that job.
+        firstMessageIsTask: true,
       }),
     );
     expect(options.extensions.map((extension) => extension.identifier)).toEqual(

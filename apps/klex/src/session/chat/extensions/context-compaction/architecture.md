@@ -88,14 +88,17 @@ Zero, negative and non-finite sizes are ignored.
 
 ## Child session tasks
 
-A child session (memory writer, consolidator, recall) is started for one task,
-given as its first user message. Compaction keeps that task verbatim:
+A child session whose creator sets `firstMessageIsTask` (memory writer,
+consolidator, recall: one child per job) is started for one task, given as its
+first user message. Compaction keeps that task verbatim:
 `getCheckpointCarry` copies its text and file parts into each new checkpoint
 header (and from that header into the next one), and the summarizer sees only
 the work after it. When the task is the only message a checkpoint would cover,
 compaction is skipped, and the overflow fallback never drops the task alone.
 The main session has no pinned task; its first user message is summarized as
-before.
+before. Neither does a child without the flag: the long-lived memory-retrieval
+child receives a new user message per recall and observation (its task is its
+system prompt), so its first request is summarized like any other message.
 
 ## Extension identity
 

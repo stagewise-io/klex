@@ -11,8 +11,11 @@ import {
 } from '@/skills/skills-config';
 
 import type { McpSkillsClient } from '../connection';
+import { safeDiagnosticError } from '../diagnostic-error';
 
 const MIN_TTL_MS = 30_000;
+/** Delay before retrying a failed listing. */
+const RETRY_MS = MIN_TTL_MS;
 const MAX_TTL_MS = 60 * 60_000;
 const DEFAULT_TTL_MS = 10 * 60_000;
 const SKILL_FILE = 'SKILL.md';
@@ -193,12 +196,7 @@ export class McpSkillCatalog implements McpSkillSource {
     for (const state of this.states.values()) {
       if (this.trustOf(state.server) === 'off') {
         if (state.entries.length || state.dropped.length) this.clear(state);
-      } else if (
-        state.client &&
-        !state.refreshedAt &&
-        !state.refreshing &&
-        !state.lastError
-      ) {
+      } else if (state.client && !state.refreshedAt && !state.refreshing) {
         void this.refresh(state.server);
       }
     }
@@ -369,7 +367,8 @@ export class McpSkillCatalog implements McpSkillSource {
         );
     } catch (error) {
       if (state.generation !== generation || signal.aborted) return;
-      state.lastError = error instanceof Error ? error.message : String(error);
+      state.lastError = safeDiagnosticError(error).message;
+      ttlMs = RETRY_MS;
       this.options.logger.warn(
         { server: state.server, error: state.lastError },
         'Listing MCP server skills failed; keeping the previous listing',
@@ -625,7 +624,10 @@ export function namespacesFor(servers: readonly string[]): Map<string, string> {
     counts.set(value, (counts.get(value) ?? 0) + 1);
   const result = new Map<string, string>();
   for (const [server, value] of slugs) {
-    const plain = value === server && counts.get(value) === 1;
+    const plain =
+      value === server &&
+      counts.get(value) === 1 &&
+      value.length <= 64 - MCP_SKILL_NAMESPACE_PREFIX.length;
     const suffix = plain
       ? ''
       : `-${createHash('sha256').update(server).digest('hex').slice(0, 6)}`;

@@ -333,7 +333,7 @@ describe('McpSkillCatalog', () => {
     let fail = false;
     let current = [skill('one')];
     const fake = client(() => {
-      if (fail) throw new Error('boom');
+      if (fail) throw new Error('boom: Authorization: Bearer secret-token');
       return current;
     });
     const { catalog: skills } = catalog([{ name: 's', trust: 'external' }]);
@@ -344,10 +344,11 @@ describe('McpSkillCatalog', () => {
     fail = true;
     await skills.refresh('s');
     expect(skills.list().map((entry) => entry.name)).toEqual(['one']);
-    expect(skills.status('s')?.lastError).toBe('boom');
+    expect(skills.status('s')?.lastError).toMatch(/^boom: .*\[REDACTED\]/);
+    expect(skills.status('s')?.lastError).not.toContain('secret-token');
     fail = false;
     current = [skill('two')];
-    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    await vi.advanceTimersByTimeAsync(30_000);
     expect(fake.lists).toBeGreaterThan(lists + 1);
     expect(skills.list().map((entry) => entry.name)).toEqual(['two']);
     skills.detach('s');
@@ -416,6 +417,11 @@ describe('MCP skill naming and trust', () => {
       /^mcp-klex-cloud-[0-9a-f]{6}$/,
     );
     expect(namespaces.get('Klex Cloud')).not.toBe(namespaces.get('klex-cloud'));
+    const long = `${'a'.repeat(60)}-one`;
+    const longer = `${'a'.repeat(60)}-two`;
+    const truncated = namespacesFor([long, longer]);
+    expect(truncated.get(long)).toHaveLength(64);
+    expect(truncated.get(long)).not.toBe(truncated.get(longer));
   });
 
   it('maps supporting files to loadSkill references', () => {

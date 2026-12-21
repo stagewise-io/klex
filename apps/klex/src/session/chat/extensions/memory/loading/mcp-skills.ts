@@ -27,6 +27,9 @@ export function withMcpSkills(
         ...source.list().map((entry) => toSkill(entry, source)),
       ];
     },
+    readBody(id) {
+      return isMcp(id) ? mcpSource()?.cachedBody(id) : undefined;
+    },
     readReference(id, reference) {
       if (isMcp(id)) return mcpSource()?.cachedReference(id, reference) ?? null;
       return local.readReference?.(id, reference) ?? null;

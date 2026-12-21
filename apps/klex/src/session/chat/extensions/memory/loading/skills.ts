@@ -51,6 +51,8 @@ export interface LoadingSkills
     reference: string | undefined,
     signal?: AbortSignal,
   ): Promise<string | undefined>;
+  /** Body fetched by `prepare` after `snapshot()` was taken. */
+  readBody?(id: string): string | undefined;
 }
 /** Bounds fetching remote bodies of active skills per preparation. */
 const HYDRATE_TIMEOUT_MS = 5_000;
@@ -258,8 +260,9 @@ class SkillContextModule implements SkillContext {
     const loaded: SnapshotMap = Object.create(null);
     for (const skill of skills) {
       const refs = this.active.get(skill.id);
+      const body = skill.body || this.registry.readBody?.(skill.id);
       // A remote body that could not be fetched yet renders on a later step.
-      if (!refs || !skill.body) continue;
+      if (!refs || !body) continue;
       const origin = {
         ...(skill.origin === undefined ? {} : { origin: skill.origin }),
         ...(skill.external ? { external: true } : {}),
@@ -271,14 +274,15 @@ class SkillContextModule implements SkillContext {
         title: skill.id,
         description: skill.description,
         sections: [],
-        body: skill.body,
+        body,
         references: skill.references ?? [],
         ...origin,
       });
       for (const reference of [...refs].sort(lexical)) {
-        const body = this.registry.readReference?.(skill.id, reference);
-        if (body == null) {
-          refs.delete(reference);
+        const content = this.registry.readReference?.(skill.id, reference);
+        if (content == null) {
+          // A listed remote reference not fetched yet stays active.
+          if (!skill.references?.includes(reference)) refs.delete(reference);
           continue;
         }
         loaded[`skills/${skill.id}/references/${reference}.md`] =
@@ -289,7 +293,7 @@ class SkillContextModule implements SkillContext {
             title: skill.id,
             section: reference,
             sections: [],
-            body,
+            body: content,
             ...origin,
           });
       }

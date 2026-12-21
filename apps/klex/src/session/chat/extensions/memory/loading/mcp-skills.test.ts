@@ -170,4 +170,56 @@ describe('MCP skills in the memory loader', () => {
       '~ Procedure of mcp-cloud/setup.',
     );
   });
+
+  it('restores active skills after a restart once the catalog is ready', async () => {
+    const before = fixture([entry('cloud', 'setup', 'trusted')]);
+    await before.load('mcp-cloud/setup', 'FORMS');
+    const history = [
+      message('u', []),
+      message('a', await before.prepare([message('u', [])])),
+    ];
+
+    const after = fixture([]);
+    let listed: McpSkillEntry[] = [];
+    after.mcp.value.list = () => listed;
+    after.mcp.value.ready = async () => {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      listed = [entry('cloud', 'setup', 'trusted')];
+    };
+    const { load } = after.mcp;
+    after.mcp.value.load = async (id) => {
+      if (!listed.length) throw new Error('not listed yet');
+      return load(id);
+    };
+    const rendered = text([message('b', await after.prepare(history))]);
+    expect(rendered).toContain('~ Procedure of mcp-cloud/setup.');
+    expect(rendered).toContain('~ FORMS of mcp-cloud/setup.');
+  });
+
+  it('keeps a reference active while its body cannot be fetched yet', async () => {
+    const { load, prepare, mcp } = fixture([
+      entry('cloud', 'setup', 'trusted'),
+    ]);
+    await load('mcp-cloud/setup', 'FORMS');
+    const first = await prepare([message('u', [])]);
+    const { loadReference, cachedReference } = mcp.value;
+    let offline = true;
+    mcp.value.cachedReference = () => undefined;
+    mcp.value.loadReference = async (...args) => {
+      if (offline) throw new Error('offline');
+      return loadReference(...args);
+    };
+    const second = await prepare([message('u', []), message('a', first)]);
+    expect(text([message('b', second)])).not.toContain('~ FORMS of');
+    offline = false;
+    mcp.value.cachedReference = cachedReference;
+    const third = await prepare([
+      message('u', []),
+      message('a', first),
+      message('b', second),
+    ]);
+    expect(text([message('c', third)])).toContain(
+      '~ FORMS of mcp-cloud/setup.',
+    );
+  });
 });

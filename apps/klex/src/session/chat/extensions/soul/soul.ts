@@ -71,7 +71,7 @@ export function readSoul(soulDirectory: string): string | null {
     }
     throw error;
   }
-  const sanitized = content.replace(SOUL_TAG_PATTERN, '');
+  const sanitized = stripSoulTags(content);
   return sanitized.trim().length === 0 ? null : sanitized;
 }
 

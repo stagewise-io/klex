@@ -231,6 +231,10 @@ describe('readSoul', () => {
     expect(readSoul(directory)).toBe('Updated');
     writeFileSync(path, ' \n<soul></soul>\t ');
     expect(readSoul(directory)).toBeNull();
+    writeFileSync(path, 'A<so<soul>ul>B</so</soul>ul>');
+    expect(readSoul(directory)).toBe('AB');
+    writeFileSync(path, '<so<soul>ul></so</soul>ul>');
+    expect(readSoul(directory)).toBeNull();
     rmSync(path);
     expect(readSoul(directory)).toBeNull();
   });

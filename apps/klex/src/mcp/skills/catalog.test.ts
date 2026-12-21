@@ -275,6 +275,59 @@ describe('McpSkillCatalog', () => {
     await expect(skills.load('mcp-s/pdf')).rejects.toThrow(/exceeds 4 bytes/);
   });
 
+  it('caps references by the skill file limit and refuses an empty body', async () => {
+    const { catalog: skills } = catalog([{ name: 's', trust: 'external' }], {
+      bodyBytes: 4,
+      skillBytes: 16,
+    });
+    skills.attach(
+      's',
+      client(() => [skill('pdf', { size: 4, files: { 'FORMS.md': 8 } })], {
+        read: async (entry, ref) => ({
+          uri: entry.uri,
+          bytes: new Uint8Array(ref ? 8 : 1),
+          text: ref ? 'forms' : ' ',
+          verified: true,
+          ...(ref ? {} : { body: ' ' }),
+        }),
+      }),
+    );
+    await skills.refresh('s');
+    expect(await skills.loadReference('mcp-s/pdf', 'FORMS')).toBe('forms');
+    await expect(skills.load('mcp-s/pdf')).rejects.toThrow(/has no body/);
+  });
+
+  it('does not let one caller abort a read shared with another', async () => {
+    const { catalog: skills } = catalog([{ name: 's', trust: 'trusted' }]);
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    skills.attach(
+      's',
+      client(() => [skill('pdf')], {
+        read: async (entry, _ref, signal) => {
+          await gate;
+          signal?.throwIfAborted();
+          return {
+            uri: entry.uri,
+            bytes: new Uint8Array(1),
+            verified: true,
+            body: 'body',
+          };
+        },
+      }),
+    );
+    await skills.refresh('s');
+    const aborted = new AbortController();
+    const first = skills.load('mcp-s/pdf', aborted.signal);
+    const second = skills.load('mcp-s/pdf');
+    aborted.abort(new Error('turn timed out'));
+    await expect(first).rejects.toThrow(/turn timed out/);
+    release();
+    expect(await second).toBe('body');
+  });
+
   it('coalesces refreshes, keeps the listing on failure and across disconnects, and re-lists on TTL', async () => {
     vi.useFakeTimers();
     let fail = false;

@@ -292,35 +292,31 @@ export class McpSkillCatalog implements McpSkillSource {
     const cached = this.cache.get(key);
     if (cached !== undefined) return cached;
     const pending = this.inflight.get(key);
-    if (pending) return pending;
+    if (pending) return abortable(pending, signal);
     const state = this.states.get(entry.server);
     const client = state?.client;
     if (!state || !client)
       throw new Error(`MCP server "${entry.server}" is unavailable`);
     const limits = this.options.limits();
+    const limit = path === undefined ? limits.bodyBytes : limits.skillBytes;
+    // Shared by every caller, so only the server's lifetime may abort it.
     const work = (async () => {
-      const file = await client.read(
-        valid.raw,
-        path,
-        signal
-          ? AbortSignal.any([signal, state.controller.signal])
-          : state.controller.signal,
-      );
+      const file = await client.read(valid.raw, path, state.controller.signal);
       if (!file.verified)
         throw new Error(`${file.uri} has no digest to verify against`);
-      if (file.bytes.byteLength > limits.bodyBytes) {
+      if (file.bytes.byteLength > limit) {
         this.options.logger.warn(
           {
             server: entry.server,
             skill: entry.name,
             file: path ?? SKILL_FILE,
             bytes: file.bytes.byteLength,
-            limit: limits.bodyBytes,
+            limit,
           },
           'MCP skill file exceeds the load limit and was not loaded',
         );
         throw new Error(
-          `${path ?? SKILL_FILE} of ${id} exceeds ${limits.bodyBytes} bytes`,
+          `${path ?? SKILL_FILE} of ${id} exceeds ${limit} bytes`,
         );
       }
       const text =
@@ -330,6 +326,8 @@ export class McpSkillCatalog implements McpSkillSource {
       if (text === undefined)
         throw new Error(`${path} of ${id} is not UTF-8 text`);
       const content = text.trim();
+      if (path === undefined && !content)
+        throw new Error(`${SKILL_FILE} of ${id} has no body`);
       // A refresh during the read may have replaced this version.
       if (this.compute().byId.get(id)?.valid.version === valid.version)
         this.cache.set(key, content);
@@ -338,7 +336,7 @@ export class McpSkillCatalog implements McpSkillSource {
       this.inflight.delete(key);
     });
     this.inflight.set(key, work);
-    return work;
+    return abortable(work, signal);
   }
 
   private async fetch(state: ServerState): Promise<void> {
@@ -664,4 +662,16 @@ function decodeText(bytes: Uint8Array): string | undefined {
 
 function compare(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0;
+}
+
+function abortable<T>(work: Promise<T>, signal: AbortSignal | undefined) {
+  if (!signal) return work;
+  if (signal.aborted) return Promise.reject(signal.reason);
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(signal.reason);
+    signal.addEventListener('abort', onAbort, { once: true });
+    work.then(resolve, reject).finally(() => {
+      signal.removeEventListener('abort', onAbort);
+    });
+  });
 }

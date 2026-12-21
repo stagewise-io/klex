@@ -259,6 +259,7 @@ export function updateMcpServer(
             server = {
               ...current,
               ...(update.events !== undefined ? { events: update.events } : {}),
+              ...(update.skills !== undefined ? { skills: update.skills } : {}),
               ...(update.versionNegotiation !== undefined
                 ? { versionNegotiation: update.versionNegotiation }
                 : {}),

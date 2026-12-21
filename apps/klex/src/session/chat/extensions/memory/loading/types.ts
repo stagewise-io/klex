@@ -27,6 +27,10 @@ export const snapshotSchema = z.object({
   sections: z.array(z.string()).default([]),
   body: z.string(),
   removed: z.boolean().optional(),
+  /** MCP server a skill came from. */
+  origin: z.string().optional(),
+  /** The skill's content is external data. */
+  external: z.boolean().optional(),
 });
 export type MemorySnapshot = z.infer<typeof snapshotSchema>;
 export type SnapshotMap = Record<string, string>;

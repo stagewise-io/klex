@@ -32,6 +32,9 @@ export const RESERVED_SKILL_NAMESPACES: readonly string[] = [
   TEMPLATE_SKILL_NAMESPACE,
 ];
 
+/** Namespaces of MCP servers' skills, which live outside the registry. */
+export const MCP_SKILL_NAMESPACE_PREFIX = 'mcp-';
+
 /**
  * Namespaces whose single skills the admin API may create or replace.
  * `learning` belongs to the learning extension; admin-created learnings are

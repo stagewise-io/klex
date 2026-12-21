@@ -24,6 +24,7 @@ import {
   importLegacySkills,
   LEARNING_SKILL_NAMESPACE,
 } from '@/session/chat/extensions/learning';
+import type { LoadingSkills } from '@/session/chat/extensions/memory/loading';
 import {
   createMemoryLoader,
   ENTITY_PREFIX,
@@ -186,10 +187,7 @@ export interface MemoryWriterExtOptions {
   >;
   legacyLearningDirectory: string;
   /** Default-session opt-in; child writers never inherit automatic loading. */
-  loadingSkills?: Pick<
-    SkillRegistry,
-    'snapshot' | 'readReference' | 'recordRead'
-  >;
+  loadingSkills?: LoadingSkills;
   /** Bot's configured name, read per chunk. */
   selfName?: () => string | undefined;
   /** Read-only soul context, refreshed per chunk. */

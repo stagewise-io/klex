@@ -77,6 +77,7 @@ import {
   createMemoryWriterExt,
   migrateMemoryDocuments,
 } from '@/session/chat/extensions/memory';
+import { withMcpSkills } from '@/session/chat/extensions/memory/loading';
 import { createMemoryRecall } from '@/session/chat/extensions/memory/recall';
 import { createEntityStore } from '@/session/chat/extensions/memory/writer/entities';
 import { createNameLoaderExt } from '@/session/chat/extensions/name-loader';
@@ -800,7 +801,14 @@ class ApplicationModule implements Application {
         activities,
         recall: memoryRecall,
         skillReader: skillRegistry,
-        loadingSkills: skillRegistry,
+        loadingSkills: withMcpSkills(
+          skillRegistry,
+          () => mcp.skills,
+          logging.child({
+            name: 'mcp-skills',
+            bindings: { module: 'mcp-skills' },
+          }),
+        ),
         selfName: () => config.get().officialName,
         getSoulContent: () => soul.get(),
         legacyLearningDirectory: join(

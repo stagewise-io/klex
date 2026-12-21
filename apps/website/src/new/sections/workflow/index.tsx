@@ -3,7 +3,7 @@ import './workflow.css';
 
 import { flushSync } from 'react-dom';
 
-import { html, t } from '@/i18n';
+import { docsUrl, html, t } from '@/i18n';
 
 import { mountWorkflowActors } from './actors';
 import { mountWorkflowControls, reportProgress } from './controls';
@@ -72,6 +72,7 @@ export const workflowMarkup = (panels: string[]) => `
                 </h3>
                 <div class="new-workflow-description" data-markdown="include" aria-hidden="${index !== 0}"${index === 0 ? '' : ' inert'}><div>
                   <p>${html(description)}</p>
+                  ${id === 'new-build-story-title' ? `<a class="new-workflow-guide" href="${docsUrl('/guides/software-engineer')}">${html('Read the Software Engineer guide')}</a>` : ''}
                   <div class="new-workflow-controls-slot" data-markdown="exclude">${index === 0 ? '<div class="new-workflow-controls-mount"></div>' : ''}</div>
                 </div>
                 </div>

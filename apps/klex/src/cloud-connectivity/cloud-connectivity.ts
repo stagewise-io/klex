@@ -54,6 +54,46 @@ const RETRY_MAX_MS = 30_000;
  * not hang on an unresponsive cloud, but it must give the close frame a chance
  * to reach the server before the process exits. */
 const TUNNEL_CLOSE_TIMEOUT_MS = 3_000;
+/** Klex Cloud waits up to 190 s for soul writes: three 60 s model attempts. */
+const SOUL_TUNNEL_REQUEST_TIMEOUT_MS = 190_000;
+/** The tunnel package's default, kept for every other route. */
+const TUNNEL_REQUEST_TIMEOUT_MS = 30_000;
+
+function tunnelRequestTimeoutMs(request: Request): number {
+  return new URL(request.url).pathname === '/v1/soul' &&
+    (request.method === 'POST' || request.method === 'PATCH')
+    ? SOUL_TUNNEL_REQUEST_TIMEOUT_MS
+    : TUNNEL_REQUEST_TIMEOUT_MS;
+}
+
+/** Aborts the request and rejects once its route's budget runs out. */
+async function dispatchWithTimeout(
+  request: Request,
+  handler: (request: Request) => Response | Promise<Response>,
+): Promise<Response> {
+  const timeout = new AbortController();
+  let expire!: (error: Error) => void;
+  const expired = new Promise<never>((_, reject) => {
+    expire = reject;
+  });
+  const timer = setTimeout(() => {
+    const error = new Error('Agent request timed out');
+    timeout.abort(error);
+    expire(error);
+  }, tunnelRequestTimeoutMs(request));
+  try {
+    return await Promise.race([
+      handler(
+        new Request(request, {
+          signal: AbortSignal.any([request.signal, timeout.signal]),
+        }),
+      ),
+      expired,
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 class CloudConnectivityModule implements CloudConnectivity {
   private identity: CloudIdentity | null = null;
@@ -199,6 +239,9 @@ class CloudConnectivityModule implements CloudConnectivity {
         reconnect: true,
         reconnectDelayMs: RETRY_INITIAL_MS,
         maxReconnectDelayMs: RETRY_MAX_MS,
+        // The package applies one budget to every request; onRequest narrows
+        // it per route.
+        requestTimeoutMs: SOUL_TUNNEL_REQUEST_TIMEOUT_MS,
         // ws hands over the socket of every (re)connect attempt here. The
         // callback owns ending the upgrade request.
         finishRequest: (upgradeRequest, socket) => {
@@ -217,7 +260,7 @@ class CloudConnectivityModule implements CloudConnectivity {
             'Klex Cloud tunnel request dispatched to Admin API',
           );
           try {
-            const response = await handler(request);
+            const response = await dispatchWithTimeout(request, handler);
             this.deps.logger.debug(
               {
                 method: request.method,

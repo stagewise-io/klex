@@ -329,6 +329,56 @@ describe('CloudConnectivity', () => {
     await cloud.close();
   });
 
+  it('gives soul writes Cloud budget and keeps other routes at 30 seconds', async () => {
+    const cloud = await startEnrolledCloud();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(startAgentTunnelMock).toHaveBeenCalledWith(
+      expect.objectContaining({ requestTimeoutMs: 190_000 }),
+    );
+
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const signals: AbortSignal[] = [];
+    cloud.setTunnelRequestHandler(async (request) => {
+      signals.push(request.signal);
+      if (new URL(request.url).pathname === '/v1/soul') {
+        await new Promise((resolve) => setTimeout(resolve, 45_000));
+        return new Response('soul', { status: 200 });
+      }
+      return new Promise<Response>(() => {});
+    });
+    const onRequest = tunnelOptionsRef.current.onRequest;
+    if (!onRequest) throw new Error('tunnel onRequest was not registered');
+
+    for (const method of ['POST', 'PATCH']) {
+      const soul = Promise.resolve(
+        onRequest(
+          new Request('https://agent.invalid/v1/soul', {
+            method,
+            body: '{"instructions":"x"}',
+          }),
+        ),
+      );
+      await vi.advanceTimersByTimeAsync(45_000);
+      const response = await soul;
+      expect(response.status).toBe(200);
+      expect(await response.text()).toBe('soul');
+      expect(signals.at(-1)?.aborted).toBe(false);
+    }
+
+    const other = Promise.resolve(
+      onRequest(new Request('https://agent.invalid/v1/agent')),
+    );
+    const rejection = expect(other).rejects.toThrow('Agent request timed out');
+    await vi.advanceTimersByTimeAsync(29_999);
+    expect(signals.at(-1)?.aborted).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    await rejection;
+    expect(signals.at(-1)?.aborted).toBe(true);
+
+    vi.useRealTimers();
+    await cloud.close();
+  });
+
   it('uses the requested resource and scopes for non-tunnel tokens', async () => {
     const cloud = await startEnrolledCloud();
     const resource = 'https://mcp.cloud.klex.bot/server';

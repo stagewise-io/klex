@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import type { LanguageModelUsage } from 'ai';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import type { ModelSelectionEntry } from '@/config';
 import { LINES_FORMAT_PROMPT } from '@/session/chat/utils/history-view';
 
 import { CHECKPOINT_DATA_PART_TRANSFORMERS } from '../../checkpoint';
@@ -2890,24 +2891,29 @@ describe('ContextCompactionExt — unreadable media and overflow', () => {
 });
 
 describe('ContextCompactionExt — threshold follows the session models', () => {
+  /** Model selection entries the way `ChatSession` hands them over. */
+  function entries(modelIds: string[]): ModelSelectionEntry[] {
+    return modelIds.map((modelId) => ({ providerId: 'test', modelId }));
+  }
+
   /** Deps whose session generates with `sessionModels`; sizes by model ID. */
   function sessionDeps(
-    sessionModels: string[],
+    sessionModels: ModelSelectionEntry[],
     sizes: Record<string, number | 'unresolvable'>,
   ): ReturnType<typeof makeDeps> {
-    const resolveModelInfo = vi.fn((modelId: string) => {
-      const size = sizes[modelId];
+    const resolveModelInfo = vi.fn((entry: ModelSelectionEntry) => {
+      const size = sizes[entry.modelId];
       if (size === undefined || size === 'unresolvable')
-        throw new Error(`unknown model ${modelId}`);
+        throw new Error(`unknown model ${entry.modelId}`);
       return { contextSize: size, displayName: undefined };
     });
     return makeWindowDeps(conversation(), {
       // Chat models a session-unaware threshold would have used instead.
       config: {
-        getModelSelection: vi.fn(() => ['chat-200k']),
+        getModelSelection: vi.fn(() => entries(['chat-200k'])),
         resolveModelInfo,
       } as unknown as ExtensionDeps['config'],
-      getSessionModels: vi.fn(() => sessionModels as never),
+      getSessionModels: vi.fn(() => sessionModels),
       generateText: vi.fn().mockResolvedValue(genSuccess('Summary')),
     });
   }
@@ -2982,7 +2988,7 @@ describe('ContextCompactionExt — threshold follows the session models', () => 
     },
   ])('$name → $expected', async ({ models, expected }) => {
     await expectThreshold(
-      sessionDeps(models, {
+      sessionDeps(entries(models), {
         'chat-200k': 200_000,
         'chat-128k': 128_000,
         'memory-1m': 1_000_000,
@@ -3002,7 +3008,7 @@ describe('ContextCompactionExt — threshold follows the session models', () => 
   it('sizes from the session models, not from the chat selection', async () => {
     // Live repro (issue 5): the writer ran a 32k memory model while
     // compaction waited for 100,000 tokens taken from the chat model.
-    const deps = sessionDeps(['memory-32k', 'chat-200k'], {
+    const deps = sessionDeps(entries(['memory-32k', 'chat-200k']), {
       'memory-32k': 32_000,
       'chat-200k': 200_000,
     });
@@ -3016,7 +3022,9 @@ describe('ContextCompactionExt — threshold follows the session models', () => 
   });
 
   it('a main session keeps its chat-sized threshold at the same size', async () => {
-    const deps = sessionDeps(['chat-200k'], { 'chat-200k': 200_000 });
+    const deps = sessionDeps(entries(['chat-200k']), {
+      'chat-200k': 200_000,
+    });
     const ext = createContextCompactionExt.create(deps);
 
     await step(ext, 16_165);
@@ -3025,7 +3033,7 @@ describe('ContextCompactionExt — threshold follows the session models', () => 
   });
 
   it('logs the threshold with the window and model count it came from', async () => {
-    const deps = sessionDeps(['memory-32k', 'chat-200k'], {
+    const deps = sessionDeps(entries(['memory-32k', 'chat-200k']), {
       'memory-32k': 32_000,
       'chat-200k': 200_000,
     });
@@ -3039,6 +3047,31 @@ describe('ContextCompactionExt — threshold follows the session models', () => 
       }),
       'Compaction threshold computed from model context sizes',
     );
+  });
+
+  it('passes the session entries to the resolver unchanged', async () => {
+    const memory: ModelSelectionEntry = {
+      providerId: 'test',
+      modelId: 'memory-32k',
+      providerOptions: { test: { reasoning: 'low' } },
+    };
+    const chat: ModelSelectionEntry = {
+      providerId: 'test',
+      modelId: 'chat-200k',
+    };
+    const deps = sessionDeps([memory, chat], {
+      'memory-32k': 32_000,
+      'chat-200k': 200_000,
+    });
+
+    await step(createContextCompactionExt.create(deps), 1);
+
+    const seen = vi
+      .mocked(deps.modelResolver.resolveModelInfo)
+      .mock.calls.map(([entry]) => entry);
+    expect(seen).toHaveLength(2);
+    expect(seen[0]).toBe(memory);
+    expect(seen[1]).toBe(chat);
   });
 });
 
@@ -3054,6 +3087,7 @@ describe('ContextCompactionExt — a child session keeps its task', () => {
         kind: 'child',
         name: 'memory-writer',
         sessionId: 'child-session-id',
+        firstMessageIsTask: true,
       },
       generateText: vi.fn().mockResolvedValue(genSuccess('Work summary')),
       ...overrides,
@@ -3280,5 +3314,124 @@ describe('ContextCompactionExt — a child session keeps its task', () => {
     const rendered = JSON.stringify(modelMessages);
     expect(rendered).toContain('Earlier work summary');
     expect(rendered).toContain('TASK-MARKER');
+  });
+
+  describe('only when its creator declares the first message its task', () => {
+    it.each([
+      { name: 'main session', kind: 'default', flag: undefined, pins: false },
+      {
+        name: 'main session with the flag',
+        kind: 'default',
+        flag: true,
+        pins: false,
+      },
+      {
+        name: 'child without the flag',
+        kind: 'child',
+        flag: undefined,
+        pins: false,
+      },
+      {
+        name: 'child with the flag off',
+        kind: 'child',
+        flag: false,
+        pins: false,
+      },
+      { name: 'child with the flag on', kind: 'child', flag: true, pins: true },
+    ] as const)('$name → pins: $pins', async ({ kind, flag, pins }) => {
+      const window = [
+        makeTextMessage('user', `${TASK} ${'t'.repeat(2_000)}`),
+        makeTextMessage('assistant', `WORK-ONE ${'w'.repeat(25_000)}`),
+        makeTextMessage('assistant', `WORK-TWO ${'w'.repeat(25_000)}`),
+      ];
+      const deps = childDeps(window, {
+        sessionContext: {
+          kind,
+          name: kind === 'child' ? 'some-child' : 'main',
+          sessionId: 'session-id',
+          ...(flag !== undefined && { firstMessageIsTask: flag }),
+        },
+      });
+      const ext = createContextCompactionExt.create(deps);
+
+      const carry = (ext.getCheckpointCarry?.([taskMessage()]) ??
+        []) as ExtendedUIMessage['parts'];
+      expect(carry.map((part) => part.type)).toEqual(
+        pins ? ['text', 'file'] : [],
+      );
+
+      await step(ext, FALLBACK_COMPACTION_THRESHOLD);
+      await vi.waitFor(() => expect(deps.generateText).toHaveBeenCalled());
+      // Without a pin the first message is summarized like any other.
+      expect(lastPrompt(deps).includes('TASK-MARKER')).toBe(!pins);
+    });
+
+    it('a long-lived retrieval child summarizes its first request instead of pinning it', async () => {
+      // Memory retrieval is created once and receives one user message per
+      // recall and observation; its task is its system prompt.
+      const window = [
+        makeTextMessage('user', `RECALL-ONE id=r1 ${'q'.repeat(2_000)}`),
+        makeTextMessage('assistant', `ANSWER-ONE ${'a'.repeat(25_000)}`),
+        makeTextMessage('user', `OBSERVATION ${'o'.repeat(2_000)}`),
+        makeTextMessage('assistant', `ANSWER-TWO ${'a'.repeat(25_000)}`),
+        makeTextMessage('user', `RECALL-TWO id=r2 ${'q'.repeat(2_000)}`),
+        makeTextMessage('assistant', `ANSWER-THREE ${'a'.repeat(25_000)}`),
+      ];
+      const deps = childDeps(window, {
+        sessionContext: {
+          kind: 'child',
+          name: 'memory-retrieval',
+          sessionId: 'retrieval-id',
+          boundedConversation: true,
+        },
+      });
+      const ext = createContextCompactionExt.create(deps);
+
+      await step(ext, FALLBACK_COMPACTION_THRESHOLD);
+
+      await vi.waitFor(() =>
+        expect(deps.checkpoints.commit).toHaveBeenCalled(),
+      );
+      expect(lastPrompt(deps)).toContain('RECALL-ONE');
+      const request = deps.checkpoints.commit.mock.calls[0]?.[0];
+      const anchorIndex = window.findIndex(
+        (message) => message.id === request?.coversThroughMessageId,
+      );
+      expect(anchorIndex).toBeGreaterThanOrEqual(0);
+      // Nothing is carried into the new header: r1 leaves the context.
+      expect(
+        ext.getCheckpointCarry?.(window.slice(0, anchorIndex + 1)),
+      ).toEqual([]);
+    });
+
+    it('an unflagged child compacts a window of its first request and one step', async () => {
+      // With a pin this window is skipped ("only the pinned task"); without
+      // one the first request is ordinary history and gets summarized.
+      const window = [
+        makeTextMessage('user', `${TASK} ${'t'.repeat(25_000)}`),
+        makeTextMessage('assistant', 'w'.repeat(25_000)),
+      ];
+      const deps = childDeps(window, {
+        sessionContext: {
+          kind: 'child',
+          name: 'memory-retrieval',
+          sessionId: 'retrieval-id',
+        },
+      });
+
+      await step(
+        createContextCompactionExt.create(deps),
+        FALLBACK_COMPACTION_THRESHOLD,
+      );
+
+      await vi.waitFor(() =>
+        expect(deps.checkpoints.commit).toHaveBeenCalled(),
+      );
+      expect(lastPrompt(deps)).toContain('TASK-MARKER');
+      expect(deps.logger.info).not.toHaveBeenCalledWith(
+        expect.anything(),
+        'Only the pinned task is compactable — skipping compaction',
+      );
+    });
   });
 });

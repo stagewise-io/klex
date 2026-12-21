@@ -203,6 +203,11 @@ describe('memory retrieval coordinator recalls', () => {
         boundedConversation: true,
       }),
     );
+    // Long-lived: one user message per recall and observation, so its first
+    // message is not a task compaction should keep.
+    expect(createChildSessionMock).toHaveBeenCalledWith(
+      expect.not.objectContaining({ firstMessageIsTask: expect.anything() }),
+    );
     await coordinator.close();
   });
 

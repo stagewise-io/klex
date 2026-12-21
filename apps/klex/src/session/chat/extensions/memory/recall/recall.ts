@@ -703,6 +703,7 @@ class RecallExtension implements Extension {
         extensionIdentifier: 'io.stagewise/memory-recall',
         modelPurpose: 'memory',
         fallbackModelPurposes: ['chat'],
+        firstMessageIsTask: true,
         basePrompt: `${prompt.trimEnd()}\n\n${LINES_FORMAT_PROMPT}`,
         extensions: [
           createNameLoaderExt,

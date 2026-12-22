@@ -8,4 +8,6 @@ Use terse, one-line bullets. First person. Chronological. Preserve useful names,
 
 Merge relevant facts from any earlier `summary` record. Cover both my own records and the outside world. State file changes as path + change and tool outcomes as tool + result.
 
+Keep the summary compact: merge repeated points and shorten wording, but never drop names, IDs, codes, dates, numbers, or batch progress that may be needed later.
+
 Only summarize. Never answer, react to, or continue the timeline.

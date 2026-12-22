@@ -41,7 +41,8 @@ export const CONTEXT_SUMMARY_KEY = 'context-summary';
 /**
  * Transcript filter shared by compaction and consult: all text, tool
  * results, context text, and the latest summary; no reasoning, tool input,
- * metadata, or other data parts.
+ * metadata, or other data parts. Compaction raises the summary cap
+ * ({@link createCompactionTranscriptView}).
  */
 const TRANSCRIPT_HISTORY_FILTER: HistoryFilterOptions = {
   text: {
@@ -68,33 +69,73 @@ const TRANSCRIPT_HISTORY_FILTER: HistoryFilterOptions = {
   },
 };
 
+const TRANSCRIPT_DATA_PART_KEYS: readonly string[] = [
+  'time',
+  'timezone',
+  'todos',
+  'consult-report',
+  'filtered-input',
+];
+
+function transcriptDataParts(
+  keys: readonly string[],
+): HistoryFilterOptions['dataParts'] {
+  return {
+    keys,
+    limit: { max: 500, truncate: 'middle' },
+    media: 'placeholder',
+  };
+}
+
 /**
- * Line-format transcript for consult and context compaction (no character
- * limit by default). Always starts at the latest summary (marking dropped
- * messages). Readers need `LINES_FORMAT_PROMPT` in their system prompt.
+ * Line-format transcript for consult (no character limit by default).
+ * Always starts at the latest summary (marking dropped messages). Readers
+ * need `LINES_FORMAT_PROMPT` in their system prompt.
  */
 export function createTranscriptHistoryView(
   budget: HistoryBudget = { keep: 'newest' },
   transformers: DataPartRegistry = {},
-  keys: readonly string[] = [
-    'time',
-    'timezone',
-    'todos',
-    'consult-report',
-    'filtered-input',
-  ],
+  keys: readonly string[] = TRANSCRIPT_DATA_PART_KEYS,
 ): HistoryView {
   return createHistoryView({
     filter: {
       ...TRANSCRIPT_HISTORY_FILTER,
-      dataParts: {
-        keys,
-        limit: { max: 500, truncate: 'middle' },
-        media: 'placeholder',
-      },
+      dataParts: transcriptDataParts(keys),
     },
     transformers,
     budget,
+  });
+}
+
+/**
+ * Safety cap for the previous summary in the compaction transcript, about
+ * 5,000 tokens. Real summaries stay far below it; it only stops a runaway
+ * summary from filling the summarizer's window. The cut is in the middle, so
+ * both the start and the newest facts at the end are kept.
+ */
+export const COMPACTION_SUMMARY_MAX_CHARACTERS = 20_000;
+
+/**
+ * Line-format transcript for context compaction: the consult transcript
+ * without a budget, and with the latest summary kept whole up to
+ * {@link COMPACTION_SUMMARY_MAX_CHARACTERS}. That summary is the only copy of
+ * everything it covers, and the summarizer must merge all of it into the
+ * next one.
+ */
+export function createCompactionTranscriptView(
+  transformers: DataPartRegistry = {},
+): HistoryView {
+  return createHistoryView({
+    filter: {
+      ...TRANSCRIPT_HISTORY_FILTER,
+      summary: {
+        key: CONTEXT_SUMMARY_KEY,
+        limit: { max: COMPACTION_SUMMARY_MAX_CHARACTERS, truncate: 'middle' },
+      },
+      dataParts: transcriptDataParts(TRANSCRIPT_DATA_PART_KEYS),
+    },
+    transformers,
+    budget: { keep: 'newest' },
   });
 }
 

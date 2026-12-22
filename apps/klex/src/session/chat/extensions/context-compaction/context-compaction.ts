@@ -4,8 +4,9 @@ import type { ModelMessage } from 'ai';
 import type { ModelSelectionEntry } from '@/config';
 import { isCheckpointHeader } from '@/session/chat/checkpoint';
 import {
+  COMPACTION_SUMMARY_MAX_CHARACTERS,
   CONTEXT_SUMMARY_KEY,
-  createTranscriptHistoryView,
+  createCompactionTranscriptView,
   LINES_FORMAT_PROMPT,
 } from '@/session/chat/utils/history-view';
 
@@ -734,11 +735,27 @@ class ContextCompactionExt implements Extension {
       return null;
     }
 
-    const transcript = createTranscriptHistoryView(
-      undefined,
+    const transcript = createCompactionTranscriptView(
       this.deps.getDataPartTransformers?.(),
     ).render(covered).text;
     span.setAttribute('compaction.transcriptLength', transcript.length);
+
+    const previousSummary = checkpointSummary(covered[0]);
+    if (
+      previousSummary !== null &&
+      previousSummary.length > COMPACTION_SUMMARY_MAX_CHARACTERS
+    ) {
+      this.deps.logger.warn(
+        {
+          previousSummaryLength: previousSummary.length,
+          limit: COMPACTION_SUMMARY_MAX_CHARACTERS,
+        },
+        'Previous summary is over the compaction cap; its middle is cut',
+      );
+      span.addEvent('compaction.previous_summary_cut', {
+        'compaction.previousSummaryLength': previousSummary.length,
+      });
+    }
 
     if (transcript.trim().length === 0) {
       this.deps.logger.debug('Empty transcript — skipping compaction');

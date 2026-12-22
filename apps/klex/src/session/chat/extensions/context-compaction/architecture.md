@@ -44,6 +44,8 @@ The transcript keeps the previous summary whole (`createCompactionTranscriptView
 It is the only copy of everything before the last checkpoint, so cutting it would
 lose those facts at the next compaction. Only a runaway summary over
 `COMPACTION_SUMMARY_MAX_CHARACTERS` (20,000) is cut, in the middle, with a warning.
+The prompt keeps summaries far below that: it asks for open work first, no finished or
+outdated items, and about 600 words. Nothing enforces the length.
 
 Compaction renders safe transcript text and separately collects attachments from the
 covered prefix. Media collection unwraps recognized SDK/MCP and JSON/error-JSON

@@ -380,7 +380,7 @@ describe('omitted MCP skills', () => {
           { name: 'big', reason: 'too large' },
           { name: 'big/part', reason: 'invalid name' },
           { name: '/big', reason: 'leading slash' },
-          { uri: 'skill://third/x', reason: 'invalid entry' },
+          { name: '', uri: 'skill://third/x', reason: 'invalid entry' },
         ],
       },
     });

@@ -198,10 +198,12 @@ function renderRecord(record: FittedRecord, role: HistoryRole): Line[] {
         'recall',
         'recallFromMemory',
       ].includes(record.name);
-      // A page of an external server's omitted skills quotes that server's text.
+      // A page of omitted skills can quote unchecked server text, and clipping
+      // can cut its markers, so the whole page is external.
       const external =
         !botResult ||
-        (record.name === 'loadSkill' && record.output?.includes('¦ '));
+        (record.name === 'loadSkill' &&
+          record.output?.startsWith('# omitted-skills'));
       return blockLines({
         type: 'your_action',
         fields: [

@@ -48,7 +48,6 @@ export interface LoadingSkill extends Skill {
 /** Skills of one namespace that failed validation; they never load. */
 export interface RefusedSkills {
   origin: string;
-  external: boolean;
   skills: readonly { name: string; reason: string }[];
 }
 export interface LoadingSkills

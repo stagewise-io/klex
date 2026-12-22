@@ -9,13 +9,115 @@ import {
 
 import { formatSkill, skillBody, skillSource } from './format';
 import { diff } from './render';
+import type { LoadingSkill, RefusedSkills } from './skills';
 import { type MemorySnapshot, parseSnapshot } from './types';
+
+/** Omitted skill names per namespace in the catalogue; the rest are counted. */
+const MAX_OMITTED_NAMES = 20;
+const OMITTED_PAGE_SIZE = 20;
+/** Shorter than in the catalogue; loading a skill shows its full description. */
+const MAX_OMITTED_TEXT = 300;
 
 interface Listed {
   name: string;
   description: string;
   origin?: string;
   external?: boolean;
+  /** `name` is a namespace and `description` names its omitted skills. */
+  omitted?: boolean;
+}
+
+/** One catalogue entry per namespace with omitted skills. */
+export function omittedNames(skills: readonly LoadingSkill[]): Listed[] {
+  const groups = new Map<string, LoadingSkill[]>();
+  for (const skill of skills) {
+    if (!skill.omitted) continue;
+    const group = groups.get(skill.namespace);
+    if (group) group.push(skill);
+    else groups.set(skill.namespace, [skill]);
+  }
+  return [...groups].map(([name, group]) => {
+    const rest = group.length - MAX_OMITTED_NAMES;
+    const names = group.slice(0, MAX_OMITTED_NAMES).map((skill) => skill.name);
+    return {
+      name,
+      description: `${names.join(', ')}${rest > 0 ? ` (+${rest} more)` : ''}`,
+      ...(group[0]!.origin === undefined ? {} : { origin: group[0]!.origin }),
+      ...(group[0]!.external ? { external: true } : {}),
+      omitted: true,
+    };
+  });
+}
+
+/** One page of a namespace's omitted skills, then its refused ones. */
+export function formatOmittedSkills(
+  omitted: readonly LoadingSkill[],
+  refused: RefusedSkills | undefined,
+  page: number,
+): Record<string, unknown> | string {
+  const refusals = refused?.skills ?? [];
+  const pages = Math.ceil(
+    (omitted.length + refusals.length) / OMITTED_PAGE_SIZE,
+  );
+  if (page > pages) return { error: 'Unknown page', pages };
+  const start = (page - 1) * OMITTED_PAGE_SIZE;
+  const end = start + OMITTED_PAGE_SIZE;
+  const listed = omitted.slice(start, end);
+  const rejected = refusals.slice(
+    Math.max(0, start - omitted.length),
+    Math.max(0, end - omitted.length),
+  );
+  return renderDataBlock({
+    type: 'omitted-skills',
+    fields: [
+      field('origin', refused?.origin ?? omitted[0]?.origin ?? '', 'trusted'),
+      field('page', `${page}/${pages}`, 'trusted'),
+      ...(listed.length
+        ? [
+            tableField(
+              'skills',
+              ['name', 'description'],
+              listed.map((skill) => [skill.id, clip(skill.description)]),
+              omitted[0]?.external ? 'external' : 'trusted',
+            ),
+          ]
+        : []),
+      // Refused text never passed validation, so even a trusted server's is external.
+      ...(rejected.length
+        ? [
+            tableField(
+              'refused',
+              ['name', 'reason'],
+              rejected.map((skill) => [clip(skill.name), clip(skill.reason)]),
+              'external',
+            ),
+          ]
+        : []),
+    ],
+  });
+}
+function clip(value: string): string {
+  return value.length > MAX_OMITTED_TEXT
+    ? `${value.slice(0, MAX_OMITTED_TEXT - 1)}…`
+    : value;
+}
+
+/** `namespace: names` lines, apart by provenance like the tables. */
+function omittedFields(entries: readonly Listed[]) {
+  return ([false, true] as const).flatMap((external) => {
+    const lines = entries
+      .filter((entry) => Boolean(entry.external) === external)
+      .map((entry) => `${entry.name}: ${entry.description}`);
+    return lines.length
+      ? [
+          field(
+            external ? 'omittedExternal' : 'omitted',
+            lines.join('\n'),
+            external ? 'external' : 'trusted',
+          ),
+        ]
+      : [];
+  });
 }
 function table(key: string, skills: Listed[]) {
   return tableField(
@@ -34,7 +136,8 @@ function externalTable(key: string, skills: Listed[]) {
     'external',
   );
 }
-function tables(key: string, skills: Listed[]) {
+function tables(key: string, listed: Listed[]) {
+  const skills = listed.filter((skill) => !skill.omitted);
   const external = skills.filter((skill) => skill.external);
   return [
     table(
@@ -80,17 +183,22 @@ export function materializeSkills(
         )
           continue;
         if (catalogue === undefined) {
-          const external = skills.filter((skill) => skill.external);
+          const omitted = skills.filter((skill) => skill.omitted);
+          const listed = skills.filter((skill) => !skill.omitted);
+          const external = listed.filter((skill) => skill.external);
           prefix.push(
             renderDataBlock({
               type: 'available-skills',
-              fields: external.length
-                ? [externalTable('external', external)]
-                : [],
+              fields: [
+                ...(external.length
+                  ? [externalTable('external', external)]
+                  : []),
+                ...omittedFields(omitted),
+              ],
               body: tableField(
                 'skills',
                 ['name', 'description'],
-                skills
+                listed
                   .filter((skill) => !skill.external)
                   .map((skill) => [skill.name, skill.description]),
                 'trusted',
@@ -109,12 +217,9 @@ export function materializeSkills(
               previous.has(skill.name) &&
               previous.get(skill.name) !== listing(skill),
           );
-          const removed = catalogue
-            .filter(
-              (previous) =>
-                !skills.some((skill) => skill.name === previous.name),
-            )
-            .map((skill) => skill.name);
+          const removed = catalogue.filter(
+            (previous) => !skills.some((skill) => skill.name === previous.name),
+          );
           if (added.length || changed.length || removed.length)
             blocks.push(
               renderDataBlock({
@@ -122,7 +227,19 @@ export function materializeSkills(
                 fields: [
                   ...tables('added', added),
                   ...tables('changed', changed),
-                  field('removed', removed, 'trusted'),
+                  field(
+                    'removed',
+                    removed
+                      .filter((skill) => !skill.omitted)
+                      .map((skill) => skill.name),
+                    'trusted',
+                  ),
+                  ...omittedFields([
+                    ...[...added, ...changed].filter((skill) => skill.omitted),
+                    ...removed
+                      .filter((skill) => skill.omitted)
+                      .map((skill) => ({ ...skill, description: '(none)' })),
+                  ]),
                 ],
               }),
             );

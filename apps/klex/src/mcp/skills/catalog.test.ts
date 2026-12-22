@@ -183,6 +183,56 @@ describe('McpSkillCatalog', () => {
     expect(warnings).toContainEqual(
       expect.objectContaining({ dropped: expect.any(Array) }),
     );
+    expect(skills.omitted().map((entry) => entry.server)).toEqual([
+      ...Array(5).fill('cloud'),
+      ...Array(2).fill('a'),
+      ...Array(2).fill('b'),
+      ...Array(7).fill('c'),
+    ]);
+  });
+
+  it('loads omitted skills under the same checks, but never refused ones', async () => {
+    let verified = true;
+    const { catalog: skills, config } = catalog(
+      [{ name: 's', trust: 'external' }],
+      { externalPerServer: 1 },
+    );
+    skills.attach(
+      's',
+      client(
+        () => [skill('a'), skill('b'), skill('big', { size: 64 * 1024 + 1 })],
+        {
+          read: async (entry) => ({
+            uri: entry.uri,
+            bytes: new Uint8Array(1),
+            verified,
+            body: `body of ${entry.frontmatter.name}`,
+          }),
+        },
+      ),
+    );
+    await skills.refresh('s');
+    expect(skills.list().map((entry) => entry.id)).toEqual(['mcp-s/a']);
+    expect(skills.omitted()).toEqual([
+      expect.objectContaining({ id: 'mcp-s/b', trust: 'external' }),
+    ]);
+    expect(skills.refused('mcp-s')).toMatchObject({
+      server: 's',
+      trust: 'external',
+      drops: [{ name: 'big', reason: expect.stringContaining('larger') }],
+    });
+    verified = false;
+    await expect(skills.load('mcp-s/b')).rejects.toThrow(/no digest/);
+    verified = true;
+    expect(await skills.load('mcp-s/b')).toBe('body of b');
+    expect(skills.cachedBody('mcp-s/b')).toBe('body of b');
+    await expect(skills.load('mcp-s/big')).rejects.toThrow(/Unknown MCP skill/);
+
+    config.servers = [{ name: 's', trust: 'off' }];
+    skills.reconfigure();
+    expect(skills.omitted()).toEqual([]);
+    expect(skills.refused('mcp-s')).toBeUndefined();
+    await expect(skills.load('mcp-s/b')).rejects.toThrow(/Unknown MCP skill/);
   });
 
   it('drops invalid entries with reasons and truncates long descriptions', async () => {

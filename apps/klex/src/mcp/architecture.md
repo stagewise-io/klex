@@ -146,7 +146,10 @@ the read-only namespace `mcp-<server>`.
   server uses its `skills` setting and is `off` by default. Trusted skills are
   listed first and are capped only by `trustedPerServer`. External skills are
   capped per server and in total, filled in config order and then by name.
-  Dropped skills are logged and reported in the admin server status.
+  Skills over a cap stay loadable but leave the catalogue: `omitted()` returns
+  them, and the memory loader names them (see `session/chat/architecture.md`).
+  `refused()` returns the ones that failed validation, which never load. Both
+  are logged and reported as `dropped` in the admin server status.
 - A listing refreshes on connect, on `resources/list_changed` (the SDK opens
   its own `subscriptions/listen` for it, separate from the push stream), and
   when the server's `ttlMs` cache hint expires. Bodies load lazily; the SDK

@@ -9,6 +9,7 @@ import {
 import type { ExtendedUIMessage } from '@/session/chat/message-types';
 import type { Skill, SkillRegistry } from '@/skills';
 
+import { formatOmittedSkills, omittedNames } from './render-skills';
 import { lexical, type SnapshotMap } from './types';
 
 const UNKNOWN_REFERENCE_HINT =
@@ -41,6 +42,14 @@ export interface LoadingSkill extends Skill {
   origin?: string;
   /** From a server whose skills render as external data. */
   external?: boolean;
+  /** Over its server's cap: loadable, but only named in the catalogue. */
+  omitted?: boolean;
+}
+/** Skills of one namespace that failed validation; they never load. */
+export interface RefusedSkills {
+  origin: string;
+  external: boolean;
+  skills: readonly { name: string; reason: string }[];
 }
 export interface LoadingSkills
   extends Partial<Pick<SkillRegistry, 'readReference' | 'recordRead'>> {
@@ -53,6 +62,7 @@ export interface LoadingSkills
   ): Promise<string | undefined>;
   /** Body fetched by `prepare` after `snapshot()` was taken. */
   readBody?(id: string): string | undefined;
+  refused?(namespace: string): RefusedSkills | undefined;
 }
 /** Bounds fetching remote bodies of active skills per preparation. */
 const HYDRATE_TIMEOUT_MS = 5_000;
@@ -68,7 +78,8 @@ export interface SkillContext {
   load(
     skill: string,
     reference?: string | null,
-  ): Promise<Record<string, unknown>>;
+    page?: number | null,
+  ): Promise<Record<string, unknown> | string>;
   match(id: string, reference?: string): void;
   eligible(messageId: string, projection: string): boolean;
   observe(evidence: readonly { id: string; projection: string }[]): void;
@@ -144,14 +155,19 @@ class SkillContextModule implements SkillContext {
   async load(
     id: string,
     requested?: string | null,
-  ): Promise<Record<string, unknown>> {
+    page?: number | null,
+  ): Promise<Record<string, unknown> | string> {
     const skills = await this.registry.snapshot();
     const skill = skills.find((item) => item.id === id);
     if (!skill)
-      return {
-        error: 'Unknown skill',
-        available: skills.map((item) => item.id),
-      };
+      return (
+        this.describeOmitted(skills, id, page ?? 1) ?? {
+          error: 'Unknown skill',
+          available: skills
+            .filter((item) => !item.omitted)
+            .map((item) => item.id),
+        }
+      );
     const reference = resolveSkillReference(id, requested);
     const unknownReference = {
       error: 'Unknown reference',
@@ -176,6 +192,24 @@ class SkillContextModule implements SkillContext {
       this.logger.debug({ skill: id, error }, 'Recording skill read failed');
     }
     return { loaded: id, ...(reference === undefined ? {} : { reference }) };
+  }
+  /** A page of the namespace `id`, or why the skill `id` was refused. */
+  private describeOmitted(
+    skills: readonly LoadingSkill[],
+    id: string,
+    page: number,
+  ): Record<string, unknown> | string | undefined {
+    const [namespace = '', name] = id.replace(/\/+$/u, '').split('/', 2);
+    const refused = this.registry.refused?.(namespace);
+    if (name !== undefined) {
+      const match = refused?.skills.find((item) => item.name === name);
+      return match && { error: `Skill refused: ${match.reason}`, skill: id };
+    }
+    const omitted = skills.filter(
+      (item) => item.omitted && item.namespace === namespace,
+    );
+    if (!omitted.length && !refused) return undefined;
+    return formatOmittedSkills(omitted, refused, page);
   }
   match(id: string, reference?: string): void {
     if (!this.active.has(id)) this.active.set(id, new Set());
@@ -224,8 +258,10 @@ class SkillContextModule implements SkillContext {
         : [
             createDataPart(
               'availableSkills',
-              // Trusted MCP skills first in server order, then local, then external.
+              // Trusted MCP skills first in server order, then local, then
+              // external, then the omitted ones as one entry per namespace.
               skills
+                .filter((skill) => !skill.omitted)
                 .map((skill) => ({
                   name: skill.id,
                   description: skill.description,
@@ -241,7 +277,8 @@ class SkillContextModule implements SkillContext {
                     rank(a) - rank(b) ||
                     (rank(a) === 1 ? lexical(a.name, b.name) : 0)
                   );
-                }),
+                })
+                .concat(omittedNames(skills)),
             ),
           ]),
       createDataPart('activeSkills', {

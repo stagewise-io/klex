@@ -18,9 +18,17 @@ The soul describes a Bot’s personality, voice, purpose, and priorities. It is 
 
 ## Create or update a soul
 
-Use the Bot's Admin API to create or update its soul from instructions. Send `POST /v1/soul` to create a soul from scratch, or `PATCH /v1/soul` to update an existing soul. Use `GET /v1/soul` to read it. See [local Admin API access](/guides/growing-with-bots/observability#access-the-local-admin-api) for access and security guidance.
+For a self-hosted Bot using the terminal interface, make sure a chat model is selected in **Settings → Model Selection**. If you use your own provider, configure it in **Settings → Providers & Endpoints**. Then:
 
-Soul generation uses configured chat models and saves the result after it succeeds. For example, instructions might describe the Bot’s job, preferred tone, and approach to decisions. Review the generated soul and update it if needed. Save a soul before sending the Bot new work.
+1. Open **Settings → Soul** and press `c` to create a soul, or `u` to update one.
+2. For a new soul, describe the Bot’s job, tone, and priorities. To update it, describe what should change.
+3. Press Enter to generate and save the result. A successful update replaces the saved soul. Review the result on the Soul screen, and update it if needed.
+
+For example: “Draft customer support replies for our team. Be clear and friendly, and ask for context when information is missing.”
+
+You can also use the Bot's Admin API: send `POST /v1/soul` to create a soul from scratch, `PATCH /v1/soul` to update one, or `GET /v1/soul` to read it. See [local Admin API access](/guides/growing-with-bots/observability#access-the-local-admin-api) for access and security guidance.
+
+Soul generation uses configured chat models. If it fails, check your provider and chat model settings, then try again. Create a soul before sending the Bot new work.
 
 ## Storage and access
 

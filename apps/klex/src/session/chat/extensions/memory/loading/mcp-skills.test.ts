@@ -390,10 +390,16 @@ describe('omitted MCP skills', () => {
       ['/big', 'leading slash'],
       ['skill://third/x', 'invalid entry'],
     ])
-      expect(await load(`mcp-third/${name}`)).toEqual({
-        error: `Skill refused: ${reason}`,
-        skill: `mcp-third/${name}`,
-      });
+      expect(await load(`mcp-third/${name}`)).toBe(
+        [
+          '# omitted-skills',
+          'origin: third',
+          'page: 1/1',
+          'refused: |',
+          '¦ | name | reason |',
+          `¦ | ${name} | ${reason} |`,
+        ].join('\n'),
+      );
     const unknown = { error: 'Unknown skill', available: ['user/local'] };
     expect(await load('mcp-third/typo')).toEqual(unknown);
     expect(await load('mcp-off')).toEqual(unknown);

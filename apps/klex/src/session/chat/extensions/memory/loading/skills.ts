@@ -204,7 +204,11 @@ class SkillContextModule implements SkillContext {
     const refused = this.registry.refused?.(namespace);
     if (name) {
       const match = refused?.skills.find((item) => item.name === name);
-      return match && { error: `Skill refused: ${match.reason}`, skill: id };
+      return (
+        refused &&
+        match &&
+        formatOmittedSkills([], { ...refused, skills: [match] }, 1)
+      );
     }
     const omitted = skills.filter(
       (item) => item.omitted && item.namespace === namespace,

@@ -32,16 +32,15 @@ export function withMcpSkills(
     },
     refused(namespace) {
       const refusals = mcpSource()?.refused(namespace);
-      return (
-        refusals && {
-          origin: refusals.server,
-          external: refusals.trust === 'external',
-          skills: refusals.drops.map(({ name, uri, reason }) => ({
-            name: name ?? uri ?? '',
-            reason,
-          })),
-        }
-      );
+      if (!refusals) return local.refused?.(namespace);
+      return {
+        origin: refusals.server,
+        external: refusals.trust === 'external',
+        skills: refusals.drops.map(({ name, uri, reason }) => ({
+          name: name ?? uri ?? '',
+          reason,
+        })),
+      };
     },
     readBody(id) {
       return isMcp(id) ? mcpSource()?.cachedBody(id) : undefined;

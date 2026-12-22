@@ -66,6 +66,18 @@ describe('describeShape', () => {
       data: 'bytes(9)',
     });
     expect(describeShape(shape)).toEqual(shape);
+
+    const wide = describeShape({
+      [SECRET]: 1,
+      [`${SECRET}!`]: 2,
+      ...Object.fromEntries(Array.from({ length: 40 }, (_, i) => [`f${i}`, i])),
+    });
+    expect(wide).toMatchObject({
+      'key(27)': 1,
+      'key(28)': 2,
+      '…': '… 10 more',
+    });
+    expect(describeShape(wide)).toEqual(wide);
   });
 });
 
@@ -83,9 +95,17 @@ describe('redactText', () => {
       `Unexpected token 'L', "Lena "star"... is not valid JSON`,
       'Unexpected token [1 characters], [10 characters] is not valid JSON',
     ],
+    [
+      `Call with token=abc123 failed: Value: ${SECRET}`,
+      'Call with [REDACTED] failed: Value: [27 characters]',
+    ],
     [`Contact "${SECRET}" not found`, 'Contact [27 characters] not found'],
     [`Can't find 'Lena's note'`, `Can't find [11 characters]`],
     [`Rejected "${SECRET}`, 'Rejected [27 characters]'],
+    [
+      'Identity belongs to both "HIV_positive" and "therapyNotes"',
+      'Identity belongs to both [12 characters] and [12 characters]',
+    ],
     [
       `ENOENT: no such file or directory, open '/data/entities/Lena Chemo.md'`,
       `ENOENT: no such file or directory, open '/data/entities/[10 characters].md'`,
@@ -97,12 +117,19 @@ describe('redactText', () => {
   it.each([
     'Bad Gateway: upstream connect error or disconnect/reset before headers',
     `Invalid 'input[57].arguments': expected an object`,
-    `Unsupported parameter: 'temperature' is not supported with this model`,
+    `Unsupported parameter: 'max_tokens' is not supported with this model`,
     'messages.0.content: `tool_use` ids were found without `tool_result` blocks',
     `Cannot read properties of undefined (reading 'foo')`,
     `ENOENT: no such file or directory, open '/data/agent/config.json'`,
   ])('keeps technical text: %s', (message) => {
     expect(redactText(message)).toBe(message);
+  });
+
+  it('removes a credential that crosses the length cut', () => {
+    const key = `sk-${'a1'.repeat(20)}`;
+    const text = redactText(`${'x'.repeat(1_990)} ${key} ${'y'.repeat(100)}`);
+    expect(text).not.toContain('sk-');
+    expect(text).toContain('[REDACTED');
   });
 
   it('summarizes a Zod issue list', () => {

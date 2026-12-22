@@ -13,10 +13,15 @@ import {
 import { otlpBatchBody, otlpFormat } from 'tslog/otel';
 import { httpTransport } from 'tslog/transports/http';
 
-import { isContentLogField, redactLogArguments, toSnakeCase } from './content';
+import {
+  isContentLogField,
+  redactLogArguments,
+  scrubCredentials,
+  toSnakeCase,
+} from './content';
 import { getStdoutLineSink, type LineSink } from './line-sink';
 
-export { describeShape, redactText } from './content';
+export { describeShape, redactText, scrubCredentials } from './content';
 export {
   type AsyncLineSink,
   type AsyncLineSinkOptions,
@@ -529,34 +534,6 @@ function isSensitiveAdvancedField(key: string): boolean {
     CREDENTIAL_LOG_FIELD_PATTERN.test(key) ||
     PRIVACY_LOG_FIELD_PATTERN.test(key) ||
     isContentLogField(key)
-  );
-}
-
-/**
- * Masks bearer tokens, API keys, signed query parameters, quoted credential
- * keys and URL userinfo in free text.
- */
-export function scrubCredentials(value: string): string {
-  return (
-    value
-      .replace(/bearer\s+[a-z0-9._~+/=-]+/gi, 'Bearer [REDACTED]')
-      .replace(/\b(?:sk|rk)-[a-z0-9_-]{16,}/gi, '[REDACTED]')
-      .replace(/([?&](?:key|sig|signature)=)[^&\s"']+/gi, '$1[REDACTED]')
-      // Quoted credential keys, also inside escaped JSON such as `responseBody`.
-      .replace(
-        /(\\?["'][a-z_.-]*(?:api[_-]?key|secret|password|token|authorization|cookie|credentials?|client[_-]?assertion)\\?["']\s*:\s*\\?["'])[^"'\\]*/gi,
-        '$1[REDACTED]',
-      )
-      .replace(
-        /(?:api[_-]?key|token|secret|password|client[_-]?assertion)[=:]\s*[^\s,;&]+/gi,
-        '[REDACTED]',
-      )
-      // Unquoted header form; the scheme word (`Basic`) is not the secret.
-      .replace(
-        /\b(authorization\s*[=:]\s*)(?:[a-z-]+\s+)?[^\s,;&"']+/gi,
-        '$1[REDACTED]',
-      )
-      .replace(/(\b[a-z][a-z0-9+.-]*:\/\/)[^\s/@]+@/gi, '$1[REDACTED]@')
   );
 }
 

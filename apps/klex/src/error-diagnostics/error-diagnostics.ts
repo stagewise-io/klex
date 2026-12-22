@@ -59,7 +59,7 @@ function nextCause(value: object): unknown {
 }
 
 function scrubMessage(message: string): string {
-  const scrubbed = scrubCredentials(redactText(message));
+  const scrubbed = redactText(message);
   return scrubbed.length > MAX_MESSAGE_LENGTH
     ? `${scrubbed.slice(0, MAX_MESSAGE_LENGTH)}…`
     : scrubbed;
@@ -215,7 +215,7 @@ export function describeProviderError(
       const param = providerErrorParam(fields.param);
       if (param) details.param = param;
       if (typeof fields.message === 'string' && fields.message) {
-        const scrubbed = scrubCredentials(redactText(fields.message));
+        const scrubbed = redactText(fields.message);
         details.message = fitJsonString(
           scrubbed.length > MAX_PROVIDER_MESSAGE_LENGTH
             ? `${scrubbed.slice(0, MAX_PROVIDER_MESSAGE_LENGTH)}…`

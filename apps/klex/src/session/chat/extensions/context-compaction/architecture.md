@@ -40,6 +40,11 @@ The handler is passed by reference through the turn to the step. The step calls 
 
 ## Compaction summary acceptance
 
+The transcript keeps the previous summary whole (`createCompactionTranscriptView`).
+It is the only copy of everything before the last checkpoint, so cutting it would
+lose those facts at the next compaction. Only a runaway summary over
+`COMPACTION_SUMMARY_MAX_CHARACTERS` (20,000) is cut, in the middle, with a warning.
+
 Compaction renders safe transcript text and separately collects attachments from the
 covered prefix. Media collection unwraps recognized SDK/MCP and JSON/error-JSON
 tool envelopes, including envelopes nested by UI-to-model conversion. It does not

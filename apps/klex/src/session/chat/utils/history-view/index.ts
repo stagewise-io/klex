@@ -33,8 +33,10 @@ export {
 } from './lines';
 export {
   ACTIVITY_HISTORY_FILTER,
+  COMPACTION_SUMMARY_MAX_CHARACTERS,
   CONTEXT_SUMMARY_KEY,
   createActivityHistoryView,
+  createCompactionTranscriptView,
   createInstinctHistoryView,
   createTranscriptHistoryView,
 } from './presets';

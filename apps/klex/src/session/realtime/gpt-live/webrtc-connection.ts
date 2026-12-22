@@ -412,7 +412,7 @@ export class GPTLiveWebRTCConnection
         .filter(Boolean)
         .join(' ');
       this.options.logger.warn(
-        { status, body: body.slice(0, 2_000) },
+        { status, responseBody: body.slice(0, 2_000) },
         'GPT-Live WebRTC session creation rejected',
       );
       this.failConnection(

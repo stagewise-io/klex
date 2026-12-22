@@ -2,6 +2,7 @@ import {
   BOT_ISSUE_EVENT_NAME,
   type ModuleLogger,
   type RootLogger,
+  redactText,
   scrubCredentials,
 } from '@stagewise/logger';
 
@@ -71,7 +72,7 @@ function boundedContext(
     if (value === undefined) continue;
     output[key] =
       typeof value === 'string'
-        ? scrubCredentials(value).slice(0, MAX_CONTEXT_STRING)
+        ? scrubCredentials(redactText(value)).slice(0, MAX_CONTEXT_STRING)
         : value;
   }
   return output;
@@ -83,7 +84,10 @@ function causeFor(report: BotIssueReport): ErrorCauseEntry[] {
   return [
     {
       type: report.kind,
-      message: scrubCredentials(report.detail).slice(0, MAX_DETAIL_LENGTH),
+      message: scrubCredentials(redactText(report.detail)).slice(
+        0,
+        MAX_DETAIL_LENGTH,
+      ),
       frames: [],
     },
   ];

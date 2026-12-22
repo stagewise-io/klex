@@ -13,8 +13,10 @@ import {
 import { otlpBatchBody, otlpFormat } from 'tslog/otel';
 import { httpTransport } from 'tslog/transports/http';
 
+import { isContentLogField, redactLogArguments, toSnakeCase } from './content';
 import { getStdoutLineSink, type LineSink } from './line-sink';
 
+export { describeShape, redactText } from './content';
 export {
   type AsyncLineSink,
   type AsyncLineSinkOptions,
@@ -97,12 +99,6 @@ function formatTime(date: Date): string {
   return `${h}:${m}:${s}`;
 }
 
-/**
- * Error properties left out of console logs: request bodies repeat the whole
- * prompt, which is user content and can be megabytes long.
- */
-const OMITTED_ERROR_PROPERTIES = new Set(['requestBodyValues']);
-
 function safeStringify(value: unknown): string {
   const seen = new WeakSet<object>();
   const replacer = (key: string, val: unknown): unknown => {
@@ -113,15 +109,10 @@ function safeStringify(value: unknown): string {
       if (seen.has(val)) return '[Circular]';
       seen.add(val);
       // Provider errors carry status, URL and response body as own fields.
-      const details = Object.fromEntries(
-        Object.entries(val).filter(
-          ([name]) => !OMITTED_ERROR_PROPERTIES.has(name),
-        ),
-      );
       return {
         name: val.name,
         message: val.message,
-        ...details,
+        ...(val as object),
         stack: val.stack,
         ...(val.cause !== undefined ? { cause: val.cause } : {}),
       };
@@ -312,13 +303,6 @@ const CANONICAL_FIELD_NAMES: Readonly<Record<string, string>> = {
 /** Semantic-convention fields whose value is an array of strings. */
 const STRING_ARRAY_FIELDS = new Set(['gen_ai.response.finish_reasons']);
 
-function toSnakeCase(value: string): string {
-  return value
-    .replace(/([a-z0-9])([A-Z])/g, '$1_$2')
-    .replace(/[\s-]+/g, '_')
-    .toLowerCase();
-}
-
 function canonicalFieldName(key: string): string {
   if (CANONICAL_FIELD_NAMES[key]) return CANONICAL_FIELD_NAMES[key];
   if (key.includes('.')) {
@@ -436,9 +420,8 @@ export function createLogger(opts?: LoggerOptions): RootLogger {
   });
 
   logger.use((logContext) => {
-    logContext.args = normalizeLogArguments(
-      logContext.args,
-      logContext.settings.name,
+    logContext.args = redactLogArguments(
+      normalizeLogArguments(logContext.args, logContext.settings.name),
     );
     return logContext;
   });
@@ -540,19 +523,6 @@ const CREDENTIAL_LOG_FIELD_PATTERN =
 /** Host/person-identifying field names. Redacted below `debug`. */
 const PRIVACY_LOG_FIELD_PATTERN =
   /(?:^|[._-])(?:host(?:name)?|user(?:name)?|home|mac|ip|email|phone)(?:$|[._-])/i;
-/**
- * User/model content, matched against each dot-separated name segment whose
- * final snake_case word is a content noun (`text`, `tool_result`,
- * `input_messages`) — but not counters such as `input_tokens`.
- */
-const CONTENT_LOG_SEGMENT_PATTERN =
-  /(?:^|_)(?:prompts?|completions?|instructions?|messages?|contents?|text|body|arguments?|args|inputs?|outputs?|results?|transcripts?|summary|query)$/i;
-
-function isContentLogField(key: string): boolean {
-  return key
-    .split('.')
-    .some((segment) => CONTENT_LOG_SEGMENT_PATTERN.test(toSnakeCase(segment)));
-}
 
 function isSensitiveAdvancedField(key: string): boolean {
   return (
@@ -665,7 +635,7 @@ function errorSummary(value: unknown): Record<string, unknown> {
   return summary;
 }
 
-/** `debug`: only credentials are removed; content, URLs and paths are kept. */
+/** `debug`: only credentials are removed; URLs and paths are kept. */
 function sanitizeDebugOtelString(value: string): string {
   return scrubCredentials(value).slice(0, 65_536);
 }
@@ -682,6 +652,7 @@ function sanitizeFullOtelValue(value: unknown, depth = 0): unknown {
   }
   if (value instanceof Error) {
     return {
+      ...(sanitizeFullOtelValue({ ...value }, depth) as object),
       name: value.name,
       message: sanitizeDebugOtelString(value.message),
       ...(value.stack ? { stack: sanitizeDebugOtelString(value.stack) } : {}),

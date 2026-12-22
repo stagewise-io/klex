@@ -8,7 +8,11 @@ import type {
 } from '@modelcontextprotocol/client';
 import { z } from 'zod';
 
-import type { ModuleLogger, RootLogger } from '@stagewise/logger';
+import {
+  describeShape,
+  type ModuleLogger,
+  type RootLogger,
+} from '@stagewise/logger';
 import type {
   EventDescriptor,
   EventOccurrence,
@@ -970,14 +974,31 @@ class McpModule implements Mcp {
       finishedAt: null,
     };
     this.addToolCallRecord(record);
+    const startedAt = performance.now();
+    const logCall = (outcome: 'success' | 'error', error?: unknown) =>
+      this.deps.logger.debug(
+        {
+          sessionId: record.sessionId,
+          toolCallId: context.executionId,
+          namespace: reference.namespace,
+          toolName: reference.name,
+          input: describeShape(input),
+          outcome,
+          durationMs: performance.now() - startedAt,
+          ...(error === undefined ? {} : { error }),
+        },
+        'MCP tool call completed',
+      );
     try {
       const result = await connection.invoke(tool, input, context.signal);
       const normalized = normalizeCallToolResult(result);
       record.result = normalized;
       record.isError = Boolean(result.isError);
       record.finishedAt = new Date().toISOString();
+      logCall(record.isError ? 'error' : 'success');
       return normalized;
     } catch (error) {
+      logCall('error', error);
       record.isError = true;
       record.result = {
         error: error instanceof Error ? error.message : String(error),

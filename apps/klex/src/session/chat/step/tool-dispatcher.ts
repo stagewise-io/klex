@@ -1,7 +1,7 @@
 import type { ModelMessage } from 'ai';
 import { type DynamicToolUIPart, getToolName, isToolUIPart } from 'ai';
 
-import type { ModuleLogger } from '@stagewise/logger';
+import { describeShape, type ModuleLogger } from '@stagewise/logger';
 
 import { createDataPart } from '@/session/chat/extensions/extension-api';
 import {
@@ -191,7 +191,11 @@ export class ToolDispatcher {
 
     const toolName = getToolName(part);
     this.deps.logger.debug(
-      { toolName, toolCallId: part.toolCallId, input: part.input },
+      {
+        toolName,
+        toolCallId: part.toolCallId,
+        input: describeShape(part.input),
+      },
       'Tool execution started',
     );
 

@@ -230,7 +230,10 @@ export class ToolExecutor implements SessionToolRuntime {
         },
       });
     const toolContext = trace.setSpan(context.active(), toolSpan);
-    const finish = (result: InteractionToolResult): InteractionToolResult => {
+    const finish = (
+      result: InteractionToolResult,
+      thrown?: unknown,
+    ): InteractionToolResult => {
       finished = true;
       const durationMs = performance.now() - startedAt;
       const success = result.status === 'success';
@@ -267,6 +270,8 @@ export class ToolExecutor implements SessionToolRuntime {
           'klex.outcome': success ? 'success' : 'error',
           duration_ms: durationMs,
           ...(success ? {} : { 'error.type': result.code }),
+          // Model-written code can throw any text, so its message stays out.
+          ...(thrown instanceof Error && { 'exception.type': thrown.name }),
         },
         'Tool call completed',
       );
@@ -498,6 +503,7 @@ export class ToolExecutor implements SessionToolRuntime {
               : 'An unknown error happened during tool execution. Please try again.',
             true,
           ),
+          error,
         );
       } finally {
         clearTimeout(timeoutTimer);

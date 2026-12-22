@@ -447,7 +447,8 @@ process or network interruption does not lose accepted Slack events.
 ## Diagnostics access
 
 Stagewise platform admins can read a bot's recent issues and debug log through
-the Admin API when diagnostics access is on. Managed bots start with it on and
+the Admin API when diagnostics access is on. The log leaves out chat, memory and
+tool text ([Log content](../../telemetry.md#log-content)). Managed bots start with it on and
 self-hosted bots with it off; Klex Cloud changes it per organization. To keep
 it off regardless of Cloud, set:
 

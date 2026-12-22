@@ -478,7 +478,7 @@ export function formatRelationLink(relation: Relation): string {
 
 function linkTarget(link: string): { kind: 'entity' | 'skill'; id: string } {
   const match = RELATION_LINK.exec(link);
-  if (!match) throw new Error(`Malformed relation link: ${link}`);
+  if (!match) throw new Error(`Malformed relation link: "${link}"`);
   const [, path = ''] = match;
   return path.endsWith(SKILL_LINK_SUFFIX)
     ? { kind: 'skill', id: path.slice(0, -SKILL_LINK_SUFFIX.length) }
@@ -503,7 +503,7 @@ function parseV6RelationLink(
 // Validate the released v5 link before the shared conversion drops its label and strength.
 function parseV5RelationLink(link: string): z.infer<typeof v5RelationSchema> {
   const match = V5_RELATION_LINK.exec(link);
-  if (!match) throw new Error(`Malformed relation link: ${link}`);
+  if (!match) throw new Error(`Malformed relation link: "${link}"`);
   const [, path = '', relationship = '', strength = ''] = match;
   return v5RelationSchema.parse({
     target: path.endsWith(SKILL_LINK_SUFFIX)
@@ -877,7 +877,7 @@ function validateSections(sections: Record<string, Fact[]>): void {
   for (const [name, facts] of Object.entries(sections)) {
     sectionNameSchema.parse(name);
     if (!Array.isArray(facts) || !facts.length)
-      throw new Error(`Section ${name} must contain at least one fact`);
+      throw new Error(`Section "${name}" must contain at least one fact`);
   }
   if (Object.keys(sections).length > 50 || !Object.hasOwn(sections, 'General'))
     throw new Error('An entity requires General and at most 50 sections');
@@ -1206,7 +1206,7 @@ export function planFlatTitles(
           number++
         ) {
           if (number > 100_000)
-            throw new Error(`Cannot plan a unique memory title for ${leaf}`);
+            throw new Error(`Cannot plan a unique memory title for "${leaf}"`);
           // Reserve room for the number so qualifier truncation never drops it.
           const suffix = ` ${number}`;
           candidate = qualifiedTitle(
@@ -1841,7 +1841,7 @@ class EntityStoreModule implements EntityStore {
         ids.add(key);
         documents.push({ file, entity, legacy, outdated, old, stem, folder });
       } catch (error) {
-        throw new Error(`Invalid entity ${file}`, { cause: error });
+        throw new Error(`Invalid entity "${file}"`, { cause: error });
       } finally {
         await handle.close();
       }
@@ -1903,7 +1903,7 @@ class EntityStoreModule implements EntityStore {
         const owner = owners.get(key);
         if (owner && owner !== entity.id)
           throw new Error(
-            `Linked identity "${formatIdentity(identity)}" belongs to both ${owner} and ${entity.id}; remove it from one`,
+            `Linked identity "${formatIdentity(identity)}" belongs to both "${owner}" and "${entity.id}"; remove it from one`,
           );
         owners.set(key, entity.id);
       }

@@ -320,7 +320,7 @@ class MemoryWriterExtension implements Extension {
     const brokenReferences = this.brokenReferences();
     if (brokenReferences.length)
       this.deps.logger.warn(
-        { brokenReferences },
+        { brokenReferences: brokenReferences.length },
         'Memory contains broken references; stop the bot before repairing files',
       );
     this.ready = true;

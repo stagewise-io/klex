@@ -895,7 +895,7 @@ describe('oldest-first memory writer', () => {
       },
     ]);
     expect(f.logger.warn).toHaveBeenCalledWith(
-      expect.objectContaining({ brokenReferences: expect.any(Array) }),
+      expect.objectContaining({ brokenReferences: 2 }),
       expect.any(String),
     );
     await expect(f.registry.delete('templates/deploy')).rejects.toThrow(

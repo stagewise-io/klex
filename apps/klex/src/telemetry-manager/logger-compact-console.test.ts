@@ -53,7 +53,7 @@ describe('compact console log line', () => {
     expect(line).toContain('x'.repeat(400));
     expect(line).not.toContain('SECRET');
     expect(line).not.toContain('PROMPT_CONTENT');
-    expect(line).toContain('api_key\\":\\"[REDACTED]');
+    expect(line).toContain('"api_key":"[REDACTED]"');
   });
 
   it('still caps non-error fields', () => {

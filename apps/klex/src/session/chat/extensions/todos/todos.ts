@@ -3,6 +3,8 @@ import { randomUUID } from 'node:crypto';
 import type { TextPart, ToolSet } from 'ai';
 import z from 'zod';
 
+import { describeShape } from '@stagewise/logger';
+
 import {
   type DataBlock,
   dataBlock,
@@ -445,7 +447,12 @@ class TodosExtension implements Extension {
     });
     this.syncReminders(todos);
     this.deps.logger.debug(
-      { id: todo.id, title, description, after, reminderTime },
+      {
+        todoId: todo.id,
+        todo: describeShape({ title, description }),
+        reminderTime,
+        total: todos.length,
+      },
       'Todo created',
     );
     return { id: todo.id, todos };

@@ -1,6 +1,6 @@
 # Remote telemetry schema
 
-Basic and advanced structured log fields use an allowlist, while complete free-form log messages are forwarded after best-effort credential, secret, and URL sanitization. Debug preserves arbitrary structured log fields after recursively redacting sensitive field names. Debug is an explicit startup override, is not persisted, and lasts for the lifetime of the process.
+Basic and advanced structured log fields use an allowlist, while complete free-form log messages are forwarded after best-effort credential, secret, and URL sanitization. Debug preserves arbitrary structured log fields after recursively redacting sensitive field names. At every level, log fields that hold chat, memory or tool text carry only its shape ([Log content](telemetry.md#log-content)). Debug is an explicit startup override, is not persisted, and lasts for the lifetime of the process.
 
 Every production runtime log uses the same OTLP shape: the stable human-readable message is the log body, searchable data is emitted as flat attributes, `event.name` identifies the event, and `logger.name` identifies the originating runtime module. Telemetry plumbing does not replace the origin with implementation names such as `telemetry-recorder`: session, tool, retry, inbox, and lifecycle events retain `chat-session`, while model-call events retain `model-call-logger`. Known application fields use the dotted names below; unknown camel-case fields are normalized to snake case. Compatibility aliases are not exported. Grafana Loki normalizes dots in OTLP attribute names to underscores at query time—for example, `event.name` becomes `event_name` and `klex.session.id` becomes `klex_session_id`.
 
@@ -55,7 +55,7 @@ Every failure path that degrades or stops a bot reports one bot issue, whether o
 | `klex.issue.count`, `klex.issue.first_seen_at`, `klex.issue.reopened` | occurrences since the issue was last resolved in this process |
 | `klex.issue.category`, `klex.issue.code` | optional failure category and provider status or error code |
 | `klex.issue.root_cause_type` | `name` of the innermost error in the cause chain |
-| `klex.issue.root_cause_message` | credential-scrubbed innermost message; only for managed (`cloud`) deployments and at `advanced`/`debug` |
+| `klex.issue.root_cause_message` | credential-scrubbed innermost message without quoted input; only for managed (`cloud`) deployments and at `advanced`/`debug` |
 | `klex.issue.cause` | JSON cause chain (outermost first, up to 5): type, code, status, frames, and the scrubbed message under the same rule as above |
 | `klex.issue.context` | JSON session context: session kind, extension, runtime state, history size, turn count, and failure-specific counters; session name, instance id and the free-text failure and termination reasons under the same rule as messages |
 

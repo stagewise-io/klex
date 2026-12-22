@@ -400,6 +400,45 @@ describe('debug.jsonl', () => {
     return root.child({ name: 'session-host', bindings: {} });
   }
 
+  it('keeps chat, memory and to-do text out, also when an error quotes it', async () => {
+    const { diagnostics, directory } = await setup();
+    const log = logger(diagnostics);
+    const text = 'Lena starts chemo on Friday';
+    log.debug({ toolName: 'sendMessage', input: { text } }, 'Tool started');
+    log.debug({ title: text, description: text }, 'Todo created');
+    log.warn(
+      {
+        error: Object.assign(new Error(`Bad Gateway for "${text}"`), {
+          statusCode: 502,
+        }),
+      },
+      'Tool failed',
+    );
+    reporter(diagnostics, { now: new Date() }).report({
+      kind: 'turn_failed',
+      severity: 'blocking',
+      component: 'generation',
+      error: new Error(`No contact named "${text}"`),
+    });
+
+    const { entries } = await diagnostics.readDebugLog(reader, {
+      minLevel: 'debug',
+      tail: 10,
+    });
+    expect(entries[0]?.fields).toMatchObject({
+      'gen_ai.tool.name': 'sendMessage',
+      input: { text: 'string(27)' },
+    });
+    expect(entries[2]?.fields.error).toMatchObject({
+      message: 'Bad Gateway for [27 characters]',
+      statusCode: 502,
+    });
+    for (const file of await readdir(join(directory, DIAGNOSTICS_DIRECTORY)))
+      expect(
+        await readFile(join(directory, DIAGNOSTICS_DIRECTORY, file), 'utf8'),
+      ).not.toContain('Lena');
+  });
+
   it('records debug and up, scrubbed of credentials, and returns a window or tail', async () => {
     const { diagnostics, directory } = await setup();
     const log = logger(diagnostics);

@@ -18,13 +18,22 @@ Levels:
 - `no` (default): no OTLP logs, traces, or metrics are exported or collected.
 - `basic` (endpoint and explicit level): process and aggregate usage metrics with bounded, low-cardinality dimensions, plus sanitized WARN-and-above logs and `klex.bot_issue` records (fingerprint, cause chain types and frames; see [the schema](telemetry-schema.md#bot-issues)). No traces, session IDs, names, or discrete event logs are exported. Intended for fleet health and crash diagnosis (memory, heap headroom, CPU, uptime).
 - `advanced` (endpoint set): lifecycle, aggregate usage, process metrics, operational span detail, bounded error diagnostics, and identity-bearing per-session metrics for active-session state, history size, tool calls, and last-call token/cache usage, with sanitized WARN-and-above logs plus the discrete event logs below. It excludes AI content and raw stack traces; bot issues carry at most eight bounded frames per cause. Session IDs, names, parent relationships, and tool names make advanced exports sensitive operational data.
-- `debug` (endpoint and explicit opt-in): adds all log levels (TRACE and above), full structured logs, and content-enabled tracing. **Debug exports chat content, prompts, tool payloads, and other PII.** All exported log messages are best-effort sanitized for credentials, secrets, and URLs; debug additionally preserves arbitrary structured fields after recursively redacting sensitive field names. Use only with a collector you control. Passing `--telemetry-debug` without an endpoint is a startup error.
+- `debug` (endpoint and explicit opt-in): adds all log levels (TRACE and above), arbitrary structured log fields, and content-enabled tracing. **Debug traces export chat content, prompts, tool payloads, and other PII.** Logs leave them out; see [Log content](#log-content). All exported log messages are best-effort sanitized for credentials, secrets, and URLs; debug additionally preserves arbitrary structured fields after recursively redacting sensitive field names. Use only with a collector you control. Passing `--telemetry-debug` without an endpoint is a startup error.
 
 Without an explicit level, an endpoint selects `advanced`, and the debug flag selects `debug`. An explicit level without an endpoint, an unknown level name, or the debug flag combined with `basic` or `advanced` is a startup error. `--disable-telemetry` overrides every other setting.
 
 While telemetry is active, Klex shows a persistent warning naming the endpoint: a yellow banner in the interactive UI (and a framed notice on stderr in headless mode) for `basic` and `advanced`, and a red, high-contrast banner for `debug`. The warning also states when telemetry is sent unencrypted over HTTP.
 
 The telemetry identity is a random UUID generated per process. It does not include hostnames, usernames, network addresses, or machine fingerprints.
+
+## Log content
+
+Logs on every sink (stdout, `diagnostics/debug.jsonl`, OTLP at any level) leave out what people and models write. The root logger applies one rule by field name, so a new tool is covered without an entry anywhere:
+
+- Content fields such as `input`, `result`, `message`, `text`, `title` or `description` are replaced by their shape: field names, types and lengths. Numbers, booleans and generated IDs stay. `{ chatId: 7, text: 'hi' }` is logged as `{ chatId: 7, text: 'string(2)' }`.
+- Errors keep name, code, status, URL, stack frames and causes. What a message quotes from its input becomes `[N characters]`; names of fields, models and tools stay.
+
+Bot issues and the termination log use the same rule for error messages. The rule cannot recognize content that an error message contains without quotes, and it does not check the log message itself. So quote interpolated content in errors, and never interpolate it into a log message.
 
 ## Model content format
 

@@ -85,7 +85,7 @@ class AutoUpdateModule implements AutoUpdate {
         {
           event: 'auto_update.install_blocked',
           reason: blocker.reason,
-          message: blocker.message,
+          detail: blocker.message,
           version: state.version,
         },
         'Automatic update install is on hold',

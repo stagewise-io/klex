@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { basename } from 'node:path';
 
-import { scrubCredentials } from '@stagewise/logger';
+import { redactText, scrubCredentials } from '@stagewise/logger';
 
 const MAX_CAUSE_DEPTH = 5;
 const MAX_FRAMES = 8;
@@ -13,7 +13,7 @@ export interface ErrorCauseEntry {
   type: string;
   code?: string | number;
   statusCode?: number;
-  /** Credential-scrubbed message. */
+  /** Without credentials and quoted content. */
   message?: string;
   /** `function (file:line:col)` with the file reduced to its base name. */
   frames: string[];
@@ -59,7 +59,7 @@ function nextCause(value: object): unknown {
 }
 
 function scrubMessage(message: string): string {
-  const scrubbed = scrubCredentials(message);
+  const scrubbed = scrubCredentials(redactText(message));
   return scrubbed.length > MAX_MESSAGE_LENGTH
     ? `${scrubbed.slice(0, MAX_MESSAGE_LENGTH)}…`
     : scrubbed;
@@ -115,7 +115,7 @@ export function describeErrorChain(error: unknown): ErrorCauseEntry[] {
  * The provider's own error envelope (`{ error: { message, type, code, param } }`
  * from OpenAI and Anthropic, `{ error: { code, message, status } }` from
  * Google), found on the first cause-chain link that carries one. `message`
- * is the provider's text in full, which the error's own message may cut or
+ * is the provider's own text, which the error's own message may cut or
  * wrap.
  */
 export interface ProviderErrorDetails {
@@ -124,7 +124,7 @@ export interface ProviderErrorDetails {
   type?: string;
   /** The request field the provider rejected, e.g. `input[57].arguments`. */
   param?: string;
-  /** Credential-scrubbed. */
+  /** Without credentials and quoted content. */
   message?: string;
 }
 
@@ -215,7 +215,7 @@ export function describeProviderError(
       const param = providerErrorParam(fields.param);
       if (param) details.param = param;
       if (typeof fields.message === 'string' && fields.message) {
-        const scrubbed = scrubCredentials(fields.message);
+        const scrubbed = scrubCredentials(redactText(fields.message));
         details.message = fitJsonString(
           scrubbed.length > MAX_PROVIDER_MESSAGE_LENGTH
             ? `${scrubbed.slice(0, MAX_PROVIDER_MESSAGE_LENGTH)}…`

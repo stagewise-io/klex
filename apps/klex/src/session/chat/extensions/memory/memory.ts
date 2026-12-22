@@ -52,8 +52,8 @@ export async function migrateMemoryDocuments(
         {
           dryRun: summary.dryRun,
           moved: summary.moved,
-          renamed: summary.renamed,
-          collisions: summary.collisions,
+          renamed: summary.renamed.length,
+          collisions: summary.collisions.length,
           addedInverses: summary.addedInverses,
         },
         summary.dryRun
@@ -62,7 +62,7 @@ export async function migrateMemoryDocuments(
       );
       if (summary.droppedLinks.length)
         logger.warn(
-          { droppedLinks: summary.droppedLinks },
+          { droppedLinks: summary.droppedLinks.length },
           'Memory migration drops links to notes that do not exist',
         );
     },

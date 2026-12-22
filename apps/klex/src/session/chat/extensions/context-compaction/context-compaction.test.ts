@@ -1677,6 +1677,63 @@ describe('ContextCompactionExt — checkpoint commit', () => {
     );
   });
 
+  it('passes a long previous summary to the summarizer whole', async () => {
+    // About 2,100 characters, far past the 800 characters consult keeps.
+    const facts = Array.from(
+      { length: 40 },
+      (_, i) =>
+        `- Project P${i}: access code C-${1000 + i}, owner Person ${i}.`,
+    );
+    const window = [
+      makeHeader(facts.join('\n')),
+      makeTextMessage('user', 'new question'),
+      makeTextMessage('assistant', 'new answer'),
+      makeTextMessage('user', 'follow-up'),
+      makeTextMessage('assistant', 'reply'),
+    ];
+    const deps = makeWindowDeps(window, {
+      generateText: vi.fn().mockResolvedValue(genSuccess('Merged summary')),
+    });
+    const ext = createContextCompactionExt.create(deps);
+
+    await step(ext, FALLBACK_COMPACTION_THRESHOLD);
+
+    const prompt = lastPrompt(deps);
+    for (const fact of facts) {
+      expect(prompt).toContain(`~ ${fact}`);
+    }
+    expect(prompt).not.toContain('…');
+    expect(deps.logger.warn).not.toHaveBeenCalled();
+  });
+
+  it('carries the end of summary 1 into the input of compaction 2', async () => {
+    const summary1 = Array.from(
+      { length: 40 },
+      (_, i) =>
+        `- Project P${i}: access code C-${1000 + i}, owner Person ${i}.`,
+    ).join('\n');
+    const window = conversation();
+    const deps = makeWindowDeps(window, {
+      generateText: vi
+        .fn()
+        .mockResolvedValueOnce(genSuccess(summary1))
+        .mockResolvedValueOnce(genSuccess('Summary 2')),
+    });
+    const ext = createContextCompactionExt.create(deps);
+
+    await step(ext, FALLBACK_COMPACTION_THRESHOLD);
+    applyLastCommit(window, deps);
+    // The first step on the trimmed window sets the baseline; the next one,
+    // well above it, starts compaction 2.
+    await step(ext, FALLBACK_COMPACTION_THRESHOLD);
+    await step(ext, FALLBACK_COMPACTION_THRESHOLD * 2);
+
+    expect(deps.generateText).toHaveBeenCalledTimes(2);
+    expect(lastPrompt(deps)).toContain(
+      '~ - Project P39: access code C-1039, owner Person 39.',
+    );
+  });
+
   it('includes a previous header in the summarized slice', async () => {
     const window = [
       makeHeader('old summary text'),
@@ -2487,6 +2544,67 @@ describe('ContextCompactionExt — transcript rendering', () => {
   });
 });
 
+describe('ContextCompactionExt — previous summary safety cap', () => {
+  const CAP_WARNING =
+    'Previous summary is over the compaction cap; its middle is cut';
+
+  async function compactAfter(header: ExtendedUIMessage) {
+    const deps = makeWindowDeps(
+      [
+        header,
+        makeTextMessage('user', 'new question'),
+        makeTextMessage('assistant', 'new answer'),
+        makeTextMessage('user', 'follow-up'),
+        makeTextMessage('assistant', 'reply'),
+      ],
+      { generateText: vi.fn().mockResolvedValue(genSuccess('Merged')) },
+    );
+    await step(
+      createContextCompactionExt.create(deps),
+      FALLBACK_COMPACTION_THRESHOLD,
+    );
+    return { deps, prompt: lastPrompt(deps) };
+  }
+
+  it('cuts a runaway previous summary in the middle and warns', async () => {
+    const summary = `START-MARK ${'a'.repeat(24_000)} MIDDLE-MARK ${'b'.repeat(25_960)} END-MARK`;
+
+    const { deps, prompt } = await compactAfter(makeHeader(summary));
+
+    expect(prompt).toContain('~ START-MARK');
+    expect(prompt).toContain('END-MARK');
+    expect(prompt).not.toContain('MIDDLE-MARK');
+    expect(prompt).toContain('…');
+    expect(prompt.length).toBeLessThan(25_000);
+    expect(deps.logger.warn).toHaveBeenCalledWith(
+      { previousSummaryLength: summary.length, limit: 20_000 },
+      CAP_WARNING,
+    );
+  });
+
+  it('passes a summary of exactly 20,000 characters whole, without a warning', async () => {
+    const summary = `START-MARK ${'a'.repeat(19_980)} END-MARK`;
+
+    const { deps, prompt } = await compactAfter(makeHeader(summary));
+
+    expect(prompt).toContain(`~ ${summary}`);
+    expect(deps.logger.warn).not.toHaveBeenCalled();
+  });
+
+  it.each([42, null, undefined])(
+    'compacts without a warning when the header summary is %s',
+    async (summary) => {
+      const { deps, prompt } = await compactAfter(
+        makeHeader(summary as unknown as string),
+      );
+
+      expect(prompt).toContain('new question');
+      expect(deps.checkpoints.commit).toHaveBeenCalled();
+      expect(deps.logger.warn).not.toHaveBeenCalled();
+    },
+  );
+});
+
 describe('ContextCompactionExt — no window mutation hooks', () => {
   it('neither transforms history nor renders summaries', () => {
     const ext = createContextCompactionExt.create(makeDeps());
@@ -3108,8 +3226,8 @@ describe('ContextCompactionExt — a child session keeps its task', () => {
   }
 
   /** A header as core builds it: summary, then the carried task content. */
-  function headerWithTask(): ExtendedUIMessage {
-    const header = makeHeader('Earlier work summary');
+  function headerWithTask(summary = 'Earlier work summary'): ExtendedUIMessage {
+    const header = makeHeader(summary);
     header.parts.push({ type: 'text', text: TASK } as never);
     header.parts.push({ type: 'data-time', data: { now: 'x' } } as never);
     return header;
@@ -3227,6 +3345,25 @@ describe('ContextCompactionExt — a child session keeps its task', () => {
     await vi.waitFor(() => expect(deps.checkpoints.commit).toHaveBeenCalled());
     expect(lastPrompt(deps)).toContain('Earlier work summary');
     expect(lastPrompt(deps)).toContain('WORK-THREE');
+    expect(lastPrompt(deps)).not.toContain('TASK-MARKER');
+  });
+
+  it('passes a long previous work summary whole on re-compaction', async () => {
+    const summary = `${'Earlier work. '.repeat(200)}LAST-WORK-FACT`;
+    const window = [
+      headerWithTask(summary),
+      makeTextMessage('assistant', `WORK-THREE ${'w'.repeat(25_000)}`),
+      makeTextMessage('assistant', `WORK-FOUR ${'w'.repeat(25_000)}`),
+    ];
+    const deps = childDeps(window);
+
+    await step(
+      createContextCompactionExt.create(deps),
+      FALLBACK_COMPACTION_THRESHOLD,
+    );
+
+    await vi.waitFor(() => expect(deps.checkpoints.commit).toHaveBeenCalled());
+    expect(lastPrompt(deps)).toContain('LAST-WORK-FACT');
     expect(lastPrompt(deps)).not.toContain('TASK-MARKER');
   });
 

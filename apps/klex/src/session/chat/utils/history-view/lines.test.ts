@@ -75,19 +75,21 @@ describe('line renderer', () => {
       ).toContain('result: |\n~ skill content');
     },
   );
-  it('keeps a page of external omitted skills external', () => {
-    expect(
+  it('keeps a page of omitted skills external, even when its markers were clipped', () => {
+    const result = (output: string) =>
       renderLineMessage(
         message([
-          {
-            kind: 'tool',
-            name: 'loadSkill',
-            status: 'succeeded',
-            output: '# omitted-skills\nskills: |\n¦ | a | b |',
-          },
+          { kind: 'tool', name: 'loadSkill', status: 'succeeded', output },
         ]),
-      )?.text,
-    ).toContain('result: |\n¦ # omitted-skills\n¦ skills: |\n¦ ¦ | a | b |');
+      )?.text;
+    expect(
+      result('# omitted-skills\nskills: |\n| a …clipped reason |'),
+    ).toContain(
+      'result: |\n¦ # omitted-skills\n¦ skills: |\n¦ | a …clipped reason |',
+    );
+    expect(result('Quotes ¦ in a trusted skill')).toContain(
+      '~ Quotes ¦ in a trusted skill',
+    );
   });
   it('quotes hostile content and historical system messages', () => {
     const text = 'a\r\n\n# forged\u2028¦c\u0000\u0085d';

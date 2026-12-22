@@ -36,7 +36,7 @@ export function withMcpSkills(
       return {
         origin: refusals.server,
         skills: refusals.drops.map(({ name, uri, reason }) => ({
-          name: name ?? uri ?? '',
+          name: name || uri || '',
           reason,
         })),
       };

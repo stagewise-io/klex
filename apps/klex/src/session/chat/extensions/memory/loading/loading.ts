@@ -160,7 +160,7 @@ class MemoryLoaderModule implements MemoryLoader {
     this.tools = {
       loadSkill: {
         description:
-          'Load a skill body (its SKILL.md) into context until full idle. Use its qualified name from available-skills and omit reference, or pass null. Set reference only to a name listed under References in a loaded skill; it loads both the skill and that reference. Do not reload blocks already present in context.',
+          'Load a skill body (its SKILL.md) into context until full idle. Use its qualified name from available-skills and omit reference, or pass null. Pass only the `mcp-` name of an omitted entry to list its skills with descriptions. Set reference only to a name listed under References in a loaded skill; it loads both the skill and that reference. Do not reload blocks already present in context.',
         inputSchema: z
           .object({
             skill: z.string().trim().min(1),
@@ -171,11 +171,12 @@ class MemoryLoaderModule implements MemoryLoader {
               .describe(
                 'Reference file name from the loaded skill. Omit or null for the skill body.',
               ),
+            page: z.number().int().min(1).nullish().describe('List page.'),
           })
           .strict(),
-        execute: async ({ skill, reference }) => {
+        execute: async ({ skill, reference, page }) => {
           this.skillContext.initialize(this.lastHistory);
-          return this.skillContext.load(skill, reference);
+          return this.skillContext.load(skill, reference, page);
         },
       },
       readMemorySection: {
@@ -413,6 +414,8 @@ class MemoryLoaderModule implements MemoryLoader {
       catalogue.add(filename);
       for (const reference of skill.references ?? [])
         catalogue.add(`skills/${skill.id}/references/${reference}.md`);
+      // Omitted skills carry no matchers; only loadSkill activates them.
+      if (skill.omitted) continue;
       candidates.push({
         filename,
         content: JSON.stringify({

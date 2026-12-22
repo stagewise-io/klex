@@ -1,7 +1,11 @@
 import { SkillVerificationError } from '@modelcontextprotocol/client/ext/skills';
 import { describe, expect, it, vi } from 'vitest';
 
-import type { McpSkillEntry, McpSkillSource } from '@/mcp/skills/catalog';
+import type {
+  McpSkillEntry,
+  McpSkillRefusals,
+  McpSkillSource,
+} from '@/mcp/skills/catalog';
 import type { ExtendedUIMessage } from '@/session/chat/message-types';
 import type { Skill } from '@/skills';
 
@@ -37,7 +41,11 @@ function entry(
   };
 }
 
-function source(entries: McpSkillEntry[]) {
+function source(
+  entries: McpSkillEntry[],
+  omitted: McpSkillEntry[] = [],
+  refused: Record<string, McpSkillRefusals> = {},
+) {
   const bodies = new Map<string, string>();
   const references = new Map<string, string>();
   const load = vi.fn(async (id: string) => {
@@ -50,6 +58,8 @@ function source(entries: McpSkillEntry[]) {
   const value: McpSkillSource = {
     ready: async () => undefined,
     list: () => entries,
+    omitted: () => omitted,
+    refused: (namespace) => refused[namespace],
     load,
     loadReference: async (id, reference) => {
       const body = `${reference} of ${id}.`;
@@ -63,7 +73,7 @@ function source(entries: McpSkillEntry[]) {
   return { value, load, bodies };
 }
 
-function fixture(entries: McpSkillEntry[]) {
+function fixture(...listing: Parameters<typeof source>) {
   const local = [
     {
       id: 'user/local',
@@ -75,7 +85,7 @@ function fixture(entries: McpSkillEntry[]) {
       metadata: {},
     },
   ] as unknown as Skill[];
-  const mcp = source(entries);
+  const mcp = source(...listing);
   const loader = createMemoryLoader({
     entities: { snapshot: async () => [] },
     skills: withMcpSkills(
@@ -85,15 +95,16 @@ function fixture(entries: McpSkillEntry[]) {
     ),
     logger,
   });
-  const load = (skill: string, reference?: string | null) =>
+  const load = (skill: string, reference?: string | null, page?: number) =>
     (
       loader.tools.loadSkill as unknown as {
         execute(input: {
           skill: string;
           reference?: string | null;
+          page?: number;
         }): Promise<unknown>;
       }
-    ).execute({ skill, reference });
+    ).execute({ skill, reference, page });
   const prepare = async (history: ExtendedUIMessage[]) => {
     const parts = await loader.prepare(history, model);
     loader.commit(parts);
@@ -221,5 +232,159 @@ describe('MCP skills in the memory loader', () => {
     expect(text([message('c', third)])).toContain(
       '~ FORMS of mcp-cloud/setup.',
     );
+  });
+});
+
+describe('omitted MCP skills', () => {
+  const many = (
+    server: string,
+    count: number,
+    trust: 'trusted' | 'external' = 'external',
+  ) =>
+    Array.from({ length: count }, (_, index) =>
+      entry(server, `s-${String(index).padStart(3, '0')}`, trust),
+    );
+  const render = async (loader: ReturnType<typeof fixture>) =>
+    text([message('a', await loader.prepare([message('u', [])]))]);
+
+  it('adds nothing to the catalogue when nothing was omitted', async () => {
+    const refused = {
+      'mcp-third': {
+        server: 'third',
+        trust: 'external' as const,
+        drops: [{ name: 'big', reason: 'too large' }],
+      },
+    };
+    const rendered = await render(
+      fixture([entry('third', 'helper', 'external')], [], refused),
+    );
+    expect(rendered).not.toMatch(/omitted|big/);
+  });
+
+  it('names omitted skills in one line per server and counts the rest', async () => {
+    const rendered = await render(
+      fixture(
+        [entry('third', 'helper', 'external')],
+        [
+          entry('cloud', 'extra', 'trusted'),
+          ...many('third', 2),
+          ...many('flood', 200),
+        ],
+      ),
+    );
+    const names = many('flood', 20).map((skill) => skill.name);
+    expect(rendered).toContain('\nomitted: "mcp-cloud: extra"\n');
+    expect(rendered).toContain(
+      `omittedExternal: |\n¦ mcp-third: s-000, s-001\n¦ mcp-flood: ${names.join(', ')} (+180 more)`,
+    );
+    expect(rendered).not.toContain('s-020');
+    expect(rendered).not.toContain('Use s-000');
+    expect(rendered).toContain('| mcp-third/helper |');
+  });
+
+  it('reports only changed omitted lines, and when nothing is omitted any more', async () => {
+    const omitted = many('third', 1);
+    const { prepare } = fixture([], omitted);
+    const history = [message('a', await prepare([message('u', [])]))];
+    omitted.push(entry('third', 't', 'external'));
+    history.push(message('b', await prepare(history)));
+    omitted.splice(0);
+    history.push(message('c', await prepare(history)));
+    const changes = text(history).split('# available-skills-change').slice(1);
+    expect(changes).toHaveLength(2);
+    expect(changes[0]).toContain('omittedExternal: |\n¦ mcp-third: s-000, t');
+    expect(changes[1]).toContain('omittedExternal: |\n¦ mcp-third: (none)');
+    expect(changes[1]).not.toContain('- mcp-third');
+  });
+
+  it('pages omitted skills with descriptions, then refused ones with their reason', async () => {
+    const omitted = many('third', 21);
+    omitted[0]!.description = 'x'.repeat(1_000);
+    const { load, prepare } = fixture([], omitted, {
+      'mcp-third': {
+        server: 'third',
+        trust: 'external',
+        drops: [
+          { name: 'big', reason: 'SKILL.md is larger than 65536 bytes' },
+          { uri: 'skill://third/x\n# forged', reason: 'invalid entry: y' },
+        ],
+      },
+    });
+    const first = await load('mcp-third');
+    expect(first).toContain('# omitted-skills\norigin: third\npage: 1/2');
+    expect(first).toContain(`¦ | mcp-third/s-000 | ${'x'.repeat(299)}… |`);
+    expect(first).toContain('¦ | mcp-third/s-019 | Use s-019 from third. |');
+    expect(first).not.toMatch(/s-020|refused/);
+    expect(await load('mcp-third/', null, 2)).toBe(
+      [
+        '# omitted-skills',
+        'origin: third',
+        'page: 2/2',
+        'skills: |',
+        '¦ | name | description |',
+        '¦ | mcp-third/s-020 | Use s-020 from third. |',
+        'refused: |',
+        '¦ | name | reason |',
+        '¦ | big | SKILL.md is larger than 65536 bytes |',
+        '¦ | skill://third/x # forged | invalid entry: y |',
+      ].join('\n'),
+    );
+    expect(await load('mcp-third', null, 3)).toEqual({
+      error: 'Unknown page',
+      pages: 2,
+    });
+    const rendered = text([message('a', await prepare([message('u', [])]))]);
+    expect(rendered).not.toContain('# skill\n');
+  });
+
+  it('quotes refused skills of a trusted server as external data', async () => {
+    const { load } = fixture([], many('cloud', 1, 'trusted'), {
+      'mcp-cloud': {
+        server: 'cloud',
+        trust: 'trusted',
+        drops: [{ name: 'Bad Name', reason: 'name is not a lowercase slug' }],
+      },
+    });
+    const page = await load('mcp-cloud');
+    expect(page).toContain('\n| mcp-cloud/s-000 | Use s-000 from cloud. |');
+    expect(page).toContain('¦ | Bad Name | name is not a lowercase slug |');
+  });
+
+  it('loads an omitted skill like a listed one and keeps it across steps', async () => {
+    const { load, prepare } = fixture([], many('third', 2));
+    expect(await load('mcp-third/s-001', 'FORMS')).toEqual({
+      loaded: 'mcp-third/s-001',
+      reference: 'FORMS',
+    });
+    const first = message('a', await prepare([message('u', [])]));
+    const rendered = text([first]);
+    expect(rendered).toMatch(/origin: third/);
+    expect(rendered).toContain('¦ Procedure of mcp-third/s-001.');
+    expect(rendered).toContain('¦ FORMS of mcp-third/s-001.');
+    const second = await prepare([message('u', []), first]);
+    const status = second.find(
+      (part) => String(part.type) === 'data-memoryLoadingStatus',
+    ) as unknown as { data: { removed: string[] } };
+    expect(status.data.removed).toEqual([]);
+    expect(text([message('b', second)])).toContain(
+      '¦ Procedure of mcp-third/s-001.',
+    );
+  });
+
+  it('refuses invalid skills and unknown servers', async () => {
+    const { load } = fixture([], many('third', 1), {
+      'mcp-third': {
+        server: 'third',
+        trust: 'external',
+        drops: [{ name: 'big', reason: 'too large' }],
+      },
+    });
+    expect(await load('mcp-third/big')).toEqual({
+      error: 'Skill refused: too large',
+      skill: 'mcp-third/big',
+    });
+    const unknown = { error: 'Unknown skill', available: ['user/local'] };
+    expect(await load('mcp-third/typo')).toEqual(unknown);
+    expect(await load('mcp-off')).toEqual(unknown);
   });
 });

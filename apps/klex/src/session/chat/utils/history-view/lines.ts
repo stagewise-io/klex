@@ -198,6 +198,10 @@ function renderRecord(record: FittedRecord, role: HistoryRole): Line[] {
         'recall',
         'recallFromMemory',
       ].includes(record.name);
+      // A page of an external server's omitted skills quotes that server's text.
+      const external =
+        !botResult ||
+        (record.name === 'loadSkill' && record.output?.includes('¦ '));
       return blockLines({
         type: 'your_action',
         fields: [
@@ -207,7 +211,7 @@ function renderRecord(record: FittedRecord, role: HistoryRole): Line[] {
             ? [field('input', record.input, 'bot')]
             : []),
           ...(record.output !== undefined
-            ? [field('result', record.output, botResult ? 'bot' : 'external')]
+            ? [field('result', record.output, external ? 'external' : 'bot')]
             : []),
           ...(record.error !== undefined ? [field('error', record.error)] : []),
         ],

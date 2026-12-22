@@ -43,11 +43,18 @@ export interface McpSkillEntry {
   version: string;
 }
 
-/** A skill the catalog refused or dropped, reported instead of hidden. */
+/** A skill the catalog refused or left out over a cap, reported instead of hidden. */
 export interface McpSkillDrop {
   uri?: string;
   name?: string;
   reason: string;
+}
+
+/** One server's skills that failed validation and cannot be loaded. */
+export interface McpSkillRefusals {
+  server: string;
+  trust: McpSkillTrust;
+  drops: readonly McpSkillDrop[];
 }
 
 export interface McpSkillServerStatus {
@@ -71,6 +78,10 @@ export interface McpSkillSource {
   ready(): Promise<void>;
   /** Trusted servers first, then external; each in server config order, then name. */
   list(): readonly McpSkillEntry[];
+  /** Skills over a cap, in the order of {@link list}: loadable, but not listed. */
+  omitted(): readonly McpSkillEntry[];
+  /** Refused skills of an enabled server, by its namespace. */
+  refused(namespace: string): McpSkillRefusals | undefined;
   /** Fetches, verifies and caches `SKILL.md` and returns its body. */
   load(id: string, signal?: AbortSignal): Promise<string>;
   /** Fetches, verifies and caches one supporting file. */
@@ -120,6 +131,9 @@ interface ServerState {
 
 interface Listing {
   entries: McpSkillEntry[];
+  omitted: McpSkillEntry[];
+  refused: Map<string, McpSkillRefusals>;
+  /** Listed and omitted skills. */
   byId: Map<string, { entry: McpSkillEntry; valid: ValidEntry }>;
   capped: Map<string, McpSkillDrop[]>;
 }
@@ -227,6 +241,14 @@ export class McpSkillCatalog implements McpSkillSource {
 
   list(): readonly McpSkillEntry[] {
     return this.compute().entries;
+  }
+
+  omitted(): readonly McpSkillEntry[] {
+    return this.compute().omitted;
+  }
+
+  refused(namespace: string): McpSkillRefusals | undefined {
+    return this.compute().refused.get(namespace);
   }
 
   async load(id: string, signal?: AbortSignal): Promise<string> {
@@ -456,7 +478,7 @@ export class McpSkillCatalog implements McpSkillSource {
     if (capped.length)
       this.options.logger.warn(
         { dropped: capped },
-        'MCP skills over the configured caps were dropped',
+        'MCP skills over the configured caps were left out of the catalogue',
       );
     this.signature = signature;
     this.options.logger.info(
@@ -470,8 +492,11 @@ export class McpSkillCatalog implements McpSkillSource {
     const limits = this.options.limits();
     const servers = this.options.servers();
     const namespaces = namespacesFor(servers.map((server) => server.name));
-    const trusted: McpSkillEntry[] = [];
-    const external: McpSkillEntry[] = [];
+    const entries = {
+      trusted: { kept: [] as McpSkillEntry[], omitted: [] as McpSkillEntry[] },
+      external: { kept: [] as McpSkillEntry[], omitted: [] as McpSkillEntry[] },
+    };
+    const refused: Listing['refused'] = new Map();
     const byId: Listing['byId'] = new Map();
     const capped: Listing['capped'] = new Map();
     let externalTotal = 0;
@@ -486,7 +511,8 @@ export class McpSkillCatalog implements McpSkillSource {
               limits.externalPerServer,
               Math.max(0, limits.externalTotal - externalTotal),
             );
-      const kept = state.entries.slice(0, cap);
+      if (state.dropped.length)
+        refused.set(namespace, { server, trust, drops: state.dropped });
       const overflow = state.entries.slice(cap);
       if (overflow.length)
         capped.set(
@@ -500,8 +526,9 @@ export class McpSkillCatalog implements McpSkillSource {
                 : `over the caps of ${limits.externalPerServer} skills per server and ${limits.externalTotal} across servers`,
           })),
         );
-      if (trust === 'external') externalTotal += kept.length;
-      for (const valid of kept) {
+      if (trust === 'external')
+        externalTotal += state.entries.length - overflow.length;
+      for (const [index, valid] of state.entries.entries()) {
         const entry: McpSkillEntry = {
           id: `${namespace}/${valid.name}`,
           namespace,
@@ -514,10 +541,17 @@ export class McpSkillCatalog implements McpSkillSource {
           version: valid.version,
         };
         byId.set(entry.id, { entry, valid });
-        (trust === 'trusted' ? trusted : external).push(entry);
+        entries[trust][index < cap ? 'kept' : 'omitted'].push(entry);
       }
     }
-    this.listing = { entries: [...trusted, ...external], byId, capped };
+    const { trusted, external } = entries;
+    this.listing = {
+      entries: [...trusted.kept, ...external.kept],
+      omitted: [...trusted.omitted, ...external.omitted],
+      refused,
+      byId,
+      capped,
+    };
     return this.listing;
   }
 }

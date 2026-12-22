@@ -379,6 +379,7 @@ describe('omitted MCP skills', () => {
         drops: [
           { name: 'big', reason: 'too large' },
           { name: 'big/part', reason: 'invalid name' },
+          { name: '/big', reason: 'leading slash' },
           { uri: 'skill://third/x', reason: 'invalid entry' },
         ],
       },
@@ -386,6 +387,7 @@ describe('omitted MCP skills', () => {
     for (const [name, reason] of [
       ['big', 'too large'],
       ['big/part', 'invalid name'],
+      ['/big', 'leading slash'],
       ['skill://third/x', 'invalid entry'],
     ])
       expect(await load(`mcp-third/${name}`)).toEqual({

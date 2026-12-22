@@ -200,7 +200,7 @@ class SkillContextModule implements SkillContext {
     page: number,
   ): Record<string, unknown> | string | undefined {
     // A refused skill may have no valid name, only a URI with more slashes.
-    const [, namespace = '', name] = /^([^/]*)\/*(.*)$/su.exec(id) ?? [];
+    const [, namespace = '', name] = /^([^/]*)\/?(.*)$/su.exec(id) ?? [];
     const refused = this.registry.refused?.(namespace);
     if (name) {
       const match = refused?.skills.find((item) => item.name === name);

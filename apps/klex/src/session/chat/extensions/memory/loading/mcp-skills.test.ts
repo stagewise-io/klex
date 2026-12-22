@@ -376,13 +376,22 @@ describe('omitted MCP skills', () => {
       'mcp-third': {
         server: 'third',
         trust: 'external',
-        drops: [{ name: 'big', reason: 'too large' }],
+        drops: [
+          { name: 'big', reason: 'too large' },
+          { name: 'big/part', reason: 'invalid name' },
+          { uri: 'skill://third/x', reason: 'invalid entry' },
+        ],
       },
     });
-    expect(await load('mcp-third/big')).toEqual({
-      error: 'Skill refused: too large',
-      skill: 'mcp-third/big',
-    });
+    for (const [name, reason] of [
+      ['big', 'too large'],
+      ['big/part', 'invalid name'],
+      ['skill://third/x', 'invalid entry'],
+    ])
+      expect(await load(`mcp-third/${name}`)).toEqual({
+        error: `Skill refused: ${reason}`,
+        skill: `mcp-third/${name}`,
+      });
     const unknown = { error: 'Unknown skill', available: ['user/local'] };
     expect(await load('mcp-third/typo')).toEqual(unknown);
     expect(await load('mcp-off')).toEqual(unknown);

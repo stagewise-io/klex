@@ -2,6 +2,34 @@
 
 All notable Klex changes are documented here.
 
+## 0.53.0 (2026-12-22)
+
+### Features
+
+- show and load MCP skills omitted by a cap (9865cf8)
+- serve MCP server skills (SEP-2640) (37ae86e)
+- add MCP skills trust and limits config with v19 migration (0d409c7)
+- add PUT /v1/soul to save a provided soul without a model call (7303bac)
+
+### Bug Fixes
+
+- keep clipped omitted-skill pages external in history (646f0c5)
+- mark a refused MCP skill's reason as external data (dcc9a23)
+- keep leading slashes when matching refused MCP skills (9262a06)
+- match refused MCP skills whose name or URI holds a slash (9facab7)
+- pin a child's task only when its creator says so (009d945)
+- size memory compaction by the models the session runs on (2671298)
+- redact MCP diagnostic errors with the shared credential scrubber (0d59fd0)
+- hydrate MCP skills after matching, retry failed listings, and redact listing errors (6bee129)
+- cap MCP skill references by the file limit and isolate shared read aborts (35fc447)
+- upgrade MCP SDK to 2.6.0 (5bd658c)
+- strip nested soul tags until stable when loading the soul (0bfe18f)
+- apply the PUT soul length limit after sanitization (b06b609)
+
+### Other Changes
+
+- drop the unused trust flag on refused MCP skills (16f4039)
+
 ## 0.52.2 (2026-12-21)
 
 ### Bug Fixes

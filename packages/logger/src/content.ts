@@ -21,7 +21,7 @@ const CONTENT_FIELD_PATTERN =
   /(?:^|_)(?:prompts?|completions?|instructions?|messages?|contents?|text|body|arguments?|args|inputs?|outputs?|results?|transcripts?|summary|query|titles?|descriptions?|subject|caption|snippet|questions?|answers?)$/i;
 /** Prose that explains a failure; only what it quotes can be content. */
 const ERROR_FIELD_PATTERN =
-  /(?:^|[._])(?:error|err|reason|failure|cause|details?|stack)(?:_(?:message|description|details?|reason|text|stack))?$/i;
+  /(?:^|[._])(?:errors?|err|exceptions?|reasons?|failures?|causes?|details?|stack(?:_?trace)?)(?:[._](?:message|description|details?|reason|text|stack(?:_?trace)?))?$/i;
 const ERROR_TEXT_KEYS = new Set([
   'message',
   'description',
@@ -302,7 +302,9 @@ function redactError(
       configurable: true,
       writable: true,
     });
-  hidden('name', error.name);
+  // Sandboxed code can throw an error with any text as its name.
+  const name = /^[\w$.]{1,64}$/.test(error.name) ? error.name : 'Error';
+  hidden('name', name);
   // The stack starts with the message, which can span several lines.
   const stack = typeof error.stack === 'string' ? error.stack : '';
   const messageStart = message ? stack.indexOf(message) : -1;
@@ -311,7 +313,7 @@ function redactError(
   )
     .split('\n')
     .filter((line) => /^\s+at /.test(line));
-  hidden('stack', [`${error.name}: ${safe.message}`, ...frames].join('\n'));
+  hidden('stack', [`${name}: ${safe.message}`, ...frames].join('\n'));
   if (depth >= MAX_DEPTH) return safe;
 
   const { errors } = error as { errors?: unknown };

@@ -979,7 +979,9 @@ class McpModule implements Mcp {
       this.deps.logger.debug(
         {
           sessionId: record.sessionId,
+          // One sandbox run can make many MCP calls under its tool call ID.
           toolCallId: context.executionId,
+          mcpCallId: record.id,
           namespace: reference.namespace,
           toolName: reference.name,
           input: describeShape(input),

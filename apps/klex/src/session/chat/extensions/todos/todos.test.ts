@@ -255,6 +255,11 @@ describe('Todos extension', () => {
     expect(ext.introspect?.()).toMatchObject({
       todos: [{ title: 'Finish the onboarding fix', description }],
     });
+    const logged = JSON.stringify(vi.mocked(deps.logger.debug).mock.calls);
+    expect(logged).toContain('Todo created');
+    expect(logged).toContain('"title":"string(25)"');
+    expect(logged).not.toContain('onboarding');
+    expect(logged).not.toContain('CLOUD-305');
   });
 
   it.each([

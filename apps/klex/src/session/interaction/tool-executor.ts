@@ -270,8 +270,11 @@ export class ToolExecutor implements SessionToolRuntime {
           'klex.outcome': success ? 'success' : 'error',
           duration_ms: durationMs,
           ...(success ? {} : { 'error.type': result.code }),
-          // Model-written code can throw any text, so its message stays out.
-          ...(thrown instanceof Error && { 'exception.type': thrown.name }),
+          // Model-written code can throw any text, also as the error's name.
+          ...(thrown instanceof Error &&
+            /^\w{0,60}(?:Error|Exception)$/.test(thrown.name) && {
+              'exception.type': thrown.name,
+            }),
         },
         'Tool call completed',
       );

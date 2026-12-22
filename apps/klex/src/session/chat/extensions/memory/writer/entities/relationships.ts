@@ -43,7 +43,7 @@ export const relationshipRegistrySchema = z
         if (names.has(key))
           context.addIssue({
             code: 'custom',
-            message: `Duplicate relationship "${name}"`,
+            message: `Duplicate relationship ${JSON.stringify(name)}`,
           });
         names.add(key);
       }

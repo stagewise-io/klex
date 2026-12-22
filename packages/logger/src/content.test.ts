@@ -210,6 +210,26 @@ describe('logger', () => {
     expect(error.message).toContain(SECRET);
   });
 
+  it('redacts error text in dotted and plural fields and in error names', () => {
+    const error = Object.assign(new Error('failed'), { name: SECRET });
+    const { fields, all } = log((logger) =>
+      logger.warn(
+        {
+          'error.message': `Rejected "${SECRET}"`,
+          errors: [`Unknown note "${SECRET}"`],
+          thrown: error,
+        },
+        'Failed',
+      ),
+    );
+    expect(all).not.toContain('Lena');
+    expect(fields).toMatchObject({
+      'error.message': 'Rejected [27 characters]',
+      errors: ['Unknown note [27 characters]'],
+      thrown: { name: 'Error' },
+    });
+  });
+
   it('redacts errors passed as an argument and survives cycles', () => {
     const error = new Error(`Unknown note "${SECRET}"`);
     error.cause = error;

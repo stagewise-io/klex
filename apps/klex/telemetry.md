@@ -28,10 +28,10 @@ The telemetry identity is a random UUID generated per process. It does not inclu
 
 ## Log content
 
-Logs on every sink (stdout, `diagnostics/debug.jsonl`, OTLP at any level) leave out what people and models write. The root logger applies one rule by field name, so a new tool is covered without an entry anywhere:
+Logs on every sink (stdout, `diagnostics/debug.jsonl`, OTLP at any level) leave out what people and models write in log fields. The root logger applies one rule by field name, so a new tool is covered without an entry anywhere:
 
 - Content fields such as `input`, `result`, `message`, `text`, `title` or `description` are replaced by their shape: field names, types and lengths. Numbers, booleans and generated IDs stay. `{ chatId: 7, text: 'hi' }` is logged as `{ chatId: 7, text: 'string(2)' }`.
-- Errors keep name, code, status, URL, stack frames and causes. What a message quotes from its input becomes `[N characters]`; names of fields, models and tools stay.
+- Errors in local logs keep name, code, status, URL, stack frames and causes; OTLP exports keep what their level allows. What a message quotes from its input becomes `[N characters]`; names of fields, models and tools stay.
 
 Bot issues and the termination log use the same rule for error messages. The rule cannot recognize content that an error message contains without quotes, and it does not check the log message itself. So quote interpolated content in errors, and never interpolate it into a log message.
 

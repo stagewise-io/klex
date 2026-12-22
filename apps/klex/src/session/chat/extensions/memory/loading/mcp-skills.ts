@@ -35,7 +35,6 @@ export function withMcpSkills(
       if (!refusals) return local.refused?.(namespace);
       return {
         origin: refusals.server,
-        external: refusals.trust === 'external',
         skills: refusals.drops.map(({ name, uri, reason }) => ({
           name: name ?? uri ?? '',
           reason,

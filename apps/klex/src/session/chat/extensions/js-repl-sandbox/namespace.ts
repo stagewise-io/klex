@@ -1,4 +1,4 @@
-import type { QuickJS, JSValueHandle } from 'quickjs-wasi';
+import type { JSValueHandle, QuickJS } from 'quickjs-wasi';
 
 import {
   assertJsonValue,
@@ -13,11 +13,12 @@ import {
 
 import { CONSOLE_FACTORY_SOURCE } from './console-format';
 import type { ProviderRequest, ToolSnapshotMessage } from './protocol';
-import { toSerializedError, assertSerializedSize } from './serialization';
+import { assertSerializedSize, toSerializedError } from './serialization';
 
 const DEFAULT_MAXIMUM_RESPONSE_BYTES = 1024 * 1024;
 
 export interface NamespaceBridge {
+  runSync<T>(operation: () => T): T;
   request(request: ProviderRequest): Promise<JsonValue>;
   emit(value: JsonValue): void;
   notify?(): void;
@@ -298,36 +299,50 @@ function bridgePromise(
 ): JSValueHandle {
   const deferred = context.newPromise();
   void pending
-    .then((value) => {
-      if (isDisposed()) return;
-      if (!isActive(bridge)) throw new Error('Execution finished');
-      const handle = jsonToHandle(context, value);
-      try {
-        deferred.resolve(handle);
-      } finally {
-        handle.dispose();
-      }
-    })
-    .catch((error: unknown) => {
-      if (isDisposed()) return;
-      const serialized = toSerializedError(
-        isActive(bridge) ? error : new Error('Execution finished'),
-      );
-      const handle = context.newError({
-        name: serialized.name,
-        message: serialized.message,
-      });
-      try {
-        deferred.reject(handle);
-      } finally {
-        handle.dispose();
-      }
-    })
-    .finally(() => {
-      if (isDisposed()) return;
-      deferred.handle.dispose();
-      if (isActive(bridge)) bridge.notify?.();
-    });
+    .then((value) =>
+      bridge.runSync(() => {
+        if (isDisposed()) return;
+        if (!isActive(bridge)) throw new Error('Execution finished');
+        const handle = jsonToHandle(context, value);
+        try {
+          deferred.resolve(handle);
+        } finally {
+          handle.dispose();
+        }
+      }),
+    )
+    .catch((error: unknown) =>
+      bridge.runSync(() => {
+        if (isDisposed()) return;
+        const serialized = toSerializedError(
+          isActive(bridge) ? error : new Error('Execution finished'),
+        );
+        const handle = context.newError({
+          name: serialized.name,
+          message: serialized.message,
+        });
+        try {
+          if (serialized.code) {
+            const code = context.newString(serialized.code);
+            try {
+              context.setProp(handle, 'code', code);
+            } finally {
+              code.dispose();
+            }
+          }
+          deferred.reject(handle);
+        } finally {
+          handle.dispose();
+        }
+      }),
+    )
+    .finally(() =>
+      bridge.runSync(() => {
+        if (isDisposed()) return;
+        deferred.handle.dispose();
+        if (isActive(bridge)) bridge.notify?.();
+      }),
+    );
   return deferred.handle;
 }
 

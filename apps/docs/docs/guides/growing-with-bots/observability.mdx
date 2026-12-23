@@ -59,6 +59,8 @@ Check each part of the path, starting with the Bot and ending with the message s
 3. **Check the connection and account.** For a message from a connected app, check the MCP server’s status, required authorization, and the Bot account’s access to the conversation. Event delivery also depends on the server’s capabilities. See [MCP and Klex Bots](/technical#if-a-connection-needs-attention).
 4. **Review available activity and logs.** Look for errors around the time of the request. Use the Cloud dashboard where available, or the self-hosted diagnostics above. Logs and activity may be incomplete; a missing entry alone does not establish where delivery failed.
 
+Before asking the Bot to repeat an action, check whether it already made the change or sent the message. Once it responds, you can ask it to investigate without making further changes. Verify what it finds before retrying.
+
 Review any diagnostics for sensitive information before sharing them. Do not include credentials in a support request.
 
 <a id="review-activity-with-the-admin-api"></a>

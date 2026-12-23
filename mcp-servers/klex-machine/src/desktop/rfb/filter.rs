@@ -14,12 +14,14 @@ impl std::fmt::Display for RfbProtocolError {
     }
 }
 
+impl std::error::Error for RfbProtocolError {}
+
 fn protocol_error(message: impl Into<String>) -> RfbProtocolError {
     RfbProtocolError(message.into())
 }
 
 /// The minor version of an `RFB 003.xxx\n` greeting.
-pub fn parse_version(message: &[u8]) -> Result<u32, RfbProtocolError> {
+fn parse_version(message: &[u8]) -> Result<u32, RfbProtocolError> {
     let invalid = || protocol_error("Invalid RFB protocol version");
     if message.len() != 12 || !message.starts_with(b"RFB 003.") || message[11] != b'\n' {
         return Err(invalid());
@@ -31,6 +33,16 @@ pub fn parse_version(message: &[u8]) -> Result<u32, RfbProtocolError> {
     Ok(digits
         .iter()
         .fold(0, |value, digit| value * 10 + u32::from(digit - b'0')))
+}
+
+/// The handshake both sides follow after `message`, the peer's greeting: that
+/// of RFB 3.8, 3.7 or, for anything else, 3.3.
+pub fn handshake_minor(message: &[u8]) -> Result<u32, RfbProtocolError> {
+    Ok(match parse_version(message)? {
+        8.. => 8,
+        7 => 7,
+        _ => 3,
+    })
 }
 
 /// Length of the client message at the start of `data`, or `None` until

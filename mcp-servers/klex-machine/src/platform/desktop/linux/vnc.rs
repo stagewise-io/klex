@@ -8,7 +8,7 @@
 
 use std::io;
 use std::os::unix::fs::MetadataExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
@@ -94,7 +94,7 @@ impl VncServer {
     /// Returns once connected, with the login still running in a task that
     /// outlives the caller.
     async fn connect(&self) -> Result<JoinHandle<Result<UnixStream, LoginError>>, String> {
-        let id = self.id();
+        let id = socket_id(&self.socket);
         if id.is_some() && *lock(&self.needs_password) == id {
             return Err("The VNC server requires a password".into());
         }
@@ -121,7 +121,8 @@ impl VncServer {
             };
             let _ = report.send(Ok(()));
             let result = login(&mut server).await;
-            if matches!(result, Err(LoginError::NeedsPassword)) {
+            // A late answer says nothing about a server that has replaced this one.
+            if matches!(result, Err(LoginError::NeedsPassword)) && socket_id(&path) == id {
                 *lock(&needs_password) = id;
             }
             result.map(|()| server)
@@ -131,16 +132,16 @@ impl VncServer {
             .unwrap_or_else(|_| Err("VNC socket connect failed".into()))?;
         Ok(login)
     }
+}
 
-    fn id(&self) -> Option<SocketId> {
-        let metadata = std::fs::metadata(&self.socket).ok()?;
-        Some((
-            metadata.dev(),
-            metadata.ino(),
-            metadata.ctime(),
-            metadata.ctime_nsec(),
-        ))
-    }
+fn socket_id(path: &Path) -> Option<SocketId> {
+    let metadata = std::fs::metadata(path).ok()?;
+    Some((
+        metadata.dev(),
+        metadata.ino(),
+        metadata.ctime(),
+        metadata.ctime_nsec(),
+    ))
 }
 
 fn lock(server: &PasswordServer) -> MutexGuard<'_, Option<SocketId>> {
@@ -207,7 +208,6 @@ async fn welcome<S: AsyncRead + AsyncWrite + Unpin>(viewer: &mut S) -> io::Resul
 
 #[cfg(test)]
 mod tests {
-    use std::path::Path;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     use tokio::net::UnixListener;
@@ -430,5 +430,26 @@ mod tests {
         .expect("the abandoned check remembers the answer");
         assert!(!server.available().await);
         assert_eq!(locked.connections.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn a_late_answer_keeps_what_is_known_about_the_next_server() {
+        let (_directory, path) = socket();
+        let old = UnixListener::bind(&path).unwrap();
+        let server = VncServer::new(path.clone());
+        let late = server.connect().await.unwrap();
+        let (mut old, _) = old.accept().await.unwrap();
+
+        std::fs::rename(&path, path.with_extension("old")).unwrap();
+        let next = FakeVnc::listen(&path, b"RFB 003.008\n", SECURITY_VNC_AUTH);
+        assert!(!server.available().await);
+
+        old.write_all(b"RFB 003.008\n\x01\x02").await.unwrap();
+        assert!(matches!(
+            late.await.unwrap(),
+            Err(LoginError::NeedsPassword)
+        ));
+        assert!(!server.available().await);
+        assert_eq!(next.connections.load(Ordering::SeqCst), 1);
     }
 }

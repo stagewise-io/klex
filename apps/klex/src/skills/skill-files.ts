@@ -15,14 +15,18 @@ import { join, resolve, sep } from 'node:path';
 import type { ModuleLogger } from '@stagewise/logger';
 
 import {
+  isBlockSymbolDescription,
   isValidSkillName,
-  parseSkill,
+  readSkill,
   type SkillDocument,
   serializeSkill,
   validateReference,
   validateSkill,
 } from './skill-format';
-import { MAX_REFERENCES_PER_SKILL } from './skills-config';
+import {
+  MAX_DESCRIPTION_LENGTH,
+  MAX_REFERENCES_PER_SKILL,
+} from './skills-config';
 
 const SKILL_FILE = 'SKILL.md';
 const REFERENCES_DIRECTORY = 'references';
@@ -214,10 +218,37 @@ class SkillDocumentStoreModule implements SkillDocumentStore {
         );
         continue;
       }
-      const skill = parseSkill(content);
-      if (!skill || skill.name !== entry.name || validateSkill(skill)) {
-        this.logger.warn({ skill: entry.name }, 'Skipping malformed skill');
+      const { skill, error, joined } = readSkill(content);
+      // A multi-line description used to load as `>` or its first line, so
+      // one over the limit once joined still loads: skipping it would drop
+      // the skill's registry record. Every other rule still applies.
+      const longJoined =
+        joined === true && skill.description.length > MAX_DESCRIPTION_LENGTH;
+      const checked = longJoined
+        ? {
+            ...skill,
+            description: skill.description.slice(0, MAX_DESCRIPTION_LENGTH),
+          }
+        : skill;
+      const reason = checked ? skillProblem(checked, entry.name) : error;
+      if (!skill || reason) {
+        this.logger.warn(
+          { skill: entry.name, reason },
+          'Skipping malformed skill',
+        );
         continue;
+      }
+      if (longJoined) {
+        this.logger.warn(
+          { skill: entry.name, length: skill.description.length },
+          `Skill description is over ${MAX_DESCRIPTION_LENGTH} characters; shorten it`,
+        );
+      }
+      if (isBlockSymbolDescription(skill.description)) {
+        this.logger.warn(
+          { skill: entry.name, description: skill.description },
+          'Skill description is only a YAML block symbol; rewrite it',
+        );
       }
       this.skills.set(skill.name, skill);
       await this.loadReferences(skill.name);
@@ -333,4 +364,10 @@ export function createSkillDocumentStore(
   logger: ModuleLogger,
 ): SkillDocumentStore {
   return new SkillDocumentStoreModule(root, logger);
+}
+
+function skillProblem(skill: SkillDocument, folder: string): string | null {
+  if (skill.name !== folder)
+    return `name "${skill.name}" does not match folder "${folder}"`;
+  return validateSkill(skill);
 }

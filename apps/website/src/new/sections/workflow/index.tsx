@@ -3,7 +3,7 @@ import './workflow.css';
 
 import { flushSync } from 'react-dom';
 
-import { html, t } from '@/i18n';
+import { docsUrl, html, t } from '@/i18n';
 
 import { mountWorkflowActors } from './actors';
 import { mountWorkflowControls, reportProgress } from './controls';
@@ -44,6 +44,7 @@ const steps = [
   },
 ] as const;
 
+// Descriptions stay accessible without JavaScript; setStep hides inactive ones after mounting.
 export const workflowMarkup = (panels: string[]) => `
   <section class="new-workflow" data-markdown-bot-names="Monica,Kristine,Jonathan,Jeff" id="how-it-works" aria-labelledby="new-workflow-intro">
     <div class="new-workflow-viewport" data-klex-viewport>
@@ -70,8 +71,9 @@ export const workflowMarkup = (panels: string[]) => `
                     ${workflowTitleMarkup(t(title))}
                   </button>
                 </h3>
-                <div class="new-workflow-description" data-markdown="include" aria-hidden="${index !== 0}"${index === 0 ? '' : ' inert'}><div>
+                <div class="new-workflow-description" data-markdown="include"><div>
                   <p>${html(description)}</p>
+                  ${id === 'new-build-story-title' ? `<a class="new-workflow-guide" href="${docsUrl('/guides/software-engineer')}">${html('Read the Software Engineer guide')}</a>` : ''}
                   <div class="new-workflow-controls-slot" data-markdown="exclude">${index === 0 ? '<div class="new-workflow-controls-mount"></div>' : ''}</div>
                 </div>
                 </div>

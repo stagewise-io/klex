@@ -9,7 +9,7 @@
 use std::io;
 use std::os::unix::fs::MetadataExt;
 use std::path::PathBuf;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, DuplexStream};
@@ -28,6 +28,7 @@ const SECURITY_NONE: u8 = 1;
 
 /// Tells one server's socket from the next one's at the same path.
 type SocketId = (u64, u64, i64, i64);
+type PasswordServer = Arc<Mutex<Option<SocketId>>>;
 
 enum LoginError {
     /// The server offers no login without a password, and never will.
@@ -46,31 +47,26 @@ pub struct VncServer {
     socket: PathBuf,
     /// The server that wants a password. Trying again would only lock out
     /// the clients that know it.
-    needs_password: Mutex<Option<SocketId>>,
+    needs_password: PasswordServer,
 }
 
 impl VncServer {
     pub fn new(socket: PathBuf) -> Self {
         Self {
             socket,
-            needs_password: Mutex::new(None),
+            needs_password: PasswordServer::default(),
         }
     }
 
     /// Whether a viewer can log in. A server that accepts the connection but
     /// is too busy to answer in time counts as available.
     pub async fn available(&self) -> bool {
-        let id = self.id();
         let Ok(login) = self.connect().await else {
             return false;
         };
         match tokio::time::timeout(CONNECT_TIMEOUT, login).await {
-            Ok(Ok(Ok(_))) | Err(_) => true,
-            Ok(Ok(Err(LoginError::NeedsPassword))) => {
-                *self.needs_password() = id;
-                false
-            }
-            Ok(_) => false,
+            Ok(login) => matches!(login, Ok(Ok(_))),
+            Err(_) => true,
         }
     }
 
@@ -98,13 +94,12 @@ impl VncServer {
     /// Returns once connected, with the login still running in a task that
     /// outlives the caller.
     async fn connect(&self) -> Result<JoinHandle<Result<UnixStream, LoginError>>, String> {
-        if self
-            .needs_password()
-            .is_some_and(|id| self.id() == Some(id))
-        {
+        let id = self.id();
+        if id.is_some() && *lock(&self.needs_password) == id {
             return Err("The VNC server requires a password".into());
         }
         let path = self.socket.clone();
+        let needs_password = self.needs_password.clone();
         let (report, connected) = oneshot::channel();
         let login = tokio::spawn(async move {
             let connecting = UnixStream::connect(&path);
@@ -125,8 +120,11 @@ impl VncServer {
                 }
             };
             let _ = report.send(Ok(()));
-            login(&mut server).await?;
-            Ok(server)
+            let result = login(&mut server).await;
+            if matches!(result, Err(LoginError::NeedsPassword)) {
+                *lock(&needs_password) = id;
+            }
+            result.map(|()| server)
         });
         connected
             .await
@@ -143,12 +141,12 @@ impl VncServer {
             metadata.ctime_nsec(),
         ))
     }
+}
 
-    fn needs_password(&self) -> std::sync::MutexGuard<'_, Option<SocketId>> {
-        self.needs_password
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-    }
+fn lock(server: &PasswordServer) -> MutexGuard<'_, Option<SocketId>> {
+    server
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 /// The viewer's half of a login without a password. It stops before the
@@ -210,7 +208,6 @@ async fn welcome<S: AsyncRead + AsyncWrite + Unpin>(viewer: &mut S) -> io::Resul
 #[cfg(test)]
 mod tests {
     use std::path::Path;
-    use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     use tokio::net::UnixListener;
@@ -416,5 +413,22 @@ mod tests {
         FakeVnc::listen(&path, b"RFB 003.008\n", SECURITY_NONE);
         assert!(server.available().await);
         assert!(server.open().await.is_ok());
+    }
+
+    #[tokio::test]
+    async fn remembers_a_password_server_that_answers_after_the_check() {
+        let (_directory, path) = socket();
+        let locked = FakeVnc::listen(&path, b"RFB 003.008\n", SECURITY_VNC_AUTH);
+        let server = VncServer::new(path);
+        assert!(futures::poll!(Box::pin(server.available())).is_pending());
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while lock(&server.needs_password).is_none() {
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+        })
+        .await
+        .expect("the abandoned check remembers the answer");
+        assert!(!server.available().await);
+        assert_eq!(locked.connections.load(Ordering::SeqCst), 1);
     }
 }

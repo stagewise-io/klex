@@ -13,7 +13,7 @@ Think of something you ask for every week. Instead of remembering to request it 
 
 ## Try it with your bot
 
-> Every Monday at 09:00 Europe/Berlin, review the outstanding customer commitments in our agreed source and send a short summary to our project channel. Use the scheduling tools you actually have. If a connection or permission is missing, explain what I need to arrange. Confirm the schedule and help me test one run before I rely on it.
+> Help me set up a weekly update of outstanding customer commitments from our agreed source. I want it in our project channel every Monday at 09:00 Europe/Berlin. Use the scheduling tools you have, and tell me if access is missing. First help me run a one-time test with sample information. Once I approve the test, help me create and check the weekly schedule.
 
 Adapt the source, time zone, and destination to your work. A promise in chat is not evidence that a schedule exists.
 
@@ -23,13 +23,24 @@ Your Bot needs a way to start work on its own. Ask which scheduling tools it can
 
 ## Set up a routine
 
-1. Connect and authorize any services the Bot needs. Check that it can create the schedule and receive its events.
-2. Tell the Bot what to do, how often, the time zone, and where to send the result. Give it access to any apps or data it needs.
-3. Ask the Bot to create the schedule, then check it in the scheduling tool. Test the workflow and review the result before relying on it.
+1. Connect and authorize a scheduling tool and a private test destination. Check that the Bot can create a schedule and receive its events.
+2. Tell the Bot what the recurring work should do, how often, the time zone, and where to send the result.
+3. Try a separate one-time test with non-sensitive sample information and a private destination. Review the result before creating the recurring schedule.
+4. Once the test is useful, give the Bot access to the real source and destination. Ask it to create the recurring schedule, then check the time, time zone, destination, and active status in the scheduling tool.
 
-For example: “Every Monday at 09:00 Europe/Berlin, summarize the open project issues and post the summary in our project channel.” The Bot needs access to the issue source and the destination channel as well as a working schedule.
+## Test with a sample
 
-For a first test, use non-sensitive sample information and a private destination. Create a separate test schedule for a few minutes from now. Check that it ran and compare the result with the sample. A sample test does not confirm access to your real source. Then cancel the test schedule and check that it is no longer active.
+Choose a private destination you can check and a time that gives you a chance to review the schedule before it runs. Replace the bracketed details below and ask your Bot:
+
+> Help me set up a one-time test for [date, time, and time zone]. Send an update to [private destination] using only the sample commitments below. Include open items and their owners and due dates; flag missing details. Don't send it anywhere else. Before creating the schedule, tell me what will run, where I can check it, and how you will access the sample. Wait for my approval.
+>
+> - Atlas: Maya will send a draft by 12 April. Open.
+> - Birch: Confirm the approver by 15 April. Owner not yet assigned. Open.
+> - Cedar: Sent the proposal on 10 April. Complete.
+
+Review the proposed test before approving it, then check its time and destination. If the scheduling tool does not show the destination, ask the Bot where you can verify it. Use permissions appropriate for the test; a request alone does not restrict what the Bot can do. If the Bot cannot schedule the test or access the sample at run time, resolve that first. When the update arrives, it should include Atlas and Birch, flag Birch's missing owner, and leave completed Cedar out of the open list.
+
+Cancel the test schedule if it is still active and check that it is no longer active. A sample test does not confirm access to your real source or prove that the recurring schedule will run. After creating the weekly schedule, check its first real result against the source too.
 
 ## If the test does not produce a result
 

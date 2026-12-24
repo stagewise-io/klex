@@ -232,6 +232,33 @@ describe('Step — effort snapshot', () => {
   );
 });
 
+describe('Step — served context window', () => {
+  it('asks for the served window before it reads the model window', async () => {
+    vi.clearAllMocks();
+    setupDefaultMocks();
+    const resolver = makeModelResolver();
+    const refreshServedContextSize = vi.fn(
+      async (_entry: unknown, _signal?: AbortSignal) => undefined,
+    );
+    await createStep(
+      makeDeps({
+        messages: [makeUserMessage()],
+        modelResolver: { ...resolver, refreshServedContextSize } as never,
+      }),
+    ).run();
+
+    const [entry, signal] = refreshServedContextSize.mock.calls[0] ?? [];
+    const resolvedEntry: unknown = (
+      resolver.resolveModelInfo.mock.calls as unknown[][]
+    )[0]?.[0];
+    expect(entry).toBe(resolvedEntry);
+    expect(signal).toBeInstanceOf(AbortSignal);
+    expect(refreshServedContextSize.mock.invocationCallOrder[0]).toBeLessThan(
+      resolver.resolveModelInfo.mock.invocationCallOrder[0] ?? 0,
+    );
+  });
+});
+
 describe('Step — extension skip', () => {
   it('keeps new canonical history when an extension skips without removing it', async () => {
     vi.clearAllMocks();

@@ -373,6 +373,10 @@ class StepModule implements Step {
           });
           try {
             model = await this.getModel();
+            await this.deps.modelResolver.refreshServedContextSize?.(
+              entry,
+              this.stepAbort.signal,
+            );
             const resolved = this.deps.modelResolver.resolveModel(entry);
             const info = this.deps.modelResolver.resolveModelInfo(entry);
             providerOptions = resolved.providerOptions as

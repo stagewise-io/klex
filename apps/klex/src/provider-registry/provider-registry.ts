@@ -41,7 +41,11 @@ import {
   resolveEffort,
   reviewedEffortCapability,
 } from './effort';
-import { mergeProviderModels, withValidContextSize } from './model-metadata';
+import {
+  isValidContextSize,
+  mergeProviderModels,
+  withValidContextSize,
+} from './model-metadata';
 import {
   ModelValidation,
   type ModelValidationInput,
@@ -312,6 +316,16 @@ export interface ProviderDefinition {
     settings?: Readonly<Record<string, unknown>>,
   ): Omit<ProviderModel, 'modelId'> | undefined;
   /**
+   * The window the server really uses for this model right now, for a
+   * server that can say (a model list gives only the model's maximum). It
+   * caps every other source. Undefined when the server cannot tell.
+   */
+  resolveServedContextSize?(
+    instance: ProviderInstance,
+    modelId: string,
+    signal: AbortSignal,
+  ): Promise<ServedContextSize | undefined>;
+  /**
    * Reviewed reasoning controls for a model on an endpoint with a custom
    * `baseUrl`, which otherwise needs its own capability evidence.
    */
@@ -394,6 +408,12 @@ export type InstinctModelCandidate =
       readonly model: EvaluationModelV4;
     };
 
+export interface ServedContextSize {
+  contextSize: number;
+  /** The model's own maximum, when the server reports it. */
+  maxContextSize?: number;
+}
+
 export interface ProviderModelResolver {
   resolveInstinctCandidates(
     entries: readonly InstinctModelSelectionEntry[],
@@ -401,6 +421,14 @@ export interface ProviderModelResolver {
   getLanguageModel(reference: ModelSelectionEntry): LanguageModelV4;
   resolveModel(reference: ModelSelectionEntry): ResolvedModelConfig;
   resolveModelInfo(reference: ModelSelectionEntry): ModelInfo;
+  /**
+   * Asks the provider which window it serves the model with, when it can
+   * say. At most every 15 seconds per model; never throws.
+   */
+  refreshServedContextSize?(
+    reference: ModelSelectionEntry,
+    signal?: AbortSignal,
+  ): Promise<void>;
   resolveEffort?(
     reference: ModelSelectionEntry,
     intent: EffortIntent,
@@ -505,6 +533,11 @@ class ProviderRegistryModule implements ProviderRegistry {
   private mutationQueue: Promise<void> = Promise.resolve();
   private readonly signatureSalt = randomBytes(32);
   private readonly warnedGuessedContextSize = new Set<string>();
+  private readonly servedWindows = new Map<
+    string,
+    ModelListSnapshot & { contextSize: number | undefined; checkedAt: number }
+  >();
+  private readonly pendingServedWindows = new Map<string, Promise<void>>();
   private readonly learnAttempted = new Map<
     ProviderInstanceId,
     ModelListSnapshot
@@ -662,6 +695,7 @@ class ProviderRegistryModule implements ProviderRegistry {
     this.unsubscribe?.();
     this.unsubscribe = undefined;
     this.modelCache.clear();
+    this.servedWindows.clear();
     this.pendingDiscovery.clear();
     this.deps.logger.info('Provider registry stopped');
   }
@@ -1693,20 +1727,94 @@ class ProviderRegistryModule implements ProviderRegistry {
     if (!instance.ok) throw new Error(instance.message);
     const layers = this.metadataLayers(instance.value, reference.modelId);
     const metadata = mergeMetadataLayers(layers);
-    const contextSizeSource =
+    let contextSize = metadata?.contextSize ?? base.contextSize;
+    let contextSizeSource =
       contextSizeSourceOf(layers) ?? base.contextSizeSource;
+    const served = this.servedContextSize(instance.value, reference.modelId);
+    if (
+      served !== undefined &&
+      (contextSizeSource === 'default' || served < contextSize)
+    ) {
+      contextSize = served;
+      contextSizeSource = 'served';
+    }
     if (contextSizeSource === 'default')
       this.warnGuessedContextSize(reference, base.contextSize);
     return {
       ...base,
       ...(metadata?.kind && { kind: metadata.kind }),
       ...(metadata?.displayName && { displayName: metadata.displayName }),
-      contextSize: metadata?.contextSize ?? base.contextSize,
+      contextSize,
       contextSizeSource,
       capabilities: metadata?.capabilities ?? base.capabilities,
       inputCapabilities:
         metadata?.capabilities?.input ?? base.inputCapabilities,
     };
+  }
+
+  async refreshServedContextSize(
+    reference: ModelSelectionEntry,
+    signal?: AbortSignal,
+  ): Promise<void> {
+    if (!this.started) return;
+    const instance = this.getInstance(reference.providerId);
+    if (!instance.ok) return;
+    const hook = this.requireDefinition(
+      instance.value.type,
+    ).resolveServedContextSize;
+    if (!hook) return;
+    const key = servedWindowKey(reference.providerId, reference.modelId);
+    const snapshot: ModelListSnapshot = {
+      type: instance.value.type,
+      signature: this.settingsSignature(instance.value.settings),
+    };
+    const cached = this.servedWindows.get(key);
+    if (
+      cached?.type === snapshot.type &&
+      cached.signature === snapshot.signature &&
+      Date.now() - cached.checkedAt < SERVED_WINDOW_TTL_MS
+    )
+      return;
+    const pending = this.pendingServedWindows.get(key);
+    if (pending) return pending;
+    const refresh = this.runHook(
+      async (hookSignal) => {
+        const served = await hook(
+          instance.value,
+          reference.modelId,
+          signal ? AbortSignal.any([hookSignal, signal]) : hookSignal,
+        );
+        return success(served);
+      },
+      { timeoutMs: SERVED_WINDOW_TIMEOUT_MS },
+    ).then((result) => {
+      const contextSize = result.ok ? result.value?.contextSize : undefined;
+      this.servedWindows.set(key, {
+        ...snapshot,
+        contextSize: isValidContextSize(contextSize) ? contextSize : undefined,
+        checkedAt: Date.now(),
+      });
+    });
+    this.pendingServedWindows.set(key, refresh);
+    try {
+      await refresh;
+    } finally {
+      this.pendingServedWindows.delete(key);
+    }
+  }
+
+  /** The served window last read for this provider snapshot, if any. */
+  private servedContextSize(
+    instance: ProviderInstance,
+    modelId: string,
+  ): number | undefined {
+    const served = this.servedWindows.get(
+      servedWindowKey(instance.id, modelId),
+    );
+    return served?.type === instance.type &&
+      served.signature === this.settingsSignature(instance.settings)
+      ? served.contextSize
+      : undefined;
   }
 
   private warnGuessedContextSize(
@@ -2060,6 +2168,18 @@ function settingsErrorMessage(error: unknown): string {
         : issue.message,
     );
   return `Invalid provider settings: ${issues.join('; ')}`;
+}
+
+/** A served window is read again after this long. */
+const SERVED_WINDOW_TTL_MS = 15_000;
+/**
+ * Long enough for a server to load the model, which the next request would
+ * wait for anyway.
+ */
+const SERVED_WINDOW_TIMEOUT_MS = 120_000;
+
+function servedWindowKey(providerId: string, modelId: string): string {
+  return `${providerId}\u0000${modelId}`;
 }
 
 /** Which provider snapshot a model list was fetched with. */

@@ -2165,26 +2165,73 @@ describe('ContextCompactionExt — threshold computation', () => {
     expect(deps.generateText).toHaveBeenCalledTimes(1);
   });
 
-  it('caches the threshold for the extension lifetime', async () => {
-    const resolveModelInfo = vi.fn(() => ({
-      contextSize: 30_000,
+  it('keeps the threshold while models and windows are unchanged, and recomputes when a window changes (T7)', async () => {
+    let contextSize = 30_000;
+    const deps = depsWithContextSize(() => ({
+      contextSize,
       displayName: undefined,
     }));
-    const deps = makeWindowDeps(conversation(), {
-      config: {
-        getModelSelection: vi.fn(() => ['remote:gpt-4o']),
-        resolveModelInfo,
-      } as unknown as ExtensionDeps['config'],
-    });
+    const ext = createContextCompactionExt.create(deps);
+    const computed = () =>
+      vi
+        .mocked(deps.logger.info)
+        .mock.calls.filter(([, message]) =>
+          String(message).startsWith('Compaction threshold computed'),
+        ).length;
+
+    await step(ext, 14_000);
+    await step(ext, 14_000);
+    expect(deps.generateText).not.toHaveBeenCalled();
+    expect(computed()).toBe(1);
+
+    contextSize = 20_000;
+    await step(ext, 14_000);
+
+    expect(deps.generateText).toHaveBeenCalledTimes(1);
+    expect(computed()).toBe(2);
+  });
+
+  it('uses the smallest known window of a session and follows it when a guessed one is learned (O46)', async () => {
+    const windows: Record<string, number | undefined> = {
+      'remote:guessed': undefined,
+      'remote:known': 32_768,
+      'remote:default': 200_000,
+    };
+    const deps = depsWithContextSize(
+      (modelId) => {
+        const contextSize = windows[modelId];
+        if (contextSize === undefined) throw new Error('unknown model');
+        return { contextSize, displayName: undefined };
+      },
+      () => Object.keys(windows),
+    );
     const ext = createContextCompactionExt.create(deps);
 
-    await step(ext, 1_000);
-    expect(resolveModelInfo).toHaveBeenCalled();
+    await step(ext, 16_000);
+    expect(deps.generateText).not.toHaveBeenCalled();
 
-    resolveModelInfo.mockClear();
-    await step(ext, 1_000);
+    windows['remote:guessed'] = 8_192;
+    await step(ext, 5_000);
 
-    expect(resolveModelInfo).not.toHaveBeenCalled();
+    expect(deps.generateText).toHaveBeenCalledTimes(1);
+  });
+
+  it('never compacts on a step whose usage reports no input tokens (O44)', async () => {
+    const deps = depsWithContextSize(() => ({
+      contextSize: 4_096,
+      displayName: undefined,
+    }));
+    const ext = createContextCompactionExt.create(deps);
+
+    await ext.onStepComplete!(
+      makeResult({
+        inputTokens: undefined,
+        outputTokens: 10,
+      } as unknown as Parameters<typeof makeResult>[0]),
+    );
+    await flushMicrotasks();
+
+    expect(deps.generateText).not.toHaveBeenCalled();
   });
 
   it('skips models whose context size cannot be resolved', async () => {

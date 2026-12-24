@@ -489,14 +489,18 @@ class ProviderRegistryModule implements ProviderRegistry {
   private unsubscribe: (() => void) | undefined;
   private readonly modelCache = new Map<
     ProviderInstanceId,
-    { signature: string; models: readonly ProviderModel[]; fetchedAt: number }
+    ModelListSnapshot & {
+      models: readonly ProviderModel[];
+      fetchedAt: number;
+    }
   >();
   private readonly pendingDiscovery = new Map<
     ProviderInstanceId,
-    Promise<ProviderOperationResult<readonly ProviderModel[]>>
+    ModelListSnapshot & {
+      request: Promise<ProviderOperationResult<readonly ProviderModel[]>>;
+    }
   >();
   private mutationQueue: Promise<void> = Promise.resolve();
-  private configGeneration = 0;
   private readonly signatureSalt = randomBytes(32);
   private readonly warnedGuessedContextSize = new Set<string>();
 
@@ -529,6 +533,32 @@ class ProviderRegistryModule implements ProviderRegistry {
   private readonly credentials: ProviderCredentialManager;
   private readonly authorizations: DeviceAuthorizations;
 
+  /**
+   * A config change drops only the model lists it made stale: those of a
+   * provider that was removed or whose type or settings changed. Choosing a
+   * model or editing another provider keeps every learned window.
+   */
+  private dropStaleModelLists(): void {
+    for (const [id, snapshot] of this.modelCache)
+      if (!this.isCurrentModelList(id, snapshot)) this.modelCache.delete(id);
+    for (const [id, snapshot] of this.pendingDiscovery)
+      if (!this.isCurrentModelList(id, snapshot))
+        this.pendingDiscovery.delete(id);
+  }
+
+  private isCurrentModelList(
+    id: ProviderInstanceId,
+    snapshot: ModelListSnapshot,
+  ): boolean {
+    if (!this.started) return false;
+    const instance = this.getInstance(id);
+    return (
+      instance.ok &&
+      instance.value.type === snapshot.type &&
+      this.settingsSignature(instance.value.settings) === snapshot.signature
+    );
+  }
+
   async start(): Promise<void> {
     if (this.started) return;
     await this.credentials.load();
@@ -540,9 +570,7 @@ class ProviderRegistryModule implements ProviderRegistry {
           this.settingsSignature(instance.value.settings) === signature
         );
       });
-      this.configGeneration += 1;
-      this.modelCache.clear();
-      this.pendingDiscovery.clear();
+      this.dropStaleModelLists();
     });
     this.started = true;
     this.deps.logger.info(
@@ -559,7 +587,6 @@ class ProviderRegistryModule implements ProviderRegistry {
     this.authorizations.close();
     this.unsubscribe?.();
     this.unsubscribe = undefined;
-    this.configGeneration += 1;
     this.modelCache.clear();
     this.pendingDiscovery.clear();
     this.deps.logger.info('Provider registry stopped');
@@ -1705,20 +1732,21 @@ class ProviderRegistryModule implements ProviderRegistry {
     instance: ProviderInstance,
     signature: string,
   ): Promise<ProviderOperationResult<readonly ProviderModel[]>> {
+    const snapshot: ModelListSnapshot = { type: instance.type, signature };
     const pending = this.pendingDiscovery.get(id);
-    if (pending) return pending;
+    if (pending?.signature === signature && pending.type === instance.type)
+      return pending.request;
     const { discoverModels } = definition;
     if (!discoverModels)
       return failure(
         'internal_error',
         'Provider does not support model discovery',
       );
-    const generation = this.configGeneration;
     const context = this.contextFor(definition, instance);
     const request: Promise<ProviderModelDiscoveryResult> = this.runHook(
       (signal) => discoverModels(instance, signal, context),
     );
-    this.pendingDiscovery.set(id, request);
+    this.pendingDiscovery.set(id, { ...snapshot, request });
     try {
       let result = await request;
       const cached = this.modelCache.get(id);
@@ -1735,9 +1763,9 @@ class ProviderRegistryModule implements ProviderRegistry {
           ],
         };
       }
-      if (result.ok && generation === this.configGeneration) {
+      if (result.ok && this.isCurrentModelList(id, snapshot)) {
         this.modelCache.set(id, {
-          signature,
+          ...snapshot,
           models: result.value,
           fetchedAt: Date.now(),
         });
@@ -1749,7 +1777,7 @@ class ProviderRegistryModule implements ProviderRegistry {
       }
       return result;
     } finally {
-      if (this.pendingDiscovery.get(id) === request)
+      if (this.pendingDiscovery.get(id)?.request === request)
         this.pendingDiscovery.delete(id);
     }
   }
@@ -1934,6 +1962,12 @@ function settingsErrorMessage(error: unknown): string {
         : issue.message,
     );
   return `Invalid provider settings: ${issues.join('; ')}`;
+}
+
+/** Which provider snapshot a model list was fetched with. */
+interface ModelListSnapshot {
+  type: ProviderType;
+  signature: string;
 }
 
 interface MetadataLayers {

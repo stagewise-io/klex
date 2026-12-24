@@ -75,13 +75,13 @@ type Discovered = readonly ProviderModel[];
 function fakeDefinition(options: {
   type?: ProviderDefinition['type'];
   catalog?: Record<string, number>;
-  discovered?: () => Discovered;
+  discovered?: () => Discovered | Promise<Discovered>;
 }): ProviderDefinition {
   const discovered = options.discovered;
   const discoverModels = vi.fn(async () => ({
     ok: true as const,
     code: 'available' as const,
-    value: discovered ? discovered() : [],
+    value: discovered ? await discovered() : [],
   }));
   return {
     type: options.type ?? 'openrouter',
@@ -328,4 +328,176 @@ describe('odd window numbers (O1-O9)', () => {
       contextSizeSource: 'catalog',
     });
   });
+});
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
+
+describe('learned windows survive unrelated config changes (step 3)', () => {
+  it('keeps a learned window after the user selects the model (T3)', async () => {
+    const { registry } = await harness([
+      fakeDefinition({
+        discovered: () => [{ modelId: 'qwen/qwen3-14b', contextSize: 40_960 }],
+      }),
+    ]);
+    await addProvider(registry, 'router');
+    await registry.listModels('router');
+
+    const selected = await registry.updateModelSelection({
+      chat: [ref('router', 'qwen/qwen3-14b')],
+    });
+    expect(selected).toMatchObject({ ok: true });
+
+    expect(
+      registry.resolveModel(ref('router', 'qwen/qwen3-14b')),
+    ).toMatchObject({ contextSize: 40_960, contextSizeSource: 'discovered' });
+  });
+
+  it('keeps a learned window after an unrelated provider is added (T4)', async () => {
+    const { registry } = await harness([
+      fakeDefinition({
+        discovered: () => [{ modelId: 'qwen/qwen3-14b', contextSize: 40_960 }],
+      }),
+    ]);
+    await addProvider(registry, 'router');
+    await registry.listModels('router');
+
+    await addProvider(registry, 'other');
+
+    expect(
+      registry.resolveModel(ref('router', 'qwen/qwen3-14b')),
+    ).toMatchObject({ contextSize: 40_960, contextSizeSource: 'discovered' });
+  });
+
+  it('drops only the list of the provider whose settings changed (O25)', async () => {
+    const definition = fakeDefinition({
+      discovered: () => [{ modelId: 'shared/model', contextSize: 40_960 }],
+    });
+    const { registry } = await harness([definition]);
+    await addProvider(registry, 'first');
+    await addProvider(registry, 'second');
+    await registry.listModels('first');
+    await registry.listModels('second');
+
+    expect(
+      await registry.updateInstance('second', {
+        settings: { apiKey: 'key-2' },
+      }),
+    ).toMatchObject({ ok: true });
+
+    expect(registry.resolveModel(ref('first', 'shared/model'))).toMatchObject({
+      contextSize: 40_960,
+      contextSizeSource: 'discovered',
+    });
+    expect(registry.resolveModel(ref('second', 'shared/model'))).toMatchObject({
+      contextSize: 200_000,
+      contextSizeSource: 'default',
+    });
+  });
+
+  it('does not store a list that arrives after its provider was removed (O26)', async () => {
+    const slow = deferred<Discovered>();
+    let calls = 0;
+    const definition = fakeDefinition({
+      discovered: () => {
+        calls += 1;
+        return calls === 1 ? slow.promise : [];
+      },
+    });
+    const { registry } = await harness([definition]);
+    await addProvider(registry, 'router');
+    const listing = registry.listModels('router');
+    await vi.waitFor(() => expect(calls).toBe(1));
+
+    expect(await registry.removeInstance('router')).toMatchObject({
+      ok: true,
+    });
+    slow.resolve([{ modelId: 'late/model', contextSize: 40_960 }]);
+    await listing;
+    await addProvider(registry, 'router', { apiKey: 'key-2' });
+
+    expect(registry.resolveModel(ref('router', 'late/model'))).toMatchObject({
+      contextSize: 200_000,
+      contextSizeSource: 'default',
+    });
+  });
+
+  it('does not store a list fetched with settings that changed meanwhile (O27)', async () => {
+    const slow = deferred<Discovered>();
+    let calls = 0;
+    const definition = fakeDefinition({
+      discovered: () => {
+        calls += 1;
+        return calls === 1
+          ? slow.promise
+          : [{ modelId: 'some/model', contextSize: 32_768 }];
+      },
+    });
+    const { registry } = await harness([definition]);
+    await addProvider(registry, 'router');
+    const listing = registry.listModels('router');
+    await vi.waitFor(() => expect(calls).toBe(1));
+
+    await registry.updateInstance('router', { settings: { apiKey: 'key-2' } });
+    slow.resolve([{ modelId: 'some/model', contextSize: 40_960 }]);
+    await listing;
+
+    expect(registry.resolveModel(ref('router', 'some/model'))).toMatchObject({
+      contextSize: 200_000,
+      contextSizeSource: 'default',
+    });
+    await registry.listModels('router');
+    expect(registry.resolveModel(ref('router', 'some/model'))).toMatchObject({
+      contextSize: 32_768,
+      contextSizeSource: 'discovered',
+    });
+  });
+
+  it('learns a removed and re-added provider again (O28)', async () => {
+    let window = 40_960;
+    const definition = fakeDefinition({
+      discovered: () => [{ modelId: 'some/model', contextSize: window }],
+    });
+    const { registry } = await harness([definition]);
+    await addProvider(registry, 'router');
+    await registry.listModels('router');
+    await registry.removeInstance('router');
+    window = 16_384;
+    await addProvider(registry, 'router');
+
+    expect(registry.resolveModel(ref('router', 'some/model'))).toMatchObject({
+      contextSize: 200_000,
+      contextSizeSource: 'default',
+    });
+    await registry.listModels('router');
+    expect(registry.resolveModel(ref('router', 'some/model'))).toMatchObject({
+      contextSize: 16_384,
+      contextSizeSource: 'discovered',
+    });
+  });
+
+  it('keeps the model-list cache bounded across many providers (O29)', async () => {
+    const definition = fakeDefinition({
+      discovered: () => [{ modelId: 'some/model', contextSize: 40_960 }],
+    });
+    const { registry } = await harness([definition]);
+    const ids = Array.from({ length: 140 }, (_, index) => `p${index}`);
+    for (const id of ids) {
+      await addProvider(registry, id);
+      await registry.listModels(id);
+    }
+
+    expect(registry.resolveModel(ref('p0', 'some/model'))).toMatchObject({
+      contextSizeSource: 'default',
+    });
+    expect(registry.resolveModel(ref('p139', 'some/model'))).toMatchObject({
+      contextSize: 40_960,
+      contextSizeSource: 'discovered',
+    });
+  }, 60_000);
 });

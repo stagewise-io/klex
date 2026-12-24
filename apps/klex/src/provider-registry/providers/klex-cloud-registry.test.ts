@@ -507,3 +507,48 @@ it('describes and controls an organization Gemini entry through its catalog type
     },
   );
 });
+
+it('uses a window the gateway sends for a model the catalogs do not know (T10)', async () => {
+  await withMigratedRegistry(
+    [
+      { id: 'vendor/listed-length', object: 'model', context_length: 40_960 },
+      { id: 'vendor/listed-window', object: 'model', context_window: 65_536 },
+      { id: 'vendor/listed-bad', object: 'model', context_length: '131072' },
+      { id: 'vendor/ids-only', object: 'model' },
+    ],
+    async (registry) => {
+      expect(
+        await registry.addInstance({
+          id: 'stagewise-managed-cloud',
+          type: 'klex-cloud',
+          settings: MANAGED_SETTINGS,
+        }),
+      ).toMatchObject({ ok: true });
+      await registry.listModels('stagewise-managed-cloud');
+      const info = (modelId: string) => {
+        const { contextSize, contextSizeSource } = registry.resolveModelInfo({
+          providerId: 'stagewise-managed-cloud',
+          modelId,
+        });
+        return { contextSize, contextSizeSource };
+      };
+
+      expect(info('vendor/listed-length')).toEqual({
+        contextSize: 40_960,
+        contextSizeSource: 'discovered',
+      });
+      expect(info('vendor/listed-window')).toEqual({
+        contextSize: 65_536,
+        contextSizeSource: 'discovered',
+      });
+      expect(info('vendor/listed-bad')).toEqual({
+        contextSize: 200_000,
+        contextSizeSource: 'default',
+      });
+      expect(info('vendor/ids-only')).toEqual({
+        contextSize: 200_000,
+        contextSizeSource: 'default',
+      });
+    },
+  );
+});

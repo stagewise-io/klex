@@ -10,6 +10,7 @@ import {
 } from '@/config';
 
 import { type EffortCapability, reviewedEffortCapability } from '../effort';
+import { isValidContextSize } from '../model-metadata';
 import type {
   ProviderDefinition,
   ProviderInstance,
@@ -245,9 +246,11 @@ async function discoverModels(
     if (!isRecord(body) || !Array.isArray(body.data))
       return unavailable('discovery_failed', 'Invalid Klex Cloud model list');
     // The gateway currently returns only `id`, `object`, `created` and
-    // `owned_by`; metadata comes from catalogs and `knownModels`. Language
-    // models are listed, and realtime models only when the catalog knows them
-    // as speech-to-speech; other non-language models are left out.
+    // `owned_by`; metadata comes from catalogs and `knownModels`. A window
+    // is read from `context_length` or `context_window` once the gateway
+    // sends one. Language models are listed, and realtime models only when
+    // the catalog knows them as speech-to-speech; other non-language models
+    // are left out.
     return available(
       body.data.flatMap((item) => {
         if (!isRecord(item) || typeof item.id !== 'string' || !item.id)
@@ -261,7 +264,16 @@ async function discoverModels(
             (!kind || kind === 'language' || kind === 'unknown');
         if (!listed) return [];
         const createdAt = parseModelCreatedAt(item.created);
-        return [{ modelId: item.id, ...(createdAt && { createdAt }) }];
+        const contextSize = [item.context_length, item.context_window].find(
+          isValidContextSize,
+        );
+        return [
+          {
+            modelId: item.id,
+            ...(createdAt && { createdAt }),
+            ...(contextSize !== undefined && { contextSize }),
+          },
+        ];
       }),
     );
   } catch (error) {

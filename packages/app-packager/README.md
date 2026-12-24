@@ -2,9 +2,8 @@
 
 Builds the current Node.js runtime and one pre-bundled entry file into a native
 [Single Executable Application](https://nodejs.org/api/single-executable-applications.html).
-The package owns SEA blob creation, runtime preparation, Postject injection,
-platform signing, verification, optional macOS notarization, and artifact
-metadata.
+The package owns SEA blob creation, runtime preparation, injection, platform
+signing, verification, optional macOS notarization, and artifact metadata.
 
 Phase one intentionally does not bundle application source, download Node.js,
 cross-compile, package installer formats, or migrate existing application build
@@ -12,7 +11,7 @@ scripts. The entry file must already contain all application dependencies.
 
 ## Requirements
 
-- Node.js 22 or newer
+- Node.js 22 or newer; Linux needs 25.5 or newer for `node --build-sea`
 - The target platform and architecture must match the current Node.js process
 - macOS: `codesign` and `strip`
 - Linux: `strip`
@@ -152,6 +151,10 @@ to `notarizeMacOSArchive()`; raw directory/tar releases cannot carry a stapled
 ticket.
 
 ### Linux
+
+Linux uses `node --build-sea` instead of Postject, which corrupts the symbol
+table that native addons need
+([nodejs/node#61483](https://github.com/nodejs/node/issues/61483)).
 
 Linux artifacts are stripped but are not signed or verified in phase one.
 Metadata explicitly reports both values as `false`.

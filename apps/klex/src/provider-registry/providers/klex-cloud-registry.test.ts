@@ -144,7 +144,15 @@ it('adds a Klex Cloud provider to a migrated managed config with deterministic r
         await registry.listModels('stagewise-managed-cloud'),
       ).toMatchObject({ ok: true });
       expect(routes()).toEqual(cold);
-      expect(fetch).toHaveBeenCalledTimes(1);
+      // The selected OpenAI model has no known window, so the registry also
+      // lists api.openai.com in the background; count only gateway lists.
+      expect(
+        vi
+          .mocked(fetch)
+          .mock.calls.filter(([url]) =>
+            String(url).startsWith('https://gateway.example/'),
+          ),
+      ).toHaveLength(1);
 
       expect(
         await registry.updateModelSelection({

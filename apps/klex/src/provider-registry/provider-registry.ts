@@ -505,6 +505,10 @@ class ProviderRegistryModule implements ProviderRegistry {
   private mutationQueue: Promise<void> = Promise.resolve();
   private readonly signatureSalt = randomBytes(32);
   private readonly warnedGuessedContextSize = new Set<string>();
+  private readonly learnAttempted = new Map<
+    ProviderInstanceId,
+    ModelListSnapshot
+  >();
 
   constructor(
     private readonly deps: {
@@ -547,6 +551,9 @@ class ProviderRegistryModule implements ProviderRegistry {
     for (const [id, snapshot] of this.pendingDiscovery)
       if (!this.isCurrentModelList(id, snapshot))
         this.pendingDiscovery.delete(id);
+    for (const [id, snapshot] of this.learnAttempted)
+      if (!this.isCurrentModelList(id, snapshot))
+        this.learnAttempted.delete(id);
   }
 
   private isCurrentModelList(
@@ -575,12 +582,75 @@ class ProviderRegistryModule implements ProviderRegistry {
         );
       });
       this.dropStaleModelLists();
+      this.learnSelectedWindows();
     });
     this.started = true;
     this.deps.logger.info(
       { providerTypeCount: this.definitions.size },
       'Provider registry started',
     );
+    this.learnSelectedWindows();
+  }
+
+  /**
+   * Lists, in the background, each provider whose selected models still
+   * have a guessed or saved window and whose current list is not cached. A
+   * bot without a screen never opens the model picker, so this is how it
+   * learns them. Each provider is tried once per type and settings, so a
+   * failing list cannot loop; a failure is one log line and the window
+   * stays as it was.
+   */
+  private learnSelectedWindows(): void {
+    if (!this.started || !this.deps.config) return;
+    const providerIds = new Set<ProviderInstanceId>();
+    for (const [, entries] of modelSelectionEntries(
+      this.deps.config.get().modelSelection,
+    ))
+      for (const entry of entries) providerIds.add(entry.providerId);
+    for (const id of providerIds) {
+      const instance = this.getInstance(id);
+      if (!instance.ok) continue;
+      const definition = this.requireDefinition(instance.value.type);
+      if (!definition.discoverModels || !this.needsWindows(instance.value))
+        continue;
+      const snapshot: ModelListSnapshot = {
+        type: instance.value.type,
+        signature: this.settingsSignature(instance.value.settings),
+      };
+      const cached = this.modelCache.get(id);
+      if (cached && this.isCurrentModelList(id, cached)) continue;
+      const attempted = this.learnAttempted.get(id);
+      if (
+        attempted?.type === snapshot.type &&
+        attempted.signature === snapshot.signature
+      )
+        continue;
+      this.learnAttempted.set(id, snapshot);
+      void this.discover(id, definition, instance.value, snapshot.signature)
+        .then((result) => {
+          if (!result.ok)
+            this.deps.logger.info(
+              { providerId: id, code: result.code },
+              'Could not list provider models in the background; their windows stay unknown',
+            );
+        })
+        .catch(() => undefined);
+    }
+  }
+
+  /** Whether a selected model of this provider has no learned window yet. */
+  private needsWindows(instance: ProviderInstance): boolean {
+    const selected = modelSelectionEntries(
+      this.requireConfig().get().modelSelection,
+    ).flatMap(([, entries]) =>
+      entries.filter((entry) => entry.providerId === instance.id),
+    );
+    return selected.some((entry) => {
+      const source = contextSizeSourceOf(
+        this.metadataLayers(instance, entry.modelId),
+      );
+      return source === undefined || source === 'saved';
+    });
   }
 
   async close(): Promise<void> {

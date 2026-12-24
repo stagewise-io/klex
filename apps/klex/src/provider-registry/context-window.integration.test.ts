@@ -501,3 +501,142 @@ describe('learned windows survive unrelated config changes (step 3)', () => {
     });
   }, 60_000);
 });
+
+/** Restarts the registry over the same config, as a bot restart would. */
+async function restartRegistry(
+  config: Config,
+  definitions: readonly ProviderDefinition[],
+) {
+  const { logging, warnings } = captureLogging();
+  const registry = createProviderRegistry({ logging, config, definitions });
+  await registry.start();
+  registries.push(registry);
+  return { registry, warnings };
+}
+
+describe('selected models learn their windows by themselves (step 5)', () => {
+  it('learns a selected model window at start, without anyone listing models (T6)', async () => {
+    const definition = fakeDefinition({
+      discovered: () => [{ modelId: 'qwen/qwen3-14b', contextSize: 40_960 }],
+    });
+    const { config, registry } = await harness([definition]);
+    await addProvider(registry, 'router');
+    await registry.updateModelSelection({
+      chat: [ref('router', 'qwen/qwen3-14b')],
+    });
+    await registry.close();
+
+    const restarted = await restartRegistry(config, [definition]);
+    await vi.waitFor(() =>
+      expect(
+        restarted.registry.resolveModel(ref('router', 'qwen/qwen3-14b')),
+      ).toMatchObject({ contextSize: 40_960, contextSizeSource: 'discovered' }),
+    );
+  });
+
+  it('learns the window of a model chosen while the bot runs', async () => {
+    const definition = fakeDefinition({
+      discovered: () => [{ modelId: 'qwen/qwen3-14b', contextSize: 40_960 }],
+    });
+    const { registry } = await harness([definition]);
+    await addProvider(registry, 'router');
+    await registry.updateModelSelection({
+      compaction: [ref('router', 'qwen/qwen3-14b')],
+    });
+
+    await vi.waitFor(() =>
+      expect(
+        registry.resolveModel(ref('router', 'qwen/qwen3-14b')),
+      ).toMatchObject({ contextSize: 40_960, contextSizeSource: 'discovered' }),
+    );
+  });
+
+  it('tries a failing model list once per provider settings, without a retry loop (O37, O38)', async () => {
+    let calls = 0;
+    const definition: ProviderDefinition = {
+      ...fakeDefinition({}),
+      discoverModels: async () => {
+        calls += 1;
+        return {
+          ok: false,
+          code: 'discovery_failed',
+          message: 'Provider answered 500',
+        };
+      },
+    };
+    const { registry } = await harness([definition]);
+    await addProvider(registry, 'router');
+    await registry.updateModelSelection({
+      chat: [ref('router', 'qwen/qwen3-14b')],
+    });
+    for (let index = 0; index < 10; index += 1)
+      await registry.updateModelSelection({
+        consult: index % 2 ? [] : [ref('router', 'qwen/qwen3-14b')],
+      });
+    await vi.waitFor(() => expect(calls).toBeGreaterThan(0));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    expect(calls).toBe(1);
+    expect(
+      registry.resolveModel(ref('router', 'qwen/qwen3-14b')),
+    ).toMatchObject({ contextSizeSource: 'default' });
+  });
+
+  it('tries again after the provider settings change', async () => {
+    let calls = 0;
+    const definition = fakeDefinition({
+      discovered: () => {
+        calls += 1;
+        return calls === 1
+          ? []
+          : [{ modelId: 'qwen/qwen3-14b', contextSize: 40_960 }];
+      },
+    });
+    const { registry } = await harness([definition]);
+    await addProvider(registry, 'router');
+    await registry.updateModelSelection({
+      chat: [ref('router', 'qwen/qwen3-14b')],
+    });
+    await vi.waitFor(() => expect(calls).toBe(1));
+    await registry.updateInstance('router', { settings: { apiKey: 'key-2' } });
+
+    await vi.waitFor(() =>
+      expect(
+        registry.resolveModel(ref('router', 'qwen/qwen3-14b')),
+      ).toMatchObject({ contextSize: 40_960, contextSizeSource: 'discovered' }),
+    );
+    expect(calls).toBe(2);
+  });
+
+  it('skips a provider that has no model list, quietly (O39)', async () => {
+    const { discoverModels: _none, ...withoutList } = fakeDefinition({});
+    const { registry } = await harness([withoutList]);
+    await addProvider(registry, 'router');
+    await registry.updateModelSelection({
+      chat: [ref('router', 'qwen/qwen3-14b')],
+    });
+
+    expect(
+      registry.resolveModel(ref('router', 'qwen/qwen3-14b')),
+    ).toMatchObject({ contextSize: 200_000, contextSizeSource: 'default' });
+  });
+
+  it('does not list a provider whose selected models already know their windows', async () => {
+    let calls = 0;
+    const definition = fakeDefinition({
+      catalog: { 'catalog/model': 64_000 },
+      discovered: () => {
+        calls += 1;
+        return [];
+      },
+    });
+    const { registry } = await harness([definition]);
+    await addProvider(registry, 'router');
+    await registry.updateModelSelection({
+      chat: [ref('router', 'catalog/model')],
+    });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    expect(calls).toBe(0);
+  });
+});

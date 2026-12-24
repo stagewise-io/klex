@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import type { JSONObject, LanguageModelV4CallOptions } from '@ai-sdk/provider';
 import {
   APICallError,
+  asSchema,
   EmptyResponseBodyError,
   type FinishReason,
   InvalidToolInputError,
@@ -117,6 +118,23 @@ function assertFitsContext(estimatedTokens: number, contextSize: number): void {
 }
 
 /**
+ * Rough token count of the tool definitions sent with a request, at the
+ * same 4 characters per token as the rest of the estimate. A schema that
+ * cannot be turned into JSON is counted by its name and description only.
+ */
+async function estimateToolTokens(tools: AgentTools): Promise<number> {
+  let characters = 0;
+  for (const [name, tool] of Object.entries(tools)) {
+    characters += name.length + (tool.description?.length ?? 0);
+    try {
+      const schema = await asSchema(tool.inputSchema).jsonSchema;
+      characters += JSON.stringify(schema)?.length ?? 0;
+    } catch {}
+  }
+  return Math.ceil(characters / 4);
+}
+
+/**
  * Runs a single model generation: streams text, converts to UI message
  * stream, and returns the final message + finish metadata.
  *
@@ -186,7 +204,9 @@ export async function runStreamedGeneration(
   );
   if (params.contextSize !== undefined) {
     assertFitsContext(
-      guard.estimatedTokens + Math.ceil(instructions.length / 4),
+      guard.estimatedTokens +
+        Math.ceil(instructions.length / 4) +
+        (await estimateToolTokens(params.tools)),
       params.contextSize,
     );
   }

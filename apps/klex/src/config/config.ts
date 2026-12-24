@@ -30,6 +30,18 @@ import { CONFIG_STORE_DEFINITION } from './storage-definition';
 export const DEFAULT_CONTEXT_SIZE = 200_000;
 export const CONFIG_FILE_NAME = 'config.json';
 
+/**
+ * Where a model's window came from. `default` means nothing reported it and
+ * the window is a guess.
+ */
+export type ContextSizeSource =
+  | 'user'
+  | 'served'
+  | 'discovered'
+  | 'saved'
+  | 'catalog'
+  | 'default';
+
 export interface ResolvedModelConfig {
   providerId: string;
   providerType: string;
@@ -37,6 +49,7 @@ export interface ResolvedModelConfig {
   kind?: ModelKind;
   settings: Readonly<Record<string, unknown>>;
   contextSize: number;
+  contextSizeSource: ContextSizeSource;
   displayName?: string;
   capabilities: ModelCapabilities;
   inputCapabilities: ModelInputCapabilities;
@@ -134,8 +147,19 @@ export type ResolvedRealtimeProvider =
 export interface ModelInfo {
   capabilities: ModelCapabilities;
   contextSize: number;
+  contextSizeSource: ContextSizeSource;
   displayName: string | undefined;
   inputCapabilities: ModelInputCapabilities;
+}
+
+export function modelInfo(resolved: ResolvedModelConfig): ModelInfo {
+  return {
+    capabilities: resolved.capabilities,
+    contextSize: resolved.contextSize,
+    contextSizeSource: resolved.contextSizeSource,
+    displayName: resolved.displayName,
+    inputCapabilities: resolved.inputCapabilities,
+  };
 }
 
 export type ConfigValidationErrorCode =
@@ -215,7 +239,6 @@ class ConfigModule implements Config {
   private metadata: LocalDataMetadata | undefined;
   private updateQueue: Promise<void> = Promise.resolve();
   private readonly listeners = new Set<ConfigListener>();
-  private readonly warnedMissingContextSize = new Set<string>();
 
   constructor(
     private readonly deps: {
@@ -331,17 +354,6 @@ class ConfigModule implements Config {
       );
     }
     const definition = provider.knownModels?.[entry.modelId];
-    const warningKey = `${entry.providerId}\u0000${entry.modelId}`;
-    if (
-      definition?.contextSize === undefined &&
-      !this.warnedMissingContextSize.has(warningKey)
-    ) {
-      this.warnedMissingContextSize.add(warningKey);
-      this.deps.logger.warn(
-        { providerId: entry.providerId, modelId: entry.modelId },
-        `Model does not specify contextSize — defaulting to ${DEFAULT_CONTEXT_SIZE}`,
-      );
-    }
     return {
       providerId: entry.providerId,
       providerType: provider.type,
@@ -349,6 +361,8 @@ class ConfigModule implements Config {
       ...(definition?.kind && { kind: definition.kind }),
       settings: provider.settings,
       contextSize: definition?.contextSize ?? DEFAULT_CONTEXT_SIZE,
+      contextSizeSource:
+        definition?.contextSize === undefined ? 'default' : 'user',
       ...(definition?.displayName && { displayName: definition.displayName }),
       capabilities: definition?.capabilities ?? {},
       inputCapabilities: definition?.capabilities?.input ?? {},
@@ -357,9 +371,7 @@ class ConfigModule implements Config {
   }
 
   resolveModelInfo(entry: ModelSelectionEntry): ModelInfo {
-    const { capabilities, contextSize, displayName, inputCapabilities } =
-      this.resolveModel(entry);
-    return { capabilities, contextSize, displayName, inputCapabilities };
+    return modelInfo(this.resolveModel(entry));
   }
 
   resolveRealtimeProvider(): ResolvedRealtimeProvider | undefined {

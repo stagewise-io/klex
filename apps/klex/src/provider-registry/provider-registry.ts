@@ -11,6 +11,7 @@ import type { ModuleLogger, RootLogger } from '@stagewise/logger';
 
 import {
   type Config,
+  type ContextSizeSource,
   getProviderSettingsJsonSchema,
   type InstinctModelSelectionEntry,
   isProviderSecretSetting,
@@ -20,6 +21,7 @@ import {
   type ModelKind,
   type ModelSelection,
   type ModelSelectionEntry,
+  modelInfo,
   modelSelectionSchema,
   type ProviderType,
   parseProviderSettings,
@@ -39,7 +41,7 @@ import {
   resolveEffort,
   reviewedEffortCapability,
 } from './effort';
-import { mergeProviderModels } from './model-metadata';
+import { mergeProviderModels, withValidContextSize } from './model-metadata';
 import {
   ModelValidation,
   type ModelValidationInput,
@@ -330,6 +332,8 @@ export interface ProviderTypeInfo extends ProviderMetadata {
 
 export interface ResolvedProviderModel extends ProviderModel {
   source: 'discovered' | 'manual' | 'merged';
+  /** Where `contextSize` came from; `default` when no source knows it. */
+  contextSizeSource: ContextSizeSource;
 }
 
 export interface ModelSelectionWarning {
@@ -494,6 +498,7 @@ class ProviderRegistryModule implements ProviderRegistry {
   private mutationQueue: Promise<void> = Promise.resolve();
   private configGeneration = 0;
   private readonly signatureSalt = randomBytes(32);
+  private readonly warnedGuessedContextSize = new Set<string>();
 
   constructor(
     private readonly deps: {
@@ -1286,28 +1291,39 @@ class ProviderRegistryModule implements ProviderRegistry {
     const manual = Object.entries(instance.value.knownModels ?? {}).map(
       ([modelId, model]) => ({ modelId, ...model }),
     );
-    const enrich = (model: ProviderModel): ProviderModel =>
-      mergeProviderModels(
-        {
-          modelId: model.modelId,
-          ...definition.resolveModelMetadata?.(
-            model.modelId,
-            instance.value.settings,
-          ),
-        },
-        model,
-        authoritativeModel(definition, model.modelId, instance.value.settings),
-      ) ?? model;
+    const enrich = (model: ProviderModel): ProviderModel => {
+      const { catalog, authoritative } = this.metadataLayers(
+        instance.value,
+        model.modelId,
+        undefined,
+      );
+      return mergeProviderModels(catalog, model, authoritative) ?? model;
+    };
+    const withSource = <T extends ProviderModel>(
+      model: T,
+      discovered: ProviderModel | undefined,
+    ): T & { contextSizeSource: ContextSizeSource } => ({
+      ...model,
+      contextSizeSource:
+        contextSizeSourceOf(
+          this.metadataLayers(instance.value, model.modelId, discovered),
+        ) ?? 'default',
+    });
     if (!definition.discoverModels) {
       return success(
-        manual.map((model) => ({
-          ...enrich(model),
-          provenance: [
-            ...(enrich(model).provenance ?? []),
-            { source: 'user' as const },
-          ],
-          source: 'manual' as const,
-        })),
+        manual.map((model) =>
+          withSource(
+            {
+              ...enrich(model),
+              provenance: [
+                ...(enrich(model).provenance ?? []),
+                { source: 'user' as const },
+              ],
+              source: 'manual' as const,
+            },
+            undefined,
+          ),
+        ),
       );
     }
     const signature = this.settingsSignature(instance.value.settings);
@@ -1326,9 +1342,15 @@ class ProviderRegistryModule implements ProviderRegistry {
     if (!discovered.ok && cached?.signature === signature)
       discovered = success(cached.models);
     if (!discovered.ok) return discovered;
-    const merged = new Map<string, ResolvedProviderModel>(
+    const discoveredById = new Map(
+      discovered.value.map((model) => [model.modelId, model]),
+    );
+    const merged = new Map<
+      string,
+      Omit<ResolvedProviderModel, 'contextSizeSource'>
+    >(
       discovered.value.map((model) => {
-        const enriched = enrich(model);
+        const enriched = enrich(withValidContextSize(model) ?? model);
         return [
           model.modelId,
           {
@@ -1356,9 +1378,9 @@ class ProviderRegistryModule implements ProviderRegistry {
       });
     }
     return success(
-      [...merged.values()].sort((left, right) =>
-        left.modelId.localeCompare(right.modelId),
-      ),
+      [...merged.values()]
+        .map((model) => withSource(model, discoveredById.get(model.modelId)))
+        .sort((left, right) => left.modelId.localeCompare(right.modelId)),
     );
   }
 
@@ -1568,45 +1590,84 @@ class ProviderRegistryModule implements ProviderRegistry {
     const base = config.resolveModel(reference);
     const instance = this.getInstance(reference.providerId);
     if (!instance.ok) throw new Error(instance.message);
-    const metadata = this.resolveModelMetadata(
-      instance.value,
-      reference.modelId,
-    );
+    const layers = this.metadataLayers(instance.value, reference.modelId);
+    const metadata = mergeMetadataLayers(layers);
+    const contextSizeSource =
+      contextSizeSourceOf(layers) ?? base.contextSizeSource;
+    if (contextSizeSource === 'default')
+      this.warnGuessedContextSize(reference, base.contextSize);
     return {
       ...base,
       ...(metadata?.kind && { kind: metadata.kind }),
       ...(metadata?.displayName && { displayName: metadata.displayName }),
       contextSize: metadata?.contextSize ?? base.contextSize,
+      contextSizeSource,
       capabilities: metadata?.capabilities ?? base.capabilities,
       inputCapabilities:
         metadata?.capabilities?.input ?? base.inputCapabilities,
     };
   }
 
-  /** Resolve metadata against the caller's provider snapshot, including cache freshness. */
-  private resolveModelMetadata(instance: ProviderInstance, modelId: string) {
-    const definition = this.requireDefinition(instance.type);
-    const cached = this.modelCache.get(instance.id);
-    const discovered =
-      cached?.signature === this.settingsSignature(instance.settings)
-        ? cached.models.find((model) => model.modelId === modelId)
-        : undefined;
-    const user = instance.knownModels?.[modelId];
-    return mergeProviderModels(
+  private warnGuessedContextSize(
+    reference: ModelSelectionEntry,
+    contextSize: number,
+  ): void {
+    const key = `${reference.providerId}\u0000${reference.modelId}`;
+    if (this.warnedGuessedContextSize.has(key)) return;
+    this.warnedGuessedContextSize.add(key);
+    this.deps.logger.warn(
       {
-        modelId,
-        ...definition.resolveModelMetadata?.(modelId, instance.settings),
+        providerId: reference.providerId,
+        modelId: reference.modelId,
+        contextSize,
       },
-      discovered,
-      user ? { modelId, ...user } : undefined,
-      authoritativeModel(definition, modelId, instance.settings),
+      `Context window of '${reference.modelId}' is unknown; using a guess of ${contextSize} tokens`,
     );
   }
 
+  /** Resolve metadata against the caller's provider snapshot, including cache freshness. */
+  private resolveModelMetadata(instance: ProviderInstance, modelId: string) {
+    return mergeMetadataLayers(this.metadataLayers(instance, modelId));
+  }
+
+  /**
+   * Every metadata source for one model, kept apart so the caller can tell
+   * which one supplied the window. Provider-supplied windows go through
+   * {@link withValidContextSize}; the user's window is checked by the config
+   * schema.
+   */
+  private metadataLayers(
+    instance: ProviderInstance,
+    modelId: string,
+    discovered: ProviderModel | undefined = this.cachedModel(instance, modelId),
+  ): MetadataLayers {
+    const definition = this.requireDefinition(instance.type);
+    const user = instance.knownModels?.[modelId];
+    return {
+      catalog: withValidContextSize({
+        modelId,
+        ...definition.resolveModelMetadata?.(modelId, instance.settings),
+      }),
+      discovered: withValidContextSize(discovered),
+      user: user ? { modelId, ...user } : undefined,
+      authoritative: withValidContextSize(
+        authoritativeModel(definition, modelId, instance.settings),
+      ),
+    };
+  }
+
+  private cachedModel(
+    instance: ProviderInstance,
+    modelId: string,
+  ): ProviderModel | undefined {
+    const cached = this.modelCache.get(instance.id);
+    return cached?.signature === this.settingsSignature(instance.settings)
+      ? cached.models.find((model) => model.modelId === modelId)
+      : undefined;
+  }
+
   resolveModelInfo(reference: ModelSelectionEntry): ModelInfo {
-    const { capabilities, contextSize, displayName, inputCapabilities } =
-      this.resolveModel(reference);
-    return { capabilities, contextSize, displayName, inputCapabilities };
+    return modelInfo(this.resolveModel(reference));
   }
 
   private async writeKnownModel(
@@ -1873,6 +1934,44 @@ function settingsErrorMessage(error: unknown): string {
         : issue.message,
     );
   return `Invalid provider settings: ${issues.join('; ')}`;
+}
+
+interface MetadataLayers {
+  catalog: ProviderModel | undefined;
+  discovered: ProviderModel | undefined;
+  user: ProviderModel | undefined;
+  authoritative: ProviderModel | undefined;
+}
+
+/** Lowest layer first: a later layer overrides an earlier one. */
+function mergeMetadataLayers(
+  layers: MetadataLayers,
+): ProviderModel | undefined {
+  return mergeProviderModels(
+    layers.catalog,
+    layers.discovered,
+    layers.user,
+    layers.authoritative,
+  );
+}
+
+/** Highest layer first, the reverse of {@link mergeMetadataLayers}. */
+const CONTEXT_SIZE_SOURCES = [
+  ['authoritative', 'catalog'],
+  ['user', 'user'],
+  ['discovered', 'discovered'],
+  ['catalog', 'catalog'],
+] as const satisfies readonly (readonly [
+  keyof MetadataLayers,
+  ContextSizeSource,
+])[];
+
+function contextSizeSourceOf(
+  layers: MetadataLayers,
+): ContextSizeSource | undefined {
+  for (const [layer, source] of CONTEXT_SIZE_SOURCES)
+    if (layers[layer]?.contextSize !== undefined) return source;
+  return undefined;
 }
 
 function authoritativeModel(

@@ -1,0 +1,331 @@
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+import type { RootLogger } from '@stagewise/logger';
+
+import {
+  CONFIG_FILE_NAME,
+  CONFIG_STORE_DEFINITION,
+  type Config,
+  createConfig,
+} from '@/config';
+import { completeV4StoredConfig } from '@/config/config.test-fixtures';
+import { createLocalData } from '@/local-data';
+import { KLEX_VERSION } from '@/release';
+
+import {
+  createProviderRegistry,
+  type ProviderDefinition,
+  type ProviderModel,
+  type ProviderRegistry,
+} from './provider-registry';
+
+const directories: string[] = [];
+const registries: ProviderRegistry[] = [];
+afterEach(async () => {
+  await Promise.all(registries.splice(0).map((registry) => registry.close()));
+  await Promise.all(
+    directories
+      .splice(0)
+      .map((path) => rm(path, { recursive: true, force: true })),
+  );
+});
+
+function captureLogging() {
+  const warnings: { fields: unknown; message: string }[] = [];
+  const logger = {
+    error: () => undefined,
+    info: () => undefined,
+    debug: () => undefined,
+    trace: () => undefined,
+    warn: (fields: unknown, message: string) =>
+      warnings.push({ fields, message }),
+  };
+  const logging = { child: () => logger } as unknown as RootLogger;
+  return { logging, warnings };
+}
+
+async function createDataDirectory(logging: RootLogger): Promise<string> {
+  const path = await mkdtemp(join(tmpdir(), 'klex-context-window-'));
+  directories.push(path);
+  await writeFile(
+    join(path, CONFIG_FILE_NAME),
+    JSON.stringify({
+      configVersion: 2,
+      officialName: 'Context Window Agent',
+      providers: {},
+      modelSelection: completeV4StoredConfig.modelSelection,
+      mcpServers: {},
+    }),
+  );
+  await createLocalData({
+    logging,
+    dataDirectory: path,
+    klexVersion: KLEX_VERSION,
+    stores: [CONFIG_STORE_DEFINITION],
+  }).start();
+  return path;
+}
+
+type Discovered = readonly ProviderModel[];
+
+function fakeDefinition(options: {
+  type?: ProviderDefinition['type'];
+  catalog?: Record<string, number>;
+  discovered?: () => Discovered;
+}): ProviderDefinition {
+  const discovered = options.discovered;
+  const discoverModels = vi.fn(async () => ({
+    ok: true as const,
+    code: 'available' as const,
+    value: discovered ? discovered() : [],
+  }));
+  return {
+    type: options.type ?? 'openrouter',
+    usageGuidance:
+      'Use this provider only in context window tests; production traffic uses real provider definitions.',
+    metadata: {
+      displayName: 'Context Window Provider',
+      description: 'Serves scripted model lists.',
+    },
+    createLanguageModel: () => {
+      throw new Error('not used');
+    },
+    discoverModels,
+    testConnection: async () => ({
+      ok: true,
+      code: 'available',
+      value: { latencyMs: 0 },
+    }),
+    resolveModelMetadata: (modelId) => {
+      const contextSize = options.catalog?.[modelId];
+      return contextSize === undefined
+        ? undefined
+        : {
+            kind: 'language',
+            contextSize,
+            provenance: [{ source: 'provider-exact' }],
+          };
+    },
+  };
+}
+
+async function harness(definitions: readonly ProviderDefinition[]): Promise<{
+  config: Config;
+  registry: ProviderRegistry;
+  warnings: { fields: unknown; message: string }[];
+}> {
+  const { logging, warnings } = captureLogging();
+  const config = createConfig({
+    logging,
+    dataDirectory: await createDataDirectory(logging),
+    env: {},
+  });
+  await config.start();
+  const registry = createProviderRegistry({ logging, config, definitions });
+  await registry.start();
+  registries.push(registry);
+  return { config, registry, warnings };
+}
+
+async function addProvider(
+  registry: ProviderRegistry,
+  id: string,
+  options: {
+    type?: ProviderDefinition['type'];
+    knownModels?: Record<string, { contextSize?: number }>;
+    apiKey?: string;
+  } = {},
+): Promise<void> {
+  const added = await registry.addInstance({
+    id,
+    type: options.type ?? 'openrouter',
+    settings: { apiKey: options.apiKey ?? 'key-1' },
+    ...(options.knownModels && { knownModels: options.knownModels }),
+  });
+  expect(added).toMatchObject({ ok: true });
+}
+
+const ref = (providerId: string, modelId: string) => ({ providerId, modelId });
+
+describe('context window source (step 1)', () => {
+  it('marks a window nothing reported as a default guess', async () => {
+    const { registry } = await harness([fakeDefinition({})]);
+    await addProvider(registry, 'router');
+
+    expect(registry.resolveModel(ref('router', 'unknown/model'))).toMatchObject(
+      { contextSize: 200_000, contextSizeSource: 'default' },
+    );
+    expect(
+      registry.resolveModelInfo(ref('router', 'unknown/model')),
+    ).toMatchObject({ contextSize: 200_000, contextSizeSource: 'default' });
+  });
+
+  it('names the layer each window came from', async () => {
+    const { registry } = await harness([
+      fakeDefinition({
+        catalog: { 'catalog/model': 64_000 },
+        discovered: () => [{ modelId: 'listed/model', contextSize: 40_960 }],
+      }),
+    ]);
+    await addProvider(registry, 'router', {
+      knownModels: { 'typed/model': { contextSize: 32_768 } },
+    });
+    await registry.listModels('router');
+
+    expect(registry.resolveModel(ref('router', 'catalog/model'))).toMatchObject(
+      { contextSize: 64_000, contextSizeSource: 'catalog' },
+    );
+    expect(registry.resolveModel(ref('router', 'listed/model'))).toMatchObject({
+      contextSize: 40_960,
+      contextSizeSource: 'discovered',
+    });
+    expect(registry.resolveModel(ref('router', 'typed/model'))).toMatchObject({
+      contextSize: 32_768,
+      contextSizeSource: 'user',
+    });
+  });
+
+  it('shows the window source in the provider model list', async () => {
+    const { registry } = await harness([
+      fakeDefinition({
+        catalog: { 'catalog/model': 64_000 },
+        discovered: () => [
+          { modelId: 'listed/model', contextSize: 40_960 },
+          { modelId: 'catalog/model' },
+          { modelId: 'bare/model' },
+        ],
+      }),
+    ]);
+    await addProvider(registry, 'router');
+    const listed = await registry.listModels('router');
+    expect(listed.ok).toBe(true);
+    const byId = new Map(
+      (listed.ok ? listed.value : []).map((model) => [model.modelId, model]),
+    );
+
+    expect(byId.get('listed/model')).toMatchObject({
+      contextSize: 40_960,
+      contextSizeSource: 'discovered',
+    });
+    expect(byId.get('catalog/model')).toMatchObject({
+      contextSize: 64_000,
+      contextSizeSource: 'catalog',
+    });
+    expect(byId.get('bare/model')).toMatchObject({
+      contextSizeSource: 'default',
+    });
+    expect(byId.get('bare/model')?.contextSize).toBeUndefined();
+  });
+
+  it('warns about a guessed window only when no layer knows it, once per model', async () => {
+    const { registry, warnings } = await harness([
+      fakeDefinition({
+        catalog: { 'catalog/model': 64_000 },
+        discovered: () => [{ modelId: 'listed/model', contextSize: 40_960 }],
+      }),
+    ]);
+    await addProvider(registry, 'router');
+    await registry.listModels('router');
+
+    registry.resolveModel(ref('router', 'catalog/model'));
+    registry.resolveModel(ref('router', 'listed/model'));
+    registry.resolveModel(ref('router', 'unknown/model'));
+    registry.resolveModel(ref('router', 'unknown/model'));
+
+    const guessed = warnings.filter(({ message }) =>
+      /contextSize|context window/i.test(message),
+    );
+    expect(guessed).toHaveLength(1);
+    expect(guessed[0]?.fields).toMatchObject({
+      providerId: 'router',
+      modelId: 'unknown/model',
+    });
+    expect(guessed[0]?.message).toMatch(/200000|200,000/);
+  });
+});
+
+describe('odd window numbers (O1-O9)', () => {
+  const bad: [string, unknown][] = [
+    ['zero (O1)', 0],
+    ['negative (O2)', -4_096],
+    ['NaN (O2)', Number.NaN],
+    ['Infinity (O2)', Number.POSITIVE_INFINITY],
+    ['a fraction (O3)', 4_096.5],
+    ['a string (O4)', '131072'],
+    ['silly large (O5)', 1e12],
+    ['null (O6)', null],
+    ['one below the minimum (O8)', 1_023],
+    ['one above the maximum (O8)', 100_000_001],
+  ];
+
+  it.each(bad)(
+    'ignores a discovered window that is %s',
+    async (_name, value) => {
+      const { registry } = await harness([
+        fakeDefinition({
+          catalog: { 'odd/model': 40_960 },
+          discovered: () => [
+            { modelId: 'odd/model', contextSize: value as number },
+          ],
+        }),
+      ]);
+      await addProvider(registry, 'router');
+      await registry.listModels('router');
+
+      expect(registry.resolveModel(ref('router', 'odd/model'))).toMatchObject({
+        contextSize: 40_960,
+        contextSizeSource: 'catalog',
+      });
+    },
+  );
+
+  it.each(bad)('ignores a catalog window that is %s', async (_name, value) => {
+    const { registry } = await harness([
+      fakeDefinition({ catalog: { 'odd/model': value as number } }),
+    ]);
+    await addProvider(registry, 'router');
+
+    expect(registry.resolveModel(ref('router', 'odd/model'))).toMatchObject({
+      contextSize: 200_000,
+      contextSizeSource: 'default',
+    });
+  });
+
+  it.each([
+    ['the minimum', 1_024],
+    ['the maximum', 100_000_000],
+  ])('accepts a window of exactly %s (O7)', async (_name, value) => {
+    const { registry } = await harness([
+      fakeDefinition({
+        discovered: () => [{ modelId: 'edge/model', contextSize: value }],
+      }),
+    ]);
+    await addProvider(registry, 'router');
+    await registry.listModels('router');
+
+    expect(registry.resolveModel(ref('router', 'edge/model'))).toMatchObject({
+      contextSize: value,
+      contextSizeSource: 'discovered',
+    });
+  });
+
+  it('keeps a lower layer when a higher one has an empty contextSize key (O9)', async () => {
+    const { registry } = await harness([
+      fakeDefinition({
+        catalog: { 'empty/model': 40_960 },
+        discovered: () => [{ modelId: 'empty/model', contextSize: undefined }],
+      }),
+    ]);
+    await addProvider(registry, 'router');
+    await registry.listModels('router');
+
+    expect(registry.resolveModel(ref('router', 'empty/model'))).toMatchObject({
+      contextSize: 40_960,
+      contextSizeSource: 'catalog',
+    });
+  });
+});

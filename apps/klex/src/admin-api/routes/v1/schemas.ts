@@ -979,6 +979,11 @@ const updateKnownModelBodySchema = z
 const providerModelSchema = knownModelSchema.extend({
   createdAt: z.iso.datetime().optional(),
   source: z.enum(['manual', 'discovered', 'merged']),
+  contextSizeSource: z
+    .enum(['user', 'served', 'discovered', 'saved', 'catalog', 'default'])
+    .describe(
+      'Where contextSize came from. `default` means no source reported the window and Klex uses a guess.',
+    ),
   provenance: z
     .array(
       z.object({

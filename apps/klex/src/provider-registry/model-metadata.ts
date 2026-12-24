@@ -5,6 +5,28 @@ import type {
 
 export type ProviderModelMetadata = Omit<ProviderModel, 'modelId'>;
 
+/** A window outside this range is a bad value from a server, file or config. */
+export const MIN_CONTEXT_SIZE = 1_024;
+export const MAX_CONTEXT_SIZE = 100_000_000;
+
+export function isValidContextSize(value: unknown): value is number {
+  return (
+    Number.isSafeInteger(value) &&
+    (value as number) >= MIN_CONTEXT_SIZE &&
+    (value as number) <= MAX_CONTEXT_SIZE
+  );
+}
+
+/** Drops a bad or empty `contextSize`, so it never hides a lower layer's window. */
+export function withValidContextSize<T extends { contextSize?: unknown }>(
+  model: T | undefined,
+): T | undefined {
+  if (!model || !('contextSize' in model)) return model;
+  if (isValidContextSize(model.contextSize)) return model;
+  const { contextSize: _dropped, ...rest } = model;
+  return rest as T;
+}
+
 export interface ModelMetadataRule {
   match: { exact: string } | { prefix: string };
   metadata: ProviderModelMetadata;

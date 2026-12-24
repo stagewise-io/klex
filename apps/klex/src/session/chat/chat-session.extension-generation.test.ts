@@ -76,11 +76,13 @@ async function harness(
       modelId: '0',
       settings: {},
       contextSize: 32_000,
+      contextSizeSource: 'user' as const,
       capabilities: { input: {}, output: {} },
       inputCapabilities: {},
     }),
     resolveModelInfo: () => ({
       contextSize: 32_000,
+      contextSizeSource: 'user' as const,
       displayName: 'Test',
       capabilities: { input: {}, output: {} },
       inputCapabilities: {},

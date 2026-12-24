@@ -285,6 +285,7 @@ it('resolves ID-only knownModels from the catalogs and lists uncatalogued IDs wi
       modelId: 'vendor/uncatalogued',
       provenance: [{ source: 'user' }],
       source: 'manual',
+      contextSizeSource: 'default',
     });
 
     const info = (modelId: string) =>
@@ -301,6 +302,7 @@ it('resolves ID-only knownModels from the catalogs and lists uncatalogued IDs wi
     expect(info('vendor/uncatalogued')).toEqual({
       capabilities: {},
       contextSize: 200_000,
+      contextSizeSource: 'default',
       inputCapabilities: {},
     });
 
@@ -403,6 +405,7 @@ it('lets catalog entries outrank stale stored knownModels and keeps them for unc
     expect(info('openai/gpt-6-luna')).toEqual({
       displayName: LUNA.displayName,
       contextSize: LUNA.contextSize,
+      contextSizeSource: 'catalog',
       capabilities: {
         ...LUNA.capabilities,
         input: {

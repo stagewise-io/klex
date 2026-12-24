@@ -366,6 +366,24 @@ describe('Ollama served window (step 7)', () => {
     }
   });
 
+  it('keeps the last served window when a later check fails', async () => {
+    const ollama = await fakeOllama({
+      loaded: [{ name: 'llama3.2:3b', context_length: 4_096 }],
+    });
+    const registry = await registryFor(ollama.baseUrl);
+    let now = Date.now();
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => now);
+    try {
+      expect(await windowOf(registry, 'llama3.2:3b')).toEqual(served(4_096));
+      ollama.state.psBody = '<html>busy</html>';
+      now += 15_000;
+      expect(await windowOf(registry, 'llama3.2:3b')).toEqual(served(4_096));
+      expect(ollama.state.calls.ps).toBe(2);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
   it('tells the owner how to give an Ollama model a bigger window (step 8)', async () => {
     const ollama = await fakeOllama({
       loaded: [{ name: 'llama3.2:3b', context_length: 4_096 }],

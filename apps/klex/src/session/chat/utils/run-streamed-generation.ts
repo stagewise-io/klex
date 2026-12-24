@@ -7,6 +7,7 @@ import {
   EmptyResponseBodyError,
   type FinishReason,
   InvalidToolInputError,
+  isToolUIPart,
   type LanguageModel,
   type LanguageModelUsage,
   type ModelMessage,
@@ -171,24 +172,21 @@ function assertFixedPartFits(
 
 /**
  * A provider that cuts silently reports only the tokens it kept. Klex's
- * estimate runs above the real count (about 13,500 for Ollama's 10,358),
- * so only a reply that counted at most half of the text sent, and at least
- * 1,000 tokens fewer, is taken as cut. The reply's tool calls may already
- * have run: tools are dispatched while the reply streams.
+ * estimate runs above the real count, by 1.3x to 1.9x in live Ollama runs
+ * (1.9x for a JSON-heavy prompt), while a live cut counted 6.6x fewer. So
+ * only a reply that counted at most a third of the text sent, and at least
+ * 1,000 tokens fewer, is taken as cut. The count is trusted only when the
+ * reply also says how much of the prompt came from cache: an older server
+ * that omits it may count only the tokens it did not have cached.
  */
-function assertNotSilentlyTruncated(
+function isSilentlyTruncated(
   sentTextTokens: number,
-  reportedInputTokens: number | undefined,
-): void {
-  if (reportedInputTokens === undefined || !(reportedInputTokens > 0)) return;
-  if (
-    sentTextTokens < reportedInputTokens * 2 ||
-    sentTextTokens - reportedInputTokens < 1_000
-  )
-    return;
-  throw contextOverflow(
-    `Input was cut by the provider: it counted ${reportedInputTokens} input tokens, but about ${sentTextTokens} were sent.`,
-  );
+  usage: LanguageModelUsage,
+): boolean {
+  const reported = usage.inputTokens;
+  if (reported === undefined || !(reported > 0)) return false;
+  if (usage.inputTokenDetails?.cacheReadTokens === undefined) return false;
+  return sentTextTokens >= reported * 3 && sentTextTokens - reported >= 1_000;
 }
 
 /**
@@ -401,11 +399,25 @@ export async function runStreamedGeneration(
     if (!iteratorDone) void Promise.resolve(iterator.return?.()).catch(noop);
   }
 
-  if (params.silentlyTruncatesInput)
-    assertNotSilentlyTruncated(
-      guard.estimatedTextTokens + fixedTokens,
-      usage.inputTokens,
+  const sentTextTokens = guard.estimatedTextTokens + fixedTokens;
+  if (
+    params.silentlyTruncatesInput &&
+    isSilentlyTruncated(sentTextTokens, usage)
+  ) {
+    const cut = `Input was cut by the provider: it counted ${usage.inputTokens} input tokens, but about ${sentTextTokens} were sent.`;
+    // Tools run while the reply streams; a retry would run them again.
+    if (!message.parts.some(isToolUIPart)) throw contextOverflow(cut);
+    params.logger.warn(
+      {
+        'event.name': 'generation.input_cut',
+        generationId: id,
+        sessionId: params.sessionId,
+        reportedInputTokens: usage.inputTokens,
+        sentTextTokens,
+      },
+      `${cut} The reply already called tools, so it is kept.`,
     );
+  }
 
   // UI stream conversion may consume an error chunk without throwing. Preserve
   // the provider failure instead of misclassifying it as an empty response.

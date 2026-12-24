@@ -230,6 +230,13 @@ describe('context window source (step 1)', () => {
     ]);
     await addProvider(registry, 'router');
     await registry.listModels('router');
+    await registry.updateModelSelection({
+      chat: [
+        ref('router', 'catalog/model'),
+        ref('router', 'listed/model'),
+        ref('router', 'unknown/model'),
+      ],
+    });
 
     registry.resolveModel(ref('router', 'catalog/model'));
     registry.resolveModel(ref('router', 'listed/model'));
@@ -662,6 +669,9 @@ describe('the guess is shown to the bot owner (step 11, A)', () => {
     await registry.start();
     registries.push(registry);
     await addProvider(registry, 'router');
+    await registry.updateModelSelection({
+      chat: [ref('router', 'qwen/qwen3-14b')],
+    });
 
     registry.resolveModel(ref('router', 'qwen/qwen3-14b'));
     registry.resolveModel(ref('router', 'qwen/qwen3-14b'));
@@ -682,5 +692,73 @@ describe('the guess is shown to the bot owner (step 11, A)', () => {
     expect(issues.resolve).toHaveBeenCalledWith(
       'model-window:router/qwen/qwen3-14b',
     );
+  });
+});
+
+describe('self-review: which guessed windows reach the bot owner (step 11)', () => {
+  async function withIssues(definition: ProviderDefinition) {
+    const { logging } = captureLogging();
+    const config = createConfig({
+      logging,
+      dataDirectory: await createDataDirectory(logging),
+      env: {},
+    });
+    await config.start();
+    const issues = { report: vi.fn(), resolve: vi.fn() };
+    const registry = createProviderRegistry({
+      logging,
+      config,
+      definitions: [definition],
+      issues,
+    } as Parameters<typeof createProviderRegistry>[0]);
+    await registry.start();
+    registries.push(registry);
+    await addProvider(registry, 'router');
+    return { config, registry, issues };
+  }
+
+  it('raises no issue for a model that is only looked up, not selected', async () => {
+    const { registry, issues } = await withIssues(fakeDefinition({}));
+
+    registry.resolveModel(ref('router', 'looked/up'));
+
+    expect(issues.report).not.toHaveBeenCalled();
+  });
+
+  it('resolves the issue of a model that is no longer selected', async () => {
+    const { registry, issues } = await withIssues(fakeDefinition({}));
+    await registry.updateModelSelection({ chat: [ref('router', 'old/model')] });
+    registry.resolveModel(ref('router', 'old/model'));
+    expect(issues.report).toHaveBeenCalledTimes(1);
+
+    await registry.updateModelSelection({ chat: [ref('router', 'new/model')] });
+
+    expect(issues.resolve).toHaveBeenCalledWith(
+      'model-window:router/old/model',
+    );
+  });
+
+  it('resolves the issue once the owner sets defaultContextSize, as the issue advises', async () => {
+    const { config, registry, issues } = await withIssues(fakeDefinition({}));
+    await registry.updateModelSelection({
+      chat: [ref('router', 'some/model')],
+    });
+    registry.resolveModel(ref('router', 'some/model'));
+    expect(issues.report).toHaveBeenCalledTimes(1);
+
+    await config.mutate((current) => ({
+      ...current,
+      defaultContextSize: 32_768,
+    }));
+    const resolved = registry.resolveModel(ref('router', 'some/model'));
+
+    expect(resolved).toMatchObject({
+      contextSize: 32_768,
+      contextSizeSource: 'default',
+    });
+    expect(issues.resolve).toHaveBeenCalledWith(
+      'model-window:router/some/model',
+    );
+    expect(issues.report).toHaveBeenCalledTimes(1);
   });
 });

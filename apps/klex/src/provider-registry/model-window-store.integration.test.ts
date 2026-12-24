@@ -195,6 +195,22 @@ describe('learned windows survive a restart (step 4)', () => {
     expect(text).not.toContain('sk-secret-value');
   });
 
+  it('shows the saved window in the model list when the list has none', async () => {
+    const path = await dataDirectory();
+    const first = await boot(path, () => qwen);
+    await first.registry.listModels('router');
+    await first.close();
+
+    const second = await boot(path, () => [{ modelId: 'qwen/qwen3-14b' }]);
+    const listed = await second.registry.listModels('router');
+    expect(listed.ok && listed.value[0]).toMatchObject({
+      modelId: 'qwen/qwen3-14b',
+      contextSize: 40_960,
+      contextSizeSource: 'saved',
+    });
+    await second.close();
+  });
+
   it('lets a fresh list win over the saved window', async () => {
     const path = await dataDirectory();
     const first = await boot(path, () => qwen);

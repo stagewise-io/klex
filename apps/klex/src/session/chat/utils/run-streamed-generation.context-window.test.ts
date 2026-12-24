@@ -345,6 +345,7 @@ describe('a request the provider cut without saying so (step 9)', () => {
     ['zero input tokens reported (O44)', 0],
     ['more input tokens than estimated (O45)', 20_000],
     ['a count close to the estimate', 9_000],
+    ['a count half the estimate, as JSON-heavy prompts measure live', 7_100],
   ])('is not a cut with %s', async (_name, reportedInputTokens) => {
     expect(
       await sendLong({ reportedInputTokens, silentlyTruncatesInput: true }),
@@ -359,5 +360,101 @@ describe('a request the provider cut without saying so (step 9)', () => {
         silentlyTruncatesInput: true,
       }),
     ).toBeUndefined();
+  });
+});
+
+function cutReplyModel(options: {
+  cacheRead: number | undefined;
+  toolCall?: boolean;
+}) {
+  const parts: LanguageModelV4StreamPart[] = [
+    ...(options.toolCall
+      ? [
+          {
+            type: 'tool-call' as const,
+            toolCallId: 'call-1',
+            toolName: 'send',
+            input: JSON.stringify({ text: 'hi' }),
+          },
+        ]
+      : [
+          { type: 'text-start' as const, id: 't' },
+          { type: 'text-delta' as const, id: 't', delta: 'ok' },
+          { type: 'text-end' as const, id: 't' },
+        ]),
+    {
+      type: 'finish',
+      finishReason: options.toolCall
+        ? { unified: 'tool-calls', raw: 'tool_calls' }
+        : { unified: 'stop', raw: 'stop' },
+      usage: {
+        inputTokens: {
+          total: 2_050,
+          noCache: 2_050,
+          cacheRead: options.cacheRead,
+          cacheWrite: undefined,
+        },
+        outputTokens: { total: 1, text: 1, reasoning: 0 },
+      },
+    },
+  ];
+  return new MockLanguageModelV4({
+    doStream: async () => ({
+      stream: new ReadableStream<LanguageModelV4StreamPart>({
+        start(controller) {
+          for (const part of parts) controller.enqueue(part);
+          controller.close();
+        },
+      }),
+    }),
+  });
+}
+
+async function sendCut(model: MockLanguageModelV4, tools = {}) {
+  return runStreamedGeneration({
+    model,
+    tools: tools as AgentTools,
+    modelMessages: [{ role: 'user', content: 'y'.repeat(13_500 * 4) }],
+    onUpdate: () => undefined,
+    abortSignal: new AbortController().signal,
+    logger,
+    modelContext: { providerType: 'test', providerId: 'test', modelId: 'm' },
+    sessionId: 'context-window-test',
+    compacted: false,
+    basePrompt: 'You are a test bot.',
+    contextSize: 200_000,
+    silentlyTruncatesInput: true,
+  } as Parameters<typeof runStreamedGeneration>[0]).then(
+    () => undefined,
+    (error: unknown) => error,
+  );
+}
+
+describe('self-review: when a low input count can be trusted (step 9)', () => {
+  it('does not call a reply cut when the provider does not say how much of the prompt it served from cache', async () => {
+    expect(
+      await sendCut(cutReplyModel({ cacheRead: undefined })),
+    ).toBeUndefined();
+  });
+
+  it('keeps a cut reply whose tool calls already ran, so they do not run again on a retry', async () => {
+    const tools = {
+      send: {
+        description: 'Send a message.',
+        inputSchema: jsonSchema({
+          type: 'object',
+          properties: { text: { type: 'string' } },
+        }),
+      },
+    };
+    expect(
+      await sendCut(cutReplyModel({ cacheRead: 0, toolCall: true }), tools),
+    ).toBeUndefined();
+  });
+
+  it('still calls a reply without tool calls cut when the cache count is reported', async () => {
+    expect(
+      isContextOverflowError(await sendCut(cutReplyModel({ cacheRead: 0 }))),
+    ).toBe(true);
   });
 });

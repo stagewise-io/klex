@@ -679,107 +679,68 @@ describe('Todos extension', () => {
     expect(sendMessage).not.toHaveBeenCalled();
   });
 
-  it('triggers the default session once on startup when todos are open', async () => {
+  it('stays silent on restart with open todos but keeps them available', async () => {
     const dataDirectory = mkdtempSync(join(tmpdir(), 'todos-ext-startup-'));
-    const seed = createMockDeps([], dataDirectory);
-    const seedExt = todosExt.create(seed.deps);
-    await callTool(seedExt, 'createTodo', {
-      description: 'Resume pending work',
+    const seedExt = todosExt.create(createMockDeps([], dataDirectory).deps);
+    await callTool(seedExt, 'createTodo', { description: 'No reminder' });
+    const { todos } = await callTool(seedExt, 'createTodo', {
+      description: 'Future reminder',
+      reminderTime: '2025-03-15T11:00:00Z',
     });
+    await seedExt.onClose?.();
 
-    const defaultSession = createMockDeps(
-      [],
-      dataDirectory,
-      DEFAULT_SESSION_ID,
+    const restartedList = createTodoList();
+    const restarted = createMockDeps([], dataDirectory, DEFAULT_SESSION_ID);
+    const ext = createTodosExt({ todoList: restartedList }).create(
+      restarted.deps,
     );
-    const defaultSessionExt = todosExt.create(defaultSession.deps);
-    await defaultSessionExt.onStart?.();
+    await ext.onStart?.();
+    await vi.advanceTimersByTimeAsync(59 * 60_000);
 
-    expect(defaultSession.sendMessage).toHaveBeenCalledWith(
+    expect(restarted.sendMessage).not.toHaveBeenCalled();
+    expect(await restartedList.list()).toEqual(todos);
+    expect((await latestTodosPart(ext))?.todos).toEqual(todos);
+  });
+
+  it('fires an overdue reminder once on restart', async () => {
+    const dataDirectory = mkdtempSync(join(tmpdir(), 'todos-ext-overdue-'));
+    const seedExt = todosExt.create(createMockDeps([], dataDirectory).deps);
+    await callTool(seedExt, 'createTodo', { description: 'No reminder' });
+    const overdue = await callTool(seedExt, 'createTodo', {
+      description: 'Missed while down',
+      reminderTime: '2025-03-15T11:00:00Z',
+    });
+    await seedExt.onClose?.();
+    vi.setSystemTime(new Date('2025-03-15T12:00:00Z'));
+
+    const restartedList = createTodoList();
+    const restarted = createMockDeps([], dataDirectory, DEFAULT_SESSION_ID);
+    const ext = createTodosExt({ todoList: restartedList }).create(
+      restarted.deps,
+    );
+    await ext.onStart?.();
+    await vi.waitFor(() =>
+      expect(restarted.sendMessage).toHaveBeenCalledTimes(1),
+    );
+    await vi.advanceTimersByTimeAsync(60_000);
+
+    const todos = (overdue.todos as Todo[]).map((todo) => ({
+      ...todo,
+      reminderTime: null,
+    }));
+    expect(restarted.sendMessage).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({
-        role: 'user',
         metadata: { replyOptional: true },
-        parts: [expect.objectContaining({ type: 'data-todos' })],
+        parts: [
+          expect.objectContaining({
+            type: 'data-todos',
+            data: { todos, reminderTodoId: overdue.id },
+          }),
+        ],
       }),
       SessionInboxUrgency.Default,
     );
-
-    const replacement = createMockDeps([], dataDirectory, DEFAULT_SESSION_ID);
-    const replacementExt = todosExt.create(replacement.deps);
-    await replacementExt.onStart?.();
-    expect(replacement.sendMessage).not.toHaveBeenCalled();
-  });
-
-  it.each([
-    {
-      name: 'the same list is still unanswered',
-      change: false,
-      answered: false,
-      sends: false,
-    },
-    {
-      name: 'the list changed since',
-      change: true,
-      answered: false,
-      sends: true,
-    },
-    {
-      name: 'the list was answered',
-      change: false,
-      answered: true,
-      sends: true,
-    },
-  ])(
-    'startup trigger when $name: sends $sends',
-    async ({ change, answered, sends }) => {
-      const dataDirectory = mkdtempSync(join(tmpdir(), 'todos-ext-repeat-'));
-      const seed = createMockDeps([], dataDirectory);
-      const seedExt = todosExt.create(seed.deps);
-      const created = await callTool(seedExt, 'createTodo', {
-        description: 'Resume pending work',
-      });
-      const pending = {
-        id: 'previous-trigger',
-        role: 'user',
-        parts: [{ type: 'data-todos', data: { todos: created.todos } }],
-      } as unknown as ExtendedUIMessage;
-      const context = {
-        id: 'context',
-        role: 'user',
-        metadata: { replyOptional: true },
-        parts: [{ type: 'text', text: 'context' }],
-      } as ExtendedUIMessage;
-      const reply = {
-        id: 'reply',
-        role: 'assistant',
-        parts: [{ type: 'text', text: 'ok' }],
-      } as ExtendedUIMessage;
-      if (change) {
-        await callTool(seedExt, 'createTodo', { description: 'New work' });
-      }
-
-      const session = createMockDeps(
-        answered ? [pending, context, reply] : [pending, context],
-        dataDirectory,
-        DEFAULT_SESSION_ID,
-      );
-      await todosExt.create(session.deps).onStart?.();
-      expect(session.sendMessage).toHaveBeenCalledTimes(sends ? 1 : 0);
-    },
-  );
-
-  it('does not trigger an ad-hoc session when persisted todos are open', async () => {
-    const dataDirectory = mkdtempSync(join(tmpdir(), 'todos-ext-adhoc-'));
-    const seed = createMockDeps([], dataDirectory);
-    const seedExt = todosExt.create(seed.deps);
-    await callTool(seedExt, 'createTodo', {
-      description: 'Resume pending work',
-    });
-
-    const adHoc = createMockDeps([], dataDirectory, 'ad-hoc-session');
-    const adHocExt = todosExt.create(adHoc.deps);
-    await adHocExt.onStart?.();
-    expect(adHoc.sendMessage).not.toHaveBeenCalled();
+    expect(await restartedList.list()).toEqual(todos);
   });
 
   it('shares persisted todos across session instances without inbox input', async () => {

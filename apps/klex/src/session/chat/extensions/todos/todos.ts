@@ -9,7 +9,6 @@ import {
   field,
   joinDataBlocks,
 } from '@/session/chat/utils/history-view';
-import { DEFAULT_SESSION_ID } from '@/session/types';
 
 import { SessionInboxUrgency } from '../../inbox';
 import type { ExtendedUIMessage } from '../../message-types';
@@ -187,49 +186,24 @@ class TodosExtension implements Extension {
   constructor(
     private readonly deps: ExtensionDeps,
     private readonly todoList: TodoListHub,
-    private readonly claimStartupTrigger: () => boolean,
   ) {}
 
+  /**
+   * Fires overdue reminders and arms future ones. Open todos alone never
+   * start a turn; the next turn sees them through its provisional context.
+   */
   async onStart(): Promise<void> {
     await this.todoList.start();
     if (this.closed) return;
     this.detachList = this.todoList.attach((todos) =>
       this.syncReminders(todos),
     );
-    const todos = [...this.todoList.getTodos()];
+    const todos = this.todoList.getTodos();
     this.syncReminders(todos);
-    if (
-      this.claimStartupTrigger() &&
-      todos.length > 0 &&
-      !this.endsWithUnansweredTodos(todos)
-    ) {
-      this.deps.inbox.sendMessage(
-        {
-          id: randomUUID(),
-          role: 'user',
-          metadata: { replyOptional: true },
-          parts: [createDataPart(TODOS_KEY, { todos })],
-        } as unknown as ExtendedUIMessage,
-        SessionInboxUrgency.Default,
-      );
-    }
     this.deps.logger.info(
       { pendingTodos: todos.length },
       'Todos extension started',
     );
-  }
-
-  /**
-   * Whether the user messages after the last assistant message already show
-   * this exact list, e.g. a startup trigger the model answered with silence.
-   */
-  private endsWithUnansweredTodos(todos: readonly Todo[]): boolean {
-    const history = this.deps.getHistory();
-    const lastReply = history.findLastIndex(
-      (message) => message.role !== 'user',
-    );
-    const pending = collectTodoParts(history.slice(lastReply + 1)).at(-1);
-    return pending !== undefined && todosEqual(pending.todos, todos);
   }
 
   async onClose(): Promise<void> {
@@ -611,28 +585,16 @@ export interface TodosExtOptions {
 class TodosExtensionFactory implements ExtensionFactory {
   readonly identifier = 'io.stagewise/todos';
   readonly displayName = 'Todos';
-  private readonly claimedStartupTriggers = new Set<string>();
 
   constructor(private readonly options: TodosExtOptions) {}
 
   create = (deps: ExtensionDeps): Extension => {
-    const dataDirectory = deps.getDataDir(true);
-    this.options.todoList.bind(dataDirectory);
-    const claimStartupTrigger = (): boolean => {
-      if (
-        deps.sessionId !== DEFAULT_SESSION_ID ||
-        this.claimedStartupTriggers.has(dataDirectory)
-      ) {
-        return false;
-      }
-      this.claimedStartupTriggers.add(dataDirectory);
-      return true;
-    };
-    return new TodosExtension(deps, this.options.todoList, claimStartupTrigger);
+    this.options.todoList.bind(deps.getDataDir(true));
+    return new TodosExtension(deps, this.options.todoList);
   };
 }
 
-/** Adds durable todo management and default-session startup task recovery. */
+/** Adds durable todo management with one-shot reminders. */
 export function createTodosExt(options: TodosExtOptions): ExtensionFactory {
   return new TodosExtensionFactory(options);
 }

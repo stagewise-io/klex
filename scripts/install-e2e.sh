@@ -142,7 +142,7 @@ write_manifest() {
       "archiveFileName": "klex-$1-$TARGET.tar.gz",
       "archiveSha256": "$mv_sha",
       "archiveSize": $mv_size,
-      "nodeVersion": "26.8.1",
+      "nodeVersion": "26.15.1",
       "notarized": false,
       "signed": false,
       "target": "$TARGET",

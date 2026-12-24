@@ -82,7 +82,7 @@ step. `main.ts` imports the module directly. Keep it that way.
 ## CI gate
 
 `.github/workflows/ci.yml` runs `test:exe` on `pull_request` for `ubuntu-latest` and
-`macos-latest`, pinned to Node `NODE_VERSION` (26.8.1). That job builds a real packaged
+`macos-latest`, pinned to Node `NODE_VERSION` (26.15.1). That job builds a real packaged
 executable — unsigned, since signing stays `optional` without `KLEX_RELEASE_CHANNEL`, so
 fork PRs need no secrets — and runs the smoke test, which includes `--verify-native`.
 Native breakage fails the PR instead of surfacing at release or nightly.

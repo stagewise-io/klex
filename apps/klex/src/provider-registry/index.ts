@@ -21,5 +21,9 @@ export {
   modelValidationInputSchema,
   modelValidationResultSchema,
 } from './model-validation';
+export {
+  PROVIDER_MODEL_WINDOWS_STORE_DEFINITION,
+  ProviderModelWindowStore,
+} from './model-window-store';
 export * from './provider-registry';
 export { builtInProviderDefinitions } from './providers';

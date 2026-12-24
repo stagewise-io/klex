@@ -55,7 +55,9 @@ import {
   builtInProviderDefinitions,
   createProviderRegistry,
   PROVIDER_CREDENTIALS_STORE_DEFINITION,
+  PROVIDER_MODEL_WINDOWS_STORE_DEFINITION,
   ProviderCredentialStore,
+  ProviderModelWindowStore,
 } from '@/provider-registry';
 import { KLEX_VERSION, resolveReleaseTarget } from '@/release';
 import { discoverManagedInstallation, UpdateManager } from '@/self-update';
@@ -633,6 +635,16 @@ class ApplicationModule implements Application {
       definitions: builtInProviderDefinitions,
       credentials: new ProviderCredentialStore(
         join(dataDirectory, PROVIDER_CREDENTIALS_STORE_DEFINITION.relativePath),
+      ),
+      modelWindows: new ProviderModelWindowStore(
+        join(
+          dataDirectory,
+          PROVIDER_MODEL_WINDOWS_STORE_DEFINITION.relativePath,
+        ),
+        logging.child({
+          name: 'provider-model-windows',
+          bindings: { module: 'provider-registry' },
+        }),
       ),
     });
     this.own(providerRegistry);

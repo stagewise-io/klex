@@ -48,6 +48,7 @@ import {
   type ModelValidationResult,
   modelValidationResult,
 } from './model-validation';
+import type { ProviderModelWindowStore } from './model-window-store';
 import { isGeminiVoiceId } from './providers/voice-catalogs';
 import { withRemoteInputMapping } from './remote-input';
 import { createVoiceOperations } from './voice-operations';
@@ -479,6 +480,7 @@ export interface ProviderRegistryDependencies {
   definitions: readonly ProviderDefinition[];
   config?: Config;
   credentials?: ProviderCredentialStore;
+  modelWindows?: ProviderModelWindowStore;
 }
 
 class ProviderRegistryModule implements ProviderRegistry {
@@ -510,6 +512,7 @@ class ProviderRegistryModule implements ProviderRegistry {
       definitions: readonly ProviderDefinition[];
       config?: Config;
       credentials?: ProviderCredentialStore;
+      modelWindows?: ProviderModelWindowStore;
     },
   ) {
     this.definitions = validateDefinitions(deps.definitions);
@@ -562,6 +565,7 @@ class ProviderRegistryModule implements ProviderRegistry {
   async start(): Promise<void> {
     if (this.started) return;
     await this.credentials.load();
+    await this.deps.modelWindows?.load();
     this.unsubscribe = this.deps.config?.subscribe(() => {
       this.voices.invalidate((id, signature) => {
         const instance = this.getInstance(id);
@@ -1670,17 +1674,36 @@ class ProviderRegistryModule implements ProviderRegistry {
   ): MetadataLayers {
     const definition = this.requireDefinition(instance.type);
     const user = instance.knownModels?.[modelId];
+    const saved = this.deps.modelWindows?.get(
+      this.endpointKey(instance),
+      modelId,
+    );
     return {
       catalog: withValidContextSize({
         modelId,
         ...definition.resolveModelMetadata?.(modelId, instance.settings),
       }),
+      saved: saved === undefined ? undefined : { modelId, contextSize: saved },
       discovered: withValidContextSize(discovered),
       user: user ? { modelId, ...user } : undefined,
       authoritative: withValidContextSize(
         authoritativeModel(definition, modelId, instance.settings),
       ),
     };
+  }
+
+  /**
+   * Names the endpoint a window was learned from, the same across restarts:
+   * provider type, id and every non-secret setting. A new API key keeps the
+   * windows; a new base URL, region or resource does not.
+   */
+  private endpointKey(instance: ProviderInstance): string {
+    const endpoint = Object.entries(instance.settings)
+      .filter(([key]) => !isProviderSecretSetting(instance.type, key))
+      .sort(([left], [right]) => left.localeCompare(right));
+    return createHash('sha256')
+      .update(JSON.stringify([instance.type, instance.id, endpoint]))
+      .digest('hex');
   }
 
   private cachedModel(
@@ -1769,6 +1792,11 @@ class ProviderRegistryModule implements ProviderRegistry {
           models: result.value,
           fetchedAt: Date.now(),
         });
+        void this.deps.modelWindows?.record(
+          this.endpointKey(instance),
+          instance.type,
+          result.value,
+        );
         while (this.modelCache.size > 128) {
           const oldest = this.modelCache.keys().next().value;
           if (oldest === undefined) break;
@@ -1972,6 +2000,7 @@ interface ModelListSnapshot {
 
 interface MetadataLayers {
   catalog: ProviderModel | undefined;
+  saved: ProviderModel | undefined;
   discovered: ProviderModel | undefined;
   user: ProviderModel | undefined;
   authoritative: ProviderModel | undefined;
@@ -1983,6 +2012,7 @@ function mergeMetadataLayers(
 ): ProviderModel | undefined {
   return mergeProviderModels(
     layers.catalog,
+    layers.saved,
     layers.discovered,
     layers.user,
     layers.authoritative,
@@ -1994,6 +2024,7 @@ const CONTEXT_SIZE_SOURCES = [
   ['authoritative', 'catalog'],
   ['user', 'user'],
   ['discovered', 'discovered'],
+  ['saved', 'saved'],
   ['catalog', 'catalog'],
 ] as const satisfies readonly (readonly [
   keyof MetadataLayers,
@@ -2175,5 +2206,6 @@ export function createProviderRegistry(
     definitions: deps.definitions,
     ...(deps.config && { config: deps.config }),
     ...(deps.credentials && { credentials: deps.credentials }),
+    ...(deps.modelWindows && { modelWindows: deps.modelWindows }),
   });
 }

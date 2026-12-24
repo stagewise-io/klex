@@ -1,4 +1,10 @@
-import { copyFileSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
 
@@ -14,6 +20,8 @@ export interface SeaWorkspace {
   readonly directory: string;
   readonly configPath: string;
   readonly blobPath: string;
+  /** Prepared Node runtime that Linux builds inject into. */
+  readonly runtimePath: string;
 }
 
 export interface CreateSeaExecutableOptions {
@@ -24,6 +32,12 @@ export interface CreateSeaExecutableOptions {
 }
 
 export function createSeaExecutable(options: CreateSeaExecutableOptions): void {
+  if (options.config.platform === 'linux') {
+    copyNodeRuntime(options.config);
+    options.prepareRuntime();
+    buildSeaExecutable(options.config, options.workspace, options.runner);
+    return;
+  }
   generateSeaBlob(options.workspace, options.runner);
   copyNodeRuntime(options.config);
   options.prepareRuntime();
@@ -36,12 +50,15 @@ export function createSeaWorkspace(
 ): SeaWorkspace {
   const configPath = join(directory, 'sea-config.json');
   const blobPath = join(directory, 'sea-prep.blob');
+  const runtimePath = join(directory, 'node-runtime');
   const assets = Object.fromEntries(
     config.assets.map((asset) => [asset.name, asset.path]),
   );
   const seaConfig = {
     main: config.entry,
-    output: blobPath,
+    ...(config.platform === 'linux'
+      ? { output: config.outputPath, executable: runtimePath }
+      : { output: blobPath }),
     disableExperimentalSEAWarning: true,
     mainFormat: config.mainFormat,
     useCodeCache: config.useCodeCache,
@@ -49,7 +66,7 @@ export function createSeaWorkspace(
   };
   mkdirSync(directory, { recursive: true });
   writeFileSync(configPath, `${JSON.stringify(seaConfig, undefined, 2)}\n`);
-  return { directory, configPath, blobPath };
+  return { directory, configPath, blobPath, runtimePath };
 }
 
 export function generateSeaBlob(
@@ -68,6 +85,24 @@ export function generateSeaBlob(
 export function copyNodeRuntime(config: NormalizedAppPackagerConfig): void {
   mkdirSync(config.outputDirectory, { recursive: true });
   copyFileSync(process.execPath, config.outputPath);
+}
+
+/**
+ * Postject corrupts the .gnu.hash table of Linux executables. On arm64 the
+ * result cannot resolve its own napi_* symbols, so no native addon loads
+ * (https://github.com/nodejs/node/issues/61483). Node's own builder keeps it.
+ */
+export function buildSeaExecutable(
+  config: NormalizedAppPackagerConfig,
+  workspace: SeaWorkspace,
+  runner: CommandRunner,
+): void {
+  copyFileSync(config.outputPath, workspace.runtimePath);
+  rmSync(config.outputPath);
+  runner.run(process.execPath, ['--build-sea', workspace.configPath]);
+  if (!existsSync(config.outputPath)) {
+    throw new Error(`Node did not build the executable: ${config.outputPath}`);
+  }
 }
 
 export function injectSeaBlob(

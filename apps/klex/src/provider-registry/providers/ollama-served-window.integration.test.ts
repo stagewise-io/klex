@@ -384,6 +384,7 @@ describe('Ollama served window (step 7)', () => {
     expect(resolved.maxContextSize).toBe(131_072);
     expect(resolved.contextSizeRemediation).toMatch(/OLLAMA_CONTEXT_LENGTH/);
     expect(resolved.contextSizeRemediation).toMatch(/num_ctx/);
+    expect(resolved).toMatchObject({ silentlyTruncatesInput: true });
   });
 
   it('lets a served window cap a larger typed-in window, and keeps a smaller one', async () => {

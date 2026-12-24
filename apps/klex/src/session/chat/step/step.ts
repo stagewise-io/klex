@@ -332,9 +332,9 @@ class StepModule implements Step {
         let model: LanguageModel;
         let resolvedModel: ResolvedModel;
         let providerOptions: Record<string, JSONObject> | undefined;
-        let windowAdvice: Pick<
+        let providerWindow: Pick<
           ResolvedModelConfig,
-          'maxContextSize' | 'contextSizeRemediation'
+          'maxContextSize' | 'contextSizeRemediation' | 'silentlyTruncatesInput'
         > = {};
         let effortReasoning: LanguageModelV4CallOptions['reasoning'];
         let appliedEffort: EffortIntent | undefined;
@@ -383,12 +383,15 @@ class StepModule implements Step {
             );
             const resolved = this.deps.modelResolver.resolveModel(entry);
             const info = this.deps.modelResolver.resolveModelInfo(entry);
-            windowAdvice = {
+            providerWindow = {
               ...(resolved.maxContextSize !== undefined && {
                 maxContextSize: resolved.maxContextSize,
               }),
               ...(resolved.contextSizeRemediation !== undefined && {
                 contextSizeRemediation: resolved.contextSizeRemediation,
+              }),
+              ...(resolved.silentlyTruncatesInput && {
+                silentlyTruncatesInput: true,
               }),
             };
             providerOptions = resolved.providerOptions as
@@ -808,7 +811,7 @@ class StepModule implements Step {
             extensionSystemPromptParts,
             basePrompt: this.deps.basePrompt,
             contextSize: resolvedModel.contextSize,
-            ...windowAdvice,
+            ...providerWindow,
             fallbackManager: this.deps.fallbackManager,
             turnInitialFallbackIndex: this.deps.turnInitialFallbackIndex,
             compacted,

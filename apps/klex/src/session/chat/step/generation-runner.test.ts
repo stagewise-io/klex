@@ -465,6 +465,7 @@ describe('GenerationRunner — success', () => {
       contextSize: 4_096,
       maxContextSize: 131_072,
       contextSizeRemediation: 'Raise the window.',
+      silentlyTruncatesInput: true,
     });
     await new GenerationRunner(deps).run();
     expect(
@@ -473,6 +474,7 @@ describe('GenerationRunner — success', () => {
       contextSize: 4_096,
       maxContextSize: 131_072,
       contextSizeRemediation: 'Raise the window.',
+      silentlyTruncatesInput: true,
     });
   });
 

@@ -331,6 +331,11 @@ export interface ProviderDefinition {
    */
   contextSizeRemediation?: string;
   /**
+   * The server cuts a prompt longer than its window instead of rejecting
+   * it, and reports only the tokens it kept.
+   */
+  silentlyTruncatesInput?: boolean;
+  /**
    * Reviewed reasoning controls for a model on an endpoint with a custom
    * `baseUrl`, which otherwise needs its own capability evidence.
    */
@@ -1747,9 +1752,8 @@ class ProviderRegistryModule implements ProviderRegistry {
       contextSize = served.contextSize;
       contextSizeSource = 'served';
     }
-    const { contextSizeRemediation } = this.requireDefinition(
-      instance.value.type,
-    );
+    const { contextSizeRemediation, silentlyTruncatesInput } =
+      this.requireDefinition(instance.value.type);
     if (contextSizeSource === 'default')
       this.warnGuessedContextSize(reference, base.contextSize);
     return {
@@ -1762,6 +1766,7 @@ class ProviderRegistryModule implements ProviderRegistry {
         maxContextSize: served.maxContextSize,
       }),
       ...(contextSizeRemediation !== undefined && { contextSizeRemediation }),
+      ...(silentlyTruncatesInput && { silentlyTruncatesInput }),
       capabilities: metadata?.capabilities ?? base.capabilities,
       inputCapabilities:
         metadata?.capabilities?.input ?? base.inputCapabilities,

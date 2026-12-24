@@ -1825,6 +1825,7 @@ describe('Step — providerOptions flow', () => {
         providerOptions: undefined,
         maxContextSize: 131_072,
         contextSizeRemediation: 'Raise the window.',
+        silentlyTruncatesInput: true,
       })),
       resolveModelInfo: vi.fn(() => ({
         displayName: 'Test',
@@ -1839,6 +1840,7 @@ describe('Step — providerOptions flow', () => {
       contextSize: 4_096,
       maxContextSize: 131_072,
       contextSizeRemediation: 'Raise the window.',
+      silentlyTruncatesInput: true,
     });
   });
 

@@ -54,6 +54,8 @@ export interface ResolvedModelConfig {
   maxContextSize?: number;
   /** The provider's advice for giving the model a bigger window. */
   contextSizeRemediation?: string;
+  /** The provider cuts a prompt longer than its window without an error. */
+  silentlyTruncatesInput?: boolean;
   displayName?: string;
   capabilities: ModelCapabilities;
   inputCapabilities: ModelInputCapabilities;

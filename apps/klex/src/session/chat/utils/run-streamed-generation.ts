@@ -92,6 +92,11 @@ export interface RunStreamedGenerationParams {
   maxContextSize?: number;
   /** The provider's advice for giving the model a bigger window. */
   contextSizeRemediation?: string;
+  /**
+   * The provider cuts a prompt longer than its window without an error, so
+   * a reply that counted far fewer input tokens than were sent is a cut.
+   */
+  silentlyTruncatesInput?: boolean;
 }
 
 /**
@@ -161,6 +166,28 @@ function assertFixedPartFits(
           .join(' ');
   throw contextOverflow(
     `Request not sent: the system prompt and tools alone need about ${fixedTokens} tokens, which leaves too little of the model's ${contextSize}-token window for the conversation. Compaction cannot make them smaller. ${advice}`,
+  );
+}
+
+/**
+ * A provider that cuts silently reports only the tokens it kept. Klex's
+ * estimate runs above the real count (about 13,500 for Ollama's 10,358),
+ * so only a reply that counted at most half of the text sent, and at least
+ * 1,000 tokens fewer, is taken as cut. The reply's tool calls may already
+ * have run: tools are dispatched while the reply streams.
+ */
+function assertNotSilentlyTruncated(
+  sentTextTokens: number,
+  reportedInputTokens: number | undefined,
+): void {
+  if (reportedInputTokens === undefined || !(reportedInputTokens > 0)) return;
+  if (
+    sentTextTokens < reportedInputTokens * 2 ||
+    sentTextTokens - reportedInputTokens < 1_000
+  )
+    return;
+  throw contextOverflow(
+    `Input was cut by the provider: it counted ${reportedInputTokens} input tokens, but about ${sentTextTokens} were sent.`,
   );
 }
 
@@ -249,10 +276,10 @@ export async function runStreamedGeneration(
     params.basePrompt,
     params.extensionSystemPromptParts ?? [],
   );
+  const fixedTokens =
+    Math.ceil(instructions.length / 4) +
+    (await estimateToolTokens(params.tools));
   if (params.contextSize !== undefined) {
-    const fixedTokens =
-      Math.ceil(instructions.length / 4) +
-      (await estimateToolTokens(params.tools));
     assertFixedPartFits(fixedTokens, {
       ...params,
       contextSize: params.contextSize,
@@ -373,6 +400,12 @@ export async function runStreamedGeneration(
     // Not awaited: a stalled stream may never settle its return().
     if (!iteratorDone) void Promise.resolve(iterator.return?.()).catch(noop);
   }
+
+  if (params.silentlyTruncatesInput)
+    assertNotSilentlyTruncated(
+      guard.estimatedTextTokens + fixedTokens,
+      usage.inputTokens,
+    );
 
   // UI stream conversion may consume an error chunk without throwing. Preserve
   // the provider failure instead of misclassifying it as an empty response.

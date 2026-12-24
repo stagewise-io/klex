@@ -30,6 +30,8 @@ export interface OutgoingRequestGuard {
   repairedToolCallIds: string[];
   /** Rough input token estimate; media counts as a fixed allowance. */
   estimatedTokens: number;
+  /** The same estimate for the text alone, without the media allowance. */
+  estimatedTextTokens: number;
 }
 
 type Part = Record<string, unknown>;
@@ -78,6 +80,7 @@ export function guardOutgoingMessages(
     repairedToolCallIds,
     estimatedTokens:
       Math.ceil(state.chars / CHARS_PER_TOKEN) + state.media * MEDIA_TOKENS,
+    estimatedTextTokens: Math.ceil(state.chars / CHARS_PER_TOKEN),
   };
 }
 

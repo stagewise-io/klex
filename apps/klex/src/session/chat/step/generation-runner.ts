@@ -105,6 +105,8 @@ export interface GenerationRunnerDependencies {
   maxContextSize?: number;
   /** The provider's advice for giving the model a bigger window. */
   contextSizeRemediation?: string;
+  /** The provider cuts a too-long prompt without an error. */
+  silentlyTruncatesInput?: boolean;
 }
 
 /** Outcome of a single generation attempt inside the retry loop. */
@@ -277,6 +279,9 @@ export class GenerationRunner {
           }),
           ...(this.deps.contextSizeRemediation !== undefined && {
             contextSizeRemediation: this.deps.contextSizeRemediation,
+          }),
+          ...(this.deps.silentlyTruncatesInput && {
+            silentlyTruncatesInput: true,
           }),
           ...(this.deps.providerOptions !== undefined && {
             providerOptions: this.deps.providerOptions,

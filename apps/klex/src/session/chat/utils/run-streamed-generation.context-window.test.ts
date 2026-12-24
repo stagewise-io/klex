@@ -267,3 +267,97 @@ describe('fixed part too big for the window (step 8)', () => {
     expect((sent.error as Error).message).toMatch(/system prompt and tools/);
   });
 });
+
+async function sendLong(options: {
+  reportedInputTokens: number | undefined;
+  silentlyTruncatesInput?: boolean;
+  promptTokens?: number;
+}) {
+  const model = replyModel(options.reportedInputTokens ?? 0);
+  if (options.reportedInputTokens === undefined)
+    model.doStream = async () => ({
+      stream: new ReadableStream<LanguageModelV4StreamPart>({
+        start(controller) {
+          controller.enqueue({ type: 'text-start', id: 't' });
+          controller.enqueue({ type: 'text-delta', id: 't', delta: 'ok' });
+          controller.enqueue({ type: 'text-end', id: 't' });
+          controller.enqueue({
+            type: 'finish',
+            finishReason: { unified: 'stop', raw: 'stop' },
+            usage: {
+              inputTokens: {
+                total: undefined,
+                noCache: undefined,
+                cacheRead: undefined,
+                cacheWrite: undefined,
+              },
+              outputTokens: { total: 1, text: 1, reasoning: 0 },
+            },
+          });
+          controller.close();
+        },
+      }),
+    });
+  const outcome = await runStreamedGeneration({
+    model,
+    tools: {} as AgentTools,
+    modelMessages: [
+      {
+        role: 'user',
+        content: 'y'.repeat((options.promptTokens ?? 13_500) * 4),
+      },
+    ],
+    onUpdate: () => undefined,
+    abortSignal: new AbortController().signal,
+    logger,
+    modelContext: { providerType: 'test', providerId: 'test', modelId: 'm' },
+    sessionId: 'context-window-test',
+    compacted: false,
+    basePrompt: 'You are a test bot.',
+    contextSize: 200_000,
+    ...(options.silentlyTruncatesInput !== undefined && {
+      silentlyTruncatesInput: options.silentlyTruncatesInput,
+    }),
+  } as Parameters<typeof runStreamedGeneration>[0]).then(
+    () => undefined,
+    (error: unknown) => error,
+  );
+  return outcome;
+}
+
+describe('a request the provider cut without saying so (step 9)', () => {
+  it('is a context overflow, not a success, for a provider that cuts silently (T8)', async () => {
+    const error = await sendLong({
+      reportedInputTokens: 2_050,
+      silentlyTruncatesInput: true,
+    });
+
+    expect(isContextOverflowError(error)).toBe(true);
+    expect((error as Error).message).toMatch(/2050/);
+  });
+
+  it('is left alone for a provider that reports overflows itself', async () => {
+    expect(await sendLong({ reportedInputTokens: 2_050 })).toBeUndefined();
+  });
+
+  it.each([
+    ['no input tokens reported (O44)', undefined],
+    ['zero input tokens reported (O44)', 0],
+    ['more input tokens than estimated (O45)', 20_000],
+    ['a count close to the estimate', 9_000],
+  ])('is not a cut with %s', async (_name, reportedInputTokens) => {
+    expect(
+      await sendLong({ reportedInputTokens, silentlyTruncatesInput: true }),
+    ).toBeUndefined();
+  });
+
+  it('does not call a small request cut when the gap is under 1,000 tokens', async () => {
+    expect(
+      await sendLong({
+        reportedInputTokens: 50,
+        promptTokens: 100,
+        silentlyTruncatesInput: true,
+      }),
+    ).toBeUndefined();
+  });
+});

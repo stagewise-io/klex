@@ -14,7 +14,7 @@ if (!image) throw new Error('Usage: node smoke-health.mjs <image>');
 const name = `klex-health-${process.pid}-${Date.now()}`;
 const volume = `${name}-data`;
 const client = `${name}-client`;
-const nodeImage = 'node:26.8.1-bookworm';
+const nodeImage = 'node:26.15.1-bookworm';
 const modelId = 'smoke-model';
 const timeoutMs = 60_000;
 let heldResponse;

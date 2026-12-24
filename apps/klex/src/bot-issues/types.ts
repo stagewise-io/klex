@@ -17,6 +17,7 @@ export const BOT_ISSUE_KINDS = [
   'soul_failed',
   'process_crashed',
   'unhandled_rejection',
+  'model_window_unknown',
 ] as const;
 export type BotIssueKind = (typeof BOT_ISSUE_KINDS)[number];
 
@@ -32,6 +33,7 @@ export const BOT_ISSUE_COMPONENTS = [
   'soul',
   'process',
   'startup',
+  'provider-registry',
 ] as const;
 export type BotIssueComponent = (typeof BOT_ISSUE_COMPONENTS)[number];
 

@@ -632,6 +632,7 @@ class ApplicationModule implements Application {
     const providerRegistry = createProviderRegistry({
       logging,
       config,
+      issues: botIssues,
       definitions: builtInProviderDefinitions,
       credentials: new ProviderCredentialStore(
         join(dataDirectory, PROVIDER_CREDENTIALS_STORE_DEFINITION.relativePath),

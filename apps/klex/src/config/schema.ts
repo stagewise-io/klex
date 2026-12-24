@@ -777,7 +777,7 @@ const effortConfigSchema = z
     'Effort floor must not exceed ceiling',
   );
 
-/** Live application config, persisted schema version 19. */
+/** Live application config, persisted schema version 20. */
 const klexConfigSchema = z.object({
   allowAutonomousMcpServers: z.boolean().default(true),
   /** Keeps platform-admin diagnostics reads off; Klex Cloud cannot override it. */
@@ -804,6 +804,11 @@ const klexConfigSchema = z.object({
   sessionHistory: sessionHistoryConfigSchema.optional(),
   instinct: instinctConfigSchema.prefault({}),
   effort: effortConfigSchema.optional(),
+  /**
+   * Window, in tokens, assumed for a model no source reports one for.
+   * Absent means 200,000; a known window always wins.
+   */
+  defaultContextSize: z.number().int().min(16_384).max(10_000_000).optional(),
 });
 
 type KlexConfig = z.infer<typeof klexConfigSchema>;

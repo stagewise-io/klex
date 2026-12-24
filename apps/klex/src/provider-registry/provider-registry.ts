@@ -9,6 +9,7 @@ import { z } from 'zod';
 
 import type { ModuleLogger, RootLogger } from '@stagewise/logger';
 
+import type { BotIssueReporter } from '@/bot-issues';
 import {
   type Config,
   type ContextSizeSource,
@@ -519,6 +520,7 @@ export interface ProviderRegistryDependencies {
   config?: Config;
   credentials?: ProviderCredentialStore;
   modelWindows?: ProviderModelWindowStore;
+  issues?: BotIssueReporter;
 }
 
 class ProviderRegistryModule implements ProviderRegistry {
@@ -542,7 +544,8 @@ class ProviderRegistryModule implements ProviderRegistry {
   >();
   private mutationQueue: Promise<void> = Promise.resolve();
   private readonly signatureSalt = randomBytes(32);
-  private readonly warnedGuessedContextSize = new Set<string>();
+  /** Bot-issue scopes of models whose window is currently a guess. */
+  private readonly guessedWindows = new Set<string>();
   private readonly servedWindows = new Map<
     string,
     ModelListSnapshot & {
@@ -564,6 +567,7 @@ class ProviderRegistryModule implements ProviderRegistry {
       config?: Config;
       credentials?: ProviderCredentialStore;
       modelWindows?: ProviderModelWindowStore;
+      issues?: BotIssueReporter;
     },
   ) {
     this.definitions = validateDefinitions(deps.definitions);
@@ -1755,7 +1759,8 @@ class ProviderRegistryModule implements ProviderRegistry {
     const { contextSizeRemediation, silentlyTruncatesInput } =
       this.requireDefinition(instance.value.type);
     if (contextSizeSource === 'default')
-      this.warnGuessedContextSize(reference, base.contextSize);
+      this.reportGuessedContextSize(reference, base.contextSize);
+    else this.resolveGuessedContextSize(reference);
     return {
       ...base,
       ...(metadata?.kind && { kind: metadata.kind }),
@@ -1843,21 +1848,40 @@ class ProviderRegistryModule implements ProviderRegistry {
       : undefined;
   }
 
-  private warnGuessedContextSize(
+  /**
+   * Tells the bot owner, once per model, that its window is a guess: in the
+   * log and as a bot issue. Chat users never see it.
+   */
+  private reportGuessedContextSize(
     reference: ModelSelectionEntry,
     contextSize: number,
   ): void {
-    const key = `${reference.providerId}\u0000${reference.modelId}`;
-    if (this.warnedGuessedContextSize.has(key)) return;
-    this.warnedGuessedContextSize.add(key);
+    const scope = guessedWindowScope(reference);
+    if (this.guessedWindows.has(scope)) return;
+    this.guessedWindows.add(scope);
+    const context = {
+      providerId: reference.providerId,
+      modelId: reference.modelId,
+      contextSize,
+    };
     this.deps.logger.warn(
-      {
-        providerId: reference.providerId,
-        modelId: reference.modelId,
-        contextSize,
-      },
+      context,
       `Context window of '${reference.modelId}' is unknown; using a guess of ${contextSize} tokens`,
     );
+    this.deps.issues?.report({
+      kind: 'model_window_unknown',
+      severity: 'degraded',
+      component: 'provider-registry',
+      scope,
+      detail: `Klex does not know the context window of '${reference.modelId}' on provider '${reference.providerId}' and uses a guess of ${contextSize} tokens. If the real window is smaller, set contextSize on the model, or set defaultContextSize for this bot.`,
+      context,
+    });
+  }
+
+  private resolveGuessedContextSize(reference: ModelSelectionEntry): void {
+    const scope = guessedWindowScope(reference);
+    if (!this.guessedWindows.delete(scope)) return;
+    this.deps.issues?.resolve(scope);
   }
 
   /** Resolve metadata against the caller's provider snapshot, including cache freshness. */
@@ -2204,6 +2228,10 @@ const SERVED_WINDOW_TTL_MS = 15_000;
  */
 const SERVED_WINDOW_TIMEOUT_MS = 120_000;
 
+function guessedWindowScope(reference: ModelSelectionEntry): string {
+  return `model-window:${reference.providerId}/${reference.modelId}`;
+}
+
 function servedWindowKey(providerId: string, modelId: string): string {
   return `${providerId}\u0000${modelId}`;
 }
@@ -2423,5 +2451,6 @@ export function createProviderRegistry(
     ...(deps.config && { config: deps.config }),
     ...(deps.credentials && { credentials: deps.credentials }),
     ...(deps.modelWindows && { modelWindows: deps.modelWindows }),
+    ...(deps.issues && { issues: deps.issues }),
   });
 }

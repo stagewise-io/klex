@@ -366,7 +366,10 @@ class ConfigModule implements Config {
       modelId: entry.modelId,
       ...(definition?.kind && { kind: definition.kind }),
       settings: provider.settings,
-      contextSize: definition?.contextSize ?? DEFAULT_CONTEXT_SIZE,
+      contextSize:
+        definition?.contextSize ??
+        config.defaultContextSize ??
+        DEFAULT_CONTEXT_SIZE,
       contextSizeSource:
         definition?.contextSize === undefined ? 'default' : 'user',
       ...(definition?.displayName && { displayName: definition.displayName }),

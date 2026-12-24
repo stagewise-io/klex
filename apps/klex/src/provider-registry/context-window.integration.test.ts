@@ -640,3 +640,47 @@ describe('selected models learn their windows by themselves (step 5)', () => {
     expect(calls).toBe(0);
   });
 });
+
+describe('the guess is shown to the bot owner (step 11, A)', () => {
+  it('raises one bot issue per guessed model and resolves it once the window is learned', async () => {
+    let listed: Discovered = [];
+    const definition = fakeDefinition({ discovered: () => listed });
+    const { logging } = captureLogging();
+    const config = createConfig({
+      logging,
+      dataDirectory: await createDataDirectory(logging),
+      env: {},
+    });
+    await config.start();
+    const issues = { report: vi.fn(), resolve: vi.fn() };
+    const registry = createProviderRegistry({
+      logging,
+      config,
+      definitions: [definition],
+      issues,
+    } as Parameters<typeof createProviderRegistry>[0]);
+    await registry.start();
+    registries.push(registry);
+    await addProvider(registry, 'router');
+
+    registry.resolveModel(ref('router', 'qwen/qwen3-14b'));
+    registry.resolveModel(ref('router', 'qwen/qwen3-14b'));
+    expect(issues.report).toHaveBeenCalledTimes(1);
+    expect(issues.report.mock.calls[0]?.[0]).toMatchObject({
+      kind: 'model_window_unknown',
+      severity: 'degraded',
+      scope: 'model-window:router/qwen/qwen3-14b',
+      context: { providerId: 'router', modelId: 'qwen/qwen3-14b' },
+    });
+    expect(issues.report.mock.calls[0]?.[0].detail).toMatch(
+      /guess of 200000 tokens.*defaultContextSize/,
+    );
+
+    listed = [{ modelId: 'qwen/qwen3-14b', contextSize: 40_960 }];
+    await registry.listModels('router', true);
+    registry.resolveModel(ref('router', 'qwen/qwen3-14b'));
+    expect(issues.resolve).toHaveBeenCalledWith(
+      'model-window:router/qwen/qwen3-14b',
+    );
+  });
+});

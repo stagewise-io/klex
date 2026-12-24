@@ -326,6 +326,11 @@ export interface ProviderDefinition {
     signal: AbortSignal,
   ): Promise<ServedContextSize | undefined>;
   /**
+   * How the bot owner gives this provider's models a bigger window, shown
+   * when Klex's system prompt and tools do not fit the window it has.
+   */
+  contextSizeRemediation?: string;
+  /**
    * Reviewed reasoning controls for a model on an endpoint with a custom
    * `baseUrl`, which otherwise needs its own capability evidence.
    */
@@ -535,7 +540,11 @@ class ProviderRegistryModule implements ProviderRegistry {
   private readonly warnedGuessedContextSize = new Set<string>();
   private readonly servedWindows = new Map<
     string,
-    ModelListSnapshot & { contextSize: number | undefined; checkedAt: number }
+    ModelListSnapshot & {
+      contextSize: number | undefined;
+      maxContextSize?: number;
+      checkedAt: number;
+    }
   >();
   private readonly pendingServedWindows = new Map<string, Promise<void>>();
   private readonly learnAttempted = new Map<
@@ -1730,14 +1739,17 @@ class ProviderRegistryModule implements ProviderRegistry {
     let contextSize = metadata?.contextSize ?? base.contextSize;
     let contextSizeSource =
       contextSizeSourceOf(layers) ?? base.contextSizeSource;
-    const served = this.servedContextSize(instance.value, reference.modelId);
+    const served = this.servedWindow(instance.value, reference.modelId);
     if (
-      served !== undefined &&
-      (contextSizeSource === 'default' || served < contextSize)
+      served?.contextSize !== undefined &&
+      (contextSizeSource === 'default' || served.contextSize < contextSize)
     ) {
-      contextSize = served;
+      contextSize = served.contextSize;
       contextSizeSource = 'served';
     }
+    const { contextSizeRemediation } = this.requireDefinition(
+      instance.value.type,
+    );
     if (contextSizeSource === 'default')
       this.warnGuessedContextSize(reference, base.contextSize);
     return {
@@ -1746,6 +1758,10 @@ class ProviderRegistryModule implements ProviderRegistry {
       ...(metadata?.displayName && { displayName: metadata.displayName }),
       contextSize,
       contextSizeSource,
+      ...(served?.maxContextSize !== undefined && {
+        maxContextSize: served.maxContextSize,
+      }),
+      ...(contextSizeRemediation !== undefined && { contextSizeRemediation }),
       capabilities: metadata?.capabilities ?? base.capabilities,
       inputCapabilities:
         metadata?.capabilities?.input ?? base.inputCapabilities,
@@ -1788,10 +1804,15 @@ class ProviderRegistryModule implements ProviderRegistry {
       },
       { timeoutMs: SERVED_WINDOW_TIMEOUT_MS },
     ).then((result) => {
-      const contextSize = result.ok ? result.value?.contextSize : undefined;
+      const served = result.ok ? result.value : undefined;
       this.servedWindows.set(key, {
         ...snapshot,
-        contextSize: isValidContextSize(contextSize) ? contextSize : undefined,
+        contextSize: isValidContextSize(served?.contextSize)
+          ? served.contextSize
+          : undefined,
+        ...(isValidContextSize(served?.maxContextSize) && {
+          maxContextSize: served.maxContextSize,
+        }),
         checkedAt: Date.now(),
       });
     });
@@ -1804,16 +1825,16 @@ class ProviderRegistryModule implements ProviderRegistry {
   }
 
   /** The served window last read for this provider snapshot, if any. */
-  private servedContextSize(
+  private servedWindow(
     instance: ProviderInstance,
     modelId: string,
-  ): number | undefined {
+  ): Partial<ServedContextSize> | undefined {
     const served = this.servedWindows.get(
       servedWindowKey(instance.id, modelId),
     );
     return served?.type === instance.type &&
       served.signature === this.settingsSignature(instance.settings)
-      ? served.contextSize
+      ? served
       : undefined;
   }
 

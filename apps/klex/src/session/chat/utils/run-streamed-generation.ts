@@ -88,6 +88,10 @@ export interface RunStreamedGenerationParams {
    * it is not sent; it fails locally like a provider context overflow.
    */
   contextSize?: number;
+  /** The model's own maximum window, when the provider reports it. */
+  maxContextSize?: number;
+  /** The provider's advice for giving the model a bigger window. */
+  contextSizeRemediation?: string;
 }
 
 /**
@@ -95,6 +99,20 @@ export interface RunStreamedGenerationParams {
  * estimate is rough, so only a request that clearly cannot fit is refused.
  */
 const CONTEXT_ESTIMATE_MARGIN = 1.2;
+/** Window left for the conversation once the system prompt and tools fit. */
+const MIN_MESSAGE_ROOM = 2_048;
+const MIN_SUGGESTED_CONTEXT_SIZE = 16_384;
+
+function contextOverflow(message: string): APICallError {
+  return new APICallError({
+    message,
+    url: 'klex://context-preflight',
+    requestBodyValues: {},
+    statusCode: 400,
+    isRetryable: false,
+    data: { error: { code: 'context_length_exceeded' } },
+  });
+}
 
 /**
  * Fails with a context-overflow error, without contacting the provider,
@@ -107,14 +125,43 @@ function assertFitsContext(estimatedTokens: number, contextSize: number): void {
     estimatedTokens <= contextSize * CONTEXT_ESTIMATE_MARGIN
   )
     return;
-  throw new APICallError({
-    message: `Request not sent: its input (about ${estimatedTokens} tokens) exceeds the model's maximum context length of ${contextSize} tokens.`,
-    url: 'klex://context-preflight',
-    requestBodyValues: {},
-    statusCode: 400,
-    isRetryable: false,
-    data: { error: { code: 'context_length_exceeded' } },
-  });
+  throw contextOverflow(
+    `Request not sent: its input (about ${estimatedTokens} tokens) exceeds the model's maximum context length of ${contextSize} tokens.`,
+  );
+}
+
+/**
+ * Compaction shrinks the conversation, never the system prompt or the
+ * tools. When those alone leave no room in the window, no compaction can
+ * help, so the error says which window the model needs instead.
+ */
+function assertFixedPartFits(
+  fixedTokens: number,
+  params: Pick<
+    RunStreamedGenerationParams,
+    'maxContextSize' | 'contextSizeRemediation'
+  > & { contextSize: number },
+): void {
+  const { contextSize } = params;
+  if (
+    !(contextSize > 0) ||
+    fixedTokens + MIN_MESSAGE_ROOM <= contextSize * CONTEXT_ESTIMATE_MARGIN
+  )
+    return;
+  let needed = MIN_SUGGESTED_CONTEXT_SIZE;
+  while (needed < fixedTokens * 2) needed *= 2;
+  const advice =
+    params.maxContextSize !== undefined && params.maxContextSize < needed
+      ? `The model supports at most ${params.maxContextSize} tokens; choose a model with a bigger window.`
+      : [
+          `Give the model a window of at least ${needed} tokens.`,
+          params.contextSizeRemediation,
+        ]
+          .filter(Boolean)
+          .join(' ');
+  throw contextOverflow(
+    `Request not sent: the system prompt and tools alone need about ${fixedTokens} tokens, which leaves too little of the model's ${contextSize}-token window for the conversation. Compaction cannot make them smaller. ${advice}`,
+  );
 }
 
 /**
@@ -203,12 +250,14 @@ export async function runStreamedGeneration(
     params.extensionSystemPromptParts ?? [],
   );
   if (params.contextSize !== undefined) {
-    assertFitsContext(
-      guard.estimatedTokens +
-        Math.ceil(instructions.length / 4) +
-        (await estimateToolTokens(params.tools)),
-      params.contextSize,
-    );
+    const fixedTokens =
+      Math.ceil(instructions.length / 4) +
+      (await estimateToolTokens(params.tools));
+    assertFixedPartFits(fixedTokens, {
+      ...params,
+      contextSize: params.contextSize,
+    });
+    assertFitsContext(guard.estimatedTokens + fixedTokens, params.contextSize);
   }
 
   const result = streamText({

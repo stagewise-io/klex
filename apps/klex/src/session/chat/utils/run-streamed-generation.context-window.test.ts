@@ -3,6 +3,7 @@ import { APICallError, jsonSchema, type ModelMessage } from 'ai';
 import { MockLanguageModelV4 } from 'ai/test';
 import { describe, expect, it } from 'vitest';
 
+import { assembleInferenceInstructions } from '@/session/interaction';
 import { isContextOverflowError } from '@/utils/llm';
 
 import { testLogger as logger } from '../test-helpers';
@@ -144,5 +145,125 @@ describe('pre-send size check counts tool definitions (step 2)', () => {
 
     expect(sent.calls).toBe(0);
     expect(isContextOverflowError(sent.error)).toBe(true);
+  });
+});
+
+async function sendWithPrompt(options: {
+  basePrompt: string;
+  contextSize: number;
+  tools?: Record<string, unknown>;
+  contextSizeRemediation?: string;
+  maxContextSize?: number;
+}) {
+  const model = replyModel();
+  const outcome = await runStreamedGeneration({
+    model,
+    tools: (options.tools ?? {}) as AgentTools,
+    modelMessages: [{ role: 'user', content: 'Hello.' }],
+    onUpdate: () => undefined,
+    abortSignal: new AbortController().signal,
+    logger,
+    modelContext: { providerType: 'test', providerId: 'test', modelId: 'm' },
+    sessionId: 'context-window-test',
+    compacted: false,
+    basePrompt: options.basePrompt,
+    contextSize: options.contextSize,
+    ...(options.contextSizeRemediation !== undefined && {
+      contextSizeRemediation: options.contextSizeRemediation,
+    }),
+    ...(options.maxContextSize !== undefined && {
+      maxContextSize: options.maxContextSize,
+    }),
+  } as Parameters<typeof runStreamedGeneration>[0]).then(
+    () => undefined,
+    (error: unknown) => error,
+  );
+  return { error: outcome, calls: model.doStreamCalls.length };
+}
+
+/** A base prompt whose assembled instructions are exactly `tokens` long. */
+function promptOfTokens(tokens: number): string {
+  let prompt = 'x'.repeat(tokens * 4);
+  while (
+    Math.ceil(assembleInferenceInstructions(prompt, []).length / 4) > tokens
+  )
+    prompt = prompt.slice(0, -4);
+  return prompt;
+}
+
+describe('fixed part too big for the window (step 8)', () => {
+  it('does not send a request whose system prompt and tools leave no room, and says how big a window is needed (T14)', async () => {
+    const sent = await sendWithPrompt({
+      basePrompt: promptOfTokens(7_000),
+      contextSize: 7_000,
+      contextSizeRemediation:
+        'Set OLLAMA_CONTEXT_LENGTH before starting Ollama.',
+    });
+
+    expect(sent.calls).toBe(0);
+    expect(isContextOverflowError(sent.error)).toBe(true);
+    const message = (sent.error as Error).message;
+    expect(message).toMatch(/system prompt and tools/);
+    expect(message).toMatch(/16384|16,384/);
+    expect(message).toContain(
+      'Set OLLAMA_CONTEXT_LENGTH before starting Ollama.',
+    );
+  });
+
+  it('suggests a window of at least twice the fixed part, as a power of two', async () => {
+    const sent = await sendWithPrompt({
+      basePrompt: promptOfTokens(13_500),
+      contextSize: 4_096,
+    });
+
+    expect(sent.calls).toBe(0);
+    expect((sent.error as Error).message).toMatch(/32768|32,768/);
+  });
+
+  it('sends a request whose fixed part leaves exactly the minimum room (O47)', async () => {
+    let fixed = 6_000;
+    while ((fixed + 2_048) % 6 !== 0) fixed += 1;
+    const contextSize = ((fixed + 2_048) * 5) / 6;
+
+    const atLimit = await sendWithPrompt({
+      basePrompt: promptOfTokens(fixed),
+      contextSize,
+    });
+    const overLimit = await sendWithPrompt({
+      basePrompt: promptOfTokens(fixed + 6),
+      contextSize,
+    });
+
+    expect(atLimit.error).toBeUndefined();
+    expect(atLimit.calls).toBe(1);
+    expect(overLimit.calls).toBe(0);
+    expect(isContextOverflowError(overLimit.error)).toBe(true);
+  });
+
+  it('says to choose a bigger model when even its maximum is too small (O48)', async () => {
+    const sent = await sendWithPrompt({
+      basePrompt: promptOfTokens(7_000),
+      contextSize: 4_096,
+      maxContextSize: 8_192,
+      contextSizeRemediation:
+        'Set OLLAMA_CONTEXT_LENGTH before starting Ollama.',
+    });
+
+    expect(sent.calls).toBe(0);
+    const message = (sent.error as Error).message;
+    expect(message).toMatch(/at most 8192|at most 8,192/);
+    expect(message).toMatch(/bigger window/);
+    expect(message).not.toContain('OLLAMA_CONTEXT_LENGTH');
+  });
+
+  it('counts tools in the fixed part', async () => {
+    const sent = await sendWithPrompt({
+      basePrompt: 'Short prompt.',
+      contextSize: 7_000,
+      tools: { lookup: bigTool(28_000) },
+    });
+
+    expect(sent.calls).toBe(0);
+    expect((sent.error as Error).message).toMatch(/system prompt and tools/);
   });
 });

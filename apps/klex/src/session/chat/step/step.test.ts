@@ -1819,6 +1819,29 @@ describe('Step — providerOptions flow', () => {
     setupDefaultMocks();
   });
 
+  it('passes the model maximum and window advice to createGenerationRunner', async () => {
+    const config = {
+      resolveModel: vi.fn(() => ({
+        providerOptions: undefined,
+        maxContextSize: 131_072,
+        contextSizeRemediation: 'Raise the window.',
+      })),
+      resolveModelInfo: vi.fn(() => ({
+        displayName: 'Test',
+        contextSize: 4_096,
+        inputCapabilities: {},
+      })),
+    } as never;
+
+    await createStep(makeDeps({ messages: [makeUserMessage()], config })).run();
+
+    expect(vi.mocked(createGenerationRunner).mock.calls[0]?.[0]).toMatchObject({
+      contextSize: 4_096,
+      maxContextSize: 131_072,
+      contextSizeRemediation: 'Raise the window.',
+    });
+  });
+
   it('passes resolved providerOptions to createGenerationRunner', async () => {
     const providerOptions = { openai: { reasoningEffort: 'high' } };
     const config = {

@@ -54,6 +54,8 @@ export const ollamaProviderDefinition: ProviderDefinition = {
   discoverModels,
   resolveServedContextSize: (instance, modelId, signal) =>
     servedContextSize(instance, modelId, signal),
+  contextSizeRemediation:
+    'Ollama picks the window when it loads the model: set OLLAMA_CONTEXT_LENGTH before starting Ollama, or add "PARAMETER num_ctx <tokens>" to the model\'s Modelfile and create the model again.',
   testConnection: (instance, signal) =>
     testDiscoveryConnection(instance, BASE_URL, () =>
       discoverModels(instance, signal),

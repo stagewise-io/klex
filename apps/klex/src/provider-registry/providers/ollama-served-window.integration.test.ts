@@ -366,6 +366,26 @@ describe('Ollama served window (step 7)', () => {
     }
   });
 
+  it('tells the owner how to give an Ollama model a bigger window (step 8)', async () => {
+    const ollama = await fakeOllama({
+      loaded: [{ name: 'llama3.2:3b', context_length: 4_096 }],
+      maximum: {
+        'llama3.2:3b': { key: 'llama.context_length', value: 131_072 },
+      },
+    });
+    const registry = await registryFor(ollama.baseUrl);
+    const reference = { providerId: 'ollama', modelId: 'llama3.2:3b' };
+    await (registry as MaybeRefreshing).refreshServedContextSize?.(reference);
+
+    const resolved = registry.resolveModel(reference) as {
+      maxContextSize?: number;
+      contextSizeRemediation?: string;
+    };
+    expect(resolved.maxContextSize).toBe(131_072);
+    expect(resolved.contextSizeRemediation).toMatch(/OLLAMA_CONTEXT_LENGTH/);
+    expect(resolved.contextSizeRemediation).toMatch(/num_ctx/);
+  });
+
   it('lets a served window cap a larger typed-in window, and keeps a smaller one', async () => {
     const ollama = await fakeOllama({
       loaded: [

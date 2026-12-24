@@ -101,6 +101,10 @@ export interface GenerationRunnerDependencies {
    * larger is refused locally as a context overflow.
    */
   contextSize?: number;
+  /** The model's own maximum window, when the provider reports it. */
+  maxContextSize?: number;
+  /** The provider's advice for giving the model a bigger window. */
+  contextSizeRemediation?: string;
 }
 
 /** Outcome of a single generation attempt inside the retry loop. */
@@ -267,6 +271,12 @@ export class GenerationRunner {
           basePrompt: this.deps.basePrompt,
           ...(this.deps.contextSize !== undefined && {
             contextSize: this.deps.contextSize,
+          }),
+          ...(this.deps.maxContextSize !== undefined && {
+            maxContextSize: this.deps.maxContextSize,
+          }),
+          ...(this.deps.contextSizeRemediation !== undefined && {
+            contextSizeRemediation: this.deps.contextSizeRemediation,
           }),
           ...(this.deps.providerOptions !== undefined && {
             providerOptions: this.deps.providerOptions,

@@ -460,6 +460,22 @@ describe('GenerationRunner — success', () => {
     setupDefaultMocks();
   });
 
+  it('forwards the window, its maximum and the provider advice to generation', async () => {
+    const deps = makeDeps({
+      contextSize: 4_096,
+      maxContextSize: 131_072,
+      contextSizeRemediation: 'Raise the window.',
+    });
+    await new GenerationRunner(deps).run();
+    expect(
+      vi.mocked(runStreamedGeneration).mock.calls.at(-1)?.[0],
+    ).toMatchObject({
+      contextSize: 4_096,
+      maxContextSize: 131_072,
+      contextSizeRemediation: 'Raise the window.',
+    });
+  });
+
   it('forwards portable reasoning even without native provider options', async () => {
     const deps = makeDeps({ reasoning: 'low' });
     await new GenerationRunner(deps).run();

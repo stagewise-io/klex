@@ -6,7 +6,7 @@ import { isToolUIPart, type LanguageModel, type ModelMessage } from 'ai';
 
 import type { ModuleLogger } from '@stagewise/logger';
 
-import type { Config } from '@/config';
+import type { Config, ResolvedModelConfig } from '@/config';
 import type { EffortIntent, ProviderModelResolver } from '@/provider-registry';
 import {
   type ActiveToolCalls,
@@ -332,6 +332,10 @@ class StepModule implements Step {
         let model: LanguageModel;
         let resolvedModel: ResolvedModel;
         let providerOptions: Record<string, JSONObject> | undefined;
+        let windowAdvice: Pick<
+          ResolvedModelConfig,
+          'maxContextSize' | 'contextSizeRemediation'
+        > = {};
         let effortReasoning: LanguageModelV4CallOptions['reasoning'];
         let appliedEffort: EffortIntent | undefined;
         let streamDeadlines: StreamDeadlines;
@@ -379,6 +383,14 @@ class StepModule implements Step {
             );
             const resolved = this.deps.modelResolver.resolveModel(entry);
             const info = this.deps.modelResolver.resolveModelInfo(entry);
+            windowAdvice = {
+              ...(resolved.maxContextSize !== undefined && {
+                maxContextSize: resolved.maxContextSize,
+              }),
+              ...(resolved.contextSizeRemediation !== undefined && {
+                contextSizeRemediation: resolved.contextSizeRemediation,
+              }),
+            };
             providerOptions = resolved.providerOptions as
               | Record<string, JSONObject>
               | undefined;
@@ -796,6 +808,7 @@ class StepModule implements Step {
             extensionSystemPromptParts,
             basePrompt: this.deps.basePrompt,
             contextSize: resolvedModel.contextSize,
+            ...windowAdvice,
             fallbackManager: this.deps.fallbackManager,
             turnInitialFallbackIndex: this.deps.turnInitialFallbackIndex,
             compacted,

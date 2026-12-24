@@ -50,6 +50,10 @@ export interface ResolvedModelConfig {
   settings: Readonly<Record<string, unknown>>;
   contextSize: number;
   contextSizeSource: ContextSizeSource;
+  /** The model's own maximum window, when the provider reports it. */
+  maxContextSize?: number;
+  /** The provider's advice for giving the model a bigger window. */
+  contextSizeRemediation?: string;
   displayName?: string;
   capabilities: ModelCapabilities;
   inputCapabilities: ModelInputCapabilities;

@@ -1397,3 +1397,103 @@ describe('GenerationRunner — abort does not trigger fallback', () => {
     expect(result.fatalError).toBe(false);
   });
 });
+
+describe('GenerationRunner — a reply written from a cut prompt', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    setupDefaultMocks();
+    vi.mocked(repairPartialMessage).mockReturnValue(true);
+  });
+
+  const cutInput = () =>
+    new APICallError({
+      message:
+        'Input was cut by the provider: it counted 2050 input tokens, but about 10358 were sent.',
+      url: 'klex://context-preflight',
+      requestBodyValues: {},
+      statusCode: 400,
+      isRetryable: false,
+      data: { error: { code: 'context_length_exceeded' } },
+    });
+
+  it('drops the streamed reply and reports a context overflow for compaction', async () => {
+    const streamed = makeAssistantMessage([
+      { type: 'text', text: 'an answer to half a question' },
+    ]);
+    vi.mocked(runStreamedGeneration).mockImplementation(async (params) => {
+      params.onUpdate(streamed);
+      throw cutInput();
+    });
+    const messages: ExtendedUIMessage[] = [];
+
+    const result = await new GenerationRunner(makeDeps({ messages })).run();
+
+    expect(messages).toHaveLength(0);
+    expect(result).toMatchObject({
+      requestRejected: true,
+      contextOverflow: true,
+      forceNextStep: false,
+      generationFailed: true,
+      modelFallbackOccurred: false,
+    });
+  });
+
+  it('drops a reply that finished with a context overflow error (odd input)', async () => {
+    const streamed = makeAssistantMessage([{ type: 'text', text: 'partial' }]);
+    vi.mocked(runStreamedGeneration).mockResolvedValue(
+      makeGenResult(
+        streamed,
+        'error',
+        makeApiError({
+          message: 'Your input exceeds the context window of this model.',
+          statusCode: 400,
+        }),
+      ),
+    );
+    const messages: ExtendedUIMessage[] = [];
+
+    const result = await new GenerationRunner(makeDeps({ messages })).run();
+
+    expect(messages).toHaveLength(0);
+    expect(result).toMatchObject({
+      requestRejected: true,
+      contextOverflow: true,
+    });
+  });
+
+  it('keeps a reply whose tool calls already ran, overflow or not (odd input)', async () => {
+    const streamed = makeAssistantMessage([
+      { type: 'text', text: 'checking' },
+      {
+        type: 'tool-readFile',
+        toolCallId: 'call-1',
+        state: 'output-available',
+        input: { path: 'a' },
+        output: 'done',
+      } as never,
+    ]);
+    vi.mocked(runStreamedGeneration).mockImplementation(async (params) => {
+      params.onUpdate(streamed);
+      throw cutInput();
+    });
+    const messages: ExtendedUIMessage[] = [];
+
+    await new GenerationRunner(makeDeps({ messages })).run();
+
+    expect(messages).toContain(streamed);
+  });
+
+  it('still keeps partial text after any other rejection (odd input)', async () => {
+    const streamed = makeAssistantMessage([{ type: 'text', text: 'partial' }]);
+    vi.mocked(runStreamedGeneration).mockImplementation(async (params) => {
+      params.onUpdate(streamed);
+      throw makeApiError({ message: 'Bad Request', statusCode: 400 });
+    });
+    const messages: ExtendedUIMessage[] = [];
+
+    const result = await new GenerationRunner(makeDeps({ messages })).run();
+
+    expect(messages).toContain(streamed);
+    expect(result.contextOverflow).toBeUndefined();
+  });
+});

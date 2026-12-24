@@ -423,3 +423,74 @@ describe('Ollama served window (step 7)', () => {
     });
   });
 });
+
+describe('review: only a check that read a window counts as a check', () => {
+  type Refreshing = ProviderRegistry & {
+    refreshServedContextSize(
+      reference: { providerId: string; modelId: string },
+      signal?: AbortSignal,
+    ): Promise<void>;
+  };
+  const reference = { providerId: 'ollama', modelId: 'llama3.2:3b' };
+
+  it('checks again at the next step after a check that read nothing', async () => {
+    const ollama = await fakeOllama({
+      psBody: '<html>busy</html>',
+      loaded: [{ name: 'llama3.2:3b', context_length: 4_096 }],
+    });
+    const registry = await registryFor(ollama.baseUrl);
+    let now = Date.now();
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => now);
+    try {
+      expect(await windowOf(registry, 'llama3.2:3b')).toEqual(guessed);
+      ollama.state.psBody = undefined;
+      now += 200;
+      expect(await windowOf(registry, 'llama3.2:3b')).toEqual(served(4_096));
+      expect(ollama.state.calls.ps).toBe(2);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it('checks again at the next step after a check the step cancelled', async () => {
+    const ollama = await fakeOllama({
+      loaded: [{ name: 'llama3.2:3b', context_length: 4_096 }],
+    });
+    const registry = (await registryFor(ollama.baseUrl)) as Refreshing;
+    let now = Date.now();
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => now);
+    try {
+      await registry.refreshServedContextSize(reference, AbortSignal.abort());
+      expect(registry.resolveModel(reference)).toMatchObject(guessed);
+      now += 200;
+      expect(await windowOf(registry, 'llama3.2:3b')).toEqual(served(4_096));
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it('keeps the last window through failed checks and checks again each time (odd input)', async () => {
+    const ollama = await fakeOllama({
+      loaded: [{ name: 'llama3.2:3b', context_length: 4_096 }],
+    });
+    const registry = await registryFor(ollama.baseUrl);
+    let now = Date.now();
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => now);
+    try {
+      expect(await windowOf(registry, 'llama3.2:3b')).toEqual(served(4_096));
+      now += 15_000;
+      ollama.state.psBody = 'not json';
+      for (let index = 0; index < 3; index += 1) {
+        expect(await windowOf(registry, 'llama3.2:3b')).toEqual(served(4_096));
+        now += 200;
+      }
+      expect(ollama.state.calls.ps).toBe(4);
+      ollama.state.psBody = undefined;
+      ollama.state.loaded = [{ name: 'llama3.2:3b', context_length: 8_192 }];
+      expect(await windowOf(registry, 'llama3.2:3b')).toEqual(served(8_192));
+      expect(ollama.state.calls.ps).toBe(5);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+});

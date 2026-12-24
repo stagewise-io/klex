@@ -342,6 +342,7 @@ export class GenerationRunner {
           const responseError = stall ?? response.error;
           const hasContent =
             !stalledBeforeOutput(stall) &&
+            !writtenWithoutItsPrompt(response.message, responseError) &&
             response.message !== null &&
             response.message.parts.length > 0;
           if (
@@ -396,6 +397,7 @@ export class GenerationRunner {
 
         const hasContent =
           !stalledBeforeOutput(stall) &&
+          !writtenWithoutItsPrompt(latestMessage, e) &&
           latestMessage !== null &&
           latestMessage.parts.length > 0;
         if (
@@ -916,6 +918,21 @@ function hasUsableOutput(message: ExtendedUIMessage | null): boolean {
  */
 function stalledBeforeOutput(stall: GenerationStallError | undefined): boolean {
   return stall !== undefined && stall.stage !== 'idle';
+}
+
+/**
+ * A reply to a prompt that did not fit was written without part of it, so
+ * it is not kept: the overflow goes to compaction instead. Tools run while
+ * the reply streams, so a reply that called them is kept.
+ */
+function writtenWithoutItsPrompt(
+  message: ExtendedUIMessage | null,
+  error: unknown,
+): boolean {
+  return (
+    isContextOverflowError(error) &&
+    !(message?.parts.some(isToolUIPart) ?? false)
+  );
 }
 
 function timingAttributes(watchdog: StreamWatchdog): Record<string, number> {

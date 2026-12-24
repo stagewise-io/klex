@@ -17,6 +17,45 @@ import { isValidContextSize } from './model-metadata';
 const MAX_ENDPOINTS = 64;
 const MAX_MODELS_PER_ENDPOINT = 5_000;
 
+/**
+ * A record keyed by ids a provider chose, built with no prototype. Zod's
+ * record, like plain assignment, turns a `__proto__` key into a prototype
+ * and drops it; a model may be called that, or `constructor`.
+ */
+function idRecord<T extends z.ZodType>(value: T) {
+  return z
+    .custom<Record<string, unknown>>(
+      (input) =>
+        typeof input === 'object' && input !== null && !Array.isArray(input),
+      'Expected an object',
+    )
+    .transform((input, context) => {
+      const entries: [string, z.output<T>][] = [];
+      for (const [key, entry] of Object.entries(input)) {
+        const parsed = value.safeParse(entry);
+        if (!parsed.success) {
+          for (const issue of parsed.error.issues)
+            context.addIssue({
+              code: 'custom',
+              message: issue.message,
+              path: [key, ...issue.path],
+            });
+          return z.NEVER;
+        }
+        entries.push([key, parsed.data]);
+      }
+      return idDictionary(entries);
+    });
+}
+
+function idDictionary<T>(
+  entries: Iterable<readonly [string, T]> = [],
+): Record<string, T> {
+  const dictionary: Record<string, T> = Object.create(null);
+  for (const [key, value] of entries) dictionary[key] = value;
+  return dictionary;
+}
+
 const storedWindowSchema = z
   .object({ contextSize: z.number(), learnedAt: z.string() })
   .passthrough();
@@ -25,13 +64,13 @@ const storedEndpointSchema = z
   .object({
     providerType: z.string(),
     updatedAt: z.string(),
-    models: z.record(z.string(), storedWindowSchema),
+    models: idRecord(storedWindowSchema),
   })
   .passthrough();
 
 const modelWindowStoreSchema = z
   .object({
-    endpoints: z.record(z.string(), storedEndpointSchema).default({}),
+    endpoints: idRecord(storedEndpointSchema).default(idDictionary),
   })
   .passthrough();
 
@@ -57,7 +96,7 @@ export const PROVIDER_MODEL_WINDOWS_STORE_DEFINITION: JsonStoreDefinition = {
  * no secret. Losing the file is harmless: the windows are learned again.
  */
 export class ProviderModelWindowStore {
-  private data: ModelWindowStoreData = { endpoints: {} };
+  private data: ModelWindowStoreData = { endpoints: idDictionary() };
   private metadata: LocalDataMetadata | undefined;
   private writeQueue: Promise<void> = Promise.resolve();
   private readonly dataDirectory: string;
@@ -76,7 +115,7 @@ export class ProviderModelWindowStore {
         PROVIDER_MODEL_WINDOWS_STORE_DEFINITION,
         this.dataDirectory,
       );
-      this.data = document?.payload ?? { endpoints: {} };
+      this.data = document?.payload ?? { endpoints: idDictionary() };
       this.metadata = document?.metadata;
     } catch (error) {
       this.logger.warn(
@@ -102,7 +141,7 @@ export class ProviderModelWindowStore {
     const endpoint: StoredEndpoint = this.data.endpoints[endpointKey] ?? {
       providerType,
       updatedAt: now,
-      models: {},
+      models: idDictionary(),
     };
     let changed = endpoint.providerType !== providerType;
     for (const { modelId, contextSize } of models) {
@@ -120,7 +159,10 @@ export class ProviderModelWindowStore {
       (model) => model.learnedAt,
     );
     this.data.endpoints = newest(
-      { ...this.data.endpoints, [endpointKey]: endpoint },
+      idDictionary([
+        ...Object.entries(this.data.endpoints),
+        [endpointKey, endpoint],
+      ]),
       MAX_ENDPOINTS,
       (entry) => entry.updatedAt,
     );
@@ -170,5 +212,5 @@ function newest<T>(
       .slice(0, limit)
       .map(([key]) => key),
   );
-  return Object.fromEntries(list.filter(([key]) => kept.has(key)));
+  return idDictionary(list.filter(([key]) => kept.has(key)));
 }

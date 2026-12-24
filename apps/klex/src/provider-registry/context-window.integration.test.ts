@@ -762,3 +762,133 @@ describe('self-review: which guessed windows reach the bot owner (step 11)', () 
     expect(issues.report).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('review: the model list shows the window generation uses', () => {
+  it('shows the listed window, not the catalog one, for a typed-in model without a window', async () => {
+    const { registry } = await harness([
+      fakeDefinition({
+        catalog: { 'both/model': 64_000 },
+        discovered: () => [{ modelId: 'both/model', contextSize: 40_960 }],
+      }),
+    ]);
+    await addProvider(registry, 'router', {
+      knownModels: { 'both/model': {} },
+    });
+    const listed = await registry.listModels('router');
+    const entry = listed.ok
+      ? listed.value.find((model) => model.modelId === 'both/model')
+      : undefined;
+    const resolved = registry.resolveModel(ref('router', 'both/model'));
+
+    expect(resolved).toMatchObject({
+      contextSize: 40_960,
+      contextSizeSource: 'discovered',
+    });
+    expect(entry).toMatchObject({
+      contextSize: resolved.contextSize,
+      contextSizeSource: resolved.contextSizeSource,
+    });
+  });
+});
+
+describe('review: background learning tries again when listing could now succeed', () => {
+  it('learns again after the registry is stopped and started', async () => {
+    let calls = 0;
+    const definition = fakeDefinition({
+      discovered: () => {
+        calls += 1;
+        return calls === 1
+          ? []
+          : [{ modelId: 'qwen/qwen3-14b', contextSize: 40_960 }];
+      },
+    });
+    const { registry } = await harness([definition]);
+    await addProvider(registry, 'router');
+    await registry.updateModelSelection({
+      chat: [ref('router', 'qwen/qwen3-14b')],
+    });
+    await vi.waitFor(() => expect(calls).toBe(1));
+
+    await registry.close();
+    await registry.start();
+
+    await vi.waitFor(() =>
+      expect(
+        registry.resolveModel(ref('router', 'qwen/qwen3-14b')),
+      ).toMatchObject({ contextSize: 40_960, contextSizeSource: 'discovered' }),
+    );
+    expect(calls).toBe(2);
+  });
+
+  it('lists again for a newly selected model the cached list does not have', async () => {
+    let models: Discovered = [{ modelId: 'old/model', contextSize: 8_192 }];
+    let calls = 0;
+    const definition = fakeDefinition({
+      discovered: () => {
+        calls += 1;
+        return models;
+      },
+    });
+    const { registry } = await harness([definition]);
+    await addProvider(registry, 'router');
+    await registry.listModels('router');
+    expect(calls).toBe(1);
+
+    models = [...models, { modelId: 'new/model', contextSize: 40_960 }];
+    await registry.updateModelSelection({ chat: [ref('router', 'new/model')] });
+
+    await vi.waitFor(() =>
+      expect(registry.resolveModel(ref('router', 'new/model'))).toMatchObject({
+        contextSize: 40_960,
+        contextSizeSource: 'discovered',
+      }),
+    );
+    expect(calls).toBe(2);
+  });
+
+  it('lists once for a selected model the provider does not have, then stops (odd input)', async () => {
+    let calls = 0;
+    const definition = fakeDefinition({
+      discovered: () => {
+        calls += 1;
+        return [{ modelId: 'old/model', contextSize: 8_192 }];
+      },
+    });
+    const { registry } = await harness([definition]);
+    await addProvider(registry, 'router');
+    await registry.listModels('router');
+    await registry.updateModelSelection({
+      chat: [ref('router', 'missing/model')],
+    });
+    await vi.waitFor(() => expect(calls).toBe(2));
+    for (let index = 0; index < 6; index += 1)
+      await registry.updateModelSelection({
+        consult: index % 2 ? [] : [ref('router', 'missing/model')],
+      });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    expect(calls).toBe(2);
+    expect(registry.resolveModel(ref('router', 'missing/model'))).toMatchObject(
+      { contextSizeSource: 'default' },
+    );
+  });
+
+  it('does not list again for a selected model the cached list has without a window (odd input)', async () => {
+    let calls = 0;
+    const definition = fakeDefinition({
+      discovered: () => {
+        calls += 1;
+        return [{ modelId: 'bare/model' }];
+      },
+    });
+    const { registry } = await harness([definition]);
+    await addProvider(registry, 'router');
+    await registry.listModels('router');
+    await registry.updateModelSelection({
+      chat: [ref('router', 'bare/model')],
+    });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    expect(calls).toBe(1);
+  });
+});

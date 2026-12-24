@@ -249,9 +249,10 @@ it('copies providers, exact custom metadata and all selections between real bots
   expect(source.config.get().providers.primary?.settings.apiKey).toBe(
     environmentReference,
   );
-  // Discovery stays offline, so the copy cannot depend on it. The bots may
-  // still try it in the background to learn the selected models' windows;
-  // every such try fails and changes none of the results checked above.
+  // Discovery stays offline, so the copy cannot depend on it. The bots still
+  // try it in the background to learn the selected models' windows; every
+  // such try fails and changes none of the results checked above.
+  expect(discoverModels).toHaveBeenCalled();
   for (const result of await Promise.all(
     discoverModels.mock.results.map((entry) => entry.value),
   ))

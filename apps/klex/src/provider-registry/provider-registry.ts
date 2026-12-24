@@ -549,15 +549,16 @@ class ProviderRegistryModule implements ProviderRegistry {
   private readonly servedWindows = new Map<
     string,
     ModelListSnapshot & {
-      contextSize: number | undefined;
+      contextSize: number;
       maxContextSize?: number;
       checkedAt: number;
     }
   >();
   private readonly pendingServedWindows = new Map<string, Promise<void>>();
+  /** Per provider, the snapshot and models its last background list was for. */
   private readonly learnAttempted = new Map<
     ProviderInstanceId,
-    ModelListSnapshot
+    ModelListSnapshot & { wanted: string }
   >();
 
   constructor(
@@ -584,6 +585,8 @@ class ProviderRegistryModule implements ProviderRegistry {
       onAuthorized: (id) => {
         this.modelCache.delete(id);
         this.pendingDiscovery.delete(id);
+        this.learnAttempted.delete(id);
+        this.learnSelectedWindows();
       },
     });
   }
@@ -646,11 +649,11 @@ class ProviderRegistryModule implements ProviderRegistry {
 
   /**
    * Lists, in the background, each provider whose selected models still
-   * have a guessed or saved window and whose current list is not cached. A
-   * bot without a screen never opens the model picker, so this is how it
-   * learns them. Each provider is tried once per type and settings, so a
-   * failing list cannot loop; a failure is one log line and the window
-   * stays as it was.
+   * have a guessed or saved window and are not all in its current cached
+   * list. A bot without a screen never opens the model picker, so this is
+   * how it learns them. A provider is tried once per type, settings and set
+   * of such models, so a failing list cannot loop; sign-in and a restart
+   * allow a new try. A failure is one log line and the window stays.
    */
   private learnSelectedWindows(): void {
     if (!this.started || !this.deps.config) return;
@@ -663,22 +666,25 @@ class ProviderRegistryModule implements ProviderRegistry {
       const instance = this.getInstance(id);
       if (!instance.ok) continue;
       const definition = this.requireDefinition(instance.value.type);
-      if (!definition.discoverModels || !this.needsWindows(instance.value))
-        continue;
-      const snapshot: ModelListSnapshot = {
+      if (!definition.discoverModels) continue;
+      const wanted = this.modelsNeedingWindows(instance.value).filter(
+        (modelId) => !this.cachedModel(instance.value, modelId),
+      );
+      if (wanted.length === 0) continue;
+      const attempt = {
         type: instance.value.type,
         signature: this.settingsSignature(instance.value.settings),
+        wanted: JSON.stringify(wanted.sort()),
       };
-      const cached = this.modelCache.get(id);
-      if (cached && this.isCurrentModelList(id, cached)) continue;
       const attempted = this.learnAttempted.get(id);
       if (
-        attempted?.type === snapshot.type &&
-        attempted.signature === snapshot.signature
+        attempted?.type === attempt.type &&
+        attempted.signature === attempt.signature &&
+        attempted.wanted === attempt.wanted
       )
         continue;
-      this.learnAttempted.set(id, snapshot);
-      void this.discover(id, definition, instance.value, snapshot.signature)
+      this.learnAttempted.set(id, attempt);
+      void this.discover(id, definition, instance.value, attempt.signature)
         .then((result) => {
           if (!result.ok)
             this.deps.logger.info(
@@ -690,19 +696,22 @@ class ProviderRegistryModule implements ProviderRegistry {
     }
   }
 
-  /** Whether a selected model of this provider has no learned window yet. */
-  private needsWindows(instance: ProviderInstance): boolean {
-    const selected = modelSelectionEntries(
-      this.requireConfig().get().modelSelection,
-    ).flatMap(([, entries]) =>
-      entries.filter((entry) => entry.providerId === instance.id),
+  /** Selected models of this provider with no window learned this run. */
+  private modelsNeedingWindows(instance: ProviderInstance): string[] {
+    const selected = new Set(
+      modelSelectionEntries(this.requireConfig().get().modelSelection).flatMap(
+        ([, entries]) =>
+          entries
+            .filter((entry) => entry.providerId === instance.id)
+            .map((entry) => entry.modelId),
+      ),
     );
-    return selected.some((entry) => {
+    return [...selected].filter((modelId) => {
       const source = contextSizeSourceOf(
         this.metadataLayers(
           instance,
-          entry.modelId,
-          this.cachedModel(instance, entry.modelId),
+          modelId,
+          this.cachedModel(instance, modelId),
         ),
       );
       return source === undefined || source === 'saved';
@@ -720,6 +729,9 @@ class ProviderRegistryModule implements ProviderRegistry {
     this.modelCache.clear();
     this.servedWindows.clear();
     this.pendingDiscovery.clear();
+    this.learnAttempted.clear();
+    // A list that arrives from now on is not stored, so this waits for all.
+    await this.deps.modelWindows?.flush();
     this.deps.logger.info('Provider registry stopped');
   }
 
@@ -1457,21 +1469,19 @@ class ProviderRegistryModule implements ProviderRegistry {
       );
       return mergeProviderModels(catalog, model, authoritative) ?? model;
     };
+    // The list shows the window resolveModel would use, from the same layers.
     const withSource = <T extends ProviderModel>(
       model: T,
       discovered: ProviderModel | undefined,
     ): T & { contextSizeSource: ContextSizeSource } => {
-      const layers = this.metadataLayers(
-        instance.value,
-        model.modelId,
-        discovered,
+      const { contextSize: _merged, ...rest } = model;
+      const window = contextWindowOf(
+        this.metadataLayers(instance.value, model.modelId, discovered),
       );
-      const saved =
-        model.contextSize === undefined ? layers.saved?.contextSize : undefined;
       return {
-        ...model,
-        ...(saved !== undefined && { contextSize: saved }),
-        contextSizeSource: contextSizeSourceOf(layers) ?? 'default',
+        ...(rest as T),
+        ...(window && { contextSize: window.contextSize }),
+        contextSizeSource: window?.source ?? 'default',
       };
     };
     if (!definition.discoverModels) {
@@ -1761,9 +1771,9 @@ class ProviderRegistryModule implements ProviderRegistry {
       this.cachedModel(instance.value, reference.modelId),
     );
     const metadata = mergeMetadataLayers(layers);
-    let contextSize = metadata?.contextSize ?? base.contextSize;
-    let contextSizeSource =
-      contextSizeSourceOf(layers) ?? base.contextSizeSource;
+    const window = contextWindowOf(layers);
+    let contextSize = window?.contextSize ?? base.contextSize;
+    let contextSizeSource = window?.source ?? base.contextSizeSource;
     const served = this.servedWindow(instance.value, reference.modelId);
     if (
       served?.contextSize !== undefined &&
@@ -1835,27 +1845,16 @@ class ProviderRegistryModule implements ProviderRegistry {
       { timeoutMs: SERVED_WINDOW_TIMEOUT_MS },
     ).then((result) => {
       const served = result.ok ? result.value : undefined;
-      const checkedAt = Date.now();
-      // A busy, slow or stopped server says nothing new; keep what it said.
-      if (!isValidContextSize(served?.contextSize)) {
-        const previous = this.servedWindow(instance.value, reference.modelId);
-        this.servedWindows.set(key, {
-          ...snapshot,
-          contextSize: previous?.contextSize,
-          ...(previous?.maxContextSize !== undefined && {
-            maxContextSize: previous.maxContextSize,
-          }),
-          checkedAt,
-        });
-        return;
-      }
+      // Only a window read from the server is a check. After a busy, slow,
+      // stopped or cancelled one the last window stays and the next step asks.
+      if (!isValidContextSize(served?.contextSize)) return;
       this.servedWindows.set(key, {
         ...snapshot,
         contextSize: served.contextSize,
         ...(isValidContextSize(served.maxContextSize) && {
           maxContextSize: served.maxContextSize,
         }),
-        checkedAt,
+        checkedAt: Date.now(),
       });
     });
     this.pendingServedWindows.set(key, refresh);
@@ -2338,12 +2337,21 @@ const CONTEXT_SIZE_SOURCES = [
   ContextSizeSource,
 ])[];
 
+/** The highest layer's window and where it came from, if any layer has one. */
+function contextWindowOf(
+  layers: MetadataLayers,
+): { contextSize: number; source: ContextSizeSource } | undefined {
+  for (const [layer, source] of CONTEXT_SIZE_SOURCES) {
+    const contextSize = layers[layer]?.contextSize;
+    if (contextSize !== undefined) return { contextSize, source };
+  }
+  return undefined;
+}
+
 function contextSizeSourceOf(
   layers: MetadataLayers,
 ): ContextSizeSource | undefined {
-  for (const [layer, source] of CONTEXT_SIZE_SOURCES)
-    if (layers[layer]?.contextSize !== undefined) return source;
-  return undefined;
+  return contextWindowOf(layers)?.source;
 }
 
 function authoritativeModel(

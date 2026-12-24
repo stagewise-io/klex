@@ -109,6 +109,7 @@ async function boot(
   models: () => readonly ProviderModel[],
   settings: Record<string, unknown> = { apiKey: 'key-1' },
   type: ProviderDefinition['type'] = 'openrouter',
+  extra: Partial<ProviderDefinition> = {},
 ) {
   await startLocalData(path);
   const config = createConfig({ logging, dataDirectory: path, env: {} });
@@ -117,7 +118,7 @@ async function boot(
   const registry = createProviderRegistry({
     logging,
     config,
-    definitions: [definition(models, type)],
+    definitions: [{ ...definition(models, type), ...extra }],
     modelWindows: store,
   });
   await registry.start();
@@ -379,3 +380,167 @@ describe('the saved-windows file (O30-O36)', () => {
 });
 
 vi.setConfig({ testTimeout: 30_000 });
+
+describe('review: the model list and generation agree on every window', () => {
+  const layerCases = {
+    catalog: [undefined, 64_000],
+    saved: [undefined, 40_960],
+    listed: ['absent', 'bare', 32_768, 0],
+    typed: [undefined, 'bare', 16_384],
+  } as const;
+  const cases = layerCases.catalog.flatMap((catalog) =>
+    layerCases.saved.flatMap((saved) =>
+      layerCases.listed.flatMap((listed) =>
+        layerCases.typed.map((typed) => ({
+          id: `m/${catalog ?? '-'}/${saved ?? '-'}/${listed}/${typed ?? '-'}`,
+          catalog,
+          saved,
+          listed,
+          typed,
+        })),
+      ),
+    ),
+  );
+
+  it('gives every listed model the window and source resolveModel uses', async () => {
+    const path = await dataDirectory();
+    const first = await boot(path, () =>
+      cases
+        .filter(({ saved }) => saved !== undefined)
+        .map(({ id, saved }) => ({ modelId: id, contextSize: saved })),
+    );
+    await first.registry.listModels('router');
+    await first.close();
+
+    const second = await boot(
+      path,
+      () =>
+        cases.flatMap(({ id, listed }) =>
+          listed === 'absent'
+            ? []
+            : listed === 'bare'
+              ? [{ modelId: id }]
+              : [{ modelId: id, contextSize: listed }],
+        ),
+      { apiKey: 'key-1' },
+      'openrouter',
+      {
+        resolveModelMetadata: (modelId) => {
+          const contextSize = cases.find(({ id }) => id === modelId)?.catalog;
+          return contextSize === undefined
+            ? undefined
+            : { kind: 'language', contextSize };
+        },
+      },
+    );
+    for (const { id, typed } of cases)
+      if (typed !== undefined)
+        expect(
+          await second.registry.addKnownModel(
+            'router',
+            id,
+            typed === 'bare' ? {} : { contextSize: typed },
+          ),
+        ).toMatchObject({ ok: true });
+    const listed = await second.registry.listModels('router', true);
+    expect(listed.ok).toBe(true);
+    const byId = new Map(
+      (listed.ok ? listed.value : []).map((model) => [model.modelId, model]),
+    );
+
+    const disagreements = cases.flatMap(({ id }) => {
+      const entry = byId.get(id);
+      if (!entry) return [];
+      const resolved = second.registry.resolveModel({
+        providerId: 'router',
+        modelId: id,
+      });
+      const expected =
+        resolved.contextSizeSource === 'default'
+          ? { contextSize: undefined, contextSizeSource: 'default' }
+          : {
+              contextSize: resolved.contextSize,
+              contextSizeSource: resolved.contextSizeSource,
+            };
+      const shown = {
+        contextSize: entry.contextSize,
+        contextSizeSource: entry.contextSizeSource,
+      };
+      return JSON.stringify(shown) === JSON.stringify(expected)
+        ? []
+        : [{ id, shown, expected }];
+    });
+    expect(disagreements).toEqual([]);
+    expect(byId.size).toBeGreaterThan(cases.length / 2);
+    await second.close();
+  });
+});
+
+describe('review: the saved-windows file keeps every model id', () => {
+  const odd = ['__proto__', 'constructor', 'toString', 'hasOwnProperty'];
+
+  it('keeps windows of models named like object internals across a restart', async () => {
+    const path = await dataDirectory();
+    const first = await boot(path, () =>
+      odd.map((modelId, index) => ({
+        modelId,
+        contextSize: 8_192 * (index + 1),
+      })),
+    );
+    await first.registry.listModels('router');
+    await first.close();
+
+    const second = await boot(path, () => {
+      throw new Error('the list must not be needed after a restart');
+    });
+    expect(
+      odd.map(
+        (modelId) =>
+          second.registry.resolveModel({ providerId: 'router', modelId })
+            .contextSize,
+      ),
+    ).toEqual([8_192, 16_384, 24_576, 32_768]);
+    await second.close();
+  });
+
+  it('knows no window for an object internal that was never learned', async () => {
+    const path = await dataDirectory();
+    const first = await boot(path, () => [
+      { modelId: 'qwen/qwen3-14b', contextSize: 40_960 },
+    ]);
+    await first.registry.listModels('router');
+    for (const modelId of odd)
+      expect(
+        first.registry.resolveModel({ providerId: 'router', modelId }),
+      ).toMatchObject({ contextSizeSource: 'default' });
+    await first.close();
+  });
+});
+
+describe('review: stopping the registry saves what it learned', () => {
+  it('has the learned window on disk once the registry has stopped', async () => {
+    const path = await dataDirectory();
+    await startLocalData(path);
+    const config = createConfig({ logging, dataDirectory: path, env: {} });
+    await config.start();
+    const registry = createProviderRegistry({
+      logging,
+      config,
+      definitions: [definition(() => qwen, 'openrouter')],
+      modelWindows: new ProviderModelWindowStore(storePath(path), logger),
+    });
+    await registry.start();
+    await registry.addInstance({
+      id: 'router',
+      type: 'openrouter',
+      settings: { apiKey: 'key-1' },
+    });
+    await registry.listModels('router');
+
+    await registry.close();
+    const text = await readFile(storePath(path), 'utf8').catch(() => '');
+    await config.close();
+
+    expect(text).toContain('40960');
+  });
+});

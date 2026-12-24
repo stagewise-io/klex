@@ -1221,7 +1221,9 @@ describe('provider registry module integration', () => {
         },
       ],
     });
-    expect(discoverModels).toHaveBeenCalledTimes(2);
+    // 'unknown-model' was selected after the cached list was fetched, so the
+    // bot lists once more in the background in case the provider has it now.
+    expect(discoverModels).toHaveBeenCalledTimes(3);
 
     await expect(
       registry.updateModelSelection({

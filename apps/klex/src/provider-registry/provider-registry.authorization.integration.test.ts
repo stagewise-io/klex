@@ -427,3 +427,67 @@ describe('provider registry managed authorization', () => {
     }
   });
 });
+
+describe('review: signing in lets selected models learn their windows', () => {
+  it('lists the models again in the background once sign-in completes', async () => {
+    stubOpenAi();
+    const dataDirectory = await createDataDirectory();
+    const config = createConfig({ logging, dataDirectory, env: {} });
+    await config.start();
+    let calls = 0;
+    const definition = {
+      ...chatGptCodexSubscriptionProviderDefinition,
+      discoverModels: async () => {
+        calls += 1;
+        return calls === 1
+          ? {
+              ok: false as const,
+              code: 'authentication_required' as const,
+              message: 'Sign in with ChatGPT first.',
+            }
+          : {
+              ok: true as const,
+              code: 'available' as const,
+              value: [{ modelId: 'gpt-test', contextSize: 272_000 }],
+            };
+      },
+    };
+    const registry = createProviderRegistry({
+      logging,
+      config,
+      definitions: [definition],
+      credentials: new ProviderCredentialStore(
+        join(dataDirectory, 'credentials', 'providers.json'),
+      ),
+    });
+    await registry.start();
+    try {
+      expect(
+        await registry.addInstance({
+          id: 'codex',
+          type: 'chatgpt-codex-subscription',
+          settings: { authMode: 'managed' },
+        }),
+      ).toMatchObject({ ok: true });
+      await registry.updateModelSelection({
+        chat: [{ providerId: 'codex', modelId: 'gpt-test' }],
+      });
+      await vi.waitFor(() => expect(calls).toBe(1));
+
+      await registry.startAuthorization('codex');
+
+      await vi.waitFor(() =>
+        expect(
+          registry.resolveModel({ providerId: 'codex', modelId: 'gpt-test' }),
+        ).toMatchObject({
+          contextSize: 272_000,
+          contextSizeSource: 'discovered',
+        }),
+      );
+      expect(calls).toBe(2);
+    } finally {
+      await registry.close();
+      await config.close();
+    }
+  });
+});

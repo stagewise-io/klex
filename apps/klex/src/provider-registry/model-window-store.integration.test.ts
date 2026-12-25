@@ -471,7 +471,14 @@ describe('review: the model list and generation agree on every window', () => {
         : [{ id, shown, expected }];
     });
     expect(disagreements).toEqual([]);
-    expect(byId.size).toBeGreaterThan(cases.length / 2);
+    expect([...byId.keys()].sort()).toEqual(
+      cases
+        .filter(
+          ({ listed, typed }) => listed !== 'absent' || typed !== undefined,
+        )
+        .map(({ id }) => id)
+        .sort(),
+    );
     await second.close();
   });
 });

@@ -410,7 +410,21 @@ function cutReplyModel(options: {
   });
 }
 
-async function sendCut(model: MockLanguageModelV4, tools = {}) {
+const sendTool = {
+  send: {
+    description: 'Send a message.',
+    inputSchema: jsonSchema({
+      type: 'object',
+      properties: { text: { type: 'string' } },
+    }),
+  },
+};
+
+async function sendCut(
+  model: MockLanguageModelV4,
+  tools = {},
+  hasStartedToolCalls?: () => boolean,
+) {
   return runStreamedGeneration({
     model,
     tools: tools as AgentTools,
@@ -424,6 +438,7 @@ async function sendCut(model: MockLanguageModelV4, tools = {}) {
     basePrompt: 'You are a test bot.',
     contextSize: 200_000,
     silentlyTruncatesInput: true,
+    hasStartedToolCalls,
   } as Parameters<typeof runStreamedGeneration>[0]).then(
     () => undefined,
     (error: unknown) => error,
@@ -438,18 +453,25 @@ describe('self-review: when a low input count can be trusted (step 9)', () => {
   });
 
   it('keeps a cut reply whose tool calls already ran, so they do not run again on a retry', async () => {
-    const tools = {
-      send: {
-        description: 'Send a message.',
-        inputSchema: jsonSchema({
-          type: 'object',
-          properties: { text: { type: 'string' } },
-        }),
-      },
-    };
     expect(
-      await sendCut(cutReplyModel({ cacheRead: 0, toolCall: true }), tools),
+      await sendCut(
+        cutReplyModel({ cacheRead: 0, toolCall: true }),
+        sendTool,
+        () => true,
+      ),
     ).toBeUndefined();
+  });
+
+  it('calls a reply cut when none of its tool calls ran', async () => {
+    expect(
+      isContextOverflowError(
+        await sendCut(
+          cutReplyModel({ cacheRead: 0, toolCall: true }),
+          sendTool,
+          () => false,
+        ),
+      ),
+    ).toBe(true);
   });
 
   it('still calls a reply without tool calls cut when the cache count is reported', async () => {

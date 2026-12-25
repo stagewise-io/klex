@@ -7,7 +7,6 @@ import {
   EmptyResponseBodyError,
   type FinishReason,
   InvalidToolInputError,
-  isToolUIPart,
   type LanguageModel,
   type LanguageModelUsage,
   type ModelMessage,
@@ -98,6 +97,11 @@ export interface RunStreamedGenerationParams {
    * a reply that counted far fewer input tokens than were sent is a cut.
    */
   silentlyTruncatesInput?: boolean;
+  /**
+   * Whether a tool call of the reply already ran. A cut reply is then kept,
+   * because a retry would run the call again. Absent: no call runs.
+   */
+  hasStartedToolCalls?: (message: ExtendedUIMessage) => boolean;
 }
 
 /**
@@ -400,13 +404,16 @@ export async function runStreamedGeneration(
   }
 
   const sentTextTokens = guard.estimatedTextTokens + fixedTokens;
+  // A failure the provider reports itself is not a silent cut. Calling it one
+  // would hide the real error, such as a bad key or a rate limit.
+  const reportedFailure = streamError !== undefined || finishReason === 'error';
   if (
     params.silentlyTruncatesInput &&
+    !reportedFailure &&
     isSilentlyTruncated(sentTextTokens, usage)
   ) {
     const cut = `Input was cut by the provider: it counted ${usage.inputTokens} input tokens, but about ${sentTextTokens} were sent.`;
-    // Tools run while the reply streams; a retry would run them again.
-    if (!message.parts.some(isToolUIPart)) throw contextOverflow(cut);
+    if (!params.hasStartedToolCalls?.(message)) throw contextOverflow(cut);
     params.logger.warn(
       {
         'event.name': 'generation.input_cut',

@@ -283,6 +283,8 @@ export class GenerationRunner {
           ...(this.deps.silentlyTruncatesInput && {
             silentlyTruncatesInput: true,
           }),
+          hasStartedToolCalls: (message) =>
+            toolDispatcher.hasStartedCalls(message),
           ...(this.deps.providerOptions !== undefined && {
             providerOptions: this.deps.providerOptions,
           }),
@@ -340,15 +342,19 @@ export class GenerationRunner {
           const stall = isAborted ? undefined : watchdog.stall;
           if (stall) this.recordStall(stall, attempt, currentModelId, watchdog);
           const responseError = stall ?? response.error;
+          latestMessage = dropCutReply(
+            response.message,
+            responseError,
+            toolDispatcher,
+          );
           const hasContent =
             !stalledBeforeOutput(stall) &&
-            !writtenWithoutItsPrompt(response.message, responseError) &&
-            response.message !== null &&
-            response.message.parts.length > 0;
+            latestMessage !== null &&
+            latestMessage.parts.length > 0;
           if (
             !isAborted &&
             !stall &&
-            !hasUsableOutput(response.message) &&
+            !hasUsableOutput(latestMessage) &&
             this.repairReplayedItems(responseError, attempt, currentModelId)
           ) {
             latestMessage = null;
@@ -380,7 +386,7 @@ export class GenerationRunner {
             coarse,
             attempt,
             classification,
-            response.message,
+            latestMessage,
             response.finishReason,
           );
         }
@@ -395,9 +401,9 @@ export class GenerationRunner {
         this.deps.logger.error({ attempt }, 'Generation failed', e);
         if (stall) this.recordStall(stall, attempt, currentModelId, watchdog);
 
+        latestMessage = dropCutReply(latestMessage, e, toolDispatcher);
         const hasContent =
           !stalledBeforeOutput(stall) &&
-          !writtenWithoutItsPrompt(latestMessage, e) &&
           latestMessage !== null &&
           latestMessage.parts.length > 0;
         if (
@@ -922,17 +928,18 @@ function stalledBeforeOutput(stall: GenerationStallError | undefined): boolean {
 
 /**
  * A reply to a prompt that did not fit was written without part of it, so
- * it is not kept: the overflow goes to compaction instead. Tools run while
- * the reply streams, so a reply that called them is kept.
+ * it is dropped and the overflow goes to compaction. A reply whose tool calls
+ * already ran is kept, because a retry would run them again. Dropping it
+ * here also keeps the tool sweep from running a call it only asked for.
  */
-function writtenWithoutItsPrompt(
+function dropCutReply(
   message: ExtendedUIMessage | null,
   error: unknown,
-): boolean {
-  return (
-    isContextOverflowError(error) &&
-    !(message?.parts.some(isToolUIPart) ?? false)
-  );
+  tools: ToolDispatcher,
+): ExtendedUIMessage | null {
+  return isContextOverflowError(error) && !tools.hasStartedCalls(message)
+    ? null
+    : message;
 }
 
 function timingAttributes(watchdog: StreamWatchdog): Record<string, number> {

@@ -20,6 +20,9 @@ content: |
 # your_action
 tool: whatsapp_send
 status: succeeded
+input: |
+~ chat: chat-1
+~ text: Hi Anna
 result: |
 ¦ sent
 
@@ -116,6 +119,9 @@ content: |
 # your_action
 tool: whatsapp_send
 status: succeeded
+input: |
+~ chat: chat-1
+~ text: Hi Anna
 result: |
 ¦ sent
 
@@ -205,22 +211,30 @@ content: |
 # your_action
 tool: search
 status: succeeded
+input: |
+~ query: billing <migration>
 result: |
 ¦ {"hits":[{"id":1,"title":"Billing"}],"note":"yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy…
 
 # your_action
 tool: fetch
 status: failed
+input: |
+~ https://example.com
 error: |
 ¦ network down
 
 # your_action
 tool: delete
 status: denied
+input: |
+~ path: /tmp/x
 
 # your_action
 tool: wait
 status: pending
+input: |
+~ seconds: 5
 
 # system
 content: |

@@ -47,6 +47,11 @@ lose those facts at the next compaction. Only a runaway summary over
 The prompt keeps summaries far below that: it asks for open work first, no finished or
 outdated items, and about 600 words. Nothing enforces the length.
 
+The transcript also shows each tool input, cut to 500 characters. The bot replies by
+calling channel tools, so a reply's text is the input and the result is only a
+receipt (`Message sent: <id>`). Without the input, a sent reply would leave the
+window with no copy of what it said. Consult and instinct leave inputs out.
+
 Compaction renders safe transcript text and separately collects attachments from the
 covered prefix. Media collection unwraps recognized SDK/MCP and JSON/error-JSON
 tool envelopes, including envelopes nested by UI-to-model conversion. It does not

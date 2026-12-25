@@ -38,11 +38,17 @@ export function createActivityHistoryView(): HistoryView {
 /** Data-part key of context-compaction summaries. */
 export const CONTEXT_SUMMARY_KEY = 'context-summary';
 
+const TRANSCRIPT_TOOLS: Exclude<HistoryFilterOptions['tools'], false> = {
+  input: false,
+  output: { max: 300, truncate: 'end-overflow', json: 'compact' },
+  error: { max: 300, truncate: 'end-overflow' },
+};
+
 /**
  * Transcript filter shared by compaction and consult: all text, tool
  * results, context text, and the latest summary; no reasoning, tool input,
- * metadata, or other data parts. Compaction raises the summary cap
- * ({@link createCompactionTranscriptView}).
+ * metadata, or other data parts. Compaction raises the summary cap and adds
+ * tool inputs ({@link createCompactionTranscriptView}).
  */
 const TRANSCRIPT_HISTORY_FILTER: HistoryFilterOptions = {
   text: {
@@ -51,11 +57,7 @@ const TRANSCRIPT_HISTORY_FILTER: HistoryFilterOptions = {
     keepEmpty: true,
   },
   reasoning: false,
-  tools: {
-    input: false,
-    output: { max: 300, truncate: 'end-overflow', json: 'compact' },
-    error: { max: 300, truncate: 'end-overflow' },
-  },
+  tools: TRANSCRIPT_TOOLS,
   context: {
     metadata: false,
     text: { max: 200, truncate: 'end-overflow' },
@@ -116,11 +118,19 @@ export function createTranscriptHistoryView(
 export const COMPACTION_SUMMARY_MAX_CHARACTERS = 20_000;
 
 /**
+ * Cap for each tool input in the compaction transcript. A reply to the user
+ * is the input of a channel tool, so the cap keeps a short reply whole and
+ * the start of a long one.
+ */
+const COMPACTION_TOOL_INPUT_MAX_CHARACTERS = 500;
+
+/**
  * Line-format transcript for context compaction: the consult transcript
- * without a budget, and with the latest summary kept whole up to
- * {@link COMPACTION_SUMMARY_MAX_CHARACTERS}. That summary is the only copy of
- * everything it covers, and the summarizer must merge all of it into the
- * next one.
+ * without a budget, with the latest summary kept whole up to
+ * {@link COMPACTION_SUMMARY_MAX_CHARACTERS}, and with tool inputs up to
+ * {@link COMPACTION_TOOL_INPUT_MAX_CHARACTERS}. The summary replaces the
+ * messages it covers, so it is the only copy of what the bot sent and wrote
+ * with tools, and the summarizer must merge all of it into the next one.
  */
 export function createCompactionTranscriptView(
   transformers: DataPartRegistry = {},
@@ -128,6 +138,14 @@ export function createCompactionTranscriptView(
   return createHistoryView({
     filter: {
       ...TRANSCRIPT_HISTORY_FILTER,
+      tools: {
+        ...TRANSCRIPT_TOOLS,
+        input: {
+          max: COMPACTION_TOOL_INPUT_MAX_CHARACTERS,
+          truncate: 'end',
+          json: 'lines',
+        },
+      },
       summary: {
         key: CONTEXT_SUMMARY_KEY,
         limit: { max: COMPACTION_SUMMARY_MAX_CHARACTERS, truncate: 'middle' },

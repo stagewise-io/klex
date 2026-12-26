@@ -116,7 +116,7 @@ export function ProgressiveMascot({
       {animate ? (
         <AnimationBoundary fallback={fallback}>
           <Suspense fallback={fallback}>
-            <AnimatedMascot {...props} ref={attach} />
+            <AnimatedMascot {...props} host={host} ref={attach} />
           </Suspense>
         </AnimationBoundary>
       ) : (

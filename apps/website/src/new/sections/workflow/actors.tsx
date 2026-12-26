@@ -1,6 +1,5 @@
 import {
   DEFAULT_GLIDE,
-  Klex,
   type KlexActivity,
   type KlexHandle,
   popTransition,
@@ -11,6 +10,7 @@ import {
   useCallback,
   useImperativeHandle,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
 } from 'react';
@@ -18,6 +18,7 @@ import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 
 import { heroLooks } from '../../bot-looks';
+import { SpotlitKlex } from '../../mascot-spotlight';
 
 const names = {
   monica: 'Monica',
@@ -63,11 +64,21 @@ function Actor({
   ref: Ref<ActorHandle>;
 }) {
   const frame = useRef<HTMLDivElement>(null);
+  // The frame spans the stage; offstage moves only move the figure.
+  const figure = useMemo(
+    () => ({
+      get current() {
+        return frame.current?.querySelector('[data-klex-figure]') ?? null;
+      },
+    }),
+    [],
+  );
   const klex = useRef<KlexHandle>(null);
   const destination = useRef<BotSpot>(null);
   const arrival = useRef<() => void>(undefined);
   const entrance = useRef<ReturnType<typeof animate>>(undefined);
   const [activity, setActivity] = useState<KlexActivity>('idle');
+  const [shown, setShown] = useState(false);
   const visible = () => frame.current?.style.visibility === 'visible';
   const position = useCallback(
     (spot: BotSpot) => {
@@ -116,6 +127,7 @@ function Actor({
     const facing = spot().facing;
     if (facing) klex.current?.face(facing);
     frame.current!.style.visibility = 'visible';
+    setShown(true);
   };
   // biome-ignore lint/correctness/useExhaustiveDependencies: layoutRevision invalidates DOM measurements even when the actor size is unchanged.
   useLayoutEffect(() => {
@@ -161,6 +173,7 @@ function Actor({
       stop();
       destination.current = null;
       frame.current!.style.visibility = 'hidden';
+      setShown(false);
       rest();
     },
     say: (...args) => klex.current?.say(...args),
@@ -175,7 +188,9 @@ function Actor({
       style={{ visibility: 'hidden' }}
       aria-hidden="true"
     >
-      <Klex
+      <SpotlitKlex
+        host={figure}
+        eligible={shown}
         ref={klex}
         name={names[bot]}
         {...heroLooks[bot]}

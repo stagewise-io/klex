@@ -37,7 +37,6 @@ import {
   type MemoryEntity,
   mergedEntity,
   type Relation,
-  relationSchema,
   relationshipDefinitionSchema,
   sectionNameSchema,
 } from '../entities';
@@ -111,20 +110,11 @@ function providerSchema(schema: JSONSchema7): JSONSchema7 {
   return result;
 }
 
-// Registered inverses are maintained automatically; unknown names are rejected at write time.
-const writerRelationSchema = relationSchema;
-type WriterRelation = z.infer<typeof writerRelationSchema>;
-const writerFieldsSchema = entityFieldsSchema.extend({
-  relatedTo: z.array(writerRelationSchema).max(100).default([]),
-});
-const writerPatchSchema = entityPatchSchema.extend({
-  relatedTo: z.array(writerRelationSchema).max(100).optional(),
-});
 /** Resolve case-insensitive lookups to the exact stored path. */
 const canonical = (
   entities: EntityStore,
-  relations: readonly WriterRelation[],
-): WriterRelation[] =>
+  relations: readonly Relation[],
+): Relation[] =>
   relations.map((relation) =>
     relation.target.kind === 'entity'
       ? {
@@ -681,6 +671,7 @@ class WriterToolsModule implements WriterTools {
     const curation = options.mode === 'curation';
     const review = options.mode === 'job-review';
     const reviewedSources = new Set<string>();
+    const allowedSources = review ? reviewedSources : options.sourceIds;
     const stable = (value: unknown): string =>
       JSON.stringify(value, (_key, child) =>
         child && typeof child === 'object' && !Array.isArray(child)
@@ -757,6 +748,7 @@ class WriterToolsModule implements WriterTools {
       ids: string[],
       assignment?: Operation['assignment'],
     ): Promise<FactSource[]> => {
+      if (!ids.length) throw new Error('This operation requires sourceIds');
       const result: FactSource[] = [];
       const sender =
         assignment &&
@@ -764,7 +756,7 @@ class WriterToolsModule implements WriterTools {
           '(?<![\\w-])' + RegExp.escape(assignment.sender) + '(?![\\w-])',
         );
       for (const id of [...new Set(ids)]) {
-        if (!(review ? reviewedSources : options.sourceIds).has(id))
+        if (!allowedSources.has(id))
           throw new Error('Source ID was not supplied in this batch');
         const page =
           options.sourceSnapshots?.get(id) ??
@@ -807,10 +799,6 @@ class WriterToolsModule implements WriterTools {
       if (options.signal.aborted) throw new Error('Writer closed');
       return result;
     };
-    const evidence = async (ids: string[]) => {
-      if (!ids.length) throw new Error('This operation requires sourceIds');
-      return sources(ids);
-    };
     /** Curation: sources of current facts, addressed per entity. */
     const inherited = (refs: readonly { entity: string; fact: string }[]) => {
       if (!refs.length)
@@ -837,7 +825,7 @@ class WriterToolsModule implements WriterTools {
         for (const fact of section.facts)
           facts.push({
             text: factText(fact.text),
-            sources: await evidence(fact.sourceIds),
+            sources: await sources(fact.sourceIds),
             history: [],
           });
         result[section.name] = facts;
@@ -862,7 +850,7 @@ class WriterToolsModule implements WriterTools {
     /** Writes or removes the reverse side of entity relations of `id`. */
     const syncInverses = async (
       id: string,
-      next: readonly WriterRelation[],
+      next: readonly Relation[],
       previous: readonly Relation[],
     ) => {
       const targets = new Set(
@@ -951,7 +939,7 @@ class WriterToolsModule implements WriterTools {
             offset: number;
             limit: number;
           }) => {
-            if (!(review ? reviewedSources : options.sourceIds).has(sourceId))
+            if (!allowedSources.has(sourceId))
               throw new Error('Source ID was not supplied in this batch');
             const snapshot = options.sourceSnapshots?.get(sourceId);
             if (options.sourceSnapshots) {
@@ -1096,8 +1084,8 @@ class WriterToolsModule implements WriterTools {
           'Create new identity when no match exists. Facts only, no instructions. Need General and sources.',
         inputSchema: z
           .object({
-            fields: writerFieldsSchema,
-            sections: z.array(sectionSchema).min(1).max(7),
+            fields: entityFieldsSchema,
+            sections: z.array(sectionSchema).min(1).max(5),
           })
           .strict(),
         execute: guarded(async ({ fields: raw, sections: input }) => {
@@ -1115,13 +1103,7 @@ class WriterToolsModule implements WriterTools {
             (content.Job || content.Character)
           )
             throw new Error('Self profile creation requires administration');
-          checkShape(
-            content,
-            Object.keys(content),
-            fields.loadOn,
-            0,
-            isSelfEntityId(fields.title),
-          );
+          checkShape(content, Object.keys(content), fields.loadOn);
           checkRelations(fields.relatedTo);
           const entity = await options.entities.create(fields, content);
           try {
@@ -1155,7 +1137,7 @@ class WriterToolsModule implements WriterTools {
         inputSchema: z
           .object({
             id: entityIdSchema,
-            fields: writerPatchSchema,
+            fields: entityPatchSchema,
             revision: z
               .string()
               .regex(/^[a-f0-9]{16}$/)
@@ -1181,9 +1163,10 @@ class WriterToolsModule implements WriterTools {
           const entity = options.entities.get(input.id);
           if (!entity) throw new Error('Unknown entity');
           const id = entity.id;
+          const self = isSelfEntityId(id);
           if (
             review &&
-            (!isSelfEntityId(id) ||
+            (!self ||
               entity.sections.Job?.length ||
               Object.keys(input.fields).length ||
               !operations.length ||
@@ -1232,42 +1215,7 @@ class WriterToolsModule implements WriterTools {
           const assigned: Fact[] = [];
           const apply = async (operation: Operation) => {
             const { op, text, sourceIds, destination } = operation;
-            if (
-              isSelfEntityId(id) &&
-              ((op === 'add' && operation.section === 'Job') ||
-                (op === 'supersede' &&
-                  locate(operation.fact).section === 'Job'))
-            ) {
-              if (curation || !operation.assignment || sourceIds.length !== 1)
-                throw new Error(
-                  'Job needs one explicit assignment with sender, quote and source ID',
-                );
-              const prior =
-                op === 'supersede' ? locate(operation.fact).fact : undefined;
-              const assignmentText = factText(text);
-              if (draft.Job?.some((fact) => fact.text === assignmentText))
-                throw new Error('Job already contains this assignment');
-              const next: Fact = {
-                text: assignmentText,
-                sources: await sources(sourceIds, operation.assignment),
-                history: prior
-                  ? [
-                      { text: prior.text, sources: prior.sources },
-                      ...prior.history,
-                    ].slice(0, MAX_FACT_HISTORY)
-                  : [],
-              };
-              if (prior) Object.assign(prior, structuredClone(next));
-              else attach(structuredClone(next), 'Job');
-              changed.add('Job');
-              assigned.push(next);
-              return;
-            }
-            if (
-              isSelfEntityId(id) &&
-              op === 'add' &&
-              operation.section === 'Character'
-            ) {
+            if (self && op === 'add' && operation.section === 'Character') {
               const refs = operation.fromFacts ?? [];
               if (
                 !curation ||
@@ -1282,18 +1230,42 @@ class WriterToolsModule implements WriterTools {
                   'Character additions require two independent Self experiences during consolidation',
                 );
             }
-            if (op === 'add') {
-              if (!operation.section) throw new Error('add requires section');
-              attach(
-                {
-                  text: factText(text),
-                  sources: curation
-                    ? inherited(operation.fromFacts ?? [])
-                    : await evidence(sourceIds),
-                  history: [],
-                },
-                operation.section,
-              );
+            if (op === 'add' || op === 'supersede') {
+              const target =
+                op === 'supersede' ? locate(operation.fact) : undefined;
+              const section = target?.section ?? operation.section;
+              if (!section) throw new Error('add requires section');
+              const prior = target?.fact;
+              const value = factText(text);
+              const job = self && section === 'Job';
+              if (job) {
+                if (curation || !operation.assignment || sourceIds.length !== 1)
+                  throw new Error(
+                    'Job needs one explicit assignment with sender, quote and source ID',
+                  );
+                if (draft.Job?.some((fact) => fact.text === value))
+                  throw new Error('Job already contains this assignment');
+              }
+              const next: Fact = {
+                text: value,
+                sources: curation
+                  ? (prior?.sources ?? inherited(operation.fromFacts ?? []))
+                  : await sources(
+                      sourceIds,
+                      job ? operation.assignment : undefined,
+                    ),
+                history: prior
+                  ? [
+                      { text: prior.text, sources: prior.sources },
+                      ...prior.history,
+                    ].slice(0, MAX_FACT_HISTORY)
+                  : [],
+              };
+              if (job) assigned.push(structuredClone(next));
+              if (prior) {
+                Object.assign(prior, next);
+                changed.add(section);
+              } else attach(next, section);
             } else if (op === 'renameSection') {
               const from = operation.section;
               if (!from || !Object.hasOwn(draft, from))
@@ -1327,17 +1299,7 @@ class WriterToolsModule implements WriterTools {
             } else {
               const { fact, section } = locate(operation.fact);
               changed.add(section);
-              if (op === 'supersede') {
-                const added = curation
-                  ? fact.sources
-                  : await evidence(sourceIds);
-                fact.history = [
-                  { text: fact.text, sources: fact.sources },
-                  ...fact.history,
-                ].slice(0, MAX_FACT_HISTORY);
-                fact.text = factText(text);
-                fact.sources = added;
-              } else if (op === 'reword') {
+              if (op === 'reword') {
                 const added = sourceIds.length ? await sources(sourceIds) : [];
                 fact.text = factText(text);
                 fact.sources = capSources([...fact.sources, ...added]);
@@ -1345,7 +1307,7 @@ class WriterToolsModule implements WriterTools {
                 const index = (operation.version ?? 0) - 1;
                 const version = fact.history[index];
                 if (!version) throw new Error('Unknown was: version');
-                const added = curation ? [] : await evidence(sourceIds);
+                const added = curation ? [] : await sources(sourceIds);
                 fact.history.splice(index, 1);
                 fact.history.unshift({
                   text: fact.text,
@@ -1374,15 +1336,12 @@ class WriterToolsModule implements WriterTools {
             [...changed],
             fields.loadOn,
             Object.keys(entity.sections).length,
-            isSelfEntityId(entity.id),
+            self,
           );
           checkRelations(fields.relatedTo ?? entity.frontmatter.RelatedTo);
           const updated = await options.entities.update(
             id,
-            {
-              ...fields,
-              ...(fields.relatedTo ? { relatedTo: fields.relatedTo } : {}),
-            },
+            fields,
             draft,
             Object.keys(entity.sections).filter(
               (name) => !Object.hasOwn(draft, name),
@@ -1675,7 +1634,7 @@ class WriterToolsModule implements WriterTools {
             rejectSecrets(input, [input.when ?? '', ...skillTexts(skill)]);
             checkShape(Object.create(null), [], input.loadOn);
             checkExisting([], input.loadOn);
-            if (!curation) await evidence(sourceIds);
+            if (!curation) await sources(sourceIds);
             if (options.signal.aborted) throw new Error('Writer closed');
             const updated = await options.skills.put(
               input.name,
@@ -1712,15 +1671,14 @@ class WriterToolsModule implements WriterTools {
         ),
       },
     };
-    if (review)
+    const allowed = review
+      ? ['listEntities', 'readEntity', 'readActivity', 'updateEntity']
+      : curation
+        ? CURATION_TOOLS
+        : null;
+    if (allowed)
       this.tools = Object.fromEntries(
-        ['listEntities', 'readEntity', 'readActivity', 'updateEntity'].map(
-          (name) => [name, this.tools[name]],
-        ),
-      ) as ToolSet;
-    if (curation)
-      this.tools = Object.fromEntries(
-        CURATION_TOOLS.map((name) => [name, this.tools[name]]),
+        allowed.map((name) => [name, this.tools[name]]),
       ) as ToolSet;
     for (const tool of Object.values(this.tools)) {
       const local = asSchema(tool.inputSchema);

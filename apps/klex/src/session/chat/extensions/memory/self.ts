@@ -1,7 +1,6 @@
-import { lstat, rename } from 'node:fs/promises';
+import { lstat, readFile, rename } from 'node:fs/promises';
 import { join } from 'node:path';
 
-import { readSoul, SOUL_FILE } from '../soul/document';
 import {
   createEntityStore,
   type EntityStore,
@@ -17,6 +16,16 @@ import {
   sectionSize,
 } from './writer/entities/facts';
 import { createWriterState } from './writer/state';
+
+// Removing a wrapper can join its neighbors into another wrapper.
+export function stripSoulTags(content: string): string {
+  let previous: string;
+  do {
+    previous = content;
+    content = content.replace(/<\/?soul\b[^>]*>/gi, '');
+  } while (content !== previous);
+  return content;
+}
 
 /** Assigned at creation. Autobiographical facts require actual activity evidence. */
 const DEFAULT_CHARACTER =
@@ -123,10 +132,17 @@ export async function seedSelf(dataDirectory: string) {
   await migrateSelf(directory, store);
 }
 
+function missingFile(error: NodeJS.ErrnoException) {
+  if (error.code === 'ENOENT') return null;
+  throw error;
+}
+
 /** Under the agent lock, after registered preflight and legacy note conversion. */
 export async function migrateSelf(directory: string, store: EntityStore) {
-  const soulDir = join(directory, '../soul');
-  const legacy = readSoul(soulDir);
+  const source = join(directory, '../soul/SOUL.md');
+  const legacy = await readFile(source, 'utf8')
+    .then(stripSoulTags)
+    .catch(missingFile);
   const self = store.get(SELF_ENTITY_ID);
   const state = createWriterState(directory);
   await state.start();
@@ -150,11 +166,11 @@ export async function migrateSelf(directory: string, store: EntityStore) {
   }
   if (self && legacy === null && self.sections.Character?.length) return;
   // Seed Character only. Job is absent until an assignment is known.
-  if (!profile.Character.length && !self?.sections.Character?.length)
-    profile.Character = facts(DEFAULT_CHARACTER);
   if (!self) {
     await createSelf(store, profile);
   } else {
+    if (!profile.Character.length && !self.sections.Character?.length)
+      profile.Character = facts(DEFAULT_CHARACTER);
     // An interrupted archive may leave the source document beside the committed note.
     const additions: Record<string, Fact[]> = {};
     for (const [key, incoming] of Object.entries(profile)) {
@@ -168,17 +184,14 @@ export async function migrateSelf(directory: string, store: EntityStore) {
       await store.update(self.id, {}, additions, [], undefined, 'admin');
   }
   if (legacy !== null) {
-    const archive = join(soulDir, SOUL_FILE + '.migrated');
-    const existing = await lstat(archive).catch((error) => {
-      if (error.code !== 'ENOENT') throw error;
-      return null;
-    });
+    const archive = source + '.migrated';
+    const existing = await lstat(archive).catch(missingFile);
     if (existing)
       throw new Error(
         'Cannot archive SOUL.md: preserve the existing backup at ' +
           archive +
           ' and move it aside before retrying.',
       );
-    await rename(join(soulDir, SOUL_FILE), archive);
+    await rename(source, archive);
   }
 }

@@ -4,9 +4,19 @@ import { useEffect, useRef, useState } from 'react';
 import { type AdminApiClient, AdminApiClientError } from '../api-client';
 import { ActivityIndicator } from '../components/activity-indicator';
 import { ScreenSection } from '../components/screen-section';
-import { useScreenMeta } from '../hooks/use-screen-meta';
+import { useSetScreenMeta } from '../hooks/use-screen-meta';
 import { useTerminalSize } from '../hooks/use-terminal-size';
 import { MenuKeys, useMenuInput } from '../menu-keys';
+
+const meta = {
+  title: 'Self memory',
+  breadcrumb: ['Home', 'Settings'],
+  keys: [
+    { key: '↑↓', label: 'Scroll' },
+    { key: 'r', label: 'Refresh' },
+    { key: 'esc', label: 'Back' },
+  ],
+};
 
 export function SelfMemoryScreen({
   apiClient,
@@ -15,10 +25,9 @@ export function SelfMemoryScreen({
   apiClient: AdminApiClient;
   onBack: () => void;
 }) {
-  const { setMeta } = useScreenMeta();
+  useSetScreenMeta(meta);
   const { height } = useTerminalSize();
   const [selfMemory, setSelfMemory] = useState<string | null>();
-  const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [revision, setRevision] = useState(0);
   const [offset, setOffset] = useState(0);
@@ -31,7 +40,6 @@ export function SelfMemoryScreen({
   // biome-ignore lint/correctness/useExhaustiveDependencies: refresh must rerun the read
   useEffect(() => {
     const controller = new AbortController();
-    setLoading(true);
     setSelfMemory(undefined);
     setLoadError(null);
     void apiClient
@@ -39,7 +47,6 @@ export function SelfMemoryScreen({
       .then((value) => {
         if (controller.signal.aborted) return;
         setSelfMemory(value);
-        setLoading(false);
         setOffset(0);
       })
       .catch((err: unknown) => {
@@ -49,46 +56,33 @@ export function SelfMemoryScreen({
             ? err.message
             : 'Failed to load Self memory. Press r to retry.',
         );
-        setLoading(false);
       });
     return () => controller.abort();
   }, [apiClient, revision]);
 
-  useEffect(() => {
-    setMeta({
-      title: 'Self memory',
-      breadcrumb: ['Home', 'Settings'],
-      keys: [
-        { key: '↑↓', label: 'Scroll' },
-        { key: 'r', label: 'Refresh' },
-        { key: 'esc', label: 'Back' },
-      ],
-    });
-  }, [setMeta]);
   useMenuInput({
     [MenuKeys.Back]: onBack,
     r: () => setRevision((value) => value + 1),
   });
   useInput((_, key) => {
-    if (key.upArrow)
-      setOffset((value) => Math.max(0, Math.min(value, maxOffset) - 1));
-    if (key.downArrow) setOffset((value) => Math.min(maxOffset, value + 1));
-    if (key.pageUp)
+    const scroll = (delta: number) =>
       setOffset((value) =>
-        Math.max(0, Math.min(value, maxOffset) - visibleLines),
+        Math.max(0, Math.min(maxOffset, Math.min(value, maxOffset) + delta)),
       );
-    if (key.pageDown)
-      setOffset((value) => Math.min(maxOffset, value + visibleLines));
+    if (key.upArrow) scroll(-1);
+    if (key.downArrow) scroll(1);
+    if (key.pageUp) scroll(-visibleLines);
+    if (key.pageDown) scroll(visibleLines);
   });
 
   return (
     <ScreenSection title="Self memory">
       <Text dimColor>Current facts · Read only</Text>
-      {loading ? <ActivityIndicator label="Loading Self memory..." /> : null}
-      {loadError ? <Text color="red">{loadError}</Text> : null}
-      {!loading && !loadError && selfMemory === null ? (
-        <Text>No Self memory yet.</Text>
+      {selfMemory === undefined && !loadError ? (
+        <ActivityIndicator label="Loading Self memory..." />
       ) : null}
+      {loadError ? <Text color="red">{loadError}</Text> : null}
+      {selfMemory === null ? <Text>No Self memory yet.</Text> : null}
       {selfMemory ? (
         <>
           <Box

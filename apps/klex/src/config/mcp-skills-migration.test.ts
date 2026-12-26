@@ -70,8 +70,8 @@ it('migrates frozen v18 through startup, persists MCP skill settings, and blocks
     ...payload,
     _klex: {
       ..._klex,
-      schemaVersion: 19,
-      minimumKlexVersion: '0.53.0',
+      schemaVersion: CONFIG_STORE_DEFINITION.schemaVersion,
+      minimumKlexVersion: CONFIG_STORE_DEFINITION.minimumKlexVersion,
       writtenByKlexVersion: '0.53.0',
     },
   });
@@ -124,7 +124,9 @@ it('restores a failed MCP skills migration and retries', async () => {
   ).rejects.toThrow(/restored/);
   expect(await readFile(path, 'utf8')).toBe(bytes);
   await start();
-  expect(JSON.parse(await readFile(path, 'utf8'))._klex.schemaVersion).toBe(19);
+  expect(JSON.parse(await readFile(path, 'utf8'))._klex.schemaVersion).toBe(
+    CONFIG_STORE_DEFINITION.schemaVersion,
+  );
 });
 
 it.each(['invalid-trust', 'invalid-limit', 'invalid-v18', 'newer'])(
@@ -133,7 +135,8 @@ it.each(['invalid-trust', 'invalid-limit', 'invalid-v18', 'newer'])(
     const { path, start } = await setup();
     if (kind !== 'invalid-v18') await start();
     const value = JSON.parse(await readFile(path, 'utf8'));
-    if (kind === 'newer') value._klex.schemaVersion = 20;
+    if (kind === 'newer')
+      value._klex.schemaVersion = CONFIG_STORE_DEFINITION.schemaVersion + 1;
     else if (kind === 'invalid-v18') value.mcpServers.local.skills = 'trusted';
     else if (kind === 'invalid-trust') value.mcpServers.local.skills = 'yes';
     else value.mcpSkillLimits = { nameLength: 65 };

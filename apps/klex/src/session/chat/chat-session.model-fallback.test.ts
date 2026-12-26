@@ -88,6 +88,7 @@ it.each([
     const info = {
       displayName: 'Test',
       contextSize: 32_000,
+      contextSizeSource: 'user' as const,
       capabilities: { input: {}, output: {} },
       inputCapabilities: {},
     };
@@ -253,6 +254,7 @@ it.each([
           ...selected,
           displayName: 'Test',
           contextSize: 32_000,
+          contextSizeSource: 'user' as const,
           capabilities: { input: {}, output: {} },
           inputCapabilities: {},
           providerType: 'openai',
@@ -261,6 +263,7 @@ it.each([
         resolveModelInfo: () => ({
           displayName: 'Test',
           contextSize: 32_000,
+          contextSizeSource: 'user' as const,
           capabilities: { input: {}, output: {} },
           inputCapabilities: {},
         }),

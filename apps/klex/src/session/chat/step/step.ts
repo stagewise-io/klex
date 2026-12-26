@@ -6,7 +6,7 @@ import { isToolUIPart, type LanguageModel, type ModelMessage } from 'ai';
 
 import type { ModuleLogger } from '@stagewise/logger';
 
-import type { Config } from '@/config';
+import type { Config, ResolvedModelConfig } from '@/config';
 import type { EffortIntent, ProviderModelResolver } from '@/provider-registry';
 import {
   type ActiveToolCalls,
@@ -332,6 +332,10 @@ class StepModule implements Step {
         let model: LanguageModel;
         let resolvedModel: ResolvedModel;
         let providerOptions: Record<string, JSONObject> | undefined;
+        let providerWindow: Pick<
+          ResolvedModelConfig,
+          'maxContextSize' | 'contextSizeRemediation' | 'silentlyTruncatesInput'
+        > = {};
         let effortReasoning: LanguageModelV4CallOptions['reasoning'];
         let appliedEffort: EffortIntent | undefined;
         let streamDeadlines: StreamDeadlines;
@@ -373,8 +377,23 @@ class StepModule implements Step {
           });
           try {
             model = await this.getModel();
+            await this.deps.modelResolver.refreshServedContextSize?.(
+              entry,
+              this.stepAbort.signal,
+            );
             const resolved = this.deps.modelResolver.resolveModel(entry);
             const info = this.deps.modelResolver.resolveModelInfo(entry);
+            providerWindow = {
+              ...(resolved.maxContextSize !== undefined && {
+                maxContextSize: resolved.maxContextSize,
+              }),
+              ...(resolved.contextSizeRemediation !== undefined && {
+                contextSizeRemediation: resolved.contextSizeRemediation,
+              }),
+              ...(resolved.silentlyTruncatesInput && {
+                silentlyTruncatesInput: true,
+              }),
+            };
             providerOptions = resolved.providerOptions as
               | Record<string, JSONObject>
               | undefined;
@@ -792,6 +811,7 @@ class StepModule implements Step {
             extensionSystemPromptParts,
             basePrompt: this.deps.basePrompt,
             contextSize: resolvedModel.contextSize,
+            ...providerWindow,
             fallbackManager: this.deps.fallbackManager,
             turnInitialFallbackIndex: this.deps.turnInitialFallbackIndex,
             compacted,

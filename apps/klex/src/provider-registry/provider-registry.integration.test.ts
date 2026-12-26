@@ -1221,7 +1221,9 @@ describe('provider registry module integration', () => {
         },
       ],
     });
-    expect(discoverModels).toHaveBeenCalledTimes(2);
+    // 'unknown-model' was selected after the cached list was fetched, so the
+    // bot lists once more in the background in case the provider has it now.
+    expect(discoverModels).toHaveBeenCalledTimes(3);
 
     await expect(
       registry.updateModelSelection({
@@ -1315,8 +1317,11 @@ describe('provider registry module integration', () => {
     if (!context) throw new Error('Expected provider runtime context');
     await expect(context.credential()).resolves.toBeUndefined();
     await expect(context.invalidate()).resolves.toBeUndefined();
-    // Model-selection writes invalidated the earlier discovery snapshot.
-    expect(context.discoveredModel?.('vendor:model:v2')).toBeUndefined();
+    // Model-selection writes keep the provider's discovery snapshot: they
+    // change neither its type nor its settings.
+    expect(context.discoveredModel?.('vendor:model:v2')).toMatchObject({
+      displayName: 'Discovered model',
+    });
     expect(context.discoveredModel?.('missing-metadata')).toBeUndefined();
 
     await expect(registry.testConnection('provider-primary')).resolves.toEqual({

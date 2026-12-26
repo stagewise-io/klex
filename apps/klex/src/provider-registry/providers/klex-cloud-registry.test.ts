@@ -144,7 +144,15 @@ it('adds a Klex Cloud provider to a migrated managed config with deterministic r
         await registry.listModels('stagewise-managed-cloud'),
       ).toMatchObject({ ok: true });
       expect(routes()).toEqual(cold);
-      expect(fetch).toHaveBeenCalledTimes(1);
+      // The selected OpenAI model has no known window, so the registry also
+      // lists api.openai.com in the background; count only gateway lists.
+      expect(
+        vi
+          .mocked(fetch)
+          .mock.calls.filter(([url]) =>
+            String(url).startsWith('https://gateway.example/'),
+          ),
+      ).toHaveLength(1);
 
       expect(
         await registry.updateModelSelection({
@@ -285,6 +293,7 @@ it('resolves ID-only knownModels from the catalogs and lists uncatalogued IDs wi
       modelId: 'vendor/uncatalogued',
       provenance: [{ source: 'user' }],
       source: 'manual',
+      contextSizeSource: 'default',
     });
 
     const info = (modelId: string) =>
@@ -301,6 +310,7 @@ it('resolves ID-only knownModels from the catalogs and lists uncatalogued IDs wi
     expect(info('vendor/uncatalogued')).toEqual({
       capabilities: {},
       contextSize: 200_000,
+      contextSizeSource: 'default',
       inputCapabilities: {},
     });
 
@@ -403,6 +413,7 @@ it('lets catalog entries outrank stale stored knownModels and keeps them for unc
     expect(info('openai/gpt-6-luna')).toEqual({
       displayName: LUNA.displayName,
       contextSize: LUNA.contextSize,
+      contextSizeSource: 'catalog',
       capabilities: {
         ...LUNA.capabilities,
         input: {
@@ -492,6 +503,51 @@ it('describes and controls an organization Gemini entry through its catalog type
       expect(registry.getLanguageModel(reference).provider).toMatch(/^google/);
       expect(JSON.parse(await readFile(path, 'utf8'))._klex).toMatchObject({
         schemaVersion: CONFIG_STORE_DEFINITION.schemaVersion,
+      });
+    },
+  );
+});
+
+it('uses a window the gateway sends for a model the catalogs do not know (T10)', async () => {
+  await withMigratedRegistry(
+    [
+      { id: 'vendor/listed-length', object: 'model', context_length: 40_960 },
+      { id: 'vendor/listed-window', object: 'model', context_window: 65_536 },
+      { id: 'vendor/listed-bad', object: 'model', context_length: '131072' },
+      { id: 'vendor/ids-only', object: 'model' },
+    ],
+    async (registry) => {
+      expect(
+        await registry.addInstance({
+          id: 'stagewise-managed-cloud',
+          type: 'klex-cloud',
+          settings: MANAGED_SETTINGS,
+        }),
+      ).toMatchObject({ ok: true });
+      await registry.listModels('stagewise-managed-cloud');
+      const info = (modelId: string) => {
+        const { contextSize, contextSizeSource } = registry.resolveModelInfo({
+          providerId: 'stagewise-managed-cloud',
+          modelId,
+        });
+        return { contextSize, contextSizeSource };
+      };
+
+      expect(info('vendor/listed-length')).toEqual({
+        contextSize: 40_960,
+        contextSizeSource: 'discovered',
+      });
+      expect(info('vendor/listed-window')).toEqual({
+        contextSize: 65_536,
+        contextSizeSource: 'discovered',
+      });
+      expect(info('vendor/listed-bad')).toEqual({
+        contextSize: 200_000,
+        contextSizeSource: 'default',
+      });
+      expect(info('vendor/ids-only')).toEqual({
+        contextSize: 200_000,
+        contextSizeSource: 'default',
       });
     },
   );

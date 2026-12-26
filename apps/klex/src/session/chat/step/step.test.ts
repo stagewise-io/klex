@@ -190,12 +190,14 @@ describe('Step — effort snapshot', () => {
           settings: {},
           providerOptions: modelOptions,
           contextSize: 128000,
+          contextSizeSource: 'user' as const,
           capabilities: {},
           inputCapabilities: {},
         })),
         resolveModelInfo: vi.fn(() => ({
           displayName: undefined,
           contextSize: 128000,
+          contextSizeSource: 'user' as const,
           capabilities: {},
           inputCapabilities: {},
         })),
@@ -228,6 +230,33 @@ describe('Step — effort snapshot', () => {
       );
     },
   );
+});
+
+describe('Step — served context window', () => {
+  it('asks for the served window before it reads the model window', async () => {
+    vi.clearAllMocks();
+    setupDefaultMocks();
+    const resolver = makeModelResolver();
+    const refreshServedContextSize = vi.fn(
+      async (_entry: unknown, _signal?: AbortSignal) => undefined,
+    );
+    await createStep(
+      makeDeps({
+        messages: [makeUserMessage()],
+        modelResolver: { ...resolver, refreshServedContextSize } as never,
+      }),
+    ).run();
+
+    const [entry, signal] = refreshServedContextSize.mock.calls[0] ?? [];
+    const resolvedEntry: unknown = (
+      resolver.resolveModelInfo.mock.calls as unknown[][]
+    )[0]?.[0];
+    expect(entry).toBe(resolvedEntry);
+    expect(signal).toBeInstanceOf(AbortSignal);
+    expect(refreshServedContextSize.mock.invocationCallOrder[0]).toBeLessThan(
+      resolver.resolveModelInfo.mock.invocationCallOrder[0] ?? 0,
+    );
+  });
 });
 
 describe('Step — extension skip', () => {
@@ -1788,6 +1817,31 @@ describe('Step — providerOptions flow', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     setupDefaultMocks();
+  });
+
+  it('passes the model maximum and window advice to createGenerationRunner', async () => {
+    const config = {
+      resolveModel: vi.fn(() => ({
+        providerOptions: undefined,
+        maxContextSize: 131_072,
+        contextSizeRemediation: 'Raise the window.',
+        silentlyTruncatesInput: true,
+      })),
+      resolveModelInfo: vi.fn(() => ({
+        displayName: 'Test',
+        contextSize: 4_096,
+        inputCapabilities: {},
+      })),
+    } as never;
+
+    await createStep(makeDeps({ messages: [makeUserMessage()], config })).run();
+
+    expect(vi.mocked(createGenerationRunner).mock.calls[0]?.[0]).toMatchObject({
+      contextSize: 4_096,
+      maxContextSize: 131_072,
+      contextSizeRemediation: 'Raise the window.',
+      silentlyTruncatesInput: true,
+    });
   });
 
   it('passes resolved providerOptions to createGenerationRunner', async () => {

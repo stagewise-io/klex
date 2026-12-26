@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import type { JSONObject, LanguageModelV4CallOptions } from '@ai-sdk/provider';
 import {
   APICallError,
+  asSchema,
   EmptyResponseBodyError,
   type FinishReason,
   InvalidToolInputError,
@@ -87,6 +88,20 @@ export interface RunStreamedGenerationParams {
    * it is not sent; it fails locally like a provider context overflow.
    */
   contextSize?: number;
+  /** The model's own maximum window, when the provider reports it. */
+  maxContextSize?: number;
+  /** The provider's advice for giving the model a bigger window. */
+  contextSizeRemediation?: string;
+  /**
+   * The provider cuts a prompt longer than its window without an error, so
+   * a reply that counted far fewer input tokens than were sent is a cut.
+   */
+  silentlyTruncatesInput?: boolean;
+  /**
+   * Whether a tool call of the reply already ran. A cut reply is then kept,
+   * because a retry would run the call again. Absent: no call runs.
+   */
+  hasStartedToolCalls?: (message: ExtendedUIMessage) => boolean;
 }
 
 /**
@@ -94,6 +109,20 @@ export interface RunStreamedGenerationParams {
  * estimate is rough, so only a request that clearly cannot fit is refused.
  */
 const CONTEXT_ESTIMATE_MARGIN = 1.2;
+/** Window left for the conversation once the system prompt and tools fit. */
+const MIN_MESSAGE_ROOM = 2_048;
+const MIN_SUGGESTED_CONTEXT_SIZE = 16_384;
+
+function contextOverflow(message: string): APICallError {
+  return new APICallError({
+    message,
+    url: 'klex://context-preflight',
+    requestBodyValues: {},
+    statusCode: 400,
+    isRetryable: false,
+    data: { error: { code: 'context_length_exceeded' } },
+  });
+}
 
 /**
  * Fails with a context-overflow error, without contacting the provider,
@@ -106,14 +135,79 @@ function assertFitsContext(estimatedTokens: number, contextSize: number): void {
     estimatedTokens <= contextSize * CONTEXT_ESTIMATE_MARGIN
   )
     return;
-  throw new APICallError({
-    message: `Request not sent: its input (about ${estimatedTokens} tokens) exceeds the model's maximum context length of ${contextSize} tokens.`,
-    url: 'klex://context-preflight',
-    requestBodyValues: {},
-    statusCode: 400,
-    isRetryable: false,
-    data: { error: { code: 'context_length_exceeded' } },
-  });
+  throw contextOverflow(
+    `Request not sent: its input (about ${estimatedTokens} tokens) exceeds the model's maximum context length of ${contextSize} tokens.`,
+  );
+}
+
+/**
+ * Compaction shrinks the conversation, never the system prompt or the
+ * tools. When those alone leave no room in the window, no compaction can
+ * help, so the error says which window the model needs instead.
+ */
+function assertFixedPartFits(
+  fixedTokens: number,
+  params: Pick<
+    RunStreamedGenerationParams,
+    'maxContextSize' | 'contextSizeRemediation'
+  > & { contextSize: number },
+): void {
+  const { contextSize } = params;
+  if (
+    !(contextSize > 0) ||
+    fixedTokens + MIN_MESSAGE_ROOM <= contextSize * CONTEXT_ESTIMATE_MARGIN
+  )
+    return;
+  let needed = MIN_SUGGESTED_CONTEXT_SIZE;
+  while (needed < fixedTokens * 2) needed *= 2;
+  const advice =
+    params.maxContextSize !== undefined && params.maxContextSize < needed
+      ? `The model supports at most ${params.maxContextSize} tokens; choose a model with a bigger window.`
+      : [
+          `Give the model a window of at least ${needed} tokens.`,
+          params.contextSizeRemediation,
+        ]
+          .filter(Boolean)
+          .join(' ');
+  throw contextOverflow(
+    `Request not sent: the system prompt and tools alone need about ${fixedTokens} tokens, which leaves too little of the model's ${contextSize}-token window for the conversation. Compaction cannot make them smaller. ${advice}`,
+  );
+}
+
+/**
+ * A provider that cuts silently reports only the tokens it kept. Klex's
+ * estimate runs above the real count, by 1.3x to 1.9x in live Ollama runs
+ * (1.9x for a JSON-heavy prompt), while a live cut counted 6.6x fewer. So
+ * only a reply that counted at most a third of the text sent, and at least
+ * 1,000 tokens fewer, is taken as cut. The count is trusted only when the
+ * reply also says how much of the prompt came from cache: an older server
+ * that omits it may count only the tokens it did not have cached.
+ */
+function isSilentlyTruncated(
+  sentTextTokens: number,
+  usage: LanguageModelUsage,
+): boolean {
+  const reported = usage.inputTokens;
+  if (reported === undefined || !(reported > 0)) return false;
+  if (usage.inputTokenDetails?.cacheReadTokens === undefined) return false;
+  return sentTextTokens >= reported * 3 && sentTextTokens - reported >= 1_000;
+}
+
+/**
+ * Rough token count of the tool definitions sent with a request, at the
+ * same 4 characters per token as the rest of the estimate. A schema that
+ * cannot be turned into JSON is counted by its name and description only.
+ */
+async function estimateToolTokens(tools: AgentTools): Promise<number> {
+  let characters = 0;
+  for (const [name, tool] of Object.entries(tools)) {
+    characters += name.length + (tool.description?.length ?? 0);
+    try {
+      const schema = await asSchema(tool.inputSchema).jsonSchema;
+      characters += JSON.stringify(schema)?.length ?? 0;
+    } catch {}
+  }
+  return Math.ceil(characters / 4);
 }
 
 /**
@@ -184,11 +278,15 @@ export async function runStreamedGeneration(
     params.basePrompt,
     params.extensionSystemPromptParts ?? [],
   );
+  const fixedTokens =
+    Math.ceil(instructions.length / 4) +
+    (await estimateToolTokens(params.tools));
   if (params.contextSize !== undefined) {
-    assertFitsContext(
-      guard.estimatedTokens + Math.ceil(instructions.length / 4),
-      params.contextSize,
-    );
+    assertFixedPartFits(fixedTokens, {
+      ...params,
+      contextSize: params.contextSize,
+    });
+    assertFitsContext(guard.estimatedTokens + fixedTokens, params.contextSize);
   }
 
   const result = streamText({
@@ -303,6 +401,29 @@ export async function runStreamedGeneration(
   } finally {
     // Not awaited: a stalled stream may never settle its return().
     if (!iteratorDone) void Promise.resolve(iterator.return?.()).catch(noop);
+  }
+
+  const sentTextTokens = guard.estimatedTextTokens + fixedTokens;
+  // A failure the provider reports itself is not a silent cut. Calling it one
+  // would hide the real error, such as a bad key or a rate limit.
+  const reportedFailure = streamError !== undefined || finishReason === 'error';
+  if (
+    params.silentlyTruncatesInput &&
+    !reportedFailure &&
+    isSilentlyTruncated(sentTextTokens, usage)
+  ) {
+    const cut = `Input was cut by the provider: it counted ${usage.inputTokens} input tokens, but about ${sentTextTokens} were sent.`;
+    if (!params.hasStartedToolCalls?.(message)) throw contextOverflow(cut);
+    params.logger.warn(
+      {
+        'event.name': 'generation.input_cut',
+        generationId: id,
+        sessionId: params.sessionId,
+        reportedInputTokens: usage.inputTokens,
+        sentTextTokens,
+      },
+      `${cut} The reply already called tools, so it is kept.`,
+    );
   }
 
   // UI stream conversion may consume an error chunk without throwing. Preserve

@@ -83,6 +83,23 @@ export class ToolDispatcher {
     return this.dispatchedToolCallIds.size;
   }
 
+  /**
+   * Whether a tool call of this message ran or is running, so a retry would
+   * run it again. A part alone cannot tell: a call can end in an error, or
+   * have its whole input, without ever running.
+   */
+  hasStartedCalls(message: ExtendedUIMessage | null): boolean {
+    return (
+      message?.parts.some(
+        (part) =>
+          isToolUIPart(part) &&
+          (part.providerExecuted
+            ? part.state !== 'input-streaming'
+            : this.dispatchedToolCallIds.has(part.toolCallId)),
+      ) ?? false
+    );
+  }
+
   /** Number of in-flight tool executions. */
   get inFlightCount(): number {
     return this.toolExecutions.length;

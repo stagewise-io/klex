@@ -9,8 +9,10 @@ import { z } from 'zod';
 
 import type { ModuleLogger, RootLogger } from '@stagewise/logger';
 
+import type { BotIssueReporter } from '@/bot-issues';
 import {
   type Config,
+  type ContextSizeSource,
   getProviderSettingsJsonSchema,
   type InstinctModelSelectionEntry,
   isProviderSecretSetting,
@@ -20,6 +22,7 @@ import {
   type ModelKind,
   type ModelSelection,
   type ModelSelectionEntry,
+  modelInfo,
   modelSelectionSchema,
   type ProviderType,
   parseProviderSettings,
@@ -39,13 +42,18 @@ import {
   resolveEffort,
   reviewedEffortCapability,
 } from './effort';
-import { mergeProviderModels } from './model-metadata';
+import {
+  isValidContextSize,
+  mergeProviderModels,
+  withValidContextSize,
+} from './model-metadata';
 import {
   ModelValidation,
   type ModelValidationInput,
   type ModelValidationResult,
   modelValidationResult,
 } from './model-validation';
+import type { ProviderModelWindowStore } from './model-window-store';
 import { isGeminiVoiceId } from './providers/voice-catalogs';
 import { withRemoteInputMapping } from './remote-input';
 import { createVoiceOperations } from './voice-operations';
@@ -309,6 +317,26 @@ export interface ProviderDefinition {
     settings?: Readonly<Record<string, unknown>>,
   ): Omit<ProviderModel, 'modelId'> | undefined;
   /**
+   * The window the server really uses for this model right now, for a
+   * server that can say (a model list gives only the model's maximum). It
+   * caps every other source. Undefined when the server cannot tell.
+   */
+  resolveServedContextSize?(
+    instance: ProviderInstance,
+    modelId: string,
+    signal: AbortSignal,
+  ): Promise<ServedContextSize | undefined>;
+  /**
+   * How the bot owner gives this provider's models a bigger window, shown
+   * when Klex's system prompt and tools do not fit the window it has.
+   */
+  contextSizeRemediation?: string;
+  /**
+   * The server cuts a prompt longer than its window instead of rejecting
+   * it, and reports only the tokens it kept.
+   */
+  silentlyTruncatesInput?: boolean;
+  /**
    * Reviewed reasoning controls for a model on an endpoint with a custom
    * `baseUrl`, which otherwise needs its own capability evidence.
    */
@@ -330,6 +358,8 @@ export interface ProviderTypeInfo extends ProviderMetadata {
 
 export interface ResolvedProviderModel extends ProviderModel {
   source: 'discovered' | 'manual' | 'merged';
+  /** Where `contextSize` came from; `default` when no source knows it. */
+  contextSizeSource: ContextSizeSource;
 }
 
 export interface ModelSelectionWarning {
@@ -389,6 +419,12 @@ export type InstinctModelCandidate =
       readonly model: EvaluationModelV4;
     };
 
+export interface ServedContextSize {
+  contextSize: number;
+  /** The model's own maximum, when the server reports it. */
+  maxContextSize?: number;
+}
+
 export interface ProviderModelResolver {
   resolveInstinctCandidates(
     entries: readonly InstinctModelSelectionEntry[],
@@ -396,6 +432,14 @@ export interface ProviderModelResolver {
   getLanguageModel(reference: ModelSelectionEntry): LanguageModelV4;
   resolveModel(reference: ModelSelectionEntry): ResolvedModelConfig;
   resolveModelInfo(reference: ModelSelectionEntry): ModelInfo;
+  /**
+   * Asks the provider which window it serves the model with, when it can
+   * say. At most every 15 seconds per model; never throws.
+   */
+  refreshServedContextSize?(
+    reference: ModelSelectionEntry,
+    signal?: AbortSignal,
+  ): Promise<void>;
   resolveEffort?(
     reference: ModelSelectionEntry,
     intent: EffortIntent,
@@ -475,6 +519,8 @@ export interface ProviderRegistryDependencies {
   definitions: readonly ProviderDefinition[];
   config?: Config;
   credentials?: ProviderCredentialStore;
+  modelWindows?: ProviderModelWindowStore;
+  issues?: BotIssueReporter;
 }
 
 class ProviderRegistryModule implements ProviderRegistry {
@@ -485,15 +531,35 @@ class ProviderRegistryModule implements ProviderRegistry {
   private unsubscribe: (() => void) | undefined;
   private readonly modelCache = new Map<
     ProviderInstanceId,
-    { signature: string; models: readonly ProviderModel[]; fetchedAt: number }
+    ModelListSnapshot & {
+      models: readonly ProviderModel[];
+      fetchedAt: number;
+    }
   >();
   private readonly pendingDiscovery = new Map<
     ProviderInstanceId,
-    Promise<ProviderOperationResult<readonly ProviderModel[]>>
+    ModelListSnapshot & {
+      request: Promise<ProviderOperationResult<readonly ProviderModel[]>>;
+    }
   >();
   private mutationQueue: Promise<void> = Promise.resolve();
-  private configGeneration = 0;
   private readonly signatureSalt = randomBytes(32);
+  /** Bot-issue scope to model, for models whose window is currently a guess. */
+  private readonly guessedWindows = new Map<string, ModelSelectionEntry>();
+  private readonly servedWindows = new Map<
+    string,
+    ModelListSnapshot & {
+      contextSize: number;
+      maxContextSize?: number;
+      checkedAt: number;
+    }
+  >();
+  private readonly pendingServedWindows = new Map<string, Promise<void>>();
+  /** Per provider, the snapshot and models its last background list was for. */
+  private readonly learnAttempted = new Map<
+    ProviderInstanceId,
+    ModelListSnapshot & { wanted: string }
+  >();
 
   constructor(
     private readonly deps: {
@@ -501,6 +567,8 @@ class ProviderRegistryModule implements ProviderRegistry {
       definitions: readonly ProviderDefinition[];
       config?: Config;
       credentials?: ProviderCredentialStore;
+      modelWindows?: ProviderModelWindowStore;
+      issues?: BotIssueReporter;
     },
   ) {
     this.definitions = validateDefinitions(deps.definitions);
@@ -517,6 +585,8 @@ class ProviderRegistryModule implements ProviderRegistry {
       onAuthorized: (id) => {
         this.modelCache.delete(id);
         this.pendingDiscovery.delete(id);
+        this.learnAttempted.delete(id);
+        this.learnSelectedWindows();
       },
     });
   }
@@ -524,9 +594,39 @@ class ProviderRegistryModule implements ProviderRegistry {
   private readonly credentials: ProviderCredentialManager;
   private readonly authorizations: DeviceAuthorizations;
 
+  /**
+   * A config change drops only the model lists it made stale: those of a
+   * provider that was removed or whose type or settings changed. Choosing a
+   * model or editing another provider keeps every learned window.
+   */
+  private dropStaleModelLists(): void {
+    for (const [id, snapshot] of this.modelCache)
+      if (!this.isCurrentModelList(id, snapshot)) this.modelCache.delete(id);
+    for (const [id, snapshot] of this.pendingDiscovery)
+      if (!this.isCurrentModelList(id, snapshot))
+        this.pendingDiscovery.delete(id);
+    for (const [id, snapshot] of this.learnAttempted)
+      if (!this.isCurrentModelList(id, snapshot))
+        this.learnAttempted.delete(id);
+  }
+
+  private isCurrentModelList(
+    id: ProviderInstanceId,
+    snapshot: ModelListSnapshot,
+  ): boolean {
+    if (!this.started) return false;
+    const instance = this.getInstance(id);
+    return (
+      instance.ok &&
+      instance.value.type === snapshot.type &&
+      this.settingsSignature(instance.value.settings) === snapshot.signature
+    );
+  }
+
   async start(): Promise<void> {
     if (this.started) return;
     await this.credentials.load();
+    await this.deps.modelWindows?.load();
     this.unsubscribe = this.deps.config?.subscribe(() => {
       this.voices.invalidate((id, signature) => {
         const instance = this.getInstance(id);
@@ -535,15 +635,87 @@ class ProviderRegistryModule implements ProviderRegistry {
           this.settingsSignature(instance.value.settings) === signature
         );
       });
-      this.configGeneration += 1;
-      this.modelCache.clear();
-      this.pendingDiscovery.clear();
+      this.dropStaleModelLists();
+      this.resolveUnselectedGuesses();
+      this.learnSelectedWindows();
     });
     this.started = true;
     this.deps.logger.info(
       { providerTypeCount: this.definitions.size },
       'Provider registry started',
     );
+    this.learnSelectedWindows();
+  }
+
+  /**
+   * Lists, in the background, each provider whose selected models still
+   * have a guessed or saved window and are not all in its current cached
+   * list. A bot without a screen never opens the model picker, so this is
+   * how it learns them. A provider is tried once per type, settings and set
+   * of such models, so a failing list cannot loop; sign-in and a restart
+   * allow a new try. A failure is one log line and the window stays.
+   */
+  private learnSelectedWindows(): void {
+    if (!this.started || !this.deps.config) return;
+    const providerIds = new Set<ProviderInstanceId>();
+    for (const [, entries] of modelSelectionEntries(
+      this.deps.config.get().modelSelection,
+    ))
+      for (const entry of entries) providerIds.add(entry.providerId);
+    for (const id of providerIds) {
+      const instance = this.getInstance(id);
+      if (!instance.ok) continue;
+      const definition = this.requireDefinition(instance.value.type);
+      if (!definition.discoverModels) continue;
+      const wanted = this.modelsNeedingWindows(instance.value).filter(
+        (modelId) => !this.cachedModel(instance.value, modelId),
+      );
+      if (wanted.length === 0) continue;
+      const attempt = {
+        type: instance.value.type,
+        signature: this.settingsSignature(instance.value.settings),
+        wanted: JSON.stringify(wanted.sort()),
+      };
+      const attempted = this.learnAttempted.get(id);
+      if (
+        attempted?.type === attempt.type &&
+        attempted.signature === attempt.signature &&
+        attempted.wanted === attempt.wanted
+      )
+        continue;
+      this.learnAttempted.set(id, attempt);
+      void this.discover(id, definition, instance.value, attempt.signature)
+        .then((result) => {
+          if (!result.ok)
+            this.deps.logger.info(
+              { providerId: id, code: result.code },
+              'Could not list provider models in the background; their windows stay unknown',
+            );
+        })
+        .catch(() => undefined);
+    }
+  }
+
+  /** Selected models of this provider with no window learned this run. */
+  private modelsNeedingWindows(instance: ProviderInstance): string[] {
+    const selected = new Set(
+      modelSelectionEntries(this.requireConfig().get().modelSelection).flatMap(
+        ([, entries]) =>
+          entries
+            .filter((entry) => entry.providerId === instance.id)
+            .map((entry) => entry.modelId),
+      ),
+    );
+    return [...selected].filter((modelId) => {
+      const source = contextSizeSourceOf(
+        this.metadataLayers(
+          instance,
+          modelId,
+          this.cachedModel(instance, modelId),
+        ),
+      );
+      return source === undefined || source === 'saved';
+    });
   }
 
   async close(): Promise<void> {
@@ -554,9 +726,12 @@ class ProviderRegistryModule implements ProviderRegistry {
     this.authorizations.close();
     this.unsubscribe?.();
     this.unsubscribe = undefined;
-    this.configGeneration += 1;
     this.modelCache.clear();
+    this.servedWindows.clear();
     this.pendingDiscovery.clear();
+    this.learnAttempted.clear();
+    // A list that arrives from now on is not stored, so this waits for all.
+    await this.deps.modelWindows?.flush();
     this.deps.logger.info('Provider registry stopped');
   }
 
@@ -1286,28 +1461,44 @@ class ProviderRegistryModule implements ProviderRegistry {
     const manual = Object.entries(instance.value.knownModels ?? {}).map(
       ([modelId, model]) => ({ modelId, ...model }),
     );
-    const enrich = (model: ProviderModel): ProviderModel =>
-      mergeProviderModels(
-        {
-          modelId: model.modelId,
-          ...definition.resolveModelMetadata?.(
-            model.modelId,
-            instance.value.settings,
-          ),
-        },
-        model,
-        authoritativeModel(definition, model.modelId, instance.value.settings),
-      ) ?? model;
+    const enrich = (model: ProviderModel): ProviderModel => {
+      const { catalog, authoritative } = this.metadataLayers(
+        instance.value,
+        model.modelId,
+        undefined,
+      );
+      return mergeProviderModels(catalog, model, authoritative) ?? model;
+    };
+    // The list shows the window resolveModel would use, from the same layers.
+    const withSource = <T extends ProviderModel>(
+      model: T,
+      discovered: ProviderModel | undefined,
+    ): T & { contextSizeSource: ContextSizeSource } => {
+      const { contextSize: _merged, ...rest } = model;
+      const window = contextWindowOf(
+        this.metadataLayers(instance.value, model.modelId, discovered),
+      );
+      return {
+        ...(rest as T),
+        ...(window && { contextSize: window.contextSize }),
+        contextSizeSource: window?.source ?? 'default',
+      };
+    };
     if (!definition.discoverModels) {
       return success(
-        manual.map((model) => ({
-          ...enrich(model),
-          provenance: [
-            ...(enrich(model).provenance ?? []),
-            { source: 'user' as const },
-          ],
-          source: 'manual' as const,
-        })),
+        manual.map((model) =>
+          withSource(
+            {
+              ...enrich(model),
+              provenance: [
+                ...(enrich(model).provenance ?? []),
+                { source: 'user' as const },
+              ],
+              source: 'manual' as const,
+            },
+            undefined,
+          ),
+        ),
       );
     }
     const signature = this.settingsSignature(instance.value.settings);
@@ -1326,9 +1517,15 @@ class ProviderRegistryModule implements ProviderRegistry {
     if (!discovered.ok && cached?.signature === signature)
       discovered = success(cached.models);
     if (!discovered.ok) return discovered;
-    const merged = new Map<string, ResolvedProviderModel>(
+    const discoveredById = new Map(
+      discovered.value.map((model) => [model.modelId, model]),
+    );
+    const merged = new Map<
+      string,
+      Omit<ResolvedProviderModel, 'contextSizeSource'>
+    >(
       discovered.value.map((model) => {
-        const enriched = enrich(model);
+        const enriched = enrich(withValidContextSize(model) ?? model);
         return [
           model.modelId,
           {
@@ -1356,9 +1553,9 @@ class ProviderRegistryModule implements ProviderRegistry {
       });
     }
     return success(
-      [...merged.values()].sort((left, right) =>
-        left.modelId.localeCompare(right.modelId),
-      ),
+      [...merged.values()]
+        .map((model) => withSource(model, discoveredById.get(model.modelId)))
+        .sort((left, right) => left.modelId.localeCompare(right.modelId)),
     );
   }
 
@@ -1568,45 +1765,233 @@ class ProviderRegistryModule implements ProviderRegistry {
     const base = config.resolveModel(reference);
     const instance = this.getInstance(reference.providerId);
     if (!instance.ok) throw new Error(instance.message);
-    const metadata = this.resolveModelMetadata(
+    const layers = this.metadataLayers(
       instance.value,
       reference.modelId,
+      this.cachedModel(instance.value, reference.modelId),
     );
+    const metadata = mergeMetadataLayers(layers);
+    const window = contextWindowOf(layers);
+    let contextSize = window?.contextSize ?? base.contextSize;
+    let contextSizeSource = window?.source ?? base.contextSizeSource;
+    const served = this.servedWindow(instance.value, reference.modelId);
+    if (
+      served?.contextSize !== undefined &&
+      (contextSizeSource === 'default' || served.contextSize < contextSize)
+    ) {
+      contextSize = served.contextSize;
+      contextSizeSource = 'served';
+    }
+    const { contextSizeRemediation, silentlyTruncatesInput } =
+      this.requireDefinition(instance.value.type);
+    if (
+      contextSizeSource === 'default' &&
+      config.get().defaultContextSize === undefined &&
+      isSelectedForText(config.get().modelSelection, reference)
+    )
+      this.reportGuessedContextSize(reference, base.contextSize);
+    else this.resolveGuessedContextSize(reference);
     return {
       ...base,
       ...(metadata?.kind && { kind: metadata.kind }),
       ...(metadata?.displayName && { displayName: metadata.displayName }),
-      contextSize: metadata?.contextSize ?? base.contextSize,
+      contextSize,
+      contextSizeSource,
+      ...(served?.maxContextSize !== undefined && {
+        maxContextSize: served.maxContextSize,
+      }),
+      ...(contextSizeRemediation !== undefined && { contextSizeRemediation }),
+      ...(silentlyTruncatesInput && { silentlyTruncatesInput }),
       capabilities: metadata?.capabilities ?? base.capabilities,
       inputCapabilities:
         metadata?.capabilities?.input ?? base.inputCapabilities,
     };
   }
 
+  async refreshServedContextSize(
+    reference: ModelSelectionEntry,
+    signal?: AbortSignal,
+  ): Promise<void> {
+    if (!this.started) return;
+    const instance = this.getInstance(reference.providerId);
+    if (!instance.ok) return;
+    const hook = this.requireDefinition(
+      instance.value.type,
+    ).resolveServedContextSize;
+    if (!hook) return;
+    const key = servedWindowKey(reference.providerId, reference.modelId);
+    const snapshot: ModelListSnapshot = {
+      type: instance.value.type,
+      signature: this.settingsSignature(instance.value.settings),
+    };
+    const cached = this.servedWindows.get(key);
+    if (
+      cached?.type === snapshot.type &&
+      cached.signature === snapshot.signature &&
+      Date.now() - cached.checkedAt < SERVED_WINDOW_TTL_MS
+    )
+      return;
+    const pending = this.pendingServedWindows.get(key);
+    if (pending) return pending;
+    const refresh = this.runHook(
+      async (hookSignal) => {
+        const served = await hook(
+          instance.value,
+          reference.modelId,
+          signal ? AbortSignal.any([hookSignal, signal]) : hookSignal,
+        );
+        return success(served);
+      },
+      { timeoutMs: SERVED_WINDOW_TIMEOUT_MS },
+    ).then((result) => {
+      const served = result.ok ? result.value : undefined;
+      // Only a window read from the server is a check. After a busy, slow,
+      // stopped or cancelled one the last window stays and the next step asks.
+      if (!isValidContextSize(served?.contextSize)) return;
+      this.servedWindows.set(key, {
+        ...snapshot,
+        contextSize: served.contextSize,
+        ...(isValidContextSize(served.maxContextSize) && {
+          maxContextSize: served.maxContextSize,
+        }),
+        checkedAt: Date.now(),
+      });
+    });
+    this.pendingServedWindows.set(key, refresh);
+    try {
+      await refresh;
+    } finally {
+      this.pendingServedWindows.delete(key);
+    }
+  }
+
+  /** The served window last read for this provider snapshot, if any. */
+  private servedWindow(
+    instance: ProviderInstance,
+    modelId: string,
+  ): Partial<ServedContextSize> | undefined {
+    const served = this.servedWindows.get(
+      servedWindowKey(instance.id, modelId),
+    );
+    return served?.type === instance.type &&
+      served.signature === this.settingsSignature(instance.settings)
+      ? served
+      : undefined;
+  }
+
+  /**
+   * Tells the bot owner, once per model, that its window is a guess: in the
+   * log and as a bot issue. Chat users never see it.
+   */
+  private reportGuessedContextSize(
+    reference: ModelSelectionEntry,
+    contextSize: number,
+  ): void {
+    const scope = guessedWindowScope(reference);
+    if (this.guessedWindows.has(scope)) return;
+    this.guessedWindows.set(scope, reference);
+    const context = {
+      providerId: reference.providerId,
+      modelId: reference.modelId,
+      contextSize,
+    };
+    this.deps.logger.warn(
+      context,
+      `Context window of '${reference.modelId}' is unknown; using a guess of ${contextSize} tokens`,
+    );
+    this.deps.issues?.report({
+      kind: 'model_window_unknown',
+      severity: 'degraded',
+      component: 'provider-registry',
+      scope,
+      detail: `Klex does not know the context window of '${reference.modelId}' on provider '${reference.providerId}' and uses a guess of ${contextSize} tokens. If the real window is smaller, set contextSize on the model, or set defaultContextSize for this bot.`,
+      context,
+    });
+  }
+
+  /** A model no longer selected stops being the owner's concern. */
+  private resolveUnselectedGuesses(): void {
+    if (!this.started || !this.deps.config) return;
+    const selection = this.deps.config.get().modelSelection;
+    for (const reference of [...this.guessedWindows.values()])
+      if (!isSelectedForText(selection, reference))
+        this.resolveGuessedContextSize(reference);
+  }
+
+  private resolveGuessedContextSize(reference: ModelSelectionEntry): void {
+    const scope = guessedWindowScope(reference);
+    if (!this.guessedWindows.delete(scope)) return;
+    this.deps.issues?.resolve(scope);
+  }
+
   /** Resolve metadata against the caller's provider snapshot, including cache freshness. */
   private resolveModelMetadata(instance: ProviderInstance, modelId: string) {
-    const definition = this.requireDefinition(instance.type);
-    const cached = this.modelCache.get(instance.id);
-    const discovered =
-      cached?.signature === this.settingsSignature(instance.settings)
-        ? cached.models.find((model) => model.modelId === modelId)
-        : undefined;
-    const user = instance.knownModels?.[modelId];
-    return mergeProviderModels(
-      {
+    return mergeMetadataLayers(
+      this.metadataLayers(
+        instance,
         modelId,
-        ...definition.resolveModelMetadata?.(modelId, instance.settings),
-      },
-      discovered,
-      user ? { modelId, ...user } : undefined,
-      authoritativeModel(definition, modelId, instance.settings),
+        this.cachedModel(instance, modelId),
+      ),
     );
   }
 
+  /**
+   * Every metadata source for one model, kept apart so the caller can tell
+   * which one supplied the window. Provider-supplied windows go through
+   * {@link withValidContextSize}; the user's window is checked by the config
+   * schema.
+   */
+  private metadataLayers(
+    instance: ProviderInstance,
+    modelId: string,
+    discovered: ProviderModel | undefined,
+  ): MetadataLayers {
+    const definition = this.requireDefinition(instance.type);
+    const user = instance.knownModels?.[modelId];
+    const saved = this.deps.modelWindows?.get(
+      this.endpointKey(instance),
+      modelId,
+    );
+    return {
+      catalog: withValidContextSize({
+        modelId,
+        ...definition.resolveModelMetadata?.(modelId, instance.settings),
+      }),
+      saved: saved === undefined ? undefined : { modelId, contextSize: saved },
+      discovered: withValidContextSize(discovered),
+      user: user ? { modelId, ...user } : undefined,
+      authoritative: withValidContextSize(
+        authoritativeModel(definition, modelId, instance.settings),
+      ),
+    };
+  }
+
+  /**
+   * Names the endpoint a window was learned from, the same across restarts:
+   * provider type, id and every non-secret setting. A new API key keeps the
+   * windows; a new base URL, region or resource does not.
+   */
+  private endpointKey(instance: ProviderInstance): string {
+    const endpoint = Object.entries(instance.settings)
+      .filter(([key]) => !isProviderSecretSetting(instance.type, key))
+      .sort(([left], [right]) => left.localeCompare(right));
+    return createHash('sha256')
+      .update(JSON.stringify([instance.type, instance.id, endpoint]))
+      .digest('hex');
+  }
+
+  private cachedModel(
+    instance: ProviderInstance,
+    modelId: string,
+  ): ProviderModel | undefined {
+    const cached = this.modelCache.get(instance.id);
+    return cached?.signature === this.settingsSignature(instance.settings)
+      ? cached.models.find((model) => model.modelId === modelId)
+      : undefined;
+  }
+
   resolveModelInfo(reference: ModelSelectionEntry): ModelInfo {
-    const { capabilities, contextSize, displayName, inputCapabilities } =
-      this.resolveModel(reference);
-    return { capabilities, contextSize, displayName, inputCapabilities };
+    return modelInfo(this.resolveModel(reference));
   }
 
   private async writeKnownModel(
@@ -1644,20 +2029,21 @@ class ProviderRegistryModule implements ProviderRegistry {
     instance: ProviderInstance,
     signature: string,
   ): Promise<ProviderOperationResult<readonly ProviderModel[]>> {
+    const snapshot: ModelListSnapshot = { type: instance.type, signature };
     const pending = this.pendingDiscovery.get(id);
-    if (pending) return pending;
+    if (pending?.signature === signature && pending.type === instance.type)
+      return pending.request;
     const { discoverModels } = definition;
     if (!discoverModels)
       return failure(
         'internal_error',
         'Provider does not support model discovery',
       );
-    const generation = this.configGeneration;
     const context = this.contextFor(definition, instance);
     const request: Promise<ProviderModelDiscoveryResult> = this.runHook(
       (signal) => discoverModels(instance, signal, context),
     );
-    this.pendingDiscovery.set(id, request);
+    this.pendingDiscovery.set(id, { ...snapshot, request });
     try {
       let result = await request;
       const cached = this.modelCache.get(id);
@@ -1674,12 +2060,17 @@ class ProviderRegistryModule implements ProviderRegistry {
           ],
         };
       }
-      if (result.ok && generation === this.configGeneration) {
+      if (result.ok && this.isCurrentModelList(id, snapshot)) {
         this.modelCache.set(id, {
-          signature,
+          ...snapshot,
           models: result.value,
           fetchedAt: Date.now(),
         });
+        void this.deps.modelWindows?.record(
+          this.endpointKey(instance),
+          instance.type,
+          result.value,
+        );
         while (this.modelCache.size > 128) {
           const oldest = this.modelCache.keys().next().value;
           if (oldest === undefined) break;
@@ -1688,7 +2079,7 @@ class ProviderRegistryModule implements ProviderRegistry {
       }
       return result;
     } finally {
-      if (this.pendingDiscovery.get(id) === request)
+      if (this.pendingDiscovery.get(id)?.request === request)
         this.pendingDiscovery.delete(id);
     }
   }
@@ -1875,6 +2266,94 @@ function settingsErrorMessage(error: unknown): string {
   return `Invalid provider settings: ${issues.join('; ')}`;
 }
 
+/** A served window is read again after this long. */
+const SERVED_WINDOW_TTL_MS = 15_000;
+/**
+ * Long enough for a server to load the model, which the next request would
+ * wait for anyway.
+ */
+const SERVED_WINDOW_TIMEOUT_MS = 120_000;
+
+/** Selected for a purpose that sends text requests, where a window matters. */
+function isSelectedForText(
+  selection: ModelSelection,
+  reference: ModelSelectionEntry,
+): boolean {
+  return modelSelectionEntries(selection).some(
+    ([purpose, entries]) =>
+      purpose !== 'voice.sts' &&
+      entries.some(
+        (entry) =>
+          entry.providerId === reference.providerId &&
+          entry.modelId === reference.modelId,
+      ),
+  );
+}
+
+function guessedWindowScope(reference: ModelSelectionEntry): string {
+  return `model-window:${reference.providerId}/${reference.modelId}`;
+}
+
+function servedWindowKey(providerId: string, modelId: string): string {
+  return `${providerId}\u0000${modelId}`;
+}
+
+/** Which provider snapshot a model list was fetched with. */
+interface ModelListSnapshot {
+  type: ProviderType;
+  signature: string;
+}
+
+interface MetadataLayers {
+  catalog: ProviderModel | undefined;
+  saved: ProviderModel | undefined;
+  discovered: ProviderModel | undefined;
+  user: ProviderModel | undefined;
+  authoritative: ProviderModel | undefined;
+}
+
+/** Lowest layer first: a later layer overrides an earlier one. */
+function mergeMetadataLayers(
+  layers: MetadataLayers,
+): ProviderModel | undefined {
+  return mergeProviderModels(
+    layers.catalog,
+    layers.saved,
+    layers.discovered,
+    layers.user,
+    layers.authoritative,
+  );
+}
+
+/** Highest layer first, the reverse of {@link mergeMetadataLayers}. */
+const CONTEXT_SIZE_SOURCES = [
+  ['authoritative', 'catalog'],
+  ['user', 'user'],
+  ['discovered', 'discovered'],
+  ['saved', 'saved'],
+  ['catalog', 'catalog'],
+] as const satisfies readonly (readonly [
+  keyof MetadataLayers,
+  ContextSizeSource,
+])[];
+
+/** The highest layer's window and where it came from, if any layer has one. */
+function contextWindowOf(
+  layers: MetadataLayers,
+): { contextSize: number; source: ContextSizeSource } | undefined {
+  for (const [layer, source] of CONTEXT_SIZE_SOURCES) {
+    const contextSize = layers[layer]?.contextSize;
+    if (contextSize !== undefined) return { contextSize, source };
+  }
+  return undefined;
+}
+
+function contextSizeSourceOf(
+  layers: MetadataLayers,
+): ContextSizeSource | undefined {
+  return contextWindowOf(layers)?.source;
+}
+
 function authoritativeModel(
   definition: ProviderDefinition,
   modelId: string,
@@ -2042,5 +2521,7 @@ export function createProviderRegistry(
     definitions: deps.definitions,
     ...(deps.config && { config: deps.config }),
     ...(deps.credentials && { credentials: deps.credentials }),
+    ...(deps.modelWindows && { modelWindows: deps.modelWindows }),
+    ...(deps.issues && { issues: deps.issues }),
   });
 }

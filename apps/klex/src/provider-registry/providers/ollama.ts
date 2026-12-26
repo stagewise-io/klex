@@ -1,11 +1,13 @@
 import { interpolateEnvironment } from '@/config';
 
 import { ollamaEffortCapability } from '../effort';
+import { isValidContextSize } from '../model-metadata';
 import type {
   ProviderDefinition,
   ProviderInstance,
   ProviderModel,
   ProviderOperationResult,
+  ServedContextSize,
 } from '../provider-registry';
 import { resolveCatalogMetadata } from './model-catalog-helpers';
 import {
@@ -20,6 +22,8 @@ import {
 } from './shared';
 
 const BASE_URL = 'http://127.0.0.1:11434/v1';
+/** How long one `api/ps` or `api/show` answer may take. */
+const STATUS_TIMEOUT_MS = 3_000;
 
 export const ollamaProviderDefinition: ProviderDefinition = {
   type: 'ollama',
@@ -48,6 +52,11 @@ export const ollamaProviderDefinition: ProviderDefinition = {
       'ollama',
     ),
   discoverModels,
+  resolveServedContextSize: (instance, modelId, signal) =>
+    servedContextSize(instance, modelId, signal),
+  silentlyTruncatesInput: true,
+  contextSizeRemediation:
+    'Ollama picks the window when it loads the model: set OLLAMA_CONTEXT_LENGTH before starting Ollama, or add "PARAMETER num_ctx <tokens>" to the model\'s Modelfile and create the model again.',
   testConnection: (instance, signal) =>
     testDiscoveryConnection(instance, BASE_URL, () =>
       discoverModels(instance, signal),
@@ -140,6 +149,119 @@ async function discoverModels(
   } catch (error) {
     return unavailable('discovery_failed', sanitizedError(error));
   }
+}
+
+/**
+ * Ollama picks a model's window when it loads the model, and reports it
+ * only in `api/ps`; `api/show` gives the model's maximum. A model that is
+ * not loaded is loaded with a one-token request through `/v1`, the way
+ * Klex's requests reach it: a model loaded another way is reloaded with
+ * the `/v1` window at the next request.
+ */
+async function servedContextSize(
+  instance: ProviderInstance,
+  modelId: string,
+  signal: AbortSignal,
+): Promise<ServedContextSize | undefined> {
+  const root = ollamaRootUrl(setting(instance, 'baseUrl') ?? BASE_URL);
+  let loaded = await loadedContextLength(root, modelId, signal);
+  if (loaded.state === 'absent') {
+    await fetchJson(
+      new URL('v1/chat/completions', root),
+      { 'Content-Type': 'application/json' },
+      signal,
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          model: modelId,
+          messages: [{ role: 'user', content: '.' }],
+          max_tokens: 1,
+          stream: false,
+        }),
+      },
+    ).catch(() => undefined);
+    loaded = await loadedContextLength(root, modelId, signal);
+  }
+  if (loaded.state !== 'loaded' || loaded.contextLength === undefined)
+    return undefined;
+  const maximum = await modelMaximum(root, modelId, signal);
+  return maximum === undefined
+    ? { contextSize: loaded.contextLength }
+    : {
+        contextSize: Math.min(loaded.contextLength, maximum),
+        maxContextSize: maximum,
+      };
+}
+
+type LoadedWindow =
+  | { state: 'unavailable' }
+  | { state: 'absent' }
+  | { state: 'loaded'; contextLength: number | undefined };
+
+async function loadedContextLength(
+  root: string,
+  modelId: string,
+  signal: AbortSignal,
+): Promise<LoadedWindow> {
+  let body: unknown;
+  try {
+    body = await fetchJson(new URL('api/ps', root), {}, statusSignal(signal));
+  } catch {
+    return { state: 'unavailable' };
+  }
+  if (!isRecord(body) || !Array.isArray(body.models))
+    return { state: 'unavailable' };
+  const wanted = ollamaModelKey(modelId);
+  const matches = body.models.filter(
+    (item) =>
+      isRecord(item) &&
+      [item.name, item.model].some(
+        (name) => typeof name === 'string' && ollamaModelKey(name) === wanted,
+      ),
+  );
+  if (matches.length === 0) return { state: 'absent' };
+  const contextLength = matches
+    .map((item) => (isRecord(item) ? item.context_length : undefined))
+    .find(isValidContextSize);
+  return { state: 'loaded', contextLength };
+}
+
+/** The `<family>.context_length` entry of `api/show`'s `model_info`. */
+async function modelMaximum(
+  root: string,
+  modelId: string,
+  signal: AbortSignal,
+): Promise<number | undefined> {
+  try {
+    const body = await fetchJson(
+      new URL('api/show', root),
+      { 'Content-Type': 'application/json' },
+      statusSignal(signal),
+      { method: 'POST', body: JSON.stringify({ model: modelId }) },
+    );
+    if (!isRecord(body) || !isRecord(body.model_info)) return undefined;
+    return Object.entries(body.model_info)
+      .filter(([key]) => key.endsWith('.context_length'))
+      .map(([, value]) => value)
+      .find(isValidContextSize);
+  } catch {
+    return undefined;
+  }
+}
+
+function statusSignal(signal: AbortSignal): AbortSignal {
+  return AbortSignal.any([signal, AbortSignal.timeout(STATUS_TIMEOUT_MS)]);
+}
+
+/**
+ * Ollama's name for a model: `llama3.2` is `llama3.2:latest`. A `:` before
+ * the last `/` belongs to a registry host's port, not to a tag.
+ */
+function ollamaModelKey(name: string): string {
+  const trimmed = name.trim();
+  return trimmed.includes(':', trimmed.lastIndexOf('/') + 1)
+    ? trimmed
+    : `${trimmed}:latest`;
 }
 
 function ollamaRootUrl(baseUrl: string): string {

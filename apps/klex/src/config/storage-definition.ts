@@ -6,7 +6,7 @@ export const CONFIG_STORE_DEFINITION: JsonStoreDefinition = {
   id: 'config',
   relativePath: 'config.json',
   required: true,
-  schemaVersion: 19,
+  schemaVersion: 20,
   // Schema 7 blocks older writers that still persist TTS/STT selections.
   // Schema 8 adds Codex `authMode`; the schema bump itself blocks older readers.
   // Schema 9 adds provider `displayName`, likewise blocked by the schema bump.
@@ -23,7 +23,8 @@ export const CONFIG_STORE_DEFINITION: JsonStoreDefinition = {
   // `catalogType`, which older strict readers reject.
   // Schema 18 adds the opt-in aiDisclosure policy.
   // Schema 19 adds MCP skill trust and limits, which older strict readers reject.
-  minimumKlexVersion: '0.53.0',
+  // Schema 20 adds the optional defaultContextSize guess, likewise rejected.
+  minimumKlexVersion: '0.54.0',
   legacySchemaVersion: 1,
   versions: LOCAL_DATA_MIGRATIONS.config.versions,
   migrations: LOCAL_DATA_MIGRATIONS.config.migrations,

@@ -280,6 +280,60 @@ describe('ToolDispatcher — sweep', () => {
   });
 });
 
+describe('ToolDispatcher — hasStartedCalls', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  const providerPart = (state: string) =>
+    ({ ...makeToolPart('p', state), providerExecuted: true }) as never;
+
+  it.each([
+    'input-streaming',
+    'input-available',
+    'output-available',
+    'output-error',
+  ])('does not count a call it never dispatched (%s)', (state) => {
+    const message = makeAssistantMessage([makeToolPart('call-1', state)]);
+
+    expect(makeDispatcher(makeTools()).hasStartedCalls(message)).toBe(false);
+  });
+
+  it('counts a dispatched call from its start until after it settles', async () => {
+    const dispatcher = makeDispatcher(makeTools(async () => 'ok'));
+    const message = makeAssistantMessage([
+      makeToolPart('call-1'),
+      makeToolPart('call-2', 'input-streaming'),
+    ]);
+
+    dispatcher.onUpdate(message);
+    expect(dispatcher.hasStartedCalls(message)).toBe(true);
+    await dispatcher.settle();
+    expect(dispatcher.hasStartedCalls(message)).toBe(true);
+  });
+
+  it('counts a call the provider runs once its input is complete', () => {
+    const dispatcher = makeDispatcher(makeTools());
+    const started = (state: string) =>
+      dispatcher.hasStartedCalls(makeAssistantMessage([providerPart(state)]));
+
+    expect(started('input-streaming')).toBe(false);
+    expect(started('input-available')).toBe(true);
+    expect(started('output-available')).toBe(true);
+  });
+
+  it('counts nothing without a message or tool parts', () => {
+    const dispatcher = makeDispatcher(makeTools());
+
+    expect(dispatcher.hasStartedCalls(null)).toBe(false);
+    expect(
+      dispatcher.hasStartedCalls(
+        makeAssistantMessage([{ type: 'text', text: 'hi' }]),
+      ),
+    ).toBe(false);
+  });
+});
+
 describe('ToolDispatcher — settle', () => {
   beforeEach(() => {
     vi.clearAllMocks();

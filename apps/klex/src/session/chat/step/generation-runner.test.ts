@@ -460,6 +460,24 @@ describe('GenerationRunner — success', () => {
     setupDefaultMocks();
   });
 
+  it('forwards the window, its maximum and the provider advice to generation', async () => {
+    const deps = makeDeps({
+      contextSize: 4_096,
+      maxContextSize: 131_072,
+      contextSizeRemediation: 'Raise the window.',
+      silentlyTruncatesInput: true,
+    });
+    await new GenerationRunner(deps).run();
+    expect(
+      vi.mocked(runStreamedGeneration).mock.calls.at(-1)?.[0],
+    ).toMatchObject({
+      contextSize: 4_096,
+      maxContextSize: 131_072,
+      contextSizeRemediation: 'Raise the window.',
+      silentlyTruncatesInput: true,
+    });
+  });
+
   it('forwards portable reasoning even without native provider options', async () => {
     const deps = makeDeps({ reasoning: 'low' });
     await new GenerationRunner(deps).run();
@@ -1377,5 +1395,228 @@ describe('GenerationRunner — abort does not trigger fallback', () => {
     expect(result.modelFallbackOccurred).toBe(false);
     expect(result.generationFailed).toBe(false);
     expect(result.fatalError).toBe(false);
+  });
+});
+
+describe('GenerationRunner — a reply written from a cut prompt', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    setupDefaultMocks();
+    vi.mocked(repairPartialMessage).mockReturnValue(true);
+  });
+
+  const cutInput = () =>
+    new APICallError({
+      message:
+        'Input was cut by the provider: it counted 2050 input tokens, but about 10358 were sent.',
+      url: 'klex://context-preflight',
+      requestBodyValues: {},
+      statusCode: 400,
+      isRetryable: false,
+      data: { error: { code: 'context_length_exceeded' } },
+    });
+
+  it('drops the streamed reply and reports a context overflow for compaction', async () => {
+    const streamed = makeAssistantMessage([
+      { type: 'text', text: 'an answer to half a question' },
+    ]);
+    vi.mocked(runStreamedGeneration).mockImplementation(async (params) => {
+      params.onUpdate(streamed);
+      throw cutInput();
+    });
+    const messages: ExtendedUIMessage[] = [];
+
+    const result = await new GenerationRunner(makeDeps({ messages })).run();
+
+    expect(messages).toHaveLength(0);
+    expect(result).toMatchObject({
+      requestRejected: true,
+      contextOverflow: true,
+      forceNextStep: false,
+      generationFailed: true,
+      modelFallbackOccurred: false,
+    });
+  });
+
+  it('drops a reply that finished with a context overflow error (odd input)', async () => {
+    const streamed = makeAssistantMessage([{ type: 'text', text: 'partial' }]);
+    vi.mocked(runStreamedGeneration).mockResolvedValue(
+      makeGenResult(
+        streamed,
+        'error',
+        makeApiError({
+          message: 'Your input exceeds the context window of this model.',
+          statusCode: 400,
+        }),
+      ),
+    );
+    const messages: ExtendedUIMessage[] = [];
+
+    const result = await new GenerationRunner(makeDeps({ messages })).run();
+
+    expect(messages).toHaveLength(0);
+    expect(result).toMatchObject({
+      requestRejected: true,
+      contextOverflow: true,
+    });
+  });
+
+  it('keeps a reply whose tool calls already ran, overflow or not (odd input)', async () => {
+    const streamed = makeAssistantMessage([
+      { type: 'text', text: 'checking' },
+      {
+        type: 'tool-readFile',
+        toolCallId: 'call-1',
+        state: 'input-available',
+        input: { path: 'a' },
+      } as never,
+    ]);
+    vi.mocked(runStreamedGeneration).mockImplementation(async (params) => {
+      params.onUpdate(streamed);
+      throw cutInput();
+    });
+    const messages: ExtendedUIMessage[] = [];
+
+    await new GenerationRunner(makeDeps({ messages })).run();
+
+    expect(messages).toContain(streamed);
+  });
+
+  // Tool parts of a reply that ran nothing: still streaming, complete but
+  // never handed over, or refused by the SDK for its input.
+  const unstarted = [
+    ['still streaming', { state: 'input-streaming', input: undefined }],
+    [
+      'refused for its input',
+      { state: 'output-error', input: undefined, errorText: 'bad input' },
+    ],
+    ['complete but not started', { state: 'input-available', input: {} }],
+  ] as const;
+  const overflows = [
+    ['a rejected request', cutInput()],
+    ['a model error', { error: { code: 'context_length_exceeded' } }],
+  ] as const;
+  it.each(
+    unstarted.flatMap(([state, part]) =>
+      overflows.map(([kind, error]) => ({ state, part, kind, error })),
+    ),
+  )(
+    'drops a reply whose call is $state, after $kind, and never runs the call (odd input)',
+    async ({ part, error }) => {
+      const execute = vi.fn();
+      vi.mocked(runStreamedGeneration).mockResolvedValue(
+        makeGenResult(
+          makeAssistantMessage([
+            { type: 'text', text: 'partial' },
+            { type: 'tool-send', toolCallId: 'call-1', ...part } as never,
+          ]),
+          'error',
+          error,
+        ),
+      );
+      const messages: ExtendedUIMessage[] = [];
+
+      const result = await new GenerationRunner(
+        makeDeps({ messages, tools: { send: { execute } } as never }),
+      ).run();
+
+      expect(messages).toHaveLength(0);
+      expect(execute).not.toHaveBeenCalled();
+      expect(result).toMatchObject({
+        contextOverflow: true,
+        forceNextStep: false,
+        toolCalls: [],
+      });
+    },
+  );
+
+  it('drops a thrown overflow whose call is still streaming', async () => {
+    vi.mocked(runStreamedGeneration).mockImplementation(async (params) => {
+      params.onUpdate(
+        makeAssistantMessage([
+          {
+            type: 'tool-send',
+            toolCallId: 'call-1',
+            state: 'input-streaming',
+            input: undefined,
+          } as never,
+        ]),
+      );
+      throw cutInput();
+    });
+    const messages: ExtendedUIMessage[] = [];
+
+    const result = await new GenerationRunner(makeDeps({ messages })).run();
+
+    expect(messages).toHaveLength(0);
+    expect(result).toMatchObject({
+      requestRejected: true,
+      contextOverflow: true,
+    });
+  });
+
+  it('keeps a reply with one started and one streaming call, and runs the first once (odd input)', async () => {
+    const execute = vi.fn(async () => 'sent');
+    const streamed = makeAssistantMessage([
+      {
+        type: 'tool-send',
+        toolCallId: 'call-1',
+        state: 'input-available',
+        input: {},
+      } as never,
+      {
+        type: 'tool-send',
+        toolCallId: 'call-2',
+        state: 'input-streaming',
+        input: undefined,
+      } as never,
+    ]);
+    vi.mocked(runStreamedGeneration).mockImplementation(async (params) => {
+      params.onUpdate(streamed);
+      throw cutInput();
+    });
+    const messages: ExtendedUIMessage[] = [];
+
+    await new GenerationRunner(
+      makeDeps({ messages, tools: { send: { execute } } as never }),
+    ).run();
+
+    expect(messages).toContain(streamed);
+    expect(execute).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not keep a cut reply when the step is aborted at the same moment (odd input)', async () => {
+    const messages: ExtendedUIMessage[] = [];
+    const runner = new GenerationRunner(makeDeps({ messages }));
+    vi.mocked(runStreamedGeneration).mockImplementation(async (params) => {
+      params.onUpdate(
+        makeAssistantMessage([{ type: 'text', text: 'partial' }]),
+      );
+      runner.abort();
+      throw cutInput();
+    });
+
+    const result = await runner.run();
+
+    expect(messages).toHaveLength(0);
+    expect(result).toMatchObject({
+      forceNextStep: false,
+      modelFallbackOccurred: false,
+      fatalError: false,
+    });
+  });
+
+  it('still keeps partial text after any other rejection (odd input)', async () => {
+    const streamed = makeAssistantMessage([{ type: 'text', text: 'partial' }]);
+    vi.mocked(runStreamedGeneration).mockImplementation(async (params) => {
+      params.onUpdate(streamed);
+      throw makeApiError({ message: 'Bad Request', statusCode: 400 });
+    });
+    const messages: ExtendedUIMessage[] = [];
+
+    const result = await new GenerationRunner(makeDeps({ messages })).run();
+
+    expect(messages).toContain(streamed);
+    expect(result.contextOverflow).toBeUndefined();
   });
 });

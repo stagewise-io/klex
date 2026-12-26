@@ -7,7 +7,10 @@ import { DIAGNOSTICS_ACCESS_STORE_DEFINITION } from '@/diagnostics';
 import type { LocalDataStoreDefinition } from '@/local-data';
 import { MCP_OAUTH_STORE_DEFINITION } from '@/mcp';
 import { MODEL_CALL_STORE_DEFINITION } from '@/model-call-logger';
-import { PROVIDER_CREDENTIALS_STORE_DEFINITION } from '@/provider-registry';
+import {
+  PROVIDER_CREDENTIALS_STORE_DEFINITION,
+  PROVIDER_MODEL_WINDOWS_STORE_DEFINITION,
+} from '@/provider-registry';
 import { EPISODE_SUMMARY_STORE_DEFINITION } from '@/session/chat/extensions/episode-summary';
 import { LEARNING_STATE_STORE_DEFINITION } from '@/session/chat/extensions/learning';
 import {
@@ -39,4 +42,5 @@ export const KLEX_LOCAL_DATA_STORES = [
   MEMORY_CONSOLIDATOR_STORE_DEFINITION,
   SOUL_STATE_STORE_DEFINITION,
   DIAGNOSTICS_ACCESS_STORE_DEFINITION,
+  PROVIDER_MODEL_WINDOWS_STORE_DEFINITION,
 ] as const satisfies readonly LocalDataStoreDefinition[];

@@ -451,6 +451,7 @@ describe('provider registry routes', () => {
           createdAt: '2026-01-02T00:00:00.000Z',
           displayName: 'Latest',
           source: 'merged' as const,
+          contextSizeSource: 'default' as const,
         },
       ],
     }));
@@ -468,6 +469,7 @@ describe('provider registry routes', () => {
           createdAt: '2026-01-02T00:00:00.000Z',
           displayName: 'Latest',
           source: 'merged',
+          contextSizeSource: 'default',
         },
       ],
     });

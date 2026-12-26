@@ -101,6 +101,12 @@ export interface GenerationRunnerDependencies {
    * larger is refused locally as a context overflow.
    */
   contextSize?: number;
+  /** The model's own maximum window, when the provider reports it. */
+  maxContextSize?: number;
+  /** The provider's advice for giving the model a bigger window. */
+  contextSizeRemediation?: string;
+  /** The provider cuts a too-long prompt without an error. */
+  silentlyTruncatesInput?: boolean;
 }
 
 /** Outcome of a single generation attempt inside the retry loop. */
@@ -268,6 +274,17 @@ export class GenerationRunner {
           ...(this.deps.contextSize !== undefined && {
             contextSize: this.deps.contextSize,
           }),
+          ...(this.deps.maxContextSize !== undefined && {
+            maxContextSize: this.deps.maxContextSize,
+          }),
+          ...(this.deps.contextSizeRemediation !== undefined && {
+            contextSizeRemediation: this.deps.contextSizeRemediation,
+          }),
+          ...(this.deps.silentlyTruncatesInput && {
+            silentlyTruncatesInput: true,
+          }),
+          hasStartedToolCalls: (message) =>
+            toolDispatcher.hasStartedCalls(message),
           ...(this.deps.providerOptions !== undefined && {
             providerOptions: this.deps.providerOptions,
           }),
@@ -325,14 +342,19 @@ export class GenerationRunner {
           const stall = isAborted ? undefined : watchdog.stall;
           if (stall) this.recordStall(stall, attempt, currentModelId, watchdog);
           const responseError = stall ?? response.error;
+          latestMessage = dropCutReply(
+            response.message,
+            responseError,
+            toolDispatcher,
+          );
           const hasContent =
             !stalledBeforeOutput(stall) &&
-            response.message !== null &&
-            response.message.parts.length > 0;
+            latestMessage !== null &&
+            latestMessage.parts.length > 0;
           if (
             !isAborted &&
             !stall &&
-            !hasUsableOutput(response.message) &&
+            !hasUsableOutput(latestMessage) &&
             this.repairReplayedItems(responseError, attempt, currentModelId)
           ) {
             latestMessage = null;
@@ -364,7 +386,7 @@ export class GenerationRunner {
             coarse,
             attempt,
             classification,
-            response.message,
+            latestMessage,
             response.finishReason,
           );
         }
@@ -379,6 +401,7 @@ export class GenerationRunner {
         this.deps.logger.error({ attempt }, 'Generation failed', e);
         if (stall) this.recordStall(stall, attempt, currentModelId, watchdog);
 
+        latestMessage = dropCutReply(latestMessage, e, toolDispatcher);
         const hasContent =
           !stalledBeforeOutput(stall) &&
           latestMessage !== null &&
@@ -901,6 +924,22 @@ function hasUsableOutput(message: ExtendedUIMessage | null): boolean {
  */
 function stalledBeforeOutput(stall: GenerationStallError | undefined): boolean {
   return stall !== undefined && stall.stage !== 'idle';
+}
+
+/**
+ * A reply to a prompt that did not fit was written without part of it, so
+ * it is dropped and the overflow goes to compaction. A reply whose tool calls
+ * already ran is kept, because a retry would run them again. Dropping it
+ * here also keeps the tool sweep from running a call it only asked for.
+ */
+function dropCutReply(
+  message: ExtendedUIMessage | null,
+  error: unknown,
+  tools: ToolDispatcher,
+): ExtendedUIMessage | null {
+  return isContextOverflowError(error) && !tools.hasStartedCalls(message)
+    ? null
+    : message;
 }
 
 function timingAttributes(watchdog: StreamWatchdog): Record<string, number> {

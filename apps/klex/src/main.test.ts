@@ -132,7 +132,11 @@ vi.mock('@/provider-registry', () => ({
   PROVIDER_CREDENTIALS_STORE_DEFINITION: {
     relativePath: 'credentials/providers.json',
   },
+  PROVIDER_MODEL_WINDOWS_STORE_DEFINITION: {
+    relativePath: 'cache/provider-model-windows.json',
+  },
   ProviderCredentialStore: class {},
+  ProviderModelWindowStore: class {},
 }));
 vi.mock('@/release/verify-native', () => ({ runNativeVerification: vi.fn() }));
 vi.mock('@/self-update', () => ({

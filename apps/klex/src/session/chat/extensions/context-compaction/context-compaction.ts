@@ -277,7 +277,8 @@ class ContextCompactionExt implements Extension {
   /** Epoch ms before which threshold-triggered compaction stays paused. */
   private retryNotBefore = 0;
   private inFlight: Promise<void> | null = null;
-  private cachedThreshold: number | null = null;
+  /** Threshold for the models and windows it was computed from. */
+  private cachedThreshold: { key: string; value: number } | null = null;
   private latestSummary: string | null = null;
 
   constructor(private readonly deps: ExtensionDeps) {}
@@ -289,46 +290,40 @@ class ContextCompactionExt implements Extension {
    * window has to fit whichever of them a request is sent to. Falls back to
    * {@link FALLBACK_COMPACTION_THRESHOLD} when no model has a usable size.
    *
-   * The result is cached for the lifetime of the extension instance.
+   * The windows are looked up at every step, because a running session can
+   * learn a model's real window or change its models; the threshold is
+   * computed again only when one of them changed.
    */
   private getCompactionThreshold(): number {
-    if (this.cachedThreshold !== null) return this.cachedThreshold;
-
     const modelIds = this.deps.getSessionModels();
-
-    if (modelIds.length === 0) {
-      this.cachedThreshold = FALLBACK_COMPACTION_THRESHOLD;
-      return this.cachedThreshold;
-    }
-
-    let contextSize = Infinity;
-    // We take the lowest context size of all configured models as a base
-    // for calculating the relative limit.
-    for (const modelId of modelIds) {
+    const sizes = modelIds.map((modelId) => {
       try {
-        const ctxSize =
+        const size =
           this.deps.modelResolver.resolveModelInfo(modelId).contextSize;
         // A zero, negative or non-finite size says nothing about the window.
-        if (Number.isFinite(ctxSize) && ctxSize > 0 && ctxSize < contextSize)
-          contextSize = ctxSize;
+        return Number.isFinite(size) && size > 0 ? size : undefined;
       } catch {
-        // Model resolution failed — skip this model.
+        return undefined;
       }
-    }
+    });
+    const key = JSON.stringify([modelIds, sizes]);
+    if (this.cachedThreshold?.key === key) return this.cachedThreshold.value;
 
-    if (contextSize === Infinity) {
-      this.cachedThreshold = FALLBACK_COMPACTION_THRESHOLD;
-      return this.cachedThreshold;
+    const known = sizes.filter((size) => size !== undefined);
+    if (known.length === 0) {
+      this.cachedThreshold = { key, value: FALLBACK_COMPACTION_THRESHOLD };
+      return FALLBACK_COMPACTION_THRESHOLD;
     }
-
-    const dynamicThreshold = Math.floor(
-      contextSize * CONTEXT_SIZE_THRESHOLD_RATIO,
+    const contextSize = Math.min(...known);
+    const value = Math.min(
+      Math.floor(contextSize * CONTEXT_SIZE_THRESHOLD_RATIO),
+      MAX_COMPACTION_THRESHOLD,
     );
-    this.cachedThreshold = Math.min(dynamicThreshold, MAX_COMPACTION_THRESHOLD);
+    this.cachedThreshold = { key, value };
 
     this.deps.logger.info(
       {
-        threshold: this.cachedThreshold,
+        threshold: value,
         modelContextSize: contextSize,
         modelCount: modelIds.length,
         config: {
@@ -339,7 +334,7 @@ class ContextCompactionExt implements Extension {
       'Compaction threshold computed from model context sizes',
     );
 
-    return this.cachedThreshold;
+    return value;
   }
 
   introspect(): Record<string, unknown> {

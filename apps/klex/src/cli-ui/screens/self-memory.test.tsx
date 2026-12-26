@@ -1,8 +1,9 @@
+import { Text } from 'ink';
 import { render } from 'ink-testing-library';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { AdminApiClient } from '../api-client';
-import { ScreenMetaProvider } from '../hooks/use-screen-meta';
+import { ScreenMetaProvider, useScreenMeta } from '../hooks/use-screen-meta';
 import { TextInputActiveProvider } from '../hooks/use-text-input-active';
 import { ToastContext } from '../hooks/use-toast';
 import { SelfMemoryScreen } from './self-memory';
@@ -14,6 +15,14 @@ function makeClient(overrides: Partial<AdminApiClient> = {}) {
   } as unknown as AdminApiClient;
 }
 
+function Footer() {
+  const { meta } = useScreenMeta();
+  return (
+    <Text>
+      {meta.keys.map(({ key, label }) => key + ' ' + label).join(' | ')}
+    </Text>
+  );
+}
 const views: ReturnType<typeof render>[] = [];
 afterEach(() => {
   for (const view of views.splice(0)) view.unmount();
@@ -27,6 +36,7 @@ function renderScreen(apiClient = makeClient(), width = 80) {
         <ToastContext.Provider
           value={{ toasts: [], pushToast, dismissToast: vi.fn() }}
         >
+          <Footer />
           <SelfMemoryScreen apiClient={apiClient} onBack={onBack} />
         </ToastContext.Provider>
       </TextInputActiveProvider>
@@ -52,12 +62,11 @@ describe('SelfMemoryScreen', () => {
     await vi.waitFor(() =>
       expect(view.lastFrame()).toContain('Support releases'),
     );
-    view.stdin.write('u');
-    expect(view.lastFrame()).not.toContain('Instructions');
+    expect(view.lastFrame()).toContain('↑↓ Scroll | r Refresh | esc Back');
     view.stdin.write('\u001b');
     await vi.waitFor(() => expect(view.onBack).toHaveBeenCalledOnce());
   });
-  it('retries reads after a failure and disables creation until loaded', async () => {
+  it('offers only read-only actions after a failed read and retries', async () => {
     const client = makeClient({
       getSelfMemory: vi
         .fn()
@@ -68,8 +77,7 @@ describe('SelfMemoryScreen', () => {
     await vi.waitFor(() =>
       expect(view.lastFrame()).toContain('Failed to load Self memory'),
     );
-    view.stdin.write('c');
-    expect(view.lastFrame()).not.toContain('Instructions');
+    expect(view.lastFrame()).toContain('↑↓ Scroll | r Refresh | esc Back');
     view.stdin.write('r');
     await vi.waitFor(() =>
       expect(view.lastFrame()).toContain('No Self memory yet'),

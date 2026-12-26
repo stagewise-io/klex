@@ -145,7 +145,7 @@ export const putSoulRoute = createRoute({
   tags: ['Soul'],
   summary: 'Save a provided soul without a model call',
   description:
-    'Saves the supplied Character and Job sections directly to Self without a model call. Unstructured input sets Character. Omitted sections are preserved. Removes nested soul tags and trims the document like a generated one, then requires 1–10,000 characters that are not a fenced code block. The raw value may have up to 20,000 characters to leave room for removed tags. Clears the soul failure status, and chat turns run from the next step.',
+    'Saves the supplied Character and Job sections directly to Self without a model call. Unstructured input sets Character. Omitted sections are preserved. PUT returns the sanitized submitted document. GET returns the full current profile. Removes nested soul tags and trims the document like a generated one, then requires 1–10,000 characters that are not a fenced code block. The raw value may have up to 20,000 characters to leave room for removed tags. Clears the soul failure status, and chat turns run from the next step.',
   request: {
     body: {
       content: {

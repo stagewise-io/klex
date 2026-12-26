@@ -309,7 +309,7 @@ it('recovers a Job once from a cited project fact through the restricted writer'
   const canonical = await createActivityFixture();
   const assignment = {
     sender: 'U123',
-    quote: 'Please own release coordination going forward',
+    quote: 'Please own\nrelease coordination going forward',
   };
   try {
     await canonical.sync([
@@ -375,7 +375,12 @@ it('recovers a Job once from a cited project fact through the restricted writer'
       ],
       { status: 'rejected' },
       { citations: { 'General#1': ['m1'] } },
-      { status: 'ok', text: expect.stringContaining(assignment.quote) },
+      {
+        status: 'ok',
+        text: expect.stringContaining(
+          'Please own\n¦ release coordination going forward',
+        ),
+      },
       { status: 'rejected' },
       { status: 'updated' },
       { status: 'rejected' },

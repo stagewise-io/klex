@@ -250,7 +250,7 @@ export interface ChatSessionDependencies {
   /** Receives failures that must reach alerting with their root cause. */
   issues?: BotIssueReporter;
   /** Quoted current facts for voice sessions without the chat loader. */
-  getRealtimeMemory?: () => string;
+  getRealtimeMemory?: (tokenBudget: number) => string;
   /** Agent-wide todo-list revision; turns stop only after a long stall in it. */
   getTodoRevision?: () => number;
   /** Optional overrides for bounded conversation epoch rollover (primarily for tests). */
@@ -470,7 +470,7 @@ class ChatSessionModule implements AgentSession {
       parentSpanContext?: SpanContext;
       sessionHistory?: SessionHistory;
       issues?: BotIssueReporter;
-      getRealtimeMemory?: () => string;
+      getRealtimeMemory?: (tokenBudget: number) => string;
       getTodoRevision?: () => number;
       conversationEpochOptions?: ConversationEpochOptions;
     },
@@ -1550,7 +1550,21 @@ class ChatSessionModule implements AgentSession {
     if (this.deps.config.get().modelSelection.chat.length === 0)
       throw new Error('A default chat model is required for a realtime call');
     const name = `## Your name\n\n${Array.from(this.deps.config.get().officialName.trim()).slice(0, 128).join('')}`;
-    const alwaysMemory = this.deps.getRealtimeMemory?.();
+    const { compaction, chat } = this.deps.config.get().modelSelection;
+    const modelIds = [...(compaction.length > 0 ? compaction : chat)];
+    let contextSize = request.model.contextSize;
+    for (const entry of modelIds) {
+      try {
+        const size =
+          this.deps.modelResolver.resolveModelInfo(entry)?.contextSize;
+        if (size && size > 0) contextSize = Math.min(contextSize, size);
+      } catch {
+        // Unavailable briefing models are handled by the fallback chain.
+      }
+    }
+    const alwaysMemory = this.deps.getRealtimeMemory?.(
+      Math.min(4096, Math.floor(contextSize * 0.1)),
+    );
     if (!alwaysMemory) throw new Error('Realtime memory is unavailable');
     const updateWatermark = captureWatermark();
     const historyRevision = this.messages.length;
@@ -1604,7 +1618,11 @@ class ChatSessionModule implements AgentSession {
     );
     request.signal.throwIfAborted();
     if (this.status === 'terminated') throw new Error('Session is terminated');
-    const presented = materializeMemories(structuredClone(prepared.history));
+    const presented = materializeMemories(
+      structuredClone(prepared.history),
+      undefined,
+      { omitAlways: true },
+    );
     const memory = createHistoryView({
       filter: {
         text: { roles: ['user'], limit: { max: 4_000, truncate: 'end' } },
@@ -1615,9 +1633,9 @@ class ChatSessionModule implements AgentSession {
       },
       budget: { keep: 'newest', maxCharacters: 5_000 },
     }).render(
-      materializeMemories([structuredClone(callerContext)]).filter((message) =>
-        message.id.endsWith('/memory-context'),
-      ),
+      materializeMemories([structuredClone(callerContext)], undefined, {
+        omitAlways: true,
+      }).filter((message) => message.id.endsWith('/memory-context')),
     ).text;
     const text = createHistoryView({
       filter: {
@@ -1652,8 +1670,6 @@ class ChatSessionModule implements AgentSession {
       ),
     ).text;
     // The caller waits on the briefing, so it uses the faster compaction role.
-    const { compaction, chat } = this.deps.config.get().modelSelection;
-    const modelIds = [...(compaction.length > 0 ? compaction : chat)];
     const briefingStartedAt = performance.now();
     const budgetMs = Math.min(
       VOICE_BRIEFING_MAX_DURATION_MS,

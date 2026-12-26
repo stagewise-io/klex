@@ -14,8 +14,7 @@ export function readSoul(soulDirectory: string): string | null {
     }
     throw error;
   }
-  const sanitized = stripSoulTags(content);
-  return sanitized.trim().length === 0 ? null : sanitized;
+  return stripSoulTags(content);
 }
 
 export function stripSoulTags(content: string): string {

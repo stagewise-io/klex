@@ -128,6 +128,22 @@ describe('registered memory writer state', () => {
       ]);
     },
   );
+  it.each(['', '  \n ', '<soul></soul>'])(
+    'archives an empty legacy document once (%j)',
+    async (content) => {
+      const { root, file } = await fixture();
+      const source = join(dirname(file), '../soul/SOUL.md');
+      const logger = { info: () => undefined, warn: () => undefined };
+      await startup(root);
+      await migrateMemoryDocuments(root, logger);
+      await mkdir(dirname(source), { recursive: true });
+      await writeFile(source, content);
+      await migrateMemoryDocuments(root, logger);
+      await migrateMemoryDocuments(root, logger);
+      await expect(readFile(source)).rejects.toMatchObject({ code: 'ENOENT' });
+      expect(await readFile(source + '.migrated', 'utf8')).toBe(content);
+    },
+  );
   it('imports unstructured long Markdown without inventing evidence', async () => {
     const { root, file } = await fixture();
     const source = join(dirname(file), '../soul/SOUL.md');

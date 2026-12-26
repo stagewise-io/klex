@@ -782,12 +782,19 @@ class WriterToolsModule implements WriterTools {
           assignment &&
           sender &&
           (page.role !== 'user' ||
-            !evidenceText
-              .split(RECORD_SEPARATOR)
-              .some(
-                (record) =>
-                  record.includes(assignment.quote) && sender.test(record),
-              ))
+            !evidenceText.split(RECORD_SEPARATOR).some((record) => {
+              // Only external payload lines can attest to an assignment.
+              // Keep blank lines and record boundaries, but discard renderer labels.
+              const payload = record
+                .split('\n')
+                .filter((line) => line.startsWith('¦ '))
+                .map((line) => line.slice(2))
+                .join('\n');
+              return (
+                payload.includes(assignment.quote.replace(/\r\n?/g, '\n')) &&
+                sender.test(payload)
+              );
+            }))
         )
           throw new Error(
             'Job requires a matching sender and direct quote from an incoming message',

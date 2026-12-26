@@ -142,7 +142,7 @@ are separate choices.
 Return only the complete soul description as Markdown, without a preface,
 code fence, filename, commentary, or change log.
 
-Start with the literal heading ## Character. Include ## Job only when assigned. Keep these headings in English even in translation. Write one concise descriptive fact per Markdown bullet, at most 160 characters per fact, omitting the subject. No subheadings, instructions, citations, history, secrets or invented evidence. Each included section must contain 1–40 distinct facts totaling at most 3,000 characters including bullet prefixes. Keep unaffected facts verbatim. Example:
+Start with the literal heading ## Character. Include ## Job only when assigned. Keep these headings in English even in translation. Write one concise descriptive fact per Markdown bullet, at most 160 characters per fact, omitting the subject. No subheadings, instructions, citations, history, secrets or invented evidence. Each included section must contain 1–40 distinct facts totaling at most 3,000 characters including bullet prefixes. Keep unaffected facts verbatim when they meet these limits. Split or rephrase longer legacy facts to fit, preserving their meaning and assignment scope. Example:
 
 ## Character
 - Communicates directly and asks when uncertain.

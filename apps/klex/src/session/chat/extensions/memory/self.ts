@@ -102,14 +102,18 @@ export function parseSelfSections(content: string) {
 export function createSelf(
   store: EntityStore,
   profile: ReturnType<typeof parseSelfSections>,
+  signal?: AbortSignal,
 ) {
   return store.create(
     { title: SELF_ENTITY_ID, tags: ['self'], loadOn: [{ type: 'always' }] },
     {
       General: facts('This is my own memory across conversations.'),
-      Character: profile.Character,
+      Character: profile.Character.length
+        ? profile.Character
+        : facts(DEFAULT_CHARACTER),
       ...(profile.Job.length ? { Job: profile.Job } : {}),
     },
+    signal,
   );
 }
 export async function seedSelf(dataDirectory: string) {
@@ -144,7 +148,7 @@ export async function migrateSelf(directory: string, store: EntityStore) {
       draft.jobReviewPending = pending;
     });
   }
-  if (self && !legacy && self.sections.Character?.length) return;
+  if (self && legacy === null && self.sections.Character?.length) return;
   // Seed Character only. Job is absent until an assignment is known.
   if (!profile.Character.length && !self?.sections.Character?.length)
     profile.Character = facts(DEFAULT_CHARACTER);
@@ -163,7 +167,7 @@ export async function migrateSelf(directory: string, store: EntityStore) {
     if (Object.keys(additions).length)
       await store.update(self.id, {}, additions, [], undefined, 'admin');
   }
-  if (legacy) {
+  if (legacy !== null) {
     const archive = join(soulDir, SOUL_FILE + '.migrated');
     const existing = await lstat(archive).catch((error) => {
       if (error.code !== 'ENOENT') throw error;

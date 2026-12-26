@@ -797,6 +797,7 @@ export interface EntityStore {
   create(
     fields: EntityFields,
     sections: Record<string, Fact[]>,
+    signal?: AbortSignal,
   ): Promise<MemoryEntity>;
   update(
     id: string,
@@ -805,6 +806,7 @@ export interface EntityStore {
     removeSections?: string[],
     expectedRevision?: string,
     authority?: ProfileAuthority,
+    signal?: AbortSignal,
   ): Promise<MemoryEntity>;
   /**
    * Read-modify-write of one entity's relations inside the store queue, so
@@ -1446,9 +1448,11 @@ class EntityStoreModule implements EntityStore {
   create(
     fields: EntityFields,
     sections: Record<string, Fact[]>,
+    signal?: AbortSignal,
   ): Promise<MemoryEntity> {
     const input = entityFieldsSchema.parse(fields);
     return this.enqueue(async () => {
+      signal?.throwIfAborted();
       const at = new Date().toISOString();
       const identities = dedupeIdentities(input.linkedIdentities);
       this.checkIdentities(identities);
@@ -1471,7 +1475,7 @@ class EntityStoreModule implements EntityStore {
         },
         sections: structuredClone(sections),
       };
-      await this.persist(entity);
+      await this.persist(entity, signal);
       return structuredClone(entity);
     });
   }
@@ -1483,11 +1487,13 @@ class EntityStoreModule implements EntityStore {
     removeSections: string[] = [],
     expectedRevision?: string,
     authority: ProfileAuthority = 'writer',
+    signal?: AbortSignal,
   ): Promise<MemoryEntity> {
     if (isSelfEntityId(id)) id = SELF_ENTITY_ID;
     entityIdSchema.parse(id);
     const patch = entityPatchSchema.parse(fields);
     return this.enqueue(async () => {
+      signal?.throwIfAborted();
       const entity = this.get(id);
       if (!entity) throw new Error('Unknown entity');
       if (
@@ -1535,7 +1541,7 @@ class EntityStoreModule implements EntityStore {
         RelatedTo: combineRelations(patch.relatedTo ?? previous.RelatedTo),
         LastUpdatedAt: new Date().toISOString(),
       };
-      if (entity.id === previousId) await this.persist(entity);
+      if (entity.id === previousId) await this.persist(entity, signal);
       else
         await this.identityChange({
           moves: [
@@ -1701,16 +1707,24 @@ class EntityStoreModule implements EntityStore {
     return true;
   }
 
-  private async persist(entity: MemoryEntity): Promise<void> {
+  private async persist(
+    entity: MemoryEntity,
+    signal?: AbortSignal,
+  ): Promise<void> {
     this.checkRelationships(entity);
     await this.writeDocument(
       `${entityIdSchema.parse(entity.id)}.md`,
       serialize(entity),
+      signal,
     );
     this.entities.set(entityKey(entity.id), structuredClone(entity));
   }
 
-  private async writeDocument(path: string, content: string): Promise<void> {
+  private async writeDocument(
+    path: string,
+    content: string,
+    signal?: AbortSignal,
+  ): Promise<void> {
     if (Buffer.byteLength(content) > 500_000)
       throw new Error('Entity exceeds size limit');
     await this.ensureDirectory();
@@ -1725,6 +1739,7 @@ class EntityStoreModule implements EntityStore {
       } finally {
         await handle.close();
       }
+      signal?.throwIfAborted();
       await rename(temporary, file);
     } finally {
       await rm(temporary, { force: true });

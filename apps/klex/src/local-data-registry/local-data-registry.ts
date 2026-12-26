@@ -16,7 +16,7 @@ import {
   MEMORY_RELATIONSHIPS_STORE_DEFINITION,
   MEMORY_WRITER_STORE_DEFINITION,
 } from '@/session/chat/extensions/memory';
-import { SOUL_STATE_STORE_DEFINITION } from '@/session/chat/extensions/soul';
+import { SOUL_STATE_STORE_DEFINITION } from '@/session/chat/extensions/soul/state';
 import { TODOS_STORE_DEFINITION } from '@/session/chat/extensions/todos';
 import { SESSION_HISTORY_STORE_DEFINITION } from '@/session-history';
 import { SKILL_REGISTRY_STORE_DEFINITION } from '@/skills';

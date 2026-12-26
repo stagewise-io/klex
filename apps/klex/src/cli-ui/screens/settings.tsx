@@ -9,7 +9,7 @@ import { MenuKeys, useMenuInput } from '../menu-keys';
 export interface SettingsScreenProps {
   dataDirectory: string;
   onOpenAgentIdentity: () => void;
-  onOpenSoul: () => void;
+  onOpenSelfMemory: () => void;
   onOpenProviders: () => void;
   onOpenCloud: () => void;
   onOpenMcp: () => void;
@@ -26,7 +26,7 @@ interface MenuItem {
 
 const MENU_ITEMS: MenuItem[] = [
   { label: 'Bot Identity', value: 'agent-identity' },
-  { label: 'Soul', value: 'soul' },
+  { label: 'Self memory', value: 'self-memory' },
   { label: 'Cloud', value: 'cloud' },
   { label: 'Providers & Endpoints', value: 'providers' },
   { label: 'MCP Servers', value: 'mcp' },
@@ -38,7 +38,7 @@ const MENU_ITEMS: MenuItem[] = [
 export function SettingsScreen({
   dataDirectory,
   onOpenAgentIdentity,
-  onOpenSoul,
+  onOpenSelfMemory,
   onOpenProviders,
   onOpenCloud,
   onOpenMcp,
@@ -70,8 +70,8 @@ export function SettingsScreen({
       case 'agent-identity':
         onOpenAgentIdentity();
         break;
-      case 'soul':
-        onOpenSoul();
+      case 'self-memory':
+        onOpenSelfMemory();
         break;
       case 'cloud':
         onOpenCloud();
@@ -97,7 +97,8 @@ export function SettingsScreen({
   return (
     <ScreenSection title="Configure your Klex Bot">
       <Text dimColor>
-        Manage identity, soul, connectivity, models, tools, and diagnostics.
+        Manage identity, Self memory, connectivity, models, tools, and
+        diagnostics.
       </Text>
       <Box marginTop={1} flexDirection="column">
         <Text dimColor>Bot data directory</Text>

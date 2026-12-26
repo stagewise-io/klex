@@ -1,6 +1,5 @@
 import { randomUUID } from 'node:crypto';
 
-import type { JSONObject } from '@ai-sdk/provider';
 import {
   type Context,
   context,
@@ -250,6 +249,8 @@ export interface ChatSessionDependencies {
   sessionHistory?: SessionHistory;
   /** Receives failures that must reach alerting with their root cause. */
   issues?: BotIssueReporter;
+  /** Quoted current facts for voice sessions without the chat loader. */
+  getRealtimeMemory?: () => string;
   /** Agent-wide todo-list revision; turns stop only after a long stall in it. */
   getTodoRevision?: () => number;
   /** Optional overrides for bounded conversation epoch rollover (primarily for tests). */
@@ -469,6 +470,7 @@ class ChatSessionModule implements AgentSession {
       parentSpanContext?: SpanContext;
       sessionHistory?: SessionHistory;
       issues?: BotIssueReporter;
+      getRealtimeMemory?: () => string;
       getTodoRevision?: () => number;
       conversationEpochOptions?: ConversationEpochOptions;
     },
@@ -1548,11 +1550,8 @@ class ChatSessionModule implements AgentSession {
     if (this.deps.config.get().modelSelection.chat.length === 0)
       throw new Error('A default chat model is required for a realtime call');
     const name = `## Your name\n\n${Array.from(this.deps.config.get().officialName.trim()).slice(0, 128).join('')}`;
-    const instructions = this.extensionHandler.getSystemPromptParts();
-    const soul = instructions
-      .flatMap((part) => [...part.matchAll(/<soul>\s*([\s\S]*?)\s*<\/soul>/g)])
-      .find((match) => match[1]?.trim())?.[0];
-    if (!soul) throw new Error('A soul is required for a realtime call');
+    const alwaysMemory = this.deps.getRealtimeMemory?.();
+    if (!alwaysMemory) throw new Error('Realtime memory is unavailable');
     const updateWatermark = captureWatermark();
     const historyRevision = this.messages.length;
     const snapshot = structuredClone([
@@ -1677,7 +1676,7 @@ class ChatSessionModule implements AgentSession {
                 [
                   {
                     role: 'user',
-                    content: `${name}\n\n${soul}\n\n## Current caller / audience\nCurrent call metadata follows separately. Missing identity or audience is unknown, not evidence of the previous caller.\n\n## Relevant known facts (context only)\n${memory || 'No matching facts loaded.'}\n\n## Recent history (before this new call)\n${text}`,
+                    content: `${name}\n\n${alwaysMemory}\n\n## Current caller / audience\nCurrent call metadata follows separately. Missing identity or audience is unknown, not evidence of the previous caller.\n\n## Relevant known facts (context only)\n${memory || 'No matching facts loaded.'}\n\n## Recent history (before this new call)\n${text}`,
                   },
                 ],
                 request,
@@ -1732,7 +1731,7 @@ class ChatSessionModule implements AgentSession {
         instructions: [
           voiceSystemPrompt,
           name,
-          soul,
+          alwaysMemory,
           ...(this.deps.config.get().aiDisclosure === true
             ? [
                 buildVoiceAiDisclosurePrompt(
@@ -2918,6 +2917,7 @@ export function createChatSession(
     parentSpanContext: deps.parentSpanContext,
     sessionHistory: deps.sessionHistory,
     issues: deps.issues,
+    getRealtimeMemory: deps.getRealtimeMemory,
     ...(deps.getTodoRevision !== undefined && {
       getTodoRevision: deps.getTodoRevision,
     }),

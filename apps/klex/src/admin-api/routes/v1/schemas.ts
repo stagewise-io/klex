@@ -2,7 +2,6 @@ import { extendZodWithOpenApi, z } from '@hono/zod-openapi';
 
 import {
   providerTypeSchema as configProviderTypeSchema,
-  MODEL_PURPOSES,
   PROVIDER_DISPLAY_NAME_MAX_LENGTH,
 } from '@/config';
 import {
@@ -112,6 +111,7 @@ export const memoryEntityDetailSchema = memorySummarySchema
     authorityScore: z.number(),
     loadOn: z.array(
       z.union([
+        z.object({ type: z.literal('always') }),
         z.object({ type: z.literal('contentPattern'), pattern: z.string() }),
         z.object({
           type: z.enum(['eventDataPattern', 'pushNotificationMetadataPattern']),

@@ -25,8 +25,8 @@ import { LogViewerScreen } from './screens/log-viewer';
 import { McpScreen } from './screens/mcp';
 import { ModelSelectionScreen } from './screens/model-selection';
 import { ProvidersScreen } from './screens/providers';
+import { SelfMemoryScreen } from './screens/self-memory';
 import { SettingsScreen } from './screens/settings';
-import { SoulScreen } from './screens/soul';
 import { UsageScreen } from './screens/usage';
 import type { CliUiDependencies } from './types';
 
@@ -366,7 +366,7 @@ function ScreenRouter({
         <SettingsScreen
           dataDirectory={dataDirectory}
           onOpenAgentIdentity={() => navigation.navigate('agent-identity')}
-          onOpenSoul={() => navigation.navigate('soul')}
+          onOpenSelfMemory={() => navigation.navigate('self-memory')}
           onOpenProviders={() => navigation.navigate('providers')}
           onOpenCloud={() => navigation.navigate('cloud')}
           onOpenMcp={() => navigation.navigate('mcp-servers')}
@@ -378,9 +378,12 @@ function ScreenRouter({
           onBack={() => navigation.goBack()}
         />
       );
-    case 'soul':
+    case 'self-memory':
       return (
-        <SoulScreen apiClient={apiClient} onBack={() => navigation.goBack()} />
+        <SelfMemoryScreen
+          apiClient={apiClient}
+          onBack={() => navigation.goBack()}
+        />
       );
     case 'providers':
       return (

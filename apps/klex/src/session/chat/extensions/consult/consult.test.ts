@@ -225,9 +225,9 @@ describe('consult extension', () => {
 
   it('gives the child only explicitly allowed extensions and its reporter', async () => {
     const spawned = child();
-    const soul = {
-      identifier: 'io.stagewise/soul',
-      displayName: 'soul',
+    const memory = {
+      identifier: 'io.stagewise/always-memory',
+      displayName: 'memory',
       create: vi.fn(() => ({})),
     } satisfies ExtensionFactory;
     const time = {
@@ -254,7 +254,7 @@ describe('consult extension', () => {
     });
     const extension = createConsultExt({
       ...DEEP_THINK_CONFIG,
-      childExtensionFactories: [soul, time],
+      childExtensionFactories: [memory, time],
     }).create(deps);
 
     await toolExecute<{ task: string }>(getTools(extension).startConsult)({
@@ -264,7 +264,7 @@ describe('consult extension', () => {
     expect(
       childOptions?.extensions.map(({ identifier }) => identifier),
     ).toEqual([
-      soul.identifier,
+      memory.identifier,
       time.identifier,
       'io.stagewise/consult-reporter',
     ]);

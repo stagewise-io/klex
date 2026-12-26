@@ -74,8 +74,8 @@ const FIRST_RUN_MAX_MESSAGES = 3_000;
 const CHUNK_CHARACTERS = 60_000;
 const PEOPLE_FOCUS =
   'Step 1 only. Review each speaker, account, preference and correction. Defer relationships and all other steps.';
-const WORK_FOCUS =
-  'Steps 2–6 only, including relationships. People were reviewed after this snapshot. Look up current people before linking. Reread changed records before editing.';
+const SELF_AND_WORK_FOCUS =
+  'Steps 2–6 only. Review Self first, then work and relationships. People were reviewed after this snapshot. Look up current people before linking. Reread changed records before editing.';
 // Pre-opened memory is a shortcut, not a second history budget.
 const OPENED_MEMORY_CHARACTERS = 30_000;
 const SKILL_FILE = /^skills\/(.+)\/SKILL\.md$/;
@@ -112,7 +112,7 @@ const learnSchema = z.object({
     .min(1)
     .max(8_000)
     .describe(
-      'What to retain or correct, why, and supporting evidence. Distinguish research from tested results. Wait for relevant tool results before calling. Recent context is attached. Exclude secrets and private reasoning.',
+      'What to retain or correct, why, and supporting evidence. Distinguish research from tested results. Wait for relevant tool results before calling. Only recent context is attached. Summarize older evidence and its source. Exclude secrets and private reasoning.',
     ),
 });
 
@@ -777,7 +777,7 @@ class MemoryWriterExtension implements Extension {
           `<new-activities date="${date}">\n${newText}\n</new-activities>`,
         ].join(RECORD_SEPARATOR);
         const passes = batch.hasUserInput
-          ? [PEOPLE_FOCUS, WORK_FOCUS]
+          ? [PEOPLE_FOCUS, SELF_AND_WORK_FOCUS]
           : ['Review steps 1–6 and relationships.'];
         for (const focus of passes) {
           if (this.closed) return;

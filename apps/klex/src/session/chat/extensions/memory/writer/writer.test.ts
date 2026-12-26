@@ -20,6 +20,7 @@ import { createSkillRegistry } from '@/skills';
 
 import { materializeMemories } from '../loading';
 import { migrateMemoryDocuments } from '../memory';
+import { createSelf } from '../self';
 import {
   createEntityStore,
   type EntityStore,
@@ -272,8 +273,8 @@ async function callTool(
   })) as Record<string, unknown>;
 }
 
-function liveHistory(): ExtendedUIMessage[] {
-  return Array.from({ length: 5 }, (_, index) => ({
+function liveHistory(length = 5): ExtendedUIMessage[] {
+  return Array.from({ length }, (_, index) => ({
     id: String(index),
     role: 'user' as const,
     parts: [
@@ -527,9 +528,9 @@ describe('intentional learning', () => {
     ).toMatchObject({ status: 'completed', operations: [] });
   });
 
-  it('keeps rejection receipts instead of claiming an unsupported write succeeded', async () => {
+  it('rejects a citation outside the snapshot even when the brief names it', async () => {
     const f = await fixture();
-    f.hostHistory.push(...liveHistory());
+    f.hostHistory.push(...liveHistory(13));
     await f.extension.onStart?.();
     const settle = vi.mocked(f.child.waitForIdle).getMockImplementation();
     if (!settle) throw new Error('Missing completion mock');
@@ -541,9 +542,7 @@ describe('intentional learning', () => {
         sections: [
           {
             name: 'General',
-            facts: [
-              { text: 'Unsupported claim', sourceIds: ['not-in-context'] },
-            ],
+            facts: [{ text: 'Production deploy succeeded', sourceIds: ['0'] }],
           },
         ],
       });
@@ -554,15 +553,19 @@ describe('intentional learning', () => {
     });
     const tools = f.extension.getTools?.({} as ResolvedModel) ?? {};
     const queued = await callTool(tools, 'learn', {
-      brief: 'Retain unsupported claim',
+      brief: 'Earlier message [0] confirmed the production deploy.',
     });
+    expect(queued.contextTruncated).toBe(true);
     await vi.waitFor(async () =>
       expect(
         await callTool(tools, 'getLearningResult', { jobId: queued.jobId }),
       ).toMatchObject({
         status: 'completed',
         operations: [
-          { tool: 'createEntity', result: expect.stringContaining('rejected') },
+          {
+            tool: 'createEntity',
+            result: expect.stringContaining('Source ID was not supplied'),
+          },
         ],
         report: expect.stringContaining('Rejected'),
       }),
@@ -737,13 +740,14 @@ describe('intentional learning', () => {
 });
 
 describe('oldest-first memory writer', () => {
-  it('shares one immutable input across consecutive people and work passes, then curates both', async ({
+  it('shares one snapshot across two passes and curates people, Self and work together', async ({
     onTestFinished,
   }) => {
     const canonical = await createActivityFixture();
     onTestFinished(() => canonical.close());
     canonical.setTime(new Date().toISOString());
     const store = createEntityStore(join(canonical.directory, 'entities'));
+    const self = await createSelf(store, { Character: [], Job: [] });
     const f = await fixture(
       'normal',
       'Klex',
@@ -766,7 +770,7 @@ describe('oldest-first memory writer', () => {
             content: [
               {
                 type: 'text',
-                text: 'Antworten bitte auf Deutsch. PRs immer auf Englisch. PR #17 fixes retries.',
+                text: 'Antworten bitte auf Deutsch. PRs immer auf Englisch. Your early warning prevented another outage. PR #17 fixes retries.',
               },
             ],
           },
@@ -801,6 +805,20 @@ describe('oldest-first memory writer', () => {
       })
       .mockImplementationOnce(async (...args) => {
         writes.push(
+          await callTool(f.childTools[1]!, 'updateEntity', {
+            id: 'self',
+            revision: entityRevision(self),
+            fields: {},
+            operations: [
+              {
+                op: 'add',
+                section: 'Experience & Milestones',
+                ...fact(
+                  'Ada credited the early warning with preventing another outage',
+                ),
+              },
+            ],
+          }),
           await callTool(f.childTools[1]!, 'createEntity', {
             fields: { title: 'PR 17', tags: ['work-items/tasks'] },
             sections: [{ name: 'General', facts: [fact('Fixes retries')] }],
@@ -812,6 +830,7 @@ describe('oldest-first memory writer', () => {
     await vi.waitFor(() => expect(f.children[2]?.close).toHaveBeenCalledOnce());
     expect(writes).toMatchObject([
       { status: 'created' },
+      { status: 'updated' },
       { status: 'created' },
     ]);
     expect((await f.state()).cursor).toBe(last.id);
@@ -832,7 +851,7 @@ describe('oldest-first memory writer', () => {
       text: expect.stringContaining('Step 1 only'),
     });
     expect(work![1]).toMatchObject({
-      text: expect.stringContaining('Steps 2–6 only'),
+      text: expect.stringMatching(/Steps 2–6 only.*Self.*work/),
     });
     const definitions = (tools: ToolSet) =>
       Promise.all(
@@ -845,12 +864,14 @@ describe('oldest-first memory writer', () => {
     expect(await definitions(f.childTools[0]!)).toEqual(
       await definitions(f.childTools[1]!),
     );
-    expect(curation![0]).toMatchObject({
-      text: expect.stringContaining('PRs in English'),
-    });
-    expect(curation![0]).toMatchObject({
-      text: expect.stringContaining('Fixes retries'),
-    });
+    for (const text of [
+      'PRs in English',
+      'Ada credited the early warning',
+      'Fixes retries',
+    ])
+      expect(curation![0]).toMatchObject({
+        text: expect.stringContaining(text),
+      });
     const parts = await f.extension.prepareHistoryAnnotations!(
       [incoming],
       { contextSize: 128000 } as ResolvedModel,

@@ -136,11 +136,11 @@ describe('voice work through the configured default model', () => {
           } as unknown as Config,
           modelResolver,
           dataDirectory: '/tmp/klex-voice-bridge-e2e',
+          getRealtimeMemory: () => 'Test coworker',
           extensionFactories: [
             {
               identifier: 'test/identity',
               create: () => ({
-                getSystemPromptPart: () => '<soul>Test coworker</soul>',
                 getTools: () => ({
                   act: { inputSchema: z.object({}), execute },
                 }),

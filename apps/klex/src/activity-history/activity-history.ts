@@ -18,6 +18,8 @@ export type ActivityView = (
 ) => FittedHistory;
 
 export interface ActivityPage {
+  /** Role of a single canonical activity. */
+  role?: string;
   id: string;
   /** Inclusive start of a bounded runtime batch, retained for deferred revisits. */
   firstSourceId?: string;
@@ -432,7 +434,7 @@ class ActivityHistoryModule implements ActivityHistory {
     return {
       id,
       ...(options.firstSourceId === undefined
-        ? {}
+        ? { role: row.message?.role }
         : {
             firstSourceId: options.firstSourceId,
             sourceIds: rendered

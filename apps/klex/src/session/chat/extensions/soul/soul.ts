@@ -1,13 +1,3 @@
-import { randomUUID } from 'node:crypto';
-import {
-  mkdirSync,
-  readFileSync,
-  renameSync,
-  rmSync,
-  writeFileSync,
-} from 'node:fs';
-import { join } from 'node:path';
-
 import { generateText } from 'ai';
 import z from 'zod';
 
@@ -21,12 +11,18 @@ import {
 } from '@/provider-registry';
 import { summarizeGenerationFailure } from '@/session-history/generation-health';
 
-import type { ExtendedUIMessage } from '../../message-types';
-import type {
-  Extension,
-  ExtensionDeps,
-  ExtensionFactory,
-} from '../extension-api';
+import {
+  createSelf,
+  parseGeneratedProfile,
+  parseSelfSections,
+} from '../memory/self';
+import {
+  type EntityStore,
+  entityRevision,
+  type MemoryEntity,
+  SELF_ENTITY_ID,
+} from '../memory/writer/entities';
+import { stripSoulTags } from './document';
 import {
   type SoulFailure,
   soulFailureMessages,
@@ -34,45 +30,25 @@ import {
 } from './failure';
 import { getSoulGenerationSystemPrompt } from './generation-system-prompt';
 import { formatSoulGenerationUserMessage } from './generation-user-message';
-import { readSoulState, readSoulVersion, writeSoulFailure } from './state';
-import { getSystemPromptPart as systemPromptPartSoul } from './system-prompt-part/with-soul';
-
-/**
- * File name of the soul definition inside the extension's global data
- * directory.
- */
-const SOUL_FILE = 'SOUL.md';
+import { readSoulState, writeSoulFailure } from './state';
 
 /** Maximum persisted soul size, unchanged from the former writing tool. */
 const MAX_SOUL_LENGTH = 10_000;
 const MAX_OUTPUT_TOKENS = 8_192;
 const instructionsSchema = z.string().trim().max(10_000);
 
-/** Removes nested soul tags that could break the trusted prompt wrapper. */
-const SOUL_TAG_PATTERN = /<\/?soul\b[^>]*>/gi;
-
-/** Repeats until stable: removing one tag can join its neighbors into another. */
-function stripSoulTags(content: string): string {
-  let previous: string;
-  do {
-    previous = content;
-    content = content.replace(SOUL_TAG_PATTERN, '');
-  } while (content !== previous);
-  return content;
-}
-/** Reads current soul content without adopting the agent's identity or creating files. */
-export function readSoul(soulDirectory: string): string | null {
-  let content: string;
-  try {
-    content = readFileSync(join(soulDirectory, SOUL_FILE), 'utf-8');
-  } catch (error) {
-    if (error instanceof Error && 'code' in error && error.code === 'ENOENT') {
-      return null;
-    }
-    throw error;
-  }
-  const sanitized = stripSoulTags(content);
-  return sanitized.trim().length === 0 ? null : sanitized;
+function report(self: MemoryEntity | null): string | null {
+  if (!self) return null;
+  return (
+    ['Character', 'Job']
+      .flatMap((key) => {
+        const facts = self.sections[key];
+        return facts?.length
+          ? ['## ' + key + '\n\n' + facts.map((f) => '- ' + f.text).join('\n')]
+          : [];
+      })
+      .join('\n\n') || null
+  );
 }
 
 export type SoulErrorCode =
@@ -111,6 +87,7 @@ const SOUL_ISSUE_SCOPE = 'soul';
 export interface SoulDependencies {
   logging: RootLogger;
   soulDirectory: string;
+  entities: EntityStore;
   config: Pick<Config, 'getModelSelection'>;
   modelResolver: Pick<
     ProviderModelResolver,
@@ -129,20 +106,14 @@ class SoulModule implements Soul {
   ) {}
 
   get(): string | null {
-    return readSoul(this.deps.soulDirectory);
+    return report(this.deps.entities.get(SELF_ENTITY_ID));
   }
 
   async getStatus(): Promise<{ failure: SoulFailure | null }> {
     const state = await readSoulState(this.deps.soulDirectory);
     const failure = state?.payload.failure;
-    // Legacy failures have no version evidence: retain them until cleared.
-    // Parse the store first, even if its failure has since been resolved.
-    if (
-      failure?.soulVersion !== undefined &&
-      failure.soulVersion !== readSoulVersion(this.deps.soulDirectory)
-    ) {
-      return { failure: null };
-    }
+    // A versioned failure refers to the retired SOUL.md, never to Self.
+    if (failure?.soulVersion !== undefined) return { failure: null };
     return {
       failure: failure ? soulFailureSchema.parse(failure) : null,
     };
@@ -172,7 +143,10 @@ class SoulModule implements Soul {
     }
     this.writing = true;
     try {
-      await this.commit(soul);
+      const sections = parseSelfSections(soul);
+      if (!sections.Character.length && !sections.Job.length)
+        throw new SoulError('invalid_soul', 'Provide Character or Job content');
+      await this.commit(sections, this.deps.entities.get(SELF_ENTITY_ID));
       return soul;
     } finally {
       this.writing = false;
@@ -180,9 +154,42 @@ class SoulModule implements Soul {
   }
 
   /** Saves a validated soul exactly as a successful generation does. */
-  private async commit(content: string): Promise<void> {
+  private async commit(
+    sections: ReturnType<typeof parseSelfSections>,
+    self: MemoryEntity | null,
+  ): Promise<string> {
+    const entities = this.deps.entities;
     // A failed generation or write never truncates the existing document.
-    saveSoul(this.deps.soulDirectory, content);
+    // Preserve source IDs and superseded facts for unchanged observations.
+    for (const key of ['Character', 'Job'] as const) {
+      const prior = self?.sections[key] ?? [];
+      sections[key] = sections[key].map(
+        (f) => prior.find((old) => old.text === f.text) ?? f,
+      );
+    }
+    let saved: MemoryEntity;
+    try {
+      if (self)
+        saved = await entities.update(
+          self.id,
+          {},
+          Object.fromEntries(
+            Object.entries(sections).filter(([, facts]) => facts.length),
+          ),
+          [],
+          entityRevision(self),
+          'admin',
+        );
+      else saved = await createSelf(entities, sections);
+    } catch (error) {
+      const latest = entities.get(SELF_ENTITY_ID);
+      if (latest && (!self || entityRevision(latest) !== entityRevision(self)))
+        throw new SoulError(
+          'soul_changed',
+          'Self changed during generation; retry the request',
+        );
+      throw error;
+    }
     this.deps.issues?.resolve(SOUL_ISSUE_SCOPE);
     try {
       await writeSoulFailure(this.deps.soulDirectory, null);
@@ -192,6 +199,7 @@ class SoulModule implements Soul {
         'Soul saved but failed to clear generation failure status',
       );
     }
+    return report(saved)!;
   }
 
   private async write(
@@ -217,29 +225,33 @@ class SoulModule implements Soul {
     this.writing = true;
     try {
       signal?.throwIfAborted();
-      const previous = this.get();
+      const entities = this.deps.entities;
+      const initial = entities.get(SELF_ENTITY_ID);
+      const previous = report(initial);
       if (mode === 'update' && previous === null) {
         throw new SoulError(
           'soul_not_found',
           'No soul exists; use POST to create it',
         );
       }
-      const content = await this.generate(
+      const sections = await this.generate(
         mode,
         parsed.data,
         mode === 'update' ? previous : null,
         signal,
       );
       signal?.throwIfAborted();
+      // Optimization has no assignment instructions and must never rewrite Job.
+      if (mode === 'update' && !parsed.data) sections.Job = [];
       // Detect external edits as well as serializing all API writers.
-      if (this.get() !== previous) {
+      const self = entities.get(SELF_ENTITY_ID);
+      if (!!self !== !!initial || report(self) !== previous) {
         throw new SoulError(
           'soul_changed',
           'The soul changed during generation; retry the request',
         );
       }
-      await this.commit(content);
-      return content;
+      return await this.commit(sections, self);
     } catch (error) {
       if (signal?.aborted) {
         throw new SoulError(
@@ -258,7 +270,7 @@ class SoulModule implements Soul {
     instructions: string,
     previous: string | null,
     signal?: AbortSignal,
-  ): Promise<string> {
+  ): Promise<NonNullable<ReturnType<typeof parseGeneratedProfile>>> {
     const models = this.deps.config.getModelSelection('chat');
     if (models.length === 0) {
       const failure: SoulFailure = {
@@ -327,12 +339,11 @@ class SoulModule implements Soul {
           attemptSignal,
         );
         const content = stripSoulTags(result.text).trim();
-        if (
-          result.finishReason !== 'stop' ||
-          !content ||
-          content.length > MAX_SOUL_LENGTH ||
-          /^```/u.test(content)
-        ) {
+        const profile =
+          content.length <= MAX_SOUL_LENGTH
+            ? parseGeneratedProfile(content)
+            : null;
+        if (!profile || result.finishReason !== 'stop') {
           invalidReason =
             result.finishReason === 'length' || content.length > MAX_SOUL_LENGTH
               ? 'length'
@@ -341,7 +352,7 @@ class SoulModule implements Soul {
                 : 'rejected_format';
           throw new Error('Soul model returned incomplete or invalid content');
         }
-        return content;
+        return profile;
       } catch (error) {
         signal?.throwIfAborted();
         const summary = summarizeGenerationFailure(
@@ -410,22 +421,6 @@ class SoulModule implements Soul {
   }
 }
 
-/** Atomic persistence for API generation. */
-function saveSoul(directory: string, content: string): void {
-  mkdirSync(directory, { recursive: true });
-  const temporary = join(directory, `.SOUL.${randomUUID()}.tmp`);
-  try {
-    writeFileSync(temporary, content, {
-      encoding: 'utf-8',
-      flag: 'wx',
-      mode: 0o600,
-    });
-    renameSync(temporary, join(directory, SOUL_FILE));
-  } finally {
-    rmSync(temporary, { force: true });
-  }
-}
-
 /** Bounds even a provider that fails to settle promptly after cancellation. */
 async function abortable<T>(
   run: () => Promise<T>,
@@ -451,84 +446,3 @@ export function createSoul(deps: SoulDependencies): Soul {
     logger: logging.child({ name: 'soul', bindings: { module: 'soul' } }),
   });
 }
-
-class SoulExt implements Extension {
-  /** Absolute path to the global extension data directory. */
-  private readonly soulDir: string;
-
-  /** Absolute path to `SOUL.md` inside {@link soulDir}. */
-  private readonly soulPath: string;
-
-  private retainedMessageIds = new Set<string>();
-  private stepAllowed = false;
-
-  constructor(private readonly deps: ExtensionDeps) {
-    this.soulDir = deps.getDataDir(true);
-    this.soulPath = join(this.soulDir, SOUL_FILE);
-  }
-
-  /**
-   * Reads and returns sanitized soul content if `SOUL.md` exists and is
-   * non-empty after trimming. Nested soul tags are removed so file content
-   * cannot break the prompt wrapper. Returns `null` otherwise. All soul-state
-   * checks (prompt, step guard, introspection) go through
-   * this method so they stay consistent.
-   */
-  private readSoul(): string | null {
-    return readSoul(this.soulDir);
-  }
-
-  onStart(): Promise<void> {
-    this.retainHistory();
-    return Promise.resolve();
-  }
-
-  private retainHistory(): void {
-    this.retainedMessageIds = new Set(
-      this.deps.getHistory().map((message) => message.id),
-    );
-  }
-
-  shouldRunStep(history: ExtendedUIMessage[]): boolean {
-    this.stepAllowed = this.readSoul() !== null;
-    if (!this.stepAllowed) {
-      for (let index = history.length - 1; index >= 0; index--) {
-        if (!this.retainedMessageIds.has(history[index]!.id))
-          history.splice(index, 1);
-      }
-    }
-    return this.stepAllowed;
-  }
-
-  onStepComplete(): void {
-    if (this.stepAllowed) this.retainHistory();
-  }
-
-  /**
-   * Returns the wrapped soul content for the system prompt. If `SOUL.md`
-   * exists in the global extension directory, its contents are enclosed in
-   * the dedicated soul section. Without a soul, contributes nothing;
-   * shouldRunStep drops new history and skips inference.
-   *
-   * Called once per step. Re-reads the file each time so manual edits
-   * are picked up without restarting the session.
-   */
-  getSystemPromptPart(): string {
-    const soul = this.readSoul();
-    return soul !== null ? systemPromptPartSoul(soul) : '';
-  }
-
-  introspect(): Record<string, unknown> {
-    return {
-      hasSoul: this.readSoul() !== null,
-      soulPath: this.soulPath,
-    };
-  }
-}
-
-/** Loads the agent soul read-only for a chat session. */
-export const createSoulExt: ExtensionFactory = {
-  identifier: 'io.stagewise/soul',
-  displayName: 'Soul',
-  create: (deps) => new SoulExt(deps),
-};

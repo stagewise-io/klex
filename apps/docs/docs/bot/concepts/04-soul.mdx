@@ -1,31 +1,29 @@
 ---
-title: The soul of a Klex Bot
+title: Self memory
 sidebar:
-  label: Soul
-description: How a Bot’s soul describes its character and how to manage it.
+  label: Self memory
+description: How a Bot remembers its character, job and experiences.
 related:
   - /bot/concepts/identity
   - /bot/concepts/memory
   - /bot/concepts/data-directory
 ---
 
-The soul describes a Bot’s personality, voice, purpose, and priorities. It is separate from its [memory](/bot/concepts/memory) and is included in the context of its regular session.
+A Bot remembers its Character and Job in Self. Character describes how it works. Job describes what it should accomplish within its existing permissions. New Bots start with a default Character and no Job. The Bot learns its Job when someone responsible for its work explicitly assigns a continuing responsibility. Self also records experiences and reflections. All its sections load on every turn.
 
 <a id="creating-a-bots-soul"></a>
 <a id="creator-mode"></a>
 <a id="creator-mode-cloud-only"></a>
 <a id="god-message-mode"></a>
 
-## Create or update a soul
+## View Self
 
-Use the Bot's Admin API to create or update its soul from instructions. Send `POST /v1/soul` to create a soul from scratch, or `PATCH /v1/soul` to update an existing soul. Use `GET /v1/soul` to read it. See [local Admin API access](/bot/guides/observability#access-the-local-admin-api) for access and security guidance.
+Open **Settings → Self memory** to read the Bot’s current facts. The [Admin API](/bot/guides/observability#access-the-local-admin-api) exposes the structured record at `GET /v1/memory/entities/self`.
 
-Soul generation uses configured chat models and saves the result after it succeeds. For example, instructions might describe the Bot’s job, preferred tone, and approach to decisions. Review the generated soul and update it if needed. Save a soul before sending the Bot new work.
+The deprecated `GET /v1/soul` endpoint returns only Character and Job as a Markdown string, without citations or superseded facts. Cloud can still set Character and Job with POST or revise them with PATCH. These requests leave other Self sections intact.
 
-## Storage and access
+## Upgrading an existing Bot
 
-The soul is stored in the Bot’s [data directory](/bot/concepts/data-directory). The Bot’s Admin API can read the soul and generate a new or updated one from administrator instructions. The regular session does not provide a soul-writing tool.
+At startup Klex imports the old soul into `extensions/io.stagewise/memory/entities/self.md`. It keeps existing memories and archives the original as `SOUL.md.migrated` after saving. Unstructured text goes into Character. An existing Self Job takes precedence over an imported assignment. If neither source provides a Job, the memory writer reviews existing cited memories after startup. It can recover an explicit assignment from the original message. If the evidence is missing or unclear, Job stays unset.
 
-## If the Bot has no soul
-
-A Bot needs a non-empty soul to handle regular work. Without one, it skips new work and discards the newly added session history; skipped work is not queued. Create a soul before sending new input.
+To load another entity on every turn, include `{type: "always"}` in its `LoadOn` list. Use this sparingly because every section consumes context on every turn.

@@ -12,7 +12,6 @@ import { KLEX_VERSION } from '@/release';
 import { createContextCompactionExt } from '@/session/chat/extensions/context-compaction';
 import type { ExtensionDeps } from '@/session/chat/extensions/extension-api';
 import { createNameLoaderExt } from '@/session/chat/extensions/name-loader';
-import { createSoulExt } from '@/session/chat/extensions/soul';
 import type { ExtendedUIMessage } from '@/session/chat/message-types';
 import {
   field,
@@ -473,7 +472,6 @@ class MemoryRetrievalCoordinatorImpl implements MemoryRetrievalCoordinator {
       extensionIdentifier: getExtensionIdentifier() ?? 'memory',
       extensions: [
         createNameLoaderExt,
-        createSoulExt,
         createContextCompactionExt,
         createRetrievalToolsExt(options),
       ],

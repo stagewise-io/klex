@@ -13,6 +13,7 @@ import {
 import { isDirectoryInUse } from '@/directory-lock';
 import { readJsonStoreDocument, writeJsonStoreDocument } from '@/local-data';
 import { KLEX_VERSION } from '@/release';
+import { seedSelf } from '@/session/chat/extensions/memory/self';
 
 const DIRECTORY_MODE = 0o700;
 
@@ -144,6 +145,7 @@ class AgentDirectoryModule implements AgentDirectory {
     });
     const configPath = join(directory, CONFIG_FILE_NAME);
     try {
+      await seedSelf(directory);
       await writeJsonStoreDocument(
         configPath,
         CONFIG_STORE_DEFINITION,

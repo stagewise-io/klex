@@ -310,6 +310,35 @@ describe('memory writer tools', () => {
       });
     },
   );
+  it('keeps room for autobiography alongside Character and Job', async () => {
+    const { tools, entities } = await fixture();
+    const self = await entities.create(
+      { title: 'self', tags: ['self'] },
+      {
+        General: [fact('Working on launch')],
+        Character: [fact('Direct')],
+        Job: [fact('Own releases')],
+        'Experience & Milestones': [fact('Shipped v1')],
+        'Working Relationships': [fact('Pairs with Ada')],
+      },
+    );
+    await call(tools, 'updateEntity', {
+      id: self.id,
+      revision: entityRevision(self),
+      fields: {},
+      operations: [
+        {
+          op: 'add',
+          section: 'Reflections & Growth',
+          text: 'Short summaries helped',
+          sourceIds: [source],
+        },
+      ],
+    });
+    expect(
+      entities.get('self')?.sections['Reflections & Growth']?.[0]?.text,
+    ).toBe('Short summaries helped');
+  });
   it('rejects merging self away and exposes no entity deletion tool', async () => {
     const { tools, entities } = await fixture();
     const self = await entities.create(
@@ -329,6 +358,165 @@ describe('memory writer tools', () => {
     expect(JSON.stringify(result)).toContain('Cannot merge reserved entity');
     expect(entities.get('self')).not.toBeNull();
     expect(tools.deleteEntity).toBeUndefined();
+  });
+  it('learns the first Job from a cited assignment when the section is absent', async () => {
+    const f = await fixture();
+    const self = await f.entities.create(
+      { title: 'self', tags: ['self'] },
+      { General: [fact('Helping')] },
+    );
+    const assignment = {
+      sender: 'U123',
+      quote: 'Own release coordination going forward',
+    };
+    vi.mocked(f.activities.readPage).mockResolvedValue({
+      role: 'user',
+      text: 'U123: ' + assignment.quote,
+      truncated: false,
+    } as never);
+    const add = () =>
+      call(f.tools, 'updateEntity', {
+        id: self.id,
+        revision: entityRevision(f.entities.get(self.id)!),
+        fields: {},
+        operations: [
+          {
+            op: 'add',
+            section: 'Job',
+            text: 'Coordinates releases',
+            sourceIds: [source],
+            assignment,
+          },
+        ],
+      });
+    expect(await add()).toMatchObject({ status: 'updated' });
+    expect(await add()).toMatchObject({
+      status: 'rejected',
+      reason: expect.stringContaining('already contains'),
+    });
+    expect(f.entities.get('self')?.sections.Job).toMatchObject([
+      { text: 'Coordinates releases', sources: [{ id: source }] },
+    ]);
+  });
+  it('accepts a single cited assignment and rejects missing, assistant or mismatched evidence', async () => {
+    const f = await fixture();
+    const self = await f.entities.create(
+      { title: 'self', tags: ['self'] },
+      { General: [fact('Helping')], Job: [fact('Own releases')] },
+    );
+    const assignment = {
+      sender: 'U123',
+      quote: 'From now on coordinate support',
+    };
+    const update = (evidence?: typeof assignment) =>
+      call(f.tools, 'updateEntity', {
+        id: self.id,
+        revision: entityRevision(self),
+        fields: {},
+        operations: [
+          {
+            op: 'supersede',
+            fact: 'Job#1',
+            text: 'Coordinates support',
+            sourceIds: [source],
+            assignment: evidence,
+          },
+        ],
+      });
+    const page = {
+      role: 'user',
+      text: 'U123: From now on coordinate support',
+      platforms: ['slack'],
+      truncated: false,
+    };
+    const mock = vi.mocked(f.activities.readPage);
+    mock.mockResolvedValue(page as never);
+    expect(await update()).toMatchObject({ status: 'rejected' });
+    expect(await update({ ...assignment, sender: 'U456' })).toMatchObject({
+      status: 'rejected',
+    });
+    expect(await update({ ...assignment, sender: 'U12' })).toMatchObject({
+      status: 'rejected',
+    });
+    mock.mockResolvedValueOnce({
+      ...page,
+      text: 'U123: Hello\n\nU456: ' + assignment.quote,
+    } as never);
+    expect(await update(assignment)).toMatchObject({ status: 'rejected' });
+    mock.mockResolvedValueOnce({ ...page, role: 'assistant' } as never);
+    expect(await update(assignment)).toMatchObject({ status: 'rejected' });
+    expect(await update(assignment)).toMatchObject({ status: 'updated' });
+    expect(f.entities.get('self')?.sections.Job?.[0]).toMatchObject({
+      text: 'Coordinates support',
+      sources: [{ id: source }],
+      history: [{ text: 'Own releases' }],
+    });
+  });
+  it('protects Job and allows only evidence-backed Character additions', async () => {
+    const f = await fixture();
+    const first = {
+      ...fact('Short release summary helped'),
+      sources: [{ label: 'chat', id: 'first' }],
+    };
+    const second = {
+      ...fact('Short incident summary helped'),
+      sources: [{ label: 'chat', id: 'second' }],
+    };
+    const self = await f.entities.create(
+      { title: 'self', tags: ['self'] },
+      {
+        General: [fact('Helping')],
+        Job: [fact('Own releases')],
+        Character: [fact('Careful')],
+        'Experience & Milestones': [first, second],
+      },
+    );
+    await expect(f.entities.update(self.id, {}, {}, ['Job'])).rejects.toThrow(
+      'cited assignment',
+    );
+    await expect(
+      f.entities.update(self.id, {}, { Character: [fact('Rewritten')] }),
+    ).rejects.toThrow('append');
+    const { tools } = createWriterTools({
+      ...f,
+      skillReader: f.registry,
+      mode: 'curation',
+      signal: f.controller.signal,
+      sourceIds: new Set(),
+    });
+    const update = (operation: object) =>
+      call(tools, 'updateEntity', {
+        id: self.id,
+        revision: entityRevision(f.entities.get(self.id)!),
+        fields: {},
+        operations: [operation],
+      });
+    expect(
+      await update({
+        op: 'renameSection',
+        section: 'Job',
+        destination: 'Tasks',
+      }),
+    ).toMatchObject({ status: 'rejected' });
+    const add = (...indexes: number[]) =>
+      update({
+        op: 'add',
+        section: 'Character',
+        text: 'Favors concise updates',
+        fromFacts: indexes.map((index) => ({
+          entity: 'self',
+          fact: 'Experience & Milestones#' + index,
+        })),
+      });
+    expect(await add(1, 1)).toMatchObject({ status: 'rejected' });
+    expect(await add(1, 2)).toMatchObject({ status: 'updated' });
+    expect(f.entities.get('self')?.sections.Character?.[1]?.sources).toEqual([
+      ...first.sources,
+      ...second.sources,
+    ]);
+    expect(await update({ op: 'remove', fact: 'Character#1' })).toMatchObject({
+      status: 'rejected',
+    });
   });
   it('restricts curation tools and inherits fact sources without conversation evidence', async () => {
     const f = await fixture();

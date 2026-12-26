@@ -32,11 +32,7 @@ write. The store is absent from released baseline `v0.38.3-nightly20261125c001`;
 existing stores and historical contracts are unchanged. `SOUL.md` remains a plain
 document. No migration fixtures or manual recovery are required.
 
-Failure status optionally records `failure.soulVersion`, a local file token made
-from device, inode, and nanosecond modification/change timestamps (null for a
-missing file). Status retains a failure only while that version matches; atomic
-soul saves replace the inode even for identical content. The token is omitted
-from the API. Legacy failures without a token remain visible until cleared.
+Legacy failure records may include a file token in `failure.soulVersion`. Tokens refer to the retired SOUL.md and are ignored after import. A failure without a token remains visible until a successful Cloud write.
 This is a compatible additive change: schema/compatibility remain 1/1 and the
 minimum version remains `KLEX_VERSION`. Prior readers preserve unknown fields;
 prior writers replace the entire failure, removing its token on a new failure.
@@ -309,3 +305,11 @@ Klex retains the newest successful checkpoints and the newest failed checkpoint.
 A downgrade is safe only while all persisted schema and compatibility versions remain within the older binary's declared support. Otherwise startup fails before mutation. Diagnostics identify the store, path, persisted and supported versions, last writer, and minimum Klex version required.
 
 Cloud API and agent-contract compatibility are separate from local format compatibility.
+
+## Always-loaded Self
+
+The Cloud compatibility API keeps the generation failure store at schema and compatibility 1/1. New failure records omit the optional file version and remain visible until a successful admin write. Historical tokens are still read.
+
+The introducing nightly v0.42.1-nightly20261201c001, v0.53.1 and v0.53.1-nightly20261226c001 use writer state 1/7. This compatibility increase to 1/8 (minimum Klex 0.54.0) preserves existing payload fields and document format 9. The optional boolean `jobReviewPending` is a compatible addition preserved by the schema-1 passthrough reader. Older writers silently discard the new always matcher and depend on SOUL.md. Registered preflight raises the floor before conversion. For missing state, startup writes the floor before importing Self. Under the existing directory lock, startup imports legacy character facts and fills a missing Job before archiving the original document. An existing Self Job takes precedence. Retry after interruption deduplicates imported lines. Dry runs leave both documents untouched.
+
+If Job is absent and existing facts have citations, migration schedules one bounded review by the memory writer after startup. The reviewer can inspect cited messages and fill an empty Job in one update. It cannot change other facts or metadata. An unambiguous original assignment and its sender are required. Completed reviews clear the flag even if no assignment qualifies. Interrupted reviews retry on restart. A Job saved before the flag clears wins on retry.

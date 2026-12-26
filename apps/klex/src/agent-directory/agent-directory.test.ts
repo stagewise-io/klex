@@ -9,6 +9,8 @@ import { createDirectoryLock } from '@/directory-lock';
 import { createLocalData } from '@/local-data';
 import { KLEX_LOCAL_DATA_STORES } from '@/local-data-registry';
 import { KLEX_VERSION } from '@/release';
+import { seedSelf } from '@/session/chat/extensions/memory/self';
+import { createEntityStore } from '@/session/chat/extensions/memory/writer/entities';
 
 import { createAgentDirectory } from './agent-directory';
 
@@ -34,6 +36,32 @@ afterEach(async () => {
 });
 
 describe('AgentDirectory', () => {
+  it.each(['Ada', undefined])(
+    'seeds character once and leaves Job unset for %s',
+    async (name) => {
+      const root = await makeRoot();
+      const directory = createAgentDirectory({ logging, rootDirectory: root });
+      const created = await directory.create(name);
+      const path = join(
+        created.directory,
+        'extensions/io.stagewise/memory/entities',
+      );
+      const store = createEntityStore(path);
+      await store.start();
+      expect(store.get('self')?.sections.Character?.[0]?.text).toMatch(
+        /^You are curious/,
+      );
+      expect(store.get('self')?.sections.Job).toBeUndefined();
+      expect(store.get('self')?.frontmatter.LoadOn).toContainEqual({
+        type: 'always',
+      });
+      const file = join(path, 'self.md');
+      const original = await readFile(file, 'utf8');
+      await seedSelf(created.directory);
+      expect(await readFile(file, 'utf8')).toBe(original);
+    },
+  );
+
   it('creates an agent config that is immediately discoverable', async () => {
     const root = await makeRoot();
     const directory = createAgentDirectory({ logging, rootDirectory: root });

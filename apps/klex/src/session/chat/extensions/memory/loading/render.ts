@@ -5,8 +5,8 @@ import { z } from 'zod';
 import { isDataPartOf } from '@/session/chat/extensions/extension-api';
 import { parseRecallAnswer } from '@/session/chat/extensions/memory/recall';
 import {
+  isSelfEntityId,
   type MemoryEntity,
-  SELF_ENTITY_ID,
 } from '@/session/chat/extensions/memory/writer/entities';
 import type { ExtendedUIMessage } from '@/session/chat/message-types';
 import {
@@ -118,7 +118,7 @@ export function diff(before: string, after: string): string {
 function mandatory(snapshot: MemorySnapshot): boolean {
   return (
     (snapshot.kind === 'entity' || snapshot.kind === 'detail') &&
-    (snapshot.title.toLowerCase() === SELF_ENTITY_ID ||
+    (isSelfEntityId(snapshot.title) ||
       !!snapshot.loadOn?.some((rule) => rule.type === 'always'))
   );
 }
@@ -310,21 +310,15 @@ export function renderAlwaysContext(
   const pinned = entities
     .filter(alwaysLoaded)
     .sort(
-      (a, b) =>
-        Number(b.id === SELF_ENTITY_ID) - Number(a.id === SELF_ENTITY_ID),
+      (a, b) => Number(isSelfEntityId(b.id)) - Number(isSelfEntityId(a.id)),
     );
   for (const entity of pinned) {
+    const self = isSelfEntityId(entity.id);
     const names = Object.keys(entity.sections);
-    const ordered =
-      entity.id === SELF_ENTITY_ID
-        ? new Set([...profile, 'General', ...names])
-        : names;
+    const ordered = self ? new Set([...profile, 'General', ...names]) : names;
     for (const name of ordered) {
       if (!Object.hasOwn(entity.sections, name)) continue;
-      const limit =
-        entity.id === SELF_ENTITY_ID && profile.includes(name)
-          ? Infinity
-          : remaining;
+      const limit = self && profile.includes(name) ? Infinity : remaining;
       if (limit <= 4) {
         omitted = true;
         break;

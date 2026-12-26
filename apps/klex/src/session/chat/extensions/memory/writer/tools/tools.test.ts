@@ -482,6 +482,10 @@ describe('memory writer tools', () => {
           fact: 'Experience & Milestones#' + index,
         })),
       });
+    // Touching a fact without changing it must leave the run's edit available.
+    expect(
+      await update({ op: 'reword', fact: 'Character#1', text: assigned.text }),
+    ).toMatchObject({ status: 'updated' });
     expect(await add(1, 1)).toMatchObject({ status: 'rejected' });
     expect(await add(1, 2)).toMatchObject({ status: 'updated' });
     expect(f.entities.get('self')?.sections.Character?.[1]?.sources).toEqual([

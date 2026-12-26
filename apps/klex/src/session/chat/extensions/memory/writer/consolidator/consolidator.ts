@@ -9,7 +9,6 @@ import {
   joinDataBlocks,
   LINES_FORMAT_PROMPT,
   RECORD_SEPARATOR,
-  renderDataBlock,
   tableField,
 } from '@/session/chat/utils/history-view';
 import { SessionInboxUrgency } from '@/session/inbox';
@@ -21,7 +20,6 @@ import { childToolsExtension, settleChild } from '../child-tools';
 import { type EntityStore, knownTags, renderKnownTags } from '../entities';
 import { createWriterTools, entityReadResult } from '../tools';
 import { collectChanges } from './changes';
-import guidance from './guidance.md';
 import {
   type ConsolidatorState,
   type ConsolidatorWrite,
@@ -106,14 +104,7 @@ class ConsolidatorModule implements Consolidator {
         const child = await deps.createChildSession({
           name: 'memory-consolidator',
           extensionIdentifier: 'io.stagewise/memory-consolidator',
-          basePrompt: [
-            prompt.trimEnd(),
-            LINES_FORMAT_PROMPT,
-            renderDataBlock({
-              type: 'guidance',
-              fields: [field('content', guidance, 'trusted')],
-            }),
-          ].join('\n\n'),
+          basePrompt: [prompt.trimEnd(), LINES_FORMAT_PROMPT].join('\n\n'),
           modelPurpose: 'memory',
           fallbackModelPurposes: ['chat'],
           firstMessageIsTask: true,

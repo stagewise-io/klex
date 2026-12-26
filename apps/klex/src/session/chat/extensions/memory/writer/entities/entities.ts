@@ -118,24 +118,20 @@ const keyPathSchema = z
   .string()
   .max(200)
   .regex(/^[A-Za-z0-9_$-]+(?:\.[A-Za-z0-9_$-]+)*$/)
-  .describe(
-    'Dot path to one key in event data or tool arguments, e.g. user, channel, payload.issue.identifier. No metadata. prefix.',
-  );
+  .describe('Dot path in event data or tool arguments, e.g. sender.id.');
 const valueSchema = z
   .string()
   .min(1)
   .max(500)
-  .describe('String value; event data is compared as text, so quote numbers.');
-const serverSchema = text.describe(
-  'MCP server/source name exactly as shown in context or action, e.g. slack, linear, github.',
-);
+  .describe('Exact text, including numeric IDs as strings.');
+const serverSchema = text.describe('Exact MCP source name.');
 const conditionSchema = z
   .object({
     path: keyPathSchema,
     match: z
       .enum(['exact', 'glob', 'regex'])
       .describe(
-        'exact: whole value equal. glob: * any run, ? one char. regex: JavaScript pattern.',
+        'Exact and glob (*, ?) match the whole value. Regex uses JavaScript test().',
       ),
     value: valueSchema,
   })
@@ -161,7 +157,7 @@ export const linkedIdentitySchema = z
         '1-10 keys',
       )
       .describe(
-        'Stable actor account keys relative to metadata.data, ANDed, e.g. { user: "U071HL78SDN" } or { "sender.id": "42" }. Never use a message, resource, channel or thread ID alone.',
+        '1–10 account keys relative to metadata.data, e.g. {"sender.id":"42"}. All must match.',
       ),
   })
   .strict();
@@ -189,7 +185,7 @@ export const loadMatcherSchema = z.discriminatedUnion('type', [
         .min(2)
         .max(500)
         .describe(
-          'Literal token seen verbatim in activity: key, ID, handle, full name, repo, symbol. 1-3 words. Never description or sentence.',
+          'Verbatim ID, name or handle from activity, 2–60 characters.',
         ),
     })
     .strict(),
@@ -201,7 +197,7 @@ export const loadMatcherSchema = z.discriminatedUnion('type', [
         .array(conditionSchema)
         .min(1)
         .max(30)
-        .describe('ANDed conditions on stable event data keys.'),
+        .describe('All conditions must match.'),
     })
     .strict(),
   z
@@ -213,7 +209,7 @@ export const loadMatcherSchema = z.discriminatedUnion('type', [
         .array(conditionSchema)
         .max(30)
         .default([])
-        .describe('ANDed identifying argument conditions.'),
+        .describe('All arguments must match.'),
     })
     .strict(),
 ]);
@@ -447,7 +443,7 @@ const v8RelationshipTypeSchema = z
     'Exact curated verb phrase from this entity to the target. Prefer a specific predicate; relatedTo is the fallback. Entity inverse is automatic. taughtAbout/introducedTo link the source who taught or introduced the bot to the subject; learnedAboutFrom/introducedBy point back to that source.',
   );
 export const relationshipTypeSchema = relationshipNameSchema.describe(
-  'Registered relationship name. Use listRelationshipTypes to discover types; registerRelationshipType before using a new one. Entity inverses are automatic.',
+  'Registered relationship name. Entity inverses are automatic.',
 );
 // Format-6 relation contract: typed `type/Name` targets.
 const v6RelationSchema = v5RelationSchema
@@ -538,30 +534,28 @@ export const entityFieldsSchema = z
       .min(2)
       .max(100)
       .describe(
-        'Name as people write it; becomes the filename. Unique across all memory, ignoring case. Clash with a different thing: add a singular qualifier in parentheses, e.g. "Mercury (company)", "Ada Lovelace (Acme)". No slashes; unsafe filename/link characters become spaces. Not a description.',
+        'Unique natural title, ≤100 characters. No slashes. Qualify collisions only.',
       ),
     tags: z
       .array(tagSchema)
       .min(1)
       .max(20)
       .describe(
-        'Ontology: what it is. At least one, even when the title has a qualifier, e.g. Julian → ["people"]. Reuse known tags; nest with /, e.g. people/coworkers. New tags: plural, lowercase kebab-case. Replaces the whole list.',
+        'Replace all tags with 1–20 specific tags describing what the entity is.',
       ),
     loadOn: z
       .array(entityLoadMatcherSchema)
       .max(50)
       .default([])
       .describe(
-        'Use always only for context essential on every turn. Self is always loaded. Explicit auto-load triggers; any one fires. Names do not trigger automatically: add deliberate contentPattern aliases when useful. LinkedIdentities already trigger; do not repeat them.',
+        'Replace all triggers. Any match loads the entity. Names need triggers, linked accounts already match. Self always loads.',
       ),
     relatedTo: z.array(relationSchema).max(100).default([]),
     linkedIdentities: z
       .array(linkedIdentitySchema)
       .max(30)
       .default([])
-      .describe(
-        'Exact external IDs of this entity, unique across memory. Never repeat them in facts.',
-      ),
+      .describe('Up to 30 unique actor accounts. Exclude resource IDs.'),
   })
   .strict();
 

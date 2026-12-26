@@ -73,9 +73,9 @@ const FIRST_RUN_MAX_MESSAGES = 3_000;
 // New history per chunk; the fixed prompt and tools dominate smaller chunks.
 const CHUNK_CHARACTERS = 60_000;
 const PEOPLE_FOCUS =
-  'Step 1 only. Check each speaker, account links, reply preferences, behavior and corrections. Leave Self, work items, relations to work and skills to the next pass.';
+  'Step 1 only. Review each speaker, account, preference and correction. Defer relationships and all other steps.';
 const WORK_FOCUS =
-  'Steps 2–6 only, including Self and relationships. People were reviewed after this snapshot. Look up current people before linking, re-read changed records before editing and skip already saved facts.';
+  'Steps 2–6 only, including relationships. People were reviewed after this snapshot. Look up current people before linking. Reread changed records before editing.';
 // Pre-opened memory is a shortcut, not a second history budget.
 const OPENED_MEMORY_CHARACTERS = 30_000;
 const SKILL_FILE = /^skills\/(.+)\/SKILL\.md$/;
@@ -112,7 +112,7 @@ const learnSchema = z.object({
     .min(1)
     .max(8_000)
     .describe(
-      'What to retain or correct, why it matters, and supporting evidence. Include concise conclusions, procedures and verification results; distinguish researched from tested. Recent context is attached automatically. Request learning in a later step after observing tool results, not alongside the tool producing the evidence. No secrets or private reasoning required.',
+      'What to retain or correct, why, and supporting evidence. Distinguish research from tested results. Wait for relevant tool results before calling. Recent context is attached. Exclude secrets and private reasoning.',
     ),
 });
 
@@ -343,13 +343,13 @@ class MemoryWriterExtension implements Extension {
       ...this.loader?.tools,
       learn: {
         description:
-          'Use to intentionally retain or correct durable facts and reusable skills, including explicitly taught or deliberately researched procedures. Provide a concise brief with conclusions, relevant evidence, corrections, and what was actually verified; distinguish researched from execution-tested procedures. A dedicated asynchronous memory writer receives bounded recent conversation and tool context automatically; summarize older material with supporting evidence. Do not include secrets or private reasoning. The writer reconciles existing knowledge and may reject unsupported claims. Returns a queued job ID, not confirmation that anything was saved; never claim a save based only on this handoff. Use getLearningResult with that jobId when the outcome matters. Requests and results are process-local and do not survive restart; saved knowledge does.',
+          'Queue durable facts, corrections or reusable skills, including taught or researched procedures. Unsupported claims may be rejected. Check getLearningResult(jobId) before claiming a save.',
         inputSchema: learnSchema,
         execute: async ({ brief }) => this.enqueueLearning(brief),
       },
       getLearningResult: {
         description:
-          'Use when the outcome of a learn request matters, passing the jobId returned by learn. Inspect actual operation receipts for successful writes and rejections, not just the writer report or job status. Completed means the writer finished, not that knowledge was saved; a completed job with no operations made no changes. Failed or cancelled jobs may have partial writes. Do not repeatedly poll or claim a save based only on queue acceptance. Requests and results are process-local, bounded, and do not survive restart; saved knowledge does.',
+          'Check write receipts for a learn jobId. Completed jobs may have made no changes. Failed or cancelled jobs may have partial writes. Avoid repeated polling. Jobs expire on restart. Saved knowledge persists.',
         inputSchema: z.object({ jobId: z.string().uuid() }),
         execute: async ({ jobId }) => {
           const job = this.learningJobs.get(jobId);
@@ -778,7 +778,7 @@ class MemoryWriterExtension implements Extension {
         ].join(RECORD_SEPARATOR);
         const passes = batch.hasUserInput
           ? [PEOPLE_FOCUS, WORK_FOCUS]
-          : ['Review all steps.'];
+          : ['Review steps 1–6 and relationships.'];
         for (const focus of passes) {
           if (this.closed) return;
           this.abort = new AbortController();

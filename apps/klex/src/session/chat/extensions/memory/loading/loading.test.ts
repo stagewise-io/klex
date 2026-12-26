@@ -180,6 +180,7 @@ it('loads Character and a newly assigned Job without triggers or spare budget', 
     texts(materializeMemories(history)),
     texts(materializeMemories(compacted)),
     renderAlwaysContext([self], 0),
+    renderAlwaysContext([{ ...self, id: 'Self' }], 0),
   ]) {
     expect(context).toContain('Coordinate launches');
     expect(context).toContain('Be candid');

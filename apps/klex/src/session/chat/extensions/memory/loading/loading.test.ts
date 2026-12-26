@@ -162,22 +162,28 @@ it('baseline-loads self without matches, refreshes it including all details', as
   );
 });
 
-it('loads a newly learned Job on the next turn and after compaction with no match or budget', async () => {
+it('loads Character and a newly assigned Job without triggers or spare budget', async () => {
   const self = entity();
   self.id = 'self';
   self.frontmatter.LoadOn = [];
+  self.sections.Character = [fact('Be candid')];
+  expect(JSON.parse(entitySnapshot(self)).loadOn).toEqual([{ type: 'always' }]);
   const instance = loader(async () => [self]);
   const tiny = { ...model, contextSize: 10 };
   const history = [message('new', await instance.prepare([], tiny))];
   expect(texts(materializeMemories(history))).not.toContain('section: Job');
   self.sections.Job = [fact('Coordinate launches')];
   history.push(message('assigned', await instance.prepare(history, tiny)));
-  expect(texts(materializeMemories(history))).toContain('Coordinate launches');
   const compacted = [message('summary', await instance.carry(history))];
   compacted.push(message('next', await instance.prepare(compacted, tiny)));
-  expect(texts(materializeMemories(compacted))).toContain(
-    'Coordinate launches',
-  );
+  for (const context of [
+    texts(materializeMemories(history)),
+    texts(materializeMemories(compacted)),
+    renderAlwaysContext([self], 0),
+  ]) {
+    expect(context).toContain('Coordinate launches');
+    expect(context).toContain('Be candid');
+  }
 });
 
 it('expires automatic details on rename, deletion and unpin but retains them during outages', async () => {

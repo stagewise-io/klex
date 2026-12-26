@@ -291,7 +291,7 @@ function renderBlock(
 }
 
 /** Voice uses the smaller context window of the briefing and realtime models.
- * Prefer the current assignment and character over autobiography and other pins.
+ * The assignment and character are mandatory even above the memory budget.
  * Only admit complete facts, including their labels and quoting. */
 export function renderAlwaysContext(
   entities: MemoryEntity[],
@@ -302,8 +302,9 @@ export function renderAlwaysContext(
   ];
   const notice = '# memory-omitted\nreason: context limit';
   let remaining = budget - countTokens(blocks[0]!) - countTokens(notice) - 4;
-  if (remaining < 0) return countTokens(notice) <= budget ? notice : '';
+
   let omitted = false;
+  const profile = ['Job', 'Character'];
   const pinned = entities
     .filter(alwaysLoaded)
     .sort(
@@ -314,11 +315,18 @@ export function renderAlwaysContext(
     const names = Object.keys(entity.sections);
     const ordered =
       entity.id === SELF_ENTITY_ID
-        ? new Set(['Job', 'Character', 'General', ...names])
+        ? new Set([...profile, 'General', ...names])
         : names;
     for (const name of ordered) {
       if (!Object.hasOwn(entity.sections, name)) continue;
-      if (remaining <= 4) return [...blocks, notice].join('\n\n');
+      const limit =
+        entity.id === SELF_ENTITY_ID && profile.includes(name)
+          ? Infinity
+          : remaining;
+      if (limit <= 4) {
+        omitted = true;
+        break;
+      }
       const raw =
         name === 'General'
           ? entitySnapshot(entity)
@@ -328,7 +336,7 @@ export function renderAlwaysContext(
       const render = (body: string) =>
         formatMemory({ ...snapshot, body }, entity.id + '.md');
       let text = render(snapshot.body);
-      if (Number.isFinite(remaining) && countTokens(text) + 4 > remaining) {
+      if (Number.isFinite(limit) && countTokens(text) + 4 > limit) {
         omitted = true;
         const lines = snapshot.body.split('\n');
         let lo = 0,
@@ -349,6 +357,8 @@ export function renderAlwaysContext(
       if (Number.isFinite(remaining)) remaining -= countTokens(text) + 4;
     }
   }
+  if (blocks.length === 1 && remaining < 0)
+    return countTokens(notice) <= budget ? notice : '';
   if (omitted) blocks.push(notice);
   return blocks.join('\n\n');
 }

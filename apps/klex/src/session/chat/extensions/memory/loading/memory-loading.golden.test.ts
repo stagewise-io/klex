@@ -32,12 +32,12 @@ const GOLDEN: Record<
   'voice call': {
     options: { seed: 1 },
     steps: 50,
-    digest: '8a3f5c1c4ccd4282d0f13b06081f438e426bd86b00235a06a093e0fc4276a71a',
+    digest: 'fd9318eab5a43d13b5f549356a30962d61ba80388d0d5a02d2b10586e2046f08',
   },
   'tool-heavy session': {
     options: { seed: 2, entities: 160, skills: 20, toolOutputBytes: 4000 },
     steps: 45,
-    digest: 'd603993862c5b4e53c15c0789c42e76a189e48be06c396d9ebe57394cc3a7808',
+    digest: '9fe0950116b145c021e6da46395e92a6164e12ef03dae69a0e208aca7875a805',
   },
   'voice fragments with rule changes and idle': {
     options: {
@@ -47,7 +47,7 @@ const GOLDEN: Record<
       idleEvery: 5,
     },
     steps: 80,
-    digest: 'c56abdc384c94f64ae9df874f4d7a44059ead053a4a6b5e6b09bef096123e675',
+    digest: '480b8ad6a9d27c3ca4d53017afb1a1fde44f39f45e13fdfd959cbf080140d2b5',
   },
 };
 

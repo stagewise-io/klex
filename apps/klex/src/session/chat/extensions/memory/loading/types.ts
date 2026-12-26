@@ -107,11 +107,16 @@ export function parseSnapshot(value: string): Readonly<MemorySnapshot> | null {
   }
   return snapshot;
 }
+// Self (including Character and Job) is mandatory regardless of the note's triggers.
+export function effectiveLoadOn(
+  entity: MemoryEntity,
+): MemoryEntity['frontmatter']['LoadOn'] {
+  return isSelfEntityId(entity.id)
+    ? [{ type: 'always' }]
+    : entity.frontmatter.LoadOn;
+}
 export function alwaysLoaded(entity: MemoryEntity): boolean {
-  return (
-    isSelfEntityId(entity.id) ||
-    entity.frontmatter.LoadOn.some((rule) => rule.type === 'always')
-  );
+  return effectiveLoadOn(entity).some((rule) => rule.type === 'always');
 }
 export function entitySnapshot(entity: MemoryEntity): string {
   return JSON.stringify({
@@ -120,7 +125,7 @@ export function entitySnapshot(entity: MemoryEntity): string {
     title: entity.id,
     tags: entity.frontmatter.Tags,
     linkedIdentities: entity.frontmatter.LinkedIdentities,
-    loadOn: entity.frontmatter.LoadOn,
+    loadOn: effectiveLoadOn(entity),
     relationships: Object.fromEntries(
       Object.entries(
         Object.groupBy(

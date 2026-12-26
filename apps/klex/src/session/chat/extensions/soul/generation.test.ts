@@ -172,7 +172,9 @@ it.each([
   'PUT validates %s content after stripping tags',
   async (_, soul, status) => {
     const { request } = await cloud();
-    expect((await request('PUT', { soul })).status).toBe(status);
+    const response = await request('PUT', { soul });
+    expect(response.status).toBe(status);
+    if (status === 200) expect(await response.json()).toBe('x'.repeat(10_000));
   },
 );
 

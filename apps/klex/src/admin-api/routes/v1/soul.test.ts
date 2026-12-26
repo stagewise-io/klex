@@ -199,13 +199,6 @@ describe('Soul admin routes', () => {
     expect(soul.update).not.toHaveBeenCalled();
   });
 
-  it('PUT leaves the 10,000-character limit to the sanitized soul', async () => {
-    const { soul, mutate } = setup();
-    const wrapped = `<soul>${'x'.repeat(10_000)}</soul>`;
-    expect((await mutate('PUT', { soul: wrapped })).status).toBe(200);
-    expect(soul.put).toHaveBeenCalledWith(wrapped);
-  });
-
   it.each([
     {},
     { instructions: 'Be precise' },

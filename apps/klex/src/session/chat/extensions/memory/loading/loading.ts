@@ -35,6 +35,7 @@ import {
   detailResultSchema,
   ENTITY_PREFIX,
   type EntityReader,
+  effectiveLoadOn,
   entitySnapshot,
   type LoadingStatus,
   lexical,
@@ -403,7 +404,7 @@ class MemoryLoaderModule implements MemoryLoader {
       candidates.push({
         filename,
         content: entitySnapshot(entity),
-        matchers: entity.frontmatter.LoadOn.filter(
+        matchers: effectiveLoadOn(entity).filter(
           (rule) => rule.type !== 'always',
         ),
         entity,

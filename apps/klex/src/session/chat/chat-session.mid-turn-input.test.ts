@@ -596,6 +596,7 @@ describe('ChatSession mid-turn input', () => {
   });
 
   function createBriefingSession() {
+    const getRealtimeMemory = vi.fn((_budget: number) => 'Test identity');
     const issues = { report: vi.fn(), resolve: vi.fn() };
     const session = createChatSession({
       logging: { child: () => logger } as unknown as RootLogger,
@@ -613,7 +614,7 @@ describe('ChatSession mid-turn input', () => {
       } as unknown as Config,
       modelResolver: { resolveModelInfo: () => undefined } as never,
       dataDirectory: '/tmp/klex-chat-session-watermark-test',
-      getRealtimeMemory: () => 'Test identity',
+      getRealtimeMemory,
       mcp: null,
       extensionFactories: [],
       introspectionScope: createScope(),
@@ -632,7 +633,7 @@ describe('ChatSession mid-turn input', () => {
       },
       'generateTextForExtension',
     );
-    return { session, issues, generate };
+    return { session, issues, generate, getRealtimeMemory };
   }
 
   const attempts = [
@@ -665,7 +666,8 @@ describe('ChatSession mid-turn input', () => {
   ])(
     'starts the call with a fallback briefing on $outcome and reports it',
     async ({ reason, result }) => {
-      const { session, issues, generate } = createBriefingSession();
+      const { session, issues, generate, getRealtimeMemory } =
+        createBriefingSession();
       generate.mockImplementation(async () => {
         if (result instanceof Error) throw result;
         return result;
@@ -678,6 +680,7 @@ describe('ChatSession mid-turn input', () => {
         expect(prepared.context.instructions).toContain(
           '## Your name\n\nKnuth',
         );
+        expect(getRealtimeMemory).toHaveBeenCalledWith(3200);
         expect(prepared.context.instructions).toContain('Test identity');
         expect(prepared.context.instructions).toContain(
           '¦ Automatic briefing unavailable.',

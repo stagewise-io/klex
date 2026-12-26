@@ -371,7 +371,7 @@ describe('memory writer tools', () => {
     };
     vi.mocked(f.activities.readPage).mockResolvedValue({
       role: 'user',
-      text: 'U123: ' + assignment.quote,
+      text: '# user\ncontent: |\n¦ U123: ' + assignment.quote,
       truncated: false,
     } as never);
     const add = () =>
@@ -425,13 +425,16 @@ describe('memory writer tools', () => {
       });
     const page = {
       role: 'user',
-      text: 'U123: From now on coordinate support',
+      text: '# user\ncontent: |\n¦ U123: From now on coordinate support',
       platforms: ['slack'],
       truncated: false,
     };
     const mock = vi.mocked(f.activities.readPage);
     mock.mockResolvedValue(page as never);
     expect(await update()).toMatchObject({ status: 'rejected' });
+    expect(await update({ ...assignment, sender: 'user' })).toMatchObject({
+      status: 'rejected',
+    });
     expect(await update({ ...assignment, sender: 'U456' })).toMatchObject({
       status: 'rejected',
     });
@@ -440,7 +443,9 @@ describe('memory writer tools', () => {
     });
     mock.mockResolvedValueOnce({
       ...page,
-      text: 'U123: Hello\n\nU456: ' + assignment.quote,
+      text:
+        '# user\ncontent: |\n¦ U123: Hello\n\n# user\ncontent: |\n¦ U456: ' +
+        assignment.quote,
     } as never);
     expect(await update(assignment)).toMatchObject({ status: 'rejected' });
     mock.mockResolvedValueOnce({ ...page, role: 'assistant' } as never);

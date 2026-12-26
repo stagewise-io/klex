@@ -47,19 +47,28 @@ afterEach(async () => {
   );
 });
 
-describe('registered memory writer state', () => {
-  it('imports Soul alongside existing Self and retries after interrupted archival', async () => {
-    const { root, file } = await fixture();
-    const logger = { info: () => undefined, warn: () => undefined };
-    const directory = join(dirname(file), 'entities');
-    const source = join(dirname(file), '../soul/SOUL.md');
-    const original =
-      '## Character\n\nCareful and direct.\n\n## Job\n\n- Own release coordination.\n\n## Style\n- Be direct.';
-    await mkdir(dirname(source), { recursive: true });
-    await writeFile(source, original);
-    await startup(root);
+async function soulFixture() {
+  const { root, file } = await fixture();
+  const directory = join(dirname(file), 'entities');
+  const source = join(dirname(file), '../soul/SOUL.md');
+  await mkdir(dirname(source), { recursive: true });
+  await startup(root);
+  const open = async () => {
     const store = createEntityStore(directory);
     await store.start();
+    return store;
+  };
+  return { root, file, directory, source, open };
+}
+
+describe('registered memory writer state', () => {
+  const logger = { info: () => undefined, warn: () => undefined };
+  it('imports Soul alongside existing Self and retries after interrupted archival', async () => {
+    const { root, file, directory, source, open } = await soulFixture();
+    const original =
+      '## Character\n\nCareful and direct.\n\n## Job\n\n- Own release coordination.\n\n## Style\n- Be direct.';
+    await writeFile(source, original);
+    const store = await open();
     const general = [
       {
         text: 'Working on launch',
@@ -76,9 +85,7 @@ describe('registered memory writer state', () => {
     await rm(source + '.migrated', { recursive: true });
     await startup(root);
     await migrateMemoryDocuments(root, logger);
-    const restored = createEntityStore(directory);
-    await restored.start();
-    const self = restored.get('self')!;
+    const self = (await open()).get('self')!;
     expect(self.sections.General).toEqual(general);
     expect(self.sections.Character?.map((f) => f.text)).toEqual([
       'Careful and direct.',
@@ -102,26 +109,16 @@ describe('registered memory writer state', () => {
   it.each(['', '\n## Job\nOther assignment'])(
     'preserves the existing Job during import %s',
     async (legacyJob) => {
-      const { root, file } = await fixture();
-      const directory = join(dirname(file), 'entities');
-      const source = join(dirname(file), '../soul/SOUL.md');
-      await mkdir(dirname(source), { recursive: true });
+      const { root, source, open } = await soulFixture();
       await writeFile(source, '<soul>Be concise.</soul>' + legacyJob);
-      await startup(root);
-      const store = createEntityStore(directory);
-      await store.start();
+      const store = await open();
       const job = [{ text: 'Coordinate launches', sources: [], history: [] }];
       await store.create(
         { title: 'self', tags: ['self'] },
         { General: job, Job: job },
       );
-      await migrateMemoryDocuments(root, {
-        info: () => undefined,
-        warn: () => undefined,
-      });
-      const restored = createEntityStore(directory);
-      await restored.start();
-      const self = restored.get('self')!;
+      await migrateMemoryDocuments(root, logger);
+      const self = (await open()).get('self')!;
       expect(self.sections.Job).toEqual(job);
       expect(self.sections.Character?.map((f) => f.text)).toEqual([
         'Be concise.',
@@ -131,12 +128,8 @@ describe('registered memory writer state', () => {
   it.each(['', '  \n ', '<soul></soul>'])(
     'archives an empty legacy document once (%j)',
     async (content) => {
-      const { root, file } = await fixture();
-      const source = join(dirname(file), '../soul/SOUL.md');
-      const logger = { info: () => undefined, warn: () => undefined };
-      await startup(root);
+      const { root, source } = await soulFixture();
       await migrateMemoryDocuments(root, logger);
-      await mkdir(dirname(source), { recursive: true });
       await writeFile(source, content);
       await migrateMemoryDocuments(root, logger);
       await migrateMemoryDocuments(root, logger);
@@ -145,18 +138,10 @@ describe('registered memory writer state', () => {
     },
   );
   it('imports unstructured long Markdown without inventing evidence', async () => {
-    const { root, file } = await fixture();
-    const source = join(dirname(file), '../soul/SOUL.md');
-    await mkdir(dirname(source), { recursive: true });
+    const { root, source, open } = await soulFixture();
     await writeFile(source, '# Background\n' + 'a'.repeat(2500) + '\nBe kind.');
-    await startup(root);
-    await migrateMemoryDocuments(root, {
-      info: () => undefined,
-      warn: () => undefined,
-    });
-    const store = createEntityStore(join(dirname(file), 'entities'));
-    await store.start();
-    const self = store.get('self')!;
+    await migrateMemoryDocuments(root, logger);
+    const self = (await open()).get('self')!;
     expect(self.sections.Character?.map((f) => f.text).join('')).toContain(
       'a'.repeat(2500) + 'Be kind.',
     );
@@ -305,7 +290,6 @@ describe('registered memory writer state', () => {
     await writeFile(entityFile, old);
     await startup(root);
     expect(await readFile(entityFile, 'utf8')).toBe(old);
-    const logger = { info: () => undefined, warn: () => undefined };
     await migrateMemoryDocuments(root, logger);
     const bytes = await readFile(entityFile, 'utf8');
     expect(bytes).toContain('FormatVersion: 9');
@@ -372,7 +356,6 @@ describe('registered memory writer state', () => {
       ).rejects.toThrow('injected marker failure');
       expect(await readFile(entityFile, 'utf8')).toBe(content);
       await expect(readFile(file, 'utf8')).rejects.toThrow('ENOENT');
-      const logger = { info: () => undefined, warn: () => undefined };
       await migrateMemoryDocuments(root, logger);
       const bytes = await readFile(entityFile, 'utf8');
       expect(bytes).toContain('FormatVersion: 9');
@@ -412,7 +395,6 @@ describe('registered memory writer state', () => {
     );
     await startup(root);
     await expect(readFile(file, 'utf8')).rejects.toThrow('ENOENT');
-    const logger = { info: () => undefined, warn: () => undefined };
     await migrateMemoryDocuments(root, logger, { dryRun: true });
     await expect(readFile(file, 'utf8')).rejects.toThrow('ENOENT');
     await migrateMemoryDocuments(root, logger);
@@ -446,7 +428,6 @@ describe('registered memory writer state', () => {
       '---\nFormatVersion: 7\nTags: [people/coworkers]\nCreatedAt: 2026-11-17T10:00:00.000Z\nLastUpdatedAt: 2026-11-17T11:00:00.000Z\nLastReadAt: null\nLinkedIdentities: []\nLoadOn:\n  - type: pushNotificationMetadataPattern\n    server: slack\n    conditions:\n      - path: metadata.userId\n        match: exact\n        value: U1\nTrustScore: 2\nAuthorityScore: 5\n---\n\n## General\n\n- Engineer [old](history:abc)\n';
     await writeFile(entityFile, old);
     await startup(root);
-    const logger = { info: () => undefined, warn: () => undefined };
     await migrateMemoryDocuments(root, logger, { dryRun: true });
     expect(await readFile(entityFile, 'utf8')).toBe(old);
     await expect(readFile(file, 'utf8')).rejects.toThrow('ENOENT');

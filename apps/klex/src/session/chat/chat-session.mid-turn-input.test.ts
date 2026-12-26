@@ -171,6 +171,7 @@ describe('ChatSession mid-turn input', () => {
     sessionHistory?: SessionHistory,
     extensionFactories: ExtensionFactory[] = [],
     mcp: Mcp | null = null,
+    identity = 'Test identity',
     aiDisclosure = false,
   ) {
     const session = createChatSession({
@@ -184,6 +185,7 @@ describe('ChatSession mid-turn input', () => {
       } as unknown as Config,
       modelResolver: { resolveModelInfo: () => undefined } as never,
       dataDirectory: '/tmp/klex-chat-session-watermark-test',
+      getRealtimeMemory: () => identity,
       mcp,
       extensionFactories,
       introspectionScope: createScope(),
@@ -264,8 +266,7 @@ describe('ChatSession mid-turn input', () => {
       {
         identifier: 'test/voice-snapshot',
         create: () => ({
-          getSystemPromptPart: () =>
-            '<soul>Test identity</soul>\nPrivate execution instructions',
+          getSystemPromptPart: () => 'Private execution instructions',
           prepareHistoryAnnotations: annotate,
           historyTransformer: transform,
           getTools: collectTools,
@@ -319,9 +320,7 @@ describe('ChatSession mid-turn input', () => {
       const prepared = await preparing;
       expect(prepared.context.updateWatermark).toBe(7);
       expect(prepared.context.tools).toEqual([]);
-      expect(prepared.context.instructions).toContain(
-        '<soul>Test identity</soul>',
-      );
+      expect(prepared.context.instructions).toContain('Test identity');
       expect(prepared.context.instructions).not.toContain(
         'Private execution instructions',
       );
@@ -370,15 +369,9 @@ describe('ChatSession mid-turn input', () => {
     async (aiDisclosure) => {
       const { session } = createWatermarkSession(
         undefined,
-        [
-          {
-            identifier: 'test/soul',
-            create: () => ({
-              getSystemPromptPart: () => '<soul>Test identity</soul>',
-            }),
-          },
-        ],
+        [],
         null,
+        'Test identity',
         aiDisclosure,
       );
       vi.spyOn(
@@ -398,7 +391,7 @@ describe('ChatSession mid-turn input', () => {
         );
         if (aiDisclosure) {
           expect(context.instructions).toContain(
-            'Test identity</soul>\n\n## AI disclosure',
+            'Test identity\n\n## AI disclosure',
           );
           expect(context.instructions).toContain(
             'Knuth, an AI-powered Klex Bot',
@@ -416,14 +409,7 @@ describe('ChatSession mid-turn input', () => {
   );
 
   it('bounds voice history and excludes reasoning and raw tool payloads', async () => {
-    const { session } = createWatermarkSession(undefined, [
-      {
-        identifier: 'test/briefing',
-        create: () => ({
-          getSystemPromptPart: () => '<soul>Test identity</soul>',
-        }),
-      },
-    ]);
+    const { session } = createWatermarkSession(undefined, []);
     const generate = vi
       .spyOn(
         session as unknown as {
@@ -485,18 +471,9 @@ describe('ChatSession mid-turn input', () => {
         { name: 'idle', capabilities: [] },
       ],
     }));
-    const { session } = createWatermarkSession(
-      undefined,
-      [
-        {
-          identifier: 'test/briefing',
-          create: () => ({
-            getSystemPromptPart: () => '<soul>Test identity</soul>',
-          }),
-        },
-      ],
-      { snapshot } as unknown as Mcp,
-    );
+    const { session } = createWatermarkSession(undefined, [], {
+      snapshot,
+    } as unknown as Mcp);
     vi.spyOn(
       session as unknown as {
         generateTextForExtension(args: GenerateTextArgs): Promise<unknown>;
@@ -547,7 +524,6 @@ describe('ChatSession mid-turn input', () => {
       {
         identifier: 'test/caller-memory',
         create: () => ({
-          getSystemPromptPart: () => '<soul>Test identity</soul>',
           dataPartTransformers: { loadedMemories: () => [] },
           prepareHistoryAnnotations: prepare,
           prepareHistoryPresentation: async (history) => {
@@ -620,6 +596,7 @@ describe('ChatSession mid-turn input', () => {
   });
 
   function createBriefingSession() {
+    const getRealtimeMemory = vi.fn((_budget: number) => 'Test identity');
     const issues = { report: vi.fn(), resolve: vi.fn() };
     const session = createChatSession({
       logging: { child: () => logger } as unknown as RootLogger,
@@ -637,15 +614,9 @@ describe('ChatSession mid-turn input', () => {
       } as unknown as Config,
       modelResolver: { resolveModelInfo: () => undefined } as never,
       dataDirectory: '/tmp/klex-chat-session-watermark-test',
+      getRealtimeMemory,
       mcp: null,
-      extensionFactories: [
-        {
-          identifier: 'test/briefing',
-          create: () => ({
-            getSystemPromptPart: () => '<soul>Test identity</soul>',
-          }),
-        },
-      ],
+      extensionFactories: [],
       introspectionScope: createScope(),
       sessionContext: { kind: 'default', name: 'main', sessionId: 'default' },
       basePrompt: 'You are Klex.',
@@ -662,7 +633,7 @@ describe('ChatSession mid-turn input', () => {
       },
       'generateTextForExtension',
     );
-    return { session, issues, generate };
+    return { session, issues, generate, getRealtimeMemory };
   }
 
   const attempts = [
@@ -695,7 +666,8 @@ describe('ChatSession mid-turn input', () => {
   ])(
     'starts the call with a fallback briefing on $outcome and reports it',
     async ({ reason, result }) => {
-      const { session, issues, generate } = createBriefingSession();
+      const { session, issues, generate, getRealtimeMemory } =
+        createBriefingSession();
       generate.mockImplementation(async () => {
         if (result instanceof Error) throw result;
         return result;
@@ -708,9 +680,8 @@ describe('ChatSession mid-turn input', () => {
         expect(prepared.context.instructions).toContain(
           '## Your name\n\nKnuth',
         );
-        expect(prepared.context.instructions).toContain(
-          '<soul>Test identity</soul>',
-        );
+        expect(getRealtimeMemory).toHaveBeenCalledWith(3200);
+        expect(prepared.context.instructions).toContain('Test identity');
         expect(prepared.context.instructions).toContain(
           '¦ Automatic briefing unavailable.',
         );
@@ -882,13 +853,13 @@ describe('ChatSession mid-turn input', () => {
     },
   );
 
-  it('rejects voice bootstrap without an identity', async () => {
-    const { session } = createWatermarkSession();
+  it('rejects voice bootstrap without memory', async () => {
+    const { session } = createWatermarkSession(undefined, [], null, '');
     await session.start();
     try {
       await expect(
         session.prepareRealtimeContext(leaseRequest()),
-      ).rejects.toThrow('soul');
+      ).rejects.toThrow('Realtime memory');
     } finally {
       await session.close();
     }

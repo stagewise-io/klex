@@ -41,7 +41,7 @@ it('passes registered startup, preserves unknown fields, and rejects newer state
     } as const;
     await writeSoulFailure(dirname(path), failure);
     const raw = JSON.parse(await readFile(path, 'utf8'));
-    expect(raw.failure.soulVersion).toBeNull();
+    expect(raw.failure.soulVersion).toBeUndefined();
     // The original schema-1 shape remains valid through registered startup.
     delete raw.failure.soulVersion;
     raw.future = { keep: true };

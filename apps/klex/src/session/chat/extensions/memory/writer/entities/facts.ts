@@ -22,6 +22,11 @@ export interface Fact extends FactVersion {
 
 export const MAX_FACT_SOURCES = 6;
 export const MAX_FACT_HISTORY = 3;
+export const MAX_SECTION_FACTS = 40;
+export const MAX_SECTION_SIZE = 3000;
+export const MAX_PROFILE_FACT_LENGTH = 160;
+export const sectionSize = (facts: readonly Fact[]) =>
+  facts.reduce((total, fact) => total + fact.text.length + 2, 0);
 export const MAX_FACT_LENGTH = 1_000;
 
 const HISTORY_PREFIX = '  - was: ';

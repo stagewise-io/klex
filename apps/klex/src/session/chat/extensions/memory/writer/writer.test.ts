@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ModuleLogger } from '@stagewise/logger';
 
 import { type ActivityHistory, activityOrdinal } from '@/activity-history';
+import { createActivityFixture } from '@/activity-history/test-support';
 import type {
   ExtensionDeps,
   ResolvedModel,
@@ -16,7 +17,13 @@ import type { ExtendedUIMessage } from '@/session/chat/message-types';
 import type { ChildSessionHandle } from '@/session/types';
 import { createSkillRegistry } from '@/skills';
 
-import { createEntityStore, type EntityStore } from './entities';
+import { migrateMemoryDocuments } from '../memory';
+import {
+  createEntityStore,
+  type EntityStore,
+  entityRevision,
+} from './entities';
+import { createWriterState } from './state';
 import { skillReadResult } from './tools';
 import { createMemoryWriterExt, firstRunStart } from './writer';
 
@@ -38,7 +45,7 @@ async function fixture(
   completion: 'normal' | 'failed' | 'skip' = 'normal',
   selfName?: string,
   entities?: EntityStore,
-  soulContent?: string,
+  loadMemory = false,
 ) {
   const root = await mkdtemp(join(tmpdir(), 'memory-writer-'));
   directories.push(root);
@@ -193,9 +200,9 @@ async function fixture(
     activities,
     recall: { attachSource },
     skillReader: registry,
+    loadingSkills: loadMemory ? registry : undefined,
     legacyLearningDirectory: join(root, 'legacy'),
     selfName: () => selfName,
-    getSoulContent: () => soulContent,
   });
   const deps = {
     sessionId: 'default',
@@ -276,6 +283,107 @@ function liveHistory(): ExtendedUIMessage[] {
   }));
 }
 
+it('recovers a Job once from a cited project fact through the restricted writer', async () => {
+  const f = await fixture();
+  f.hostHistory.push(...liveHistory());
+  const directory = join(f.root, 'extensions/io.stagewise/memory');
+  const path = join(directory, 'entities');
+  const entities = createEntityStore(path);
+  await entities.start();
+  await entities.create(
+    { title: 'Launch', tags: ['projects'] },
+    {
+      General: [
+        {
+          text: 'Assigned release coordination to self',
+          sources: [{ id: 'm1', label: 'chat' }],
+          history: [],
+        },
+      ],
+    },
+  );
+  await migrateMemoryDocuments(f.root, f.logger);
+  const canonical = await createActivityFixture();
+  const assignment = {
+    sender: 'U123',
+    quote: 'Please own\nrelease coordination going forward',
+  };
+  try {
+    await canonical.sync([
+      {
+        id: 'm1',
+        role: 'user',
+        parts: [
+          {
+            type: 'text',
+            text:
+              'U123: ' + 'x'.repeat(2000) + assignment.quote + 'y'.repeat(2000),
+          },
+        ],
+      },
+    ]);
+    f.activities.readPage = canonical.activities.readPage.bind(
+      canonical.activities,
+    );
+    const settle = vi.mocked(f.child.waitForIdle).getMockImplementation()!;
+    const restored = createEntityStore(path);
+    await restored.start();
+    const self = restored.get('self')!;
+    const update = {
+      id: 'self',
+      revision: entityRevision(self),
+      fields: {},
+      operations: [
+        {
+          op: 'add',
+          section: 'Job',
+          text: 'Coordinates releases',
+          sourceIds: ['m1'],
+          assignment,
+        },
+      ],
+    };
+    const results: unknown[] = [];
+    vi.mocked(f.child.waitForIdle).mockImplementationOnce(async (...args) => {
+      const tools = f.childTools[0]!;
+      results.push(await callTool(tools, 'updateEntity', update));
+      results.push(await callTool(tools, 'readEntity', { id: 'Launch' }));
+      results.push(await callTool(tools, 'readActivity', { sourceId: 'm1' }));
+      results.push(
+        await callTool(tools, 'updateEntity', {
+          ...update,
+          fields: { tags: ['projects'] },
+        }),
+      );
+      results.push(await callTool(tools, 'updateEntity', update));
+      return settle(...args);
+    });
+    await f.extension.onStart?.();
+    await vi.waitFor(async () => {
+      const after = createWriterState(directory);
+      await after.start();
+      expect(after.get().jobReviewPending).toBe(false);
+    });
+    expect(results).toMatchObject([
+      { status: 'rejected' },
+      { citations: { 'General#1': ['m1'] } },
+      {
+        status: 'ok',
+        text: expect.stringContaining('release coordination going forward'),
+      },
+      { status: 'rejected' },
+      { status: 'updated' },
+    ]);
+    await migrateMemoryDocuments(f.root, f.logger);
+    const saved = createEntityStore(path);
+    await saved.start();
+    expect(saved.get('self')?.sections.Job).toMatchObject([
+      { text: 'Coordinates releases', sources: [{ id: 'm1' }] },
+    ]);
+  } finally {
+    await canonical.close();
+  }
+});
 describe('intentional learning', () => {
   it('hands off live evidence asynchronously, writes facts and skills, and exposes receipts', async () => {
     const f = await fixture();
@@ -732,12 +840,7 @@ describe('oldest-first memory writer', () => {
   });
 
   it('consolidates once after all writer chunks settle, not after each chunk', async () => {
-    const f = await fixture(
-      'normal',
-      'Klex',
-      undefined,
-      '  Value candor.\nKeep promises.  ',
-    );
+    const f = await fixture('normal', 'Klex');
     const store = createEntityStore(
       join(f.root, 'extensions/io.stagewise/memory/entities'),
     );
@@ -745,6 +848,13 @@ describe('oldest-first memory writer', () => {
     await store.create(
       { title: 'Project', tags: ['projects'] },
       { General: [{ text: 'Builds widgets', sources: [], history: [] }] },
+    );
+    await store.create(
+      { title: 'self', tags: ['self'] },
+      {
+        General: [{ text: 'Working on launch', sources: [], history: [] }],
+        Character: [{ text: 'Value candor.', sources: [], history: [] }],
+      },
     );
     await f.extension.onStart?.();
     await vi.waitFor(() =>
@@ -764,15 +874,10 @@ describe('oldest-first memory writer', () => {
     if (part?.type !== 'text') throw new Error('Missing consolidator input');
     const input = part.text;
     expect(input).toContain('# self Klex');
-    expect(input).toContain(
-      '# soul\ncontent: |\n~ Value candor.\n~ Keep promises.',
-    );
-    for (const message of f.messages.slice(0, -1)) {
+    for (const message of f.messages) {
       expect(message.parts[0]).toMatchObject({
         type: 'text',
-        text: expect.stringContaining(
-          '# soul\ncontent: |\n~ Value candor.\n~ Keep promises.',
-        ),
+        text: expect.stringContaining('Value candor.'),
       });
     }
     expect(input).toContain('\n\n# memory\nentity: Project');
@@ -910,6 +1015,33 @@ describe('oldest-first memory writer', () => {
     expect(f.registry.get('templates/deploy')).not.toBeNull();
     await f.extension.onClose?.();
     expect(await f.registry.delete('templates/deploy')).toBe(true);
+  });
+  it('loads Self even if writer initialization fails independently', async () => {
+    const f = await fixture('normal', undefined, undefined, true);
+    const dir = join(f.root, 'extensions/io.stagewise/memory');
+    const store = createEntityStore(join(dir, 'entities'));
+    await store.start();
+    await store.create(
+      { title: 'self', tags: ['self'] },
+      {
+        General: [{ text: 'Current context', sources: [], history: [] }],
+        Job: [{ text: 'Coordinate launches', sources: [], history: [] }],
+      },
+    );
+    await writeFile(join(dir, 'writer-state.json'), 'broken');
+    await f.extension.onStart?.();
+    expect((await f.extension.introspect?.())?.ready).toBe(false);
+    const parts = await f.extension.prepareHistoryAnnotations?.(
+      [],
+      {
+        modelId: 'test',
+        contextSize: 10,
+        displayName: 'test',
+        inputCapabilities: {},
+      },
+      new AbortController().signal,
+    );
+    expect(JSON.stringify(parts)).toContain('Coordinate launches');
   });
   it('pauses instead of failing the session when stored notes are invalid', async () => {
     const f = await fixture();

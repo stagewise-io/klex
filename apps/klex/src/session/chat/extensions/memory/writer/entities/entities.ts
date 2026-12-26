@@ -9,9 +9,9 @@ import {
   rename,
   rm,
   rmdir,
-  writeFile,
 } from 'node:fs/promises';
 import { basename, dirname, join, relative, sep } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 
 import { parse, stringify } from 'yaml';
 import { z } from 'zod';
@@ -30,6 +30,7 @@ import {
   type FactVersion,
   formatFacts,
   MAX_FACT_HISTORY,
+  MAX_PROFILE_FACT_LENGTH,
   parseFacts,
 } from './facts';
 import {
@@ -214,18 +215,25 @@ export const loadMatcherSchema = z.discriminatedUnion('type', [
     })
     .strict(),
 ]);
-type LoadMatcher = z.infer<typeof loadMatcherSchema>;
+export const entityLoadMatcherSchema = z.discriminatedUnion('type', [
+  ...loadMatcherSchema.options,
+  z.object({ type: z.literal('always') }).strict(),
+]);
+type LoadMatcher = z.infer<typeof entityLoadMatcherSchema>;
 // Stored matchers that no longer validate (e.g. unscoped) are dropped, not fatal.
-const storedLoadOnSchema = z
-  .array(z.unknown())
-  .max(100)
-  .default([])
-  .transform((items) =>
-    items.flatMap((item) => {
-      const parsed = loadMatcherSchema.safeParse(item);
-      return parsed.success ? [parsed.data] : [];
-    }),
-  );
+const storedMatchers = (
+  schema: typeof loadMatcherSchema | typeof entityLoadMatcherSchema,
+) =>
+  z
+    .array(z.unknown())
+    .max(100)
+    .default([])
+    .transform((items) =>
+      items.flatMap((item) => {
+        const parsed = schema.safeParse(item);
+        return parsed.success ? [parsed.data] : [];
+      }),
+    );
 const legacyRelationSchema = z
   .object({
     target: z.discriminatedUnion('kind', [
@@ -538,11 +546,11 @@ export const entityFieldsSchema = z
         'Ontology: what it is. At least one, even when the title has a qualifier, e.g. Julian → ["people"]. Reuse known tags; nest with /, e.g. people/coworkers. New tags: plural, lowercase kebab-case. Replaces the whole list.',
       ),
     loadOn: z
-      .array(loadMatcherSchema)
+      .array(entityLoadMatcherSchema)
       .max(50)
       .default([])
       .describe(
-        'Explicit auto-load triggers; any one fires. Names do not trigger automatically: add deliberate contentPattern aliases when useful. LinkedIdentities already trigger; do not repeat them.',
+        'Use always only for context essential on every turn. Self is always loaded. Explicit auto-load triggers; any one fires. Names do not trigger automatically: add deliberate contentPattern aliases when useful. LinkedIdentities already trigger; do not repeat them.',
       ),
     relatedTo: z.array(relationSchema).max(100).default([]),
     linkedIdentities: z
@@ -573,7 +581,7 @@ const v3FrontmatterSchema = z.object({
   LastUpdatedAt: z.iso.datetime(),
   LastReadAt: z.iso.datetime().nullable(),
   LinkedIdentities: z.array(linkedIdentitySchema).max(30).default([]),
-  LoadOn: storedLoadOnSchema,
+  LoadOn: storedMatchers(loadMatcherSchema),
   RelatedTo: z.array(legacyRelationSchema).max(100),
   TrustScore: z.literal(2),
   AuthorityScore: z.literal(5),
@@ -656,6 +664,7 @@ const v8LinkFrontmatterSchema = v8FrontmatterSchema
   .strict();
 const frontmatterSchema = v7FrontmatterSchema.extend({
   FormatVersion: z.literal(9),
+  LoadOn: storedMatchers(entityLoadMatcherSchema),
   RelatedTo: z.array(relationSchema).max(100),
 });
 const linkFrontmatterSchema = frontmatterSchema
@@ -690,6 +699,86 @@ export const sectionNameSchema = z
   // Hex escapes avoid ambiguous nested/escaped brackets in provider validators.
   .regex(/^[^\r\n#\x5b\x5d<>]+$/);
 
+type ProfileAuthority =
+  | 'admin'
+  | 'consolidator'
+  | 'writer'
+  | { assigned: Fact[] };
+
+function checkProfileChange(
+  before: MemoryEntity,
+  after: MemoryEntity,
+  authority: ProfileAuthority,
+) {
+  if (!isSelfEntityId(after.id)) return;
+  if (!isSelfEntityId(before.id))
+    throw new Error('Cannot rename another entity to Self');
+  if (authority === 'admin') return;
+  const oldJob = before.sections.Job ?? [];
+  const newJob = after.sections.Job ?? [];
+  if (!isDeepStrictEqual(oldJob, newJob)) {
+    if (typeof authority !== 'object' || newJob.length < oldJob.length)
+      throw new Error('Job changes require a cited assignment');
+    for (const [index, fact] of newJob.entries()) {
+      const prior = oldJob[index];
+      if (isDeepStrictEqual(prior, fact)) continue;
+      if (
+        !authority.assigned.some((item) => isDeepStrictEqual(item, fact)) ||
+        !fact.sources.length ||
+        fact.text.length > MAX_PROFILE_FACT_LENGTH ||
+        (prior &&
+          !isDeepStrictEqual(fact.history[0], {
+            text: prior.text,
+            sources: prior.sources,
+          }))
+      )
+        throw new Error('Only explicitly assigned Job facts may change');
+    }
+  }
+  const prior = before.sections.Character ?? [];
+  const next = after.sections.Character ?? [];
+  if (isDeepStrictEqual(prior, next)) return;
+  if (
+    authority !== 'consolidator' ||
+    next.length !== prior.length + 1 ||
+    !isDeepStrictEqual(prior, next.slice(0, -1))
+  )
+    throw new Error('Consolidation may only append one Character observation');
+  const added = next.at(-1)!;
+  if (
+    added.history.length ||
+    added.text.length > MAX_PROFILE_FACT_LENGTH ||
+    prior.some((f) => f.text === added.text)
+  )
+    throw new Error('Character requires one new concise observation');
+  const ids = new Set(added.sources.map((s) => s.id));
+  const used = new Set(prior.flatMap((f) => f.sources.map((s) => s.id)));
+  const experiences = before.sections['Experience & Milestones'] ?? [];
+  const supporting = experiences.filter((f) =>
+    f.sources.some((s) => ids.has(s.id)),
+  );
+  const independent = supporting.some((a, i) =>
+    supporting
+      .slice(i + 1)
+      .some(
+        (b) =>
+          a.text !== b.text &&
+          !a.sources.some((s) => b.sources.some((t) => t.id === s.id)),
+      ),
+  );
+  if (
+    !independent ||
+    [...ids].some(
+      (id) =>
+        used.has(id) ||
+        !supporting.some((f) => f.sources.some((s) => s.id === id)),
+    )
+  )
+    throw new Error(
+      'Character needs two separate experiences with independent, unused sources',
+    );
+}
+
 export interface EntityStore {
   start(): Promise<void>;
   listRelationshipTypes(): {
@@ -707,6 +796,7 @@ export interface EntityStore {
   create(
     fields: EntityFields,
     sections: Record<string, Fact[]>,
+    signal?: AbortSignal,
   ): Promise<MemoryEntity>;
   update(
     id: string,
@@ -714,6 +804,8 @@ export interface EntityStore {
     sections: Record<string, Fact[]>,
     removeSections?: string[],
     expectedRevision?: string,
+    authority?: ProfileAuthority,
+    signal?: AbortSignal,
   ): Promise<MemoryEntity>;
   /**
    * Read-modify-write of one entity's relations inside the store queue, so
@@ -1355,9 +1447,11 @@ class EntityStoreModule implements EntityStore {
   create(
     fields: EntityFields,
     sections: Record<string, Fact[]>,
+    signal?: AbortSignal,
   ): Promise<MemoryEntity> {
     const input = entityFieldsSchema.parse(fields);
     return this.enqueue(async () => {
+      signal?.throwIfAborted();
       const at = new Date().toISOString();
       const identities = dedupeIdentities(input.linkedIdentities);
       this.checkIdentities(identities);
@@ -1380,7 +1474,7 @@ class EntityStoreModule implements EntityStore {
         },
         sections: structuredClone(sections),
       };
-      await this.persist(entity);
+      await this.persist(entity, signal);
       return structuredClone(entity);
     });
   }
@@ -1391,11 +1485,14 @@ class EntityStoreModule implements EntityStore {
     sections: Record<string, Fact[]>,
     removeSections: string[] = [],
     expectedRevision?: string,
+    authority: ProfileAuthority = 'writer',
+    signal?: AbortSignal,
   ): Promise<MemoryEntity> {
     if (isSelfEntityId(id)) id = SELF_ENTITY_ID;
     entityIdSchema.parse(id);
     const patch = entityPatchSchema.parse(fields);
     return this.enqueue(async () => {
+      signal?.throwIfAborted();
       const entity = this.get(id);
       if (!entity) throw new Error('Unknown entity');
       if (
@@ -1426,6 +1523,8 @@ class EntityStoreModule implements EntityStore {
           : canonicalTitle(patch.title),
         previousId,
       );
+      if (isSelfEntityId(entity.id))
+        checkProfileChange(this.get(previousId)!, entity, authority);
       const previous = entity.frontmatter;
       const identities = patch.linkedIdentities
         ? dedupeIdentities(patch.linkedIdentities)
@@ -1441,14 +1540,17 @@ class EntityStoreModule implements EntityStore {
         RelatedTo: combineRelations(patch.relatedTo ?? previous.RelatedTo),
         LastUpdatedAt: new Date().toISOString(),
       };
-      if (entity.id === previousId) await this.persist(entity);
+      if (entity.id === previousId) await this.persist(entity, signal);
       else
-        await this.identityChange({
-          moves: [
-            { from: previousId, to: entity.id, path: `${previousId}.md` },
-          ],
-          documents: [{ id: entity.id, content: serialize(entity) }],
-        });
+        await this.identityChange(
+          {
+            moves: [
+              { from: previousId, to: entity.id, path: `${previousId}.md` },
+            ],
+            documents: [{ id: entity.id, content: serialize(entity) }],
+          },
+          signal,
+        );
       const saved = this.get(entity.id);
       if (!saved) throw new Error('Saved entity is missing');
       return saved;
@@ -1497,6 +1599,7 @@ class EntityStoreModule implements EntityStore {
       )
         throw new Error('Entity changed; read both again before merging');
       const merged = mergedEntity(keep, drop);
+      checkProfileChange(keep, merged, 'writer');
       merged.frontmatter.LastUpdatedAt = new Date().toISOString();
       await this.identityChange({
         moves: [{ from: drop.id, to: keep.id, path: `${drop.id}.md` }],
@@ -1606,39 +1709,56 @@ class EntityStoreModule implements EntityStore {
     return true;
   }
 
-  private async persist(entity: MemoryEntity): Promise<void> {
+  private async persist(
+    entity: MemoryEntity,
+    signal?: AbortSignal,
+  ): Promise<void> {
     this.checkRelationships(entity);
     await this.writeDocument(
       `${entityIdSchema.parse(entity.id)}.md`,
       serialize(entity),
+      signal,
     );
     this.entities.set(entityKey(entity.id), structuredClone(entity));
   }
 
-  private async writeDocument(path: string, content: string): Promise<void> {
+  private async writeDocument(
+    path: string,
+    content: string,
+    signal?: AbortSignal,
+  ): Promise<void> {
     if (Buffer.byteLength(content) > 500_000)
       throw new Error('Entity exceeds size limit');
     await this.ensureDirectory();
     const file = join(this.directory, path);
     await this.checkParents(path, true);
+    await this.publish(file, content, signal);
+  }
+
+  private async publish(file: string, content: string, signal?: AbortSignal) {
     const temporary = `${file}.${randomUUID()}.tmp`;
+    const handle = await open(temporary, 'wx', 0o600);
     try {
-      await writeFile(temporary, content, { flag: 'wx', mode: 0o600 });
-      const handle = await open(temporary, 'r+');
       try {
+        await handle.writeFile(content);
         await handle.sync();
       } finally {
         await handle.close();
       }
+      signal?.throwIfAborted();
       await rename(temporary, file);
-    } finally {
+    } catch (error) {
       await rm(temporary, { force: true });
+      throw error;
     }
   }
 
   /** Journal final document contents, not just names: replay is idempotent even
    * when one new name equals another old name or a merge stops mid-write. */
-  private async commit(journal: MovesJournal): Promise<void> {
+  private async commit(
+    journal: MovesJournal,
+    signal?: AbortSignal,
+  ): Promise<void> {
     validateJournal(journal);
     for (const document of journal.documents)
       this.checkRelationships(
@@ -1650,15 +1770,8 @@ class EntityStoreModule implements EntityStore {
         ).entity,
       );
     const file = join(this.directory, '.moves.json');
-    const temporary = `${file}.${randomUUID()}.tmp`;
-    const handle = await open(temporary, 'wx', 0o600);
-    try {
-      await handle.writeFile(JSON.stringify(journal));
-      await handle.sync();
-    } finally {
-      await handle.close();
-    }
-    await rename(temporary, file);
+    await this.publish(file, JSON.stringify(journal), signal);
+    // Publication commits the move. Replay must finish even if the caller cancels.
     try {
       await this.applyMoves(journal);
       await rm(file);
@@ -1742,7 +1855,10 @@ class EntityStoreModule implements EntityStore {
     }
   }
 
-  private async identityChange(journal: MovesJournal): Promise<void> {
+  private async identityChange(
+    journal: MovesJournal,
+    signal?: AbortSignal,
+  ): Promise<void> {
     const replacements = new Map(
       journal.moves.map(({ from, to }) => [from, to]),
     );
@@ -1763,7 +1879,7 @@ class EntityStoreModule implements EntityStore {
       )
         documents.push({ id: entity.id, content: serialize(rewritten) });
     }
-    await this.commit({ moves: journal.moves, documents });
+    await this.commit({ moves: journal.moves, documents }, signal);
   }
 
   private async load(): Promise<void> {

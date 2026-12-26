@@ -16,9 +16,10 @@ import { SessionInboxUrgency } from '@/session/inbox';
 import type { ChildSessionHandle } from '@/session/types';
 import type { SkillRegistry } from '@/skills';
 
+import { alwaysLoaded } from '../../loading/types';
 import { childToolsExtension, settleChild } from '../child-tools';
 import { type EntityStore, knownTags, renderKnownTags } from '../entities';
-import { createWriterTools } from '../tools';
+import { createWriterTools, entityReadResult } from '../tools';
 import { collectChanges } from './changes';
 import guidance from './guidance.md';
 import {
@@ -39,11 +40,6 @@ export interface ConsolidatorOptions {
   activities: ActivityHistory;
   skillReader: Pick<SkillRegistry, 'list' | 'get' | 'readReference'>;
   selfName?: () => string | undefined;
-  getSoulContent?: () =>
-    | string
-    | null
-    | undefined
-    | Promise<string | null | undefined>;
 }
 class ConsolidatorModule implements Consolidator {
   private state: ConsolidatorState;
@@ -95,7 +91,6 @@ class ConsolidatorModule implements Consolidator {
     const initial = stamp();
     if (changes.items.length) {
       const selfName = this.options.selfName?.()?.trim();
-      const soulContent = (await this.options.getSoulContent?.())?.trim();
       this.abort = new AbortController();
       const tools = createWriterTools({
         mode: 'curation',
@@ -150,14 +145,6 @@ class ConsolidatorModule implements Consolidator {
                     ...(selfName
                       ? [{ type: 'self', value: inline(selfName) }]
                       : []),
-                    ...(soulContent
-                      ? [
-                          {
-                            type: 'soul',
-                            fields: [field('content', soulContent, 'bot')],
-                          },
-                        ]
-                      : []),
                     {
                       type: 'known-tags',
                       fields: [
@@ -186,7 +173,21 @@ class ConsolidatorModule implements Consolidator {
                       ],
                     },
                   ]),
-                  ...changes.items.map((item) => item.text),
+                  ...before
+                    .filter(alwaysLoaded)
+                    .map((entity) =>
+                      entityReadResult(entity, Object.keys(entity.sections)),
+                    ),
+                  ...changes.items
+                    .filter(
+                      (item) =>
+                        item.kind !== 'entity' ||
+                        !before.some(
+                          (entity) =>
+                            entity.id === item.id && alwaysLoaded(entity),
+                        ),
+                    )
+                    .map((item) => item.text),
                 ].join(RECORD_SEPARATOR),
               },
             ],

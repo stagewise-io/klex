@@ -47,7 +47,108 @@ afterEach(async () => {
   );
 });
 
+async function soulFixture() {
+  const { root, file } = await fixture();
+  const directory = join(dirname(file), 'entities');
+  const source = join(dirname(file), '../soul/SOUL.md');
+  await mkdir(dirname(source), { recursive: true });
+  await startup(root);
+  const open = async () => {
+    const store = createEntityStore(directory);
+    await store.start();
+    return store;
+  };
+  return { root, file, directory, source, open };
+}
+
 describe('registered memory writer state', () => {
+  const logger = { info: () => undefined, warn: () => undefined };
+  it('imports Soul alongside existing Self and retries after interrupted archival', async () => {
+    const { root, file, directory, source, open } = await soulFixture();
+    const original =
+      '## Character\n\nCareful and direct.\n\n## Job\n\n- Own release coordination.\n\n## Style\n- Be direct.';
+    await writeFile(source, original);
+    const store = await open();
+    const general = [
+      {
+        text: 'Working on launch',
+        sources: [{ label: 'chat', id: 'abc' }],
+        history: [],
+      },
+    ];
+    await store.create({ title: 'self', tags: ['self'] }, { General: general });
+    await migrateMemoryDocuments(root, logger, { dryRun: true });
+    expect(await readFile(source, 'utf8')).toBe(original);
+    await mkdir(source + '.migrated');
+    await expect(migrateMemoryDocuments(root, logger)).rejects.toThrow();
+    expect(await readFile(source, 'utf8')).toBe(original);
+    await rm(source + '.migrated', { recursive: true });
+    await startup(root);
+    await migrateMemoryDocuments(root, logger);
+    const self = (await open()).get('self')!;
+    expect(self.sections.General).toEqual(general);
+    expect(self.sections.Character?.map((f) => f.text)).toEqual([
+      'Careful and direct.',
+      '\\## Style',
+      'Be direct.',
+    ]);
+    expect(self.sections.Job?.map((f) => f.text)).toEqual([
+      'Own release coordination.',
+    ]);
+    expect(JSON.parse(await readFile(file, 'utf8')).jobReviewPending).toBe(
+      false,
+    );
+    expect(await readFile(source + '.migrated', 'utf8')).toEqual(original);
+    await expect(readFile(source)).rejects.toMatchObject({ code: 'ENOENT' });
+    const path = join(directory, 'self.md');
+    const bytes = await readFile(path, 'utf8');
+    await startup(root);
+    await migrateMemoryDocuments(root, logger);
+    expect(await readFile(path, 'utf8')).toBe(bytes);
+  });
+  it.each(['', '\n## Job\nOther assignment'])(
+    'preserves the existing Job during import %s',
+    async (legacyJob) => {
+      const { root, source, open } = await soulFixture();
+      await writeFile(source, '<soul>Be concise.</soul>' + legacyJob);
+      const store = await open();
+      const job = [{ text: 'Coordinate launches', sources: [], history: [] }];
+      await store.create(
+        { title: 'self', tags: ['self'] },
+        { General: job, Job: job },
+      );
+      await migrateMemoryDocuments(root, logger);
+      const self = (await open()).get('self')!;
+      expect(self.sections.Job).toEqual(job);
+      expect(self.sections.Character?.map((f) => f.text)).toEqual([
+        'Be concise.',
+      ]);
+    },
+  );
+  it.each(['', '  \n ', '<soul></soul>'])(
+    'archives an empty legacy document once (%j)',
+    async (content) => {
+      const { root, source } = await soulFixture();
+      await migrateMemoryDocuments(root, logger);
+      await writeFile(source, content);
+      await migrateMemoryDocuments(root, logger);
+      await migrateMemoryDocuments(root, logger);
+      await expect(readFile(source)).rejects.toMatchObject({ code: 'ENOENT' });
+      expect(await readFile(source + '.migrated', 'utf8')).toBe(content);
+    },
+  );
+  it('imports unstructured long Markdown without inventing evidence', async () => {
+    const { root, source, open } = await soulFixture();
+    await writeFile(source, '# Background\n' + 'a'.repeat(2500) + '\nBe kind.');
+    await migrateMemoryDocuments(root, logger);
+    const self = (await open()).get('self')!;
+    expect(self.sections.Character?.map((f) => f.text).join('')).toContain(
+      'a'.repeat(2500) + 'Be kind.',
+    );
+    expect(self.sections.Character?.flatMap((f) => f.sources)).toEqual([]);
+    expect(self.sections.Job).toBeUndefined();
+    expect(self.frontmatter.LoadOn).toEqual([{ type: 'always' }]);
+  });
   it('creates state after preflight and preserves unknown fields across updates/restarts', async () => {
     const { root, file } = await fixture();
     await startup(root);
@@ -77,11 +178,11 @@ describe('registered memory writer state', () => {
     expect(restored.get().future).toEqual({ keep: true });
     expect(JSON.parse(await readFile(file, 'utf8'))._klex).toMatchObject({
       schemaVersion: 1,
-      compatibilityVersion: 7,
-      minimumKlexVersion: '0.42.0',
+      compatibilityVersion: 8,
+      minimumKlexVersion: '0.54.0',
     });
   });
-  it.each([1, 2, 3, 4, 5, 6])(
+  it.each([1, 2, 3, 4, 5, 6, 7])(
     'raises compatibility %s of existing state; the startup migration then flattens notes',
     async (compatibilityVersion) => {
       const { root, file } = await fixture();
@@ -127,14 +228,15 @@ describe('registered memory writer state', () => {
       const upgraded = JSON.parse(await readFile(file, 'utf8'));
       expect(upgraded.cursor).toBe('history:cursor');
       expect(upgraded._klex).toMatchObject({
-        compatibilityVersion: 7,
-        minimumKlexVersion: '0.42.0',
+        compatibilityVersion: 8,
+        minimumKlexVersion: '0.54.0',
       });
       const before = await readFile(file, 'utf8');
       await startup(root);
       expect(await readFile(file, 'utf8')).toBe(before);
       // Released older readers refuse compatibility 6 before touching any file.
       for (const [old, klexVersion, minimumKlexVersion] of [
+        [7, '0.53.1', '0.42.0'],
         [2, '0.38.0', '0.37.1'],
         [3, '0.38.1', '0.38.1'],
         [4, '0.38.1', '0.38.1'],
@@ -188,7 +290,6 @@ describe('registered memory writer state', () => {
     await writeFile(entityFile, old);
     await startup(root);
     expect(await readFile(entityFile, 'utf8')).toBe(old);
-    const logger = { info: () => undefined, warn: () => undefined };
     await migrateMemoryDocuments(root, logger);
     const bytes = await readFile(entityFile, 'utf8');
     expect(bytes).toContain('FormatVersion: 9');
@@ -196,6 +297,7 @@ describe('registered memory writer state', () => {
     const state = createWriterState(dirname(file));
     await state.start();
     expect(state.get()).toEqual({
+      jobReviewPending: true,
       initialized: true,
       cursor: 'history:cursor',
       pendingThrough: 'history:pending',
@@ -254,13 +356,12 @@ describe('registered memory writer state', () => {
       ).rejects.toThrow('injected marker failure');
       expect(await readFile(entityFile, 'utf8')).toBe(content);
       await expect(readFile(file, 'utf8')).rejects.toThrow('ENOENT');
-      const logger = { info: () => undefined, warn: () => undefined };
       await migrateMemoryDocuments(root, logger);
       const bytes = await readFile(entityFile, 'utf8');
       expect(bytes).toContain('FormatVersion: 9');
       expect(JSON.parse(await readFile(file, 'utf8'))._klex).toMatchObject({
-        compatibilityVersion: 7,
-        minimumKlexVersion: '0.42.0',
+        compatibilityVersion: 8,
+        minimumKlexVersion: '0.54.0',
       });
       const oldReader = createLocalData({
         logging,
@@ -294,12 +395,11 @@ describe('registered memory writer state', () => {
     );
     await startup(root);
     await expect(readFile(file, 'utf8')).rejects.toThrow('ENOENT');
-    const logger = { info: () => undefined, warn: () => undefined };
     await migrateMemoryDocuments(root, logger, { dryRun: true });
     await expect(readFile(file, 'utf8')).rejects.toThrow('ENOENT');
     await migrateMemoryDocuments(root, logger);
     expect(JSON.parse(await readFile(file, 'utf8'))._klex).toMatchObject({
-      compatibilityVersion: 7,
+      compatibilityVersion: 8,
     });
     await expect(readFile(entityFile, 'utf8')).rejects.toThrow('ENOENT');
     const oldReader = createLocalData({
@@ -328,7 +428,6 @@ describe('registered memory writer state', () => {
       '---\nFormatVersion: 7\nTags: [people/coworkers]\nCreatedAt: 2026-11-17T10:00:00.000Z\nLastUpdatedAt: 2026-11-17T11:00:00.000Z\nLastReadAt: null\nLinkedIdentities: []\nLoadOn:\n  - type: pushNotificationMetadataPattern\n    server: slack\n    conditions:\n      - path: metadata.userId\n        match: exact\n        value: U1\nTrustScore: 2\nAuthorityScore: 5\n---\n\n## General\n\n- Engineer [old](history:abc)\n';
     await writeFile(entityFile, old);
     await startup(root);
-    const logger = { info: () => undefined, warn: () => undefined };
     await migrateMemoryDocuments(root, logger, { dryRun: true });
     expect(await readFile(entityFile, 'utf8')).toBe(old);
     await expect(readFile(file, 'utf8')).rejects.toThrow('ENOENT');
@@ -343,7 +442,7 @@ describe('registered memory writer state', () => {
     expect(bytes).toContain('Engineer [old](history:abc)');
     expect(
       JSON.parse(await readFile(file, 'utf8'))._klex.compatibilityVersion,
-    ).toBe(7);
+    ).toBe(8);
     await startup(root);
     await migrateMemoryDocuments(root, logger);
     expect(await readFile(entityFile, 'utf8')).toBe(bytes);

@@ -21,8 +21,8 @@ beforeEach(() => {
 });
 
 /**
- * Digests of every step's model input and annotated history, recorded from
- * the non-incremental implementation. Any byte of rendered context that
+ * Digests of every step's model input and annotated history, including
+ * the always-loaded Self detail section. Any byte of rendered context that
  * changes across caching or incremental preparation fails these tests.
  */
 const GOLDEN: Record<
@@ -32,12 +32,12 @@ const GOLDEN: Record<
   'voice call': {
     options: { seed: 1 },
     steps: 50,
-    digest: '7a7e70a0dd936bd512fe4378701db5864c07a37f268131bf82d3328d0f13e20e',
+    digest: '8a3f5c1c4ccd4282d0f13b06081f438e426bd86b00235a06a093e0fc4276a71a',
   },
   'tool-heavy session': {
     options: { seed: 2, entities: 160, skills: 20, toolOutputBytes: 4000 },
     steps: 45,
-    digest: '7408de46a7194f68fa8634f96559b7c689b4b9f874b3bfc9dbd523320ff99457',
+    digest: 'd603993862c5b4e53c15c0789c42e76a189e48be06c396d9ebe57394cc3a7808',
   },
   'voice fragments with rule changes and idle': {
     options: {
@@ -47,7 +47,7 @@ const GOLDEN: Record<
       idleEvery: 5,
     },
     steps: 80,
-    digest: '9f56729cbcecbab6c3f95980d6f3017bcf06145d3229192803658c001493bc8c',
+    digest: 'c56abdc384c94f64ae9df874f4d7a44059ead053a4a6b5e6b09bef096123e675',
   },
 };
 
@@ -59,6 +59,9 @@ async function digest(options: RealisticSessionOptions, steps: number) {
     await session.advance();
     const { modelMessages } = await session.step();
     const text = JSON.stringify(modelMessages);
+    expect(
+      text.includes('entity: self\\nsection: Experience & Milestones'),
+    ).toBe(true);
     hash.update(text);
     hash.update(JSON.stringify(session.history.at(-1)));
     if (text.includes('memory')) rendered.memory++;

@@ -1,7 +1,7 @@
 export type Screen =
   | 'home'
   | 'settings'
-  | 'soul'
+  | 'self-memory'
   | 'providers'
   | 'mcp-servers'
   | 'cloud'

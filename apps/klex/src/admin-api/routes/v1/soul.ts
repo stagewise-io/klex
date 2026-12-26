@@ -1,6 +1,11 @@
 import { createRoute, type RouteHandler, z } from '@hono/zod-openapi';
+import type { Context } from 'hono';
 
-import { type Soul, SoulError } from '@/session/chat/extensions/soul';
+import {
+  type Soul,
+  SoulError,
+  type SoulErrorCode,
+} from '@/session/chat/extensions/soul';
 import {
   soulFailureSchema,
   soulStatusSchema,
@@ -60,11 +65,12 @@ export const getSoulRoute = createRoute({
   method: 'get',
   path: '/v1/soul',
   tags: ['Soul'],
-  summary: 'Read the soul',
+  deprecated: true,
+  summary: 'Read Self Character and Job as Markdown',
   responses: {
     200: {
       content: { 'application/json': { schema: z.string().nullable() } },
-      description: 'The soul document, or null when none exists',
+      description: 'Character and Job only, or null when absent',
     },
     500: failureResponses[500],
   },
@@ -74,6 +80,7 @@ export const getSoulStatusRoute = createRoute({
   method: 'get',
   path: '/v1/soul/status',
   tags: ['Soul'],
+  deprecated: true,
   summary: 'Read the unresolved soul generation failure',
   responses: {
     200: {
@@ -93,9 +100,10 @@ export const createSoulRoute = createRoute({
   method: 'post',
   path: '/v1/soul',
   tags: ['Soul'],
-  summary: 'Create or re-create a soul from administrator instructions',
+  deprecated: true,
+  summary: 'Set Self Character and Job from administrator instructions',
   description:
-    'Uses a one-shot chat model call with up to three attempts in configured model order, each bounded to 60 seconds. Does not start a chat session. Always generates from scratch without the old soul in model input, replacing any saved soul only after generation succeeds.',
+    'Uses a one-shot chat model call with up to three attempts in configured model order, each bounded to 60 seconds. Does not start a chat session. Always generates from scratch without the old soul in model input, saving Character and any supplied Job only after generation succeeds. An omitted Job preserves the existing assignment.',
   request,
   responses: {
     201: {
@@ -110,9 +118,10 @@ export const patchSoulRoute = createRoute({
   method: 'patch',
   path: '/v1/soul',
   tags: ['Soul'],
-  summary: 'Update or optimize the existing soul',
+  deprecated: true,
+  summary: 'Update or optimize Self Character and Job',
   description:
-    'Includes the existing soul and requested changes in a one-shot chat model call. Empty, whitespace-only, or omitted instructions optimize the existing soul according to the current prompt best practices. Requires an existing soul. Uses up to three attempts in configured model order, each bounded to 60 seconds. Saves only a complete successful result.',
+    'Includes only the existing Character and Job and requested changes in a one-shot chat model call. Empty, whitespace-only, or omitted instructions optimize Character while preserving Job. Requires an existing soul. Uses up to three attempts in configured model order, each bounded to 60 seconds. Saves only a complete successful result.',
   request: {
     body: {
       content: {
@@ -135,12 +144,13 @@ export const patchSoulRoute = createRoute({
 });
 
 export const putSoulRoute = createRoute({
+  deprecated: true,
   method: 'put',
   path: '/v1/soul',
   tags: ['Soul'],
   summary: 'Save a provided soul without a model call',
   description:
-    'Replaces any saved soul with the provided document immediately, with no chat model call. Removes nested soul tags and trims the document like a generated one, then requires 1–10,000 characters that are not a fenced code block. The raw value may have up to 20,000 characters to leave room for removed tags. Clears the soul failure status, and chat turns run from the next step.',
+    'Saves the supplied Character and Job sections directly to Self without a model call. Unstructured input sets Character. Omitted sections are preserved. PUT returns the sanitized submitted document. GET returns the full current profile. Removes nested soul tags and trims the document like a generated one, then requires 1–10,000 characters that are not a fenced code block. The raw value may have up to 20,000 characters to leave room for removed tags. Clears the soul failure status, and chat turns run from the next step.',
   request: {
     body: {
       content: {
@@ -176,51 +186,60 @@ export function getSoul(
   return (c) => c.json(deps.soul.get(), 200);
 }
 
-function statusFor(error: SoulError): 400 | 404 | 409 | 502 | 503 {
-  switch (error.code) {
-    case 'invalid_instructions':
-    case 'invalid_soul':
-      return 400;
-    case 'soul_not_found':
-      return 404;
-    case 'operation_in_progress':
-    case 'soul_changed':
-      return 409;
-    case 'generation_failed':
-      return 502;
-    case 'no_chat_models':
-    case 'request_cancelled':
-      return 503;
+const statusFor = {
+  invalid_instructions: 400,
+  invalid_soul: 400,
+  soul_not_found: 404,
+  operation_in_progress: 409,
+  soul_changed: 409,
+  generation_failed: 502,
+  no_chat_models: 503,
+  request_cancelled: 503,
+} as const satisfies Record<SoulErrorCode, number>;
+
+const successStatus = { create: 201, update: 200 } as const;
+
+async function generateProfile<T extends keyof typeof successStatus>(
+  c: Context,
+  deps: SoulRouteDependencies,
+  instructions: string,
+  method: T,
+) {
+  const signal = deps.soulAbortSignal
+    ? AbortSignal.any([c.req.raw.signal, deps.soulAbortSignal])
+    : c.req.raw.signal;
+  try {
+    return c.json(
+      await deps.soul[method](instructions, signal),
+      successStatus[method],
+    );
+  } catch (error) {
+    if (!(error instanceof SoulError)) throw error;
+    return c.json(
+      {
+        error: error.message,
+        code: error.code,
+        ...(error.failure
+          ? { failure: soulFailureSchema.parse(error.failure) }
+          : {}),
+      },
+      statusFor[error.code],
+    );
   }
 }
 
 export function createSoul(
   deps: SoulRouteDependencies,
 ): RouteHandler<typeof createSoulRoute> {
-  return async (c) => {
-    try {
-      const soul = await deps.soul.create(
-        c.req.valid('json').instructions,
-        deps.soulAbortSignal
-          ? AbortSignal.any([c.req.raw.signal, deps.soulAbortSignal])
-          : c.req.raw.signal,
-      );
-      return c.json(soul, 201);
-    } catch (error) {
-      if (error instanceof SoulError)
-        return c.json(
-          {
-            error: error.message,
-            code: error.code,
-            ...(error.failure
-              ? { failure: soulFailureSchema.parse(error.failure) }
-              : {}),
-          },
-          statusFor(error),
-        );
-      throw error;
-    }
-  };
+  return (c) =>
+    generateProfile(c, deps, c.req.valid('json').instructions, 'create');
+}
+
+export function patchSoul(
+  deps: SoulRouteDependencies,
+): RouteHandler<typeof patchSoulRoute> {
+  return (c) =>
+    generateProfile(c, deps, c.req.valid('json').instructions, 'update');
 }
 
 export function putSoul(
@@ -232,41 +251,13 @@ export function putSoul(
     } catch (error) {
       if (
         error instanceof SoulError &&
-        (error.code === 'invalid_soul' ||
+        (error.code === 'soul_changed' ||
+          error.code === 'invalid_soul' ||
           error.code === 'operation_in_progress')
       )
         return c.json(
           { error: error.message, code: error.code },
-          error.code === 'invalid_soul' ? 400 : 409,
-        );
-      throw error;
-    }
-  };
-}
-
-export function patchSoul(
-  deps: SoulRouteDependencies,
-): RouteHandler<typeof patchSoulRoute> {
-  return async (c) => {
-    try {
-      const soul = await deps.soul.update(
-        c.req.valid('json').instructions,
-        deps.soulAbortSignal
-          ? AbortSignal.any([c.req.raw.signal, deps.soulAbortSignal])
-          : c.req.raw.signal,
-      );
-      return c.json(soul, 200);
-    } catch (error) {
-      if (error instanceof SoulError)
-        return c.json(
-          {
-            error: error.message,
-            code: error.code,
-            ...(error.failure
-              ? { failure: soulFailureSchema.parse(error.failure) }
-              : {}),
-          },
-          statusFor(error),
+          statusFor[error.code],
         );
       throw error;
     }

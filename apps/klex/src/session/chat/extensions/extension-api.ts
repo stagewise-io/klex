@@ -702,7 +702,7 @@ export interface Extension {
   /**
    * Checked before step-start hooks, history repair, or inference. Returning
    * false skips the step without retrying or automatically removing history.
-   * A hook may explicitly remove canonical messages (e.g. missing-soul cleanup).
+   * A hook may explicitly remove canonical messages.
    * All hooks run in factory order, even after another hook returns false.
    */
   shouldRunStep?: (history: ExtendedUIMessage[]) => boolean;

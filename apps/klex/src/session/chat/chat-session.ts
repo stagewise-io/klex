@@ -1,6 +1,5 @@
 import { randomUUID } from 'node:crypto';
 
-import type { JSONObject } from '@ai-sdk/provider';
 import {
   type Context,
   context,
@@ -250,6 +249,8 @@ export interface ChatSessionDependencies {
   sessionHistory?: SessionHistory;
   /** Receives failures that must reach alerting with their root cause. */
   issues?: BotIssueReporter;
+  /** Quoted current facts for voice sessions without the chat loader. */
+  getRealtimeMemory?: (tokenBudget: number) => string;
   /** Agent-wide todo-list revision; turns stop only after a long stall in it. */
   getTodoRevision?: () => number;
   /** Optional overrides for bounded conversation epoch rollover (primarily for tests). */
@@ -469,6 +470,7 @@ class ChatSessionModule implements AgentSession {
       parentSpanContext?: SpanContext;
       sessionHistory?: SessionHistory;
       issues?: BotIssueReporter;
+      getRealtimeMemory?: (tokenBudget: number) => string;
       getTodoRevision?: () => number;
       conversationEpochOptions?: ConversationEpochOptions;
     },
@@ -1548,11 +1550,22 @@ class ChatSessionModule implements AgentSession {
     if (this.deps.config.get().modelSelection.chat.length === 0)
       throw new Error('A default chat model is required for a realtime call');
     const name = `## Your name\n\n${Array.from(this.deps.config.get().officialName.trim()).slice(0, 128).join('')}`;
-    const instructions = this.extensionHandler.getSystemPromptParts();
-    const soul = instructions
-      .flatMap((part) => [...part.matchAll(/<soul>\s*([\s\S]*?)\s*<\/soul>/g)])
-      .find((match) => match[1]?.trim())?.[0];
-    if (!soul) throw new Error('A soul is required for a realtime call');
+    const { compaction, chat } = this.deps.config.get().modelSelection;
+    const modelIds = [...(compaction.length > 0 ? compaction : chat)];
+    let contextSize = request.model.contextSize;
+    for (const entry of modelIds) {
+      try {
+        const size =
+          this.deps.modelResolver.resolveModelInfo(entry)?.contextSize;
+        if (size && size > 0) contextSize = Math.min(contextSize, size);
+      } catch {
+        // Unavailable briefing models are handled by the fallback chain.
+      }
+    }
+    const alwaysMemory = this.deps.getRealtimeMemory?.(
+      Math.min(4096, Math.floor(contextSize * 0.1)),
+    );
+    if (!alwaysMemory) throw new Error('Realtime memory is unavailable');
     const updateWatermark = captureWatermark();
     const historyRevision = this.messages.length;
     const snapshot = structuredClone([
@@ -1605,7 +1618,11 @@ class ChatSessionModule implements AgentSession {
     );
     request.signal.throwIfAborted();
     if (this.status === 'terminated') throw new Error('Session is terminated');
-    const presented = materializeMemories(structuredClone(prepared.history));
+    const presented = materializeMemories(
+      structuredClone(prepared.history),
+      undefined,
+      { omitAlways: true },
+    );
     const memory = createHistoryView({
       filter: {
         text: { roles: ['user'], limit: { max: 4_000, truncate: 'end' } },
@@ -1616,9 +1633,9 @@ class ChatSessionModule implements AgentSession {
       },
       budget: { keep: 'newest', maxCharacters: 5_000 },
     }).render(
-      materializeMemories([structuredClone(callerContext)]).filter((message) =>
-        message.id.endsWith('/memory-context'),
-      ),
+      materializeMemories([structuredClone(callerContext)], undefined, {
+        omitAlways: true,
+      }).filter((message) => message.id.endsWith('/memory-context')),
     ).text;
     const text = createHistoryView({
       filter: {
@@ -1653,8 +1670,6 @@ class ChatSessionModule implements AgentSession {
       ),
     ).text;
     // The caller waits on the briefing, so it uses the faster compaction role.
-    const { compaction, chat } = this.deps.config.get().modelSelection;
-    const modelIds = [...(compaction.length > 0 ? compaction : chat)];
     const briefingStartedAt = performance.now();
     const budgetMs = Math.min(
       VOICE_BRIEFING_MAX_DURATION_MS,
@@ -1677,7 +1692,7 @@ class ChatSessionModule implements AgentSession {
                 [
                   {
                     role: 'user',
-                    content: `${name}\n\n${soul}\n\n## Current caller / audience\nCurrent call metadata follows separately. Missing identity or audience is unknown, not evidence of the previous caller.\n\n## Relevant known facts (context only)\n${memory || 'No matching facts loaded.'}\n\n## Recent history (before this new call)\n${text}`,
+                    content: `${name}\n\n${alwaysMemory}\n\n## Current caller / audience\nCurrent call metadata follows separately. Missing identity or audience is unknown, not evidence of the previous caller.\n\n## Relevant known facts (context only)\n${memory || 'No matching facts loaded.'}\n\n## Recent history (before this new call)\n${text}`,
                   },
                 ],
                 request,
@@ -1732,7 +1747,7 @@ class ChatSessionModule implements AgentSession {
         instructions: [
           voiceSystemPrompt,
           name,
-          soul,
+          alwaysMemory,
           ...(this.deps.config.get().aiDisclosure === true
             ? [
                 buildVoiceAiDisclosurePrompt(
@@ -2918,6 +2933,7 @@ export function createChatSession(
     parentSpanContext: deps.parentSpanContext,
     sessionHistory: deps.sessionHistory,
     issues: deps.issues,
+    getRealtimeMemory: deps.getRealtimeMemory,
     ...(deps.getTodoRevision !== undefined && {
       getTodoRevision: deps.getTodoRevision,
     }),

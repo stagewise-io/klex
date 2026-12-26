@@ -13,7 +13,7 @@ import {
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
   createEntityStore,
@@ -790,6 +790,27 @@ describe('flat titled entities', () => {
     ]);
     expect(changed?.sections).toEqual(before?.sections);
     expect(await readdir(root)).not.toContain('.moves.json');
+  });
+  it('cancels a rename after dequeue without leaving a journal to replay', async () => {
+    const { store, root } = await fixture();
+    const before = await store.create(fields(), sections());
+    const controller = new AbortController();
+    vi.spyOn(controller.signal, 'throwIfAborted').mockImplementationOnce(() =>
+      queueMicrotask(() => controller.abort()),
+    );
+    await expect(
+      store.update(
+        before.id,
+        { title: 'Renamed' },
+        {},
+        [],
+        undefined,
+        'writer',
+        controller.signal,
+      ),
+    ).rejects.toMatchObject({ name: 'AbortError' });
+    expect(await readdir(root)).toEqual(['Alex Smith.md']);
+    expect((await restart(root)).get(before.id)).toEqual(before);
   });
   it('supports case-only renames without duplicate directory entries', async () => {
     const { store, root } = await fixture();

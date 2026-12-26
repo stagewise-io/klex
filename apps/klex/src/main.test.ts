@@ -199,10 +199,6 @@ vi.mock('@/session/chat/extensions/name-loader', () => ({
 vi.mock('@/session/chat/extensions/read-attachment/read-attachment', () => ({
   createReadAttachmentExt: vi.fn(),
 }));
-vi.mock('@/session/chat/extensions/soul', () => ({
-  createSoul: vi.fn(() => ({ get: () => null })),
-  createSoulExt: { identifier: 'io.stagewise/soul', create: vi.fn() },
-}));
 vi.mock('@/session/chat/extensions/time', () => ({
   createTimeExt: vi.fn(),
 }));

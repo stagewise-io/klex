@@ -12,10 +12,7 @@ import {
   type ResolvedModel,
 } from '@/session/chat/extensions/extension-api';
 import { parseRecallAnswer } from '@/session/chat/extensions/memory/recall';
-import {
-  isSelfEntityId,
-  type MemoryEntity,
-} from '@/session/chat/extensions/memory/writer/entities';
+import type { MemoryEntity } from '@/session/chat/extensions/memory/writer/entities';
 import type { ExtendedUIMessage } from '@/session/chat/message-types';
 import { cloneHistory } from '@/session/chat/utils/clone-history';
 
@@ -33,6 +30,7 @@ import {
   type SkillContext,
 } from './skills';
 import {
+  alwaysLoaded,
   detailKey,
   detailResultSchema,
   ENTITY_PREFIX,
@@ -405,7 +403,9 @@ class MemoryLoaderModule implements MemoryLoader {
       candidates.push({
         filename,
         content: entitySnapshot(entity),
-        matchers: entity.frontmatter.LoadOn,
+        matchers: entity.frontmatter.LoadOn.filter(
+          (rule) => rule.type !== 'always',
+        ),
         entity,
       });
     }
@@ -454,7 +454,7 @@ class MemoryLoaderModule implements MemoryLoader {
     }
     candidates.sort((a, b) => lexical(a.filename, b.filename));
     const tiers = candidates.map(({ filename, entity }): number =>
-      recalled.has(filename) || isSelfEntityId(entity?.id ?? '') ? 2 : 0,
+      recalled.has(filename) || (entity && alwaysLoaded(entity)) ? 2 : 0,
     );
     const recencies = candidates.map(
       ({ filename }) => recalled.get(filename) ?? -1,
@@ -515,6 +515,17 @@ class MemoryLoaderModule implements MemoryLoader {
       string,
       { filename: string; section: string }
     >(recalledSections);
+    for (const entity of entities ?? []) {
+      if (!alwaysLoaded(entity)) continue;
+      const filename = `${ENTITY_PREFIX}${entity.id}.md`;
+      for (const section of Object.keys(entity.sections)) {
+        if (section !== 'General')
+          subscriptions.set(detailKey(filename, section), {
+            filename,
+            section,
+          });
+      }
+    }
     const previous = new Set<string>();
     for (const message of history)
       for (const part of message.parts) {

@@ -60,11 +60,12 @@ export const getSoulRoute = createRoute({
   method: 'get',
   path: '/v1/soul',
   tags: ['Soul'],
-  summary: 'Read the soul',
+  deprecated: true,
+  summary: 'Read Self Character and Job as Markdown',
   responses: {
     200: {
       content: { 'application/json': { schema: z.string().nullable() } },
-      description: 'The soul document, or null when none exists',
+      description: 'Character and Job only, or null when absent',
     },
     500: failureResponses[500],
   },
@@ -74,6 +75,7 @@ export const getSoulStatusRoute = createRoute({
   method: 'get',
   path: '/v1/soul/status',
   tags: ['Soul'],
+  deprecated: true,
   summary: 'Read the unresolved soul generation failure',
   responses: {
     200: {
@@ -93,9 +95,10 @@ export const createSoulRoute = createRoute({
   method: 'post',
   path: '/v1/soul',
   tags: ['Soul'],
-  summary: 'Create or re-create a soul from administrator instructions',
+  deprecated: true,
+  summary: 'Set Self Character and Job from administrator instructions',
   description:
-    'Uses a one-shot chat model call with up to three attempts in configured model order, each bounded to 60 seconds. Does not start a chat session. Always generates from scratch without the old soul in model input, replacing any saved soul only after generation succeeds.',
+    'Uses a one-shot chat model call with up to three attempts in configured model order, each bounded to 60 seconds. Does not start a chat session. Always generates from scratch without the old soul in model input, saving Character and any supplied Job only after generation succeeds. An omitted Job preserves the existing assignment.',
   request,
   responses: {
     201: {
@@ -110,9 +113,10 @@ export const patchSoulRoute = createRoute({
   method: 'patch',
   path: '/v1/soul',
   tags: ['Soul'],
-  summary: 'Update or optimize the existing soul',
+  deprecated: true,
+  summary: 'Update or optimize Self Character and Job',
   description:
-    'Includes the existing soul and requested changes in a one-shot chat model call. Empty, whitespace-only, or omitted instructions optimize the existing soul according to the current prompt best practices. Requires an existing soul. Uses up to three attempts in configured model order, each bounded to 60 seconds. Saves only a complete successful result.',
+    'Includes only the existing Character and Job and requested changes in a one-shot chat model call. Empty, whitespace-only, or omitted instructions optimize Character while preserving Job. Requires an existing soul. Uses up to three attempts in configured model order, each bounded to 60 seconds. Saves only a complete successful result.',
   request: {
     body: {
       content: {

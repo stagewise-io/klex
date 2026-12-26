@@ -14,9 +14,6 @@ vi.mock(
   '@/session/chat/extensions/memory/retrieval/retrieval-prompt.md',
   () => ({ default: '' }),
 );
-vi.mock('@/session/chat/extensions/soul/generation-prompt.md', () => ({
-  default: '',
-}));
 vi.mock(
   '@/session/chat/extensions/audio-input-optimizer/audio-system-prompt.md',
   () => ({ default: '' }),

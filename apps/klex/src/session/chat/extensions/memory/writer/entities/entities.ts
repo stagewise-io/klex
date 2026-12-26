@@ -12,6 +12,7 @@ import {
   writeFile,
 } from 'node:fs/promises';
 import { basename, dirname, join, relative, sep } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 
 import { parse, stringify } from 'yaml';
 import { z } from 'zod';
@@ -30,6 +31,7 @@ import {
   type FactVersion,
   formatFacts,
   MAX_FACT_HISTORY,
+  MAX_PROFILE_FACT_LENGTH,
   parseFacts,
 } from './facts';
 import {
@@ -214,18 +216,25 @@ export const loadMatcherSchema = z.discriminatedUnion('type', [
     })
     .strict(),
 ]);
-type LoadMatcher = z.infer<typeof loadMatcherSchema>;
+export const entityLoadMatcherSchema = z.discriminatedUnion('type', [
+  ...loadMatcherSchema.options,
+  z.object({ type: z.literal('always') }).strict(),
+]);
+type LoadMatcher = z.infer<typeof entityLoadMatcherSchema>;
 // Stored matchers that no longer validate (e.g. unscoped) are dropped, not fatal.
-const storedLoadOnSchema = z
-  .array(z.unknown())
-  .max(100)
-  .default([])
-  .transform((items) =>
-    items.flatMap((item) => {
-      const parsed = loadMatcherSchema.safeParse(item);
-      return parsed.success ? [parsed.data] : [];
-    }),
-  );
+const storedMatchers = (
+  schema: typeof loadMatcherSchema | typeof entityLoadMatcherSchema,
+) =>
+  z
+    .array(z.unknown())
+    .max(100)
+    .default([])
+    .transform((items) =>
+      items.flatMap((item) => {
+        const parsed = schema.safeParse(item);
+        return parsed.success ? [parsed.data] : [];
+      }),
+    );
 const legacyRelationSchema = z
   .object({
     target: z.discriminatedUnion('kind', [
@@ -538,11 +547,11 @@ export const entityFieldsSchema = z
         'Ontology: what it is. At least one, even when the title has a qualifier, e.g. Julian → ["people"]. Reuse known tags; nest with /, e.g. people/coworkers. New tags: plural, lowercase kebab-case. Replaces the whole list.',
       ),
     loadOn: z
-      .array(loadMatcherSchema)
+      .array(entityLoadMatcherSchema)
       .max(50)
       .default([])
       .describe(
-        'Explicit auto-load triggers; any one fires. Names do not trigger automatically: add deliberate contentPattern aliases when useful. LinkedIdentities already trigger; do not repeat them.',
+        'Use always only for context essential on every turn. Self is always loaded. Explicit auto-load triggers; any one fires. Names do not trigger automatically: add deliberate contentPattern aliases when useful. LinkedIdentities already trigger; do not repeat them.',
       ),
     relatedTo: z.array(relationSchema).max(100).default([]),
     linkedIdentities: z
@@ -573,7 +582,7 @@ const v3FrontmatterSchema = z.object({
   LastUpdatedAt: z.iso.datetime(),
   LastReadAt: z.iso.datetime().nullable(),
   LinkedIdentities: z.array(linkedIdentitySchema).max(30).default([]),
-  LoadOn: storedLoadOnSchema,
+  LoadOn: storedMatchers(loadMatcherSchema),
   RelatedTo: z.array(legacyRelationSchema).max(100),
   TrustScore: z.literal(2),
   AuthorityScore: z.literal(5),
@@ -656,6 +665,7 @@ const v8LinkFrontmatterSchema = v8FrontmatterSchema
   .strict();
 const frontmatterSchema = v7FrontmatterSchema.extend({
   FormatVersion: z.literal(9),
+  LoadOn: storedMatchers(entityLoadMatcherSchema),
   RelatedTo: z.array(relationSchema).max(100),
 });
 const linkFrontmatterSchema = frontmatterSchema
@@ -690,6 +700,86 @@ export const sectionNameSchema = z
   // Hex escapes avoid ambiguous nested/escaped brackets in provider validators.
   .regex(/^[^\r\n#\x5b\x5d<>]+$/);
 
+type ProfileAuthority =
+  | 'admin'
+  | 'consolidator'
+  | 'writer'
+  | { assigned: Fact[] };
+
+function checkProfileChange(
+  before: MemoryEntity,
+  after: MemoryEntity,
+  authority: ProfileAuthority,
+) {
+  if (!isSelfEntityId(after.id)) return;
+  if (!isSelfEntityId(before.id))
+    throw new Error('Cannot rename another entity to Self');
+  if (authority === 'admin') return;
+  const oldJob = before.sections.Job ?? [];
+  const newJob = after.sections.Job ?? [];
+  if (!isDeepStrictEqual(oldJob, newJob)) {
+    if (typeof authority !== 'object' || newJob.length < oldJob.length)
+      throw new Error('Job changes require a cited assignment');
+    for (const [index, fact] of newJob.entries()) {
+      const prior = oldJob[index];
+      if (isDeepStrictEqual(prior, fact)) continue;
+      if (
+        !authority.assigned.some((item) => isDeepStrictEqual(item, fact)) ||
+        !fact.sources.length ||
+        fact.text.length > MAX_PROFILE_FACT_LENGTH ||
+        (prior &&
+          !isDeepStrictEqual(fact.history[0], {
+            text: prior.text,
+            sources: prior.sources,
+          }))
+      )
+        throw new Error('Only explicitly assigned Job facts may change');
+    }
+  }
+  const prior = before.sections.Character ?? [];
+  const next = after.sections.Character ?? [];
+  if (isDeepStrictEqual(prior, next)) return;
+  if (
+    authority !== 'consolidator' ||
+    next.length !== prior.length + 1 ||
+    !isDeepStrictEqual(prior, next.slice(0, -1))
+  )
+    throw new Error('Consolidation may only append one Character observation');
+  const added = next.at(-1)!;
+  if (
+    added.history.length ||
+    added.text.length > MAX_PROFILE_FACT_LENGTH ||
+    prior.some((f) => f.text === added.text)
+  )
+    throw new Error('Character requires one new concise observation');
+  const ids = new Set(added.sources.map((s) => s.id));
+  const used = new Set(prior.flatMap((f) => f.sources.map((s) => s.id)));
+  const experiences = before.sections['Experience & Milestones'] ?? [];
+  const supporting = experiences.filter((f) =>
+    f.sources.some((s) => ids.has(s.id)),
+  );
+  const independent = supporting.some((a, i) =>
+    supporting
+      .slice(i + 1)
+      .some(
+        (b) =>
+          a.text !== b.text &&
+          !a.sources.some((s) => b.sources.some((t) => t.id === s.id)),
+      ),
+  );
+  if (
+    !independent ||
+    [...ids].some(
+      (id) =>
+        used.has(id) ||
+        !supporting.some((f) => f.sources.some((s) => s.id === id)),
+    )
+  )
+    throw new Error(
+      'Character needs two separate experiences with independent, unused sources',
+    );
+}
+
 export interface EntityStore {
   start(): Promise<void>;
   listRelationshipTypes(): {
@@ -714,6 +804,7 @@ export interface EntityStore {
     sections: Record<string, Fact[]>,
     removeSections?: string[],
     expectedRevision?: string,
+    authority?: ProfileAuthority,
   ): Promise<MemoryEntity>;
   /**
    * Read-modify-write of one entity's relations inside the store queue, so
@@ -1391,6 +1482,7 @@ class EntityStoreModule implements EntityStore {
     sections: Record<string, Fact[]>,
     removeSections: string[] = [],
     expectedRevision?: string,
+    authority: ProfileAuthority = 'writer',
   ): Promise<MemoryEntity> {
     if (isSelfEntityId(id)) id = SELF_ENTITY_ID;
     entityIdSchema.parse(id);
@@ -1426,6 +1518,8 @@ class EntityStoreModule implements EntityStore {
           : canonicalTitle(patch.title),
         previousId,
       );
+      if (isSelfEntityId(entity.id))
+        checkProfileChange(this.get(previousId)!, entity, authority);
       const previous = entity.frontmatter;
       const identities = patch.linkedIdentities
         ? dedupeIdentities(patch.linkedIdentities)
@@ -1497,6 +1591,7 @@ class EntityStoreModule implements EntityStore {
       )
         throw new Error('Entity changed; read both again before merging');
       const merged = mergedEntity(keep, drop);
+      checkProfileChange(keep, merged, 'writer');
       merged.frontmatter.LastUpdatedAt = new Date().toISOString();
       await this.identityChange({
         moves: [{ from: drop.id, to: keep.id, path: `${drop.id}.md` }],

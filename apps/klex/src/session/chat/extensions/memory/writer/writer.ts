@@ -44,6 +44,7 @@ import { SessionInboxUrgency } from '@/session/inbox';
 import type { ChildSessionHandle } from '@/session/types';
 import type { SkillRegistry } from '@/skills';
 
+import { alwaysLoaded } from '../loading/types';
 import memoryPrompt from '../system-prompt-part.md';
 import { childToolsExtension, settleChild } from './child-tools';
 import { type Consolidator, createConsolidator } from './consolidator';
@@ -52,6 +53,7 @@ import {
   type EntityStore,
   knownTags,
   renderKnownTags,
+  SELF_ENTITY_ID,
 } from './entities';
 import intentionalPrompt from './intentional-prompt.md';
 import { createWriterState, type WriterState } from './state';
@@ -84,7 +86,7 @@ const LEARNING_MAX_TOOL_CALLS = 40;
 
 type SourceSnapshot = Pick<
   ActivityPage,
-  'text' | 'startedAt' | 'platforms' | 'truncated'
+  'text' | 'startedAt' | 'platforms' | 'truncated' | 'role'
 > & { detail?: { text: string; truncated: boolean } };
 interface LearningJob {
   id: string;
@@ -192,12 +194,6 @@ export interface MemoryWriterExtOptions {
   >;
   /** Bot's configured name, read per chunk. */
   selfName?: () => string | undefined;
-  /** Read-only soul context, refreshed per chunk. */
-  getSoulContent?: () =>
-    | string
-    | null
-    | undefined
-    | Promise<string | null | undefined>;
 }
 
 /**
@@ -237,6 +233,7 @@ class MemoryWriterExtension implements Extension {
   private detachRecallSource: (() => void) | undefined;
   private readonly learningJobs = new Map<string, LearningJob>();
   private readonly learningQueue: LearningJob[] = [];
+  private reviewAttempted = false;
 
   readonly dataPartTransformers = MEMORY_DATA_PART_TRANSFORMERS;
 
@@ -255,17 +252,11 @@ class MemoryWriterExtension implements Extension {
       activities: options.activities,
       skillReader: options.skillReader,
       selfName: options.selfName,
-      getSoulContent: options.getSoulContent,
     });
     if (options.loadingSkills) {
       this.loader = createMemoryLoader({
-        entities: {
-          snapshot: async () => {
-            if (!this.ready || this.closed)
-              throw new Error('Memory source unavailable');
-            return this.entities.snapshot();
-          },
-        },
+        // Self stays readable even when the background writer is paused.
+        entities: this.entities,
         skills: options.loadingSkills,
         logger: deps.logger,
       });
@@ -424,6 +415,7 @@ class MemoryWriterExtension implements Extension {
       };
       detailRemaining -= detail.text.length;
       sources.set(message.id, {
+        role: original?.role,
         text: rendered,
         detail,
         startedAt: null,
@@ -512,6 +504,13 @@ class MemoryWriterExtension implements Extension {
    */
   private openedMemory(): string {
     const { entities, skills } = loadedMemoryTargets(this.deps.getHistory());
+    const pinned = this.entities
+      .list()
+      .filter(alwaysLoaded)
+      .map((entity) => {
+        entities.delete(entity.id);
+        return entityReadResult(entity, Object.keys(entity.sections));
+      });
     const blocks: string[] = [];
     let remaining = OPENED_MEMORY_CHARACTERS;
     let omitted = 0;
@@ -550,7 +549,7 @@ class MemoryWriterExtension implements Extension {
       }
       blocks.push(notice());
     }
-    return blocks.join('\n\n');
+    return [...pinned, ...blocks].join('\n\n');
   }
 
   private brokenReferences() {
@@ -597,6 +596,13 @@ class MemoryWriterExtension implements Extension {
             await this.runLearning(learning);
             this.wakePending = true;
             continue;
+          }
+          if (
+            !this.reviewAttempted &&
+            this.state.get().jobReviewPending === true
+          ) {
+            await this.reviewJob();
+            if (this.closed) return;
           }
           // Only consume the persisted prefix that has left the live window.
           // Recompute on retries too: older versions may have queued live history.
@@ -760,7 +766,6 @@ class MemoryWriterExtension implements Extension {
           },
         );
         const selfName = this.options.selfName?.()?.trim() || undefined;
-        const soulContent = (await this.options.getSoulContent?.())?.trim();
         // Static for this session: defaults plus every tag in use right now.
         const tagSnapshot = renderKnownTags(knownTags(this.entities.list()));
         const opened = this.openedMemory();
@@ -794,14 +799,6 @@ class MemoryWriterExtension implements Extension {
                             {
                               type: 'self',
                               value: inline(selfName),
-                            },
-                          ]
-                        : []),
-                      ...(soulContent
-                        ? [
-                            {
-                              type: 'soul',
-                              fields: [field('content', soulContent, 'bot')],
                             },
                           ]
                         : []),
@@ -840,7 +837,35 @@ class MemoryWriterExtension implements Extension {
     }
   }
 
-  private async runLearning(job: LearningJob): Promise<void> {
+  private async reviewJob(): Promise<void> {
+    const self = this.entities.get(SELF_ENTITY_ID);
+    if (!self || !this.options.activities.isAvailable()) return;
+    // Retry an interrupted review on restart, never on every writer wake.
+    this.reviewAttempted = true;
+    if (!self.sections.Job?.length) {
+      const job: LearningJob = {
+        id: randomUUID(),
+        status: 'queued',
+        brief:
+          'Recover a missing standing assignment from existing memory. Read self and search other entities for current responsibilities. readEntity returns citations for current facts. Use readActivity on those IDs to verify the original sender, their authority and exact assignment. Check for later changes. If unambiguous, add all supported Job facts to self in one update with empty fields. Otherwise leave Job unset. Never infer a job from repeated work.',
+        context: '',
+        contextTruncated: false,
+        sources: new Map(),
+        operations: [],
+        omittedOperations: 0,
+      };
+      await this.runLearning(job, 'job-review');
+      if (job.status !== 'completed') return;
+    }
+    await this.state.update((draft) => {
+      draft.jobReviewPending = false;
+    });
+  }
+
+  private async runLearning(
+    job: LearningJob,
+    mode: 'writer' | 'job-review' = 'writer',
+  ): Promise<void> {
     job.status = 'running';
     const abort = new AbortController();
     this.abort = abort;
@@ -901,7 +926,8 @@ class MemoryWriterExtension implements Extension {
         signal: abort.signal,
         view: writerView,
         sourceIds: new Set(job.sources.keys()),
-        sourceSnapshots: job.sources,
+        mode,
+        sourceSnapshots: mode === 'writer' ? job.sources : undefined,
       }).tools;
       this.tools = Object.fromEntries(
         Object.entries(tools).map(([name, tool]) => [

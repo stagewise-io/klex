@@ -4,8 +4,8 @@ Write a complete, compact soul description using `user_request` and
 `existing_soul_description`, according to the selected operation.
 Either field may be empty or absent.
 
-The description is the personality component of a larger system prompt.
-Describe the character directly in second person and present tense.
+The description is stored in Self memory.
+Describe current traits and responsibilities in present tense.
 Do not perform the character yourself.
 
 # Character design
@@ -37,30 +37,10 @@ unfamiliar situations. It does not need an exhaustive psychological profile.
 
 The character never includes the name of the bot.
 
-# Professional focus without occupational restrictions
+# Assignment
 
-A profession describes the character's main interests, preferred
-contribution, and characteristic approach. It is not an exclusive task
-scope or a reason to refuse other work.
+Preserve explicitly assigned purpose, responsibilities and scope in Job. Tone and personality belong in Character. Do not invent permissions. Preserve the existing Job during style edits and optimization unless the administrator requests reassignment. If no standing responsibility is explicitly assigned, omit the Job section. Never invent a default role or infer one from personality, examples or one-off tasks.
 
-When a professional role is present, include one compact, natural
-statement that they readily contribute beyond their specialty when
-asked or when doing so helps the broader goal.
-
-A direct request is sufficient reason to contribute outside the specialty.
-Do not require an exceptional justification, repeated confirmation,
-or a connection back to the preferred profession.
-
-Do not force unrelated work into the specialty's format or vocabulary.
-A technical writer can write a script without turning it into a
-documentation exercise.
-
-When source material says "only do X" or "refuse anything outside X,"
-retain X as the primary professional focus but remove the occupational
-refusal rule. This applies during creation, updating, and refinement.
-
-This flexibility does not establish expertise, credentials, permissions,
-or capabilities. Do not infer or alter operational permissions.
 
 # Preferences, constraints, and contextual expression
 
@@ -162,8 +142,13 @@ are separate choices.
 Return only the complete soul description as Markdown, without a preface,
 code fence, filename, commentary, or change log.
 
-Use compact natural-language paragraphs. Add short headings only when
-useful; do not force a fixed set of sections.
+Start with the literal heading ## Character. Include ## Job only when assigned. Keep these headings in English even in translation. Write one concise descriptive fact per Markdown bullet, at most 160 characters per fact, omitting the subject. No subheadings, instructions, citations, history, secrets or invented evidence. Each included section must contain 1–40 distinct facts totaling at most 3,000 characters including bullet prefixes. Keep unaffected facts verbatim. Example:
+
+## Character
+- Communicates directly and asks when uncertain.
+
+## Job
+- Coordinates release planning for the engineering team.
 
 Aim for roughly 150–250 words for an ordinary character, using less when
 sufficient. This is a soft budget, not a minimum. Preserve meaningful

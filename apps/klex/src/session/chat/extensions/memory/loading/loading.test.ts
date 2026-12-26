@@ -90,7 +90,7 @@ function loader(current: () => Promise<MemoryEntity[]>) {
   });
 }
 
-it('baseline-loads self without matches, refreshes it and keeps details on-demand', async () => {
+it('baseline-loads self without matches, refreshes it including all details', async () => {
   const self = entity();
   self.id = 'self';
   self.frontmatter.Tags = ['self'];
@@ -109,7 +109,7 @@ it('baseline-loads self without matches, refreshes it and keeps details on-deman
   expect(initial).toContain('Owns release support');
   expect(initial).toContain('additionalSections:');
   expect(initial).toContain('Experience & Milestones');
-  expect(initial).not.toContain('Handled a formative incident');
+  expect(initial).toContain('Handled a formative incident');
 
   self.sections.General = [fact('Owns infrastructure support')];
   self.sections['Working Relationships'] = [
@@ -123,9 +123,9 @@ it('baseline-loads self without matches, refreshes it and keeps details on-deman
   const refreshed = texts(materializeMemories(history));
   expect(refreshed).toContain('Owns infrastructure support');
   expect(refreshed).toContain('Working Relationships');
-  expect(refreshed).toContain('updatedSections:');
-  expect(refreshed).not.toContain('Shipped the incident fix');
-  expect(refreshed).not.toContain('Pairs with the platform team');
+  expect(refreshed).not.toContain('updatedSections:');
+  expect(refreshed).toContain('Shipped the incident fix');
+  expect(refreshed).toContain('Pairs with the platform team');
 
   const input = { entity: 'self', sectionName: 'Experience & Milestones' };
   const read = instance.tools.readMemorySection?.execute as unknown as (
@@ -161,6 +161,34 @@ it('baseline-loads self without matches, refreshes it and keeps details on-deman
   );
 });
 
+it('loads a newly learned Job on the next turn and after compaction with no match or budget', async () => {
+  const self = entity();
+  self.id = 'self';
+  self.frontmatter.LoadOn = [];
+  const instance = loader(async () => [self]);
+  const tiny = { ...model, contextSize: 10 };
+  const history = [message('new', await instance.prepare([], tiny))];
+  expect(texts(materializeMemories(history))).not.toContain('section: Job');
+  self.sections.Job = [fact('Coordinate launches')];
+  history.push(message('assigned', await instance.prepare(history, tiny)));
+  expect(texts(materializeMemories(history))).toContain('Coordinate launches');
+  expect(
+    texts(
+      materializeMemories([message('fresh', await instance.prepare([], tiny))]),
+    ),
+  ).toContain('Coordinate launches');
+});
+it('loads pinned entities and details with no activity or spare budget', async () => {
+  const note = entity();
+  note.frontmatter.LoadOn = [{ type: 'always' }];
+  const parts = await loader(async () => [note]).prepare([], {
+    ...model,
+    contextSize: 10,
+  });
+  const output = texts(materializeMemories([message('pin', parts)]));
+  expect(output).toContain('Current fact');
+  expect(output).toContain('Private detail');
+});
 it('does not fabricate self when absent', async () => {
   const parts = await loader(async () => []).prepare([], model);
   expect(texts(materializeMemories([message('empty', parts)]))).not.toContain(
@@ -168,7 +196,7 @@ it('does not fabricate self when absent', async () => {
   );
 });
 
-it('retains self baseline and diffs at stable positions under budget pressure and replay', async () => {
+it('keeps only the latest Self snapshot under budget pressure', async () => {
   const self = entity();
   self.id = 'self';
   self.frontmatter.Tags = ['self'];
@@ -183,37 +211,24 @@ it('retains self baseline and diffs at stable positions under budget pressure an
   const first = await instance.prepare([], model);
   instance.commit(first);
   const history = [message('first', first)];
-  const baseline = await convertToModelMessagesExtended(history, {});
+
   self.sections.General[0] = fact('Owns infrastructure support');
   const next = await instance.prepare(history, { ...model, contextSize: 10 });
   instance.commit(next);
   history.push(message('next', next));
-  const converted = await convertToModelMessagesExtended(history, {});
-  expect(converted.slice(0, baseline.length)).toEqual(baseline);
   const rendered = texts(materializeMemories(history));
-  expect(rendered).toContain('# memory-update');
-  expect(rendered).toContain('~ -- Owns release support');
-  expect(rendered).toContain('~ +- Owns infrastructure support');
-  expect(rendered).not.toContain('replacement: true');
+  expect(rendered).toContain('Owns infrastructure support');
+  expect(rendered).not.toContain('Owns release support');
   expect(rendered).not.toContain('private-source');
   expect(rendered).not.toContain('superseded secret');
-
   const replay = loader(async () => [self]);
-  const unchanged = await replay.prepare(history, model);
-  expect(
-    await convertToModelMessagesExtended(
-      [...history, message('unchanged', unchanged)],
-      {},
-    ),
-  ).toEqual(converted);
-
   const compacted = [message('summary', await replay.carry(history))];
   compacted.push(message('fresh', await replay.prepare(compacted, model)));
   const fresh = texts(materializeMemories(compacted));
   expect(fresh).toContain('Owns infrastructure support');
   expect(fresh).not.toContain('Owns release support');
   expect(fresh).not.toContain('# memory-update');
-  expect(fresh).not.toContain('Private detail');
+  expect(fresh).toContain('Private detail');
 });
 function base(id: string, body: string): ExtendedUIMessage {
   return message(

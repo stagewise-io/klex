@@ -71,6 +71,13 @@ export function diff(before: string, after: string): string {
     ...b.slice(start, b.length - end).map((line) => `+${line}`),
   ].join('\n');
 }
+function mandatory(snapshot: MemorySnapshot): boolean {
+  return (
+    (snapshot.kind === 'entity' || snapshot.kind === 'detail') &&
+    (snapshot.title.toLowerCase() === SELF_ENTITY_ID ||
+      !!snapshot.loadOn?.some((rule) => rule.type === 'always'))
+  );
+}
 function normalizeSnapshot(snapshot: MemorySnapshot) {
   const { tags, linkedIdentities, loadOn, relationships, ...rest } = snapshot;
   return {
@@ -310,7 +317,7 @@ export function materializeMemories(
         }
         let filename = key;
         if (isDataPartOf('loadedMemorySections', part)) {
-          if (!active.has(key)) continue;
+          if (!active.has(key) && !mandatory(snapshot)) continue;
           try {
             filename = JSON.parse(key)[0];
           } catch {
@@ -345,14 +352,8 @@ export function materializeMemories(
     const x = ranks.get(aa.at(-1)!.filename),
       y = ranks.get(bb.at(-1)!.filename);
     return (
-      Number(
-        bb.at(-1)!.snapshot.kind === 'entity' &&
-          bb.at(-1)!.snapshot.title.toLowerCase() === SELF_ENTITY_ID,
-      ) -
-        Number(
-          aa.at(-1)!.snapshot.kind === 'entity' &&
-            aa.at(-1)!.snapshot.title.toLowerCase() === SELF_ENTITY_ID,
-        ) ||
+      Number(mandatory(bb.at(-1)!.snapshot)) -
+        Number(mandatory(aa.at(-1)!.snapshot)) ||
       Number(b.startsWith('detail:')) - Number(a.startsWith('detail:')) ||
       (y?.tier ?? 0) - (x?.tier ?? 0) ||
       (y?.recency ?? bb.at(-1)!.index) - (x?.recency ?? aa.at(-1)!.index) ||
@@ -374,9 +375,7 @@ export function materializeMemories(
     output.set(index, list);
   };
   for (const [, chain] of ordered) {
-    const baselineSelf =
-      chain.at(-1)!.snapshot.kind === 'entity' &&
-      chain.at(-1)!.snapshot.title.toLowerCase() === SELF_ENTITY_ID;
+    const required = mandatory(chain.at(-1)!.snapshot);
     let rendered = chain.map((entry, index) => ({
       index: entry.index,
       ...block(entry, chain[index - 1]?.snapshot),
@@ -385,16 +384,13 @@ export function materializeMemories(
       (total, item) => total + tokenCost(item.text),
       0,
     );
-    if (cost > remaining && chain.length > 1 && !baselineSelf) {
+    if (cost > remaining && chain.length > 1) {
       const last = chain.at(-1)!;
       rendered = [{ index: last.index, ...block(last, undefined, true) }];
       cost = tokenCost(rendered[0]!.text);
     }
-    // Keep self's baseline and updates at their original positions for prefix caching.
-    // The session's normal context compaction bounds the retained history.
-    // Self's bounded General context is mandatory, even with a tiny model budget.
-    // Detail sections still use ordinary admission and remain on-demand.
-    if (cost > remaining && !baselineSelf) {
+    // Always-loaded entities include their sections even under budget pressure.
+    if (cost > remaining && !required) {
       metrics.omittedDocuments++;
       metrics.omittedTokens += cost;
       omitted.push(chain.at(-1)!.filename);

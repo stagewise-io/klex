@@ -481,26 +481,24 @@ export class AdminApiClient {
     });
   }
 
-  // --- Soul ---
+  // --- Self memory ---
 
-  getSoul(signal?: AbortSignal): Promise<string | null> {
-    return this.request<string | null>('/v1/soul', { signal });
-  }
-
-  createSoul(instructions: string, signal?: AbortSignal): Promise<string> {
-    return this.request<string>('/v1/soul', {
-      method: 'POST',
-      body: { instructions },
-      signal,
-    });
-  }
-
-  updateSoul(instructions: string, signal?: AbortSignal): Promise<string> {
-    return this.request<string>('/v1/soul', {
-      method: 'PATCH',
-      body: { instructions },
-      signal,
-    });
+  async getSelfMemory(signal?: AbortSignal): Promise<string | null> {
+    try {
+      const { sections } = await this.request<{
+        sections: Record<string, { text: string }[]>;
+      }>('/v1/memory/entities/self', { signal });
+      return Object.entries(sections)
+        .map(
+          ([name, facts]) =>
+            '## ' + name + '\n\n' + facts.map((f) => '- ' + f.text).join('\n'),
+        )
+        .join('\n\n');
+    } catch (error) {
+      if (error instanceof AdminApiClientError && error.statusCode === 404)
+        return null;
+      throw error;
+    }
   }
 
   // --- Usage ---

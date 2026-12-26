@@ -76,13 +76,14 @@ import {
   createMemoryWriterExt,
   migrateMemoryDocuments,
 } from '@/session/chat/extensions/memory';
+import { renderAlwaysContext } from '@/session/chat/extensions/memory/loading/format';
 import { createMemoryRecall } from '@/session/chat/extensions/memory/recall';
 import { createEntityStore } from '@/session/chat/extensions/memory/writer/entities';
 import { createNameLoaderExt } from '@/session/chat/extensions/name-loader';
 import { createReadAttachmentExt } from '@/session/chat/extensions/read-attachment/read-attachment';
 import { createRealtimeBridgeExt } from '@/session/chat/extensions/realtime-bridge';
 import { createSkillsExt } from '@/session/chat/extensions/skills';
-import { createSoul, createSoulExt } from '@/session/chat/extensions/soul';
+import { createSoul } from '@/session/chat/extensions/soul';
 import { createTimeExt } from '@/session/chat/extensions/time';
 import {
   createTodoList,
@@ -712,8 +713,11 @@ class ApplicationModule implements Application {
     const todoList = createTodoList();
     const todosExt = createTodosExt({ todoList });
 
+    // Voice and consult sessions have no writer or automatic history loader.
+    const alwaysContext = () => renderAlwaysContext(entityStore.list());
     /** Shared deps captured by every session created through the factory. */
     const sharedSessionDeps = {
+      getRealtimeMemory: alwaysContext,
       logging,
       config,
       modelResolver: providerRegistry,
@@ -775,7 +779,6 @@ class ApplicationModule implements Application {
     const defaultSessionFactory = makeSessionFactory([
       createEffortExt,
       createNameLoaderExt,
-      createSoulExt,
       createRealtimeBridgeExt(interaction),
       createJsReplSandboxExt,
       createContextCompactionExt,
@@ -800,7 +803,6 @@ class ApplicationModule implements Application {
         skillReader: skillRegistry,
         loadingSkills: skillRegistry,
         selfName: () => config.get().officialName,
-        getSoulContent: () => soul.get(),
         legacyLearningDirectory: join(
           dataDirectory,
           'extensions',
@@ -813,7 +815,11 @@ class ApplicationModule implements Application {
       }),
       createConsultExt({
         childExtensionFactories: [
-          createSoulExt,
+          {
+            identifier: 'io.stagewise/always-memory',
+            displayName: 'Memory',
+            create: () => ({ getSystemPromptPart: alwaysContext }),
+          },
           defaultTimeExt,
           memoryRecall.extension,
         ],
@@ -833,18 +839,15 @@ class ApplicationModule implements Application {
       interaction,
     });
 
-    const soul = createSoul({
-      logging,
-      config,
-      modelResolver: providerRegistry,
-      soulDirectory: join(
-        dataDirectory,
-        'extensions',
-        createSoulExt.identifier,
-      ),
-      issues: botIssues,
-    });
     const adminApi = createAdminApi({
+      soul: createSoul({
+        entities: entityStore,
+        logging,
+        config,
+        modelResolver: providerRegistry,
+        soulDirectory: join(dataDirectory, 'extensions', 'io.stagewise/soul'),
+        issues: botIssues,
+      }),
       entityStore,
       logging,
       config,
@@ -861,7 +864,6 @@ class ApplicationModule implements Application {
       skillRegistry,
       episodeSummaryLog,
       todoList,
-      soul,
       localPort: cli.dangerousLocalAdminApiPort,
       timezone,
     });

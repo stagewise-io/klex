@@ -31,8 +31,9 @@ export const MEMORY_WRITER_STORE_DEFINITION: JsonStoreDefinition = {
   // 5: eventDataPattern replaces the old persisted event matcher name.
   // 6: document format 8 adds teaching/introduction predicates rejected by old readers.
   // 7: format 9 supports registered custom predicates and their inverse semantics.
-  compatibilityVersion: 7,
-  minimumKlexVersion: '0.42.0',
+  // 8: older writers discard always matchers and read identity outside memory.
+  compatibilityVersion: 8,
+  minimumKlexVersion: '0.51.0',
   versions: [{ version: 1, schema: stateSchema }],
   migrations: [],
 };

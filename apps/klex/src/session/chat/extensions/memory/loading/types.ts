@@ -1,7 +1,9 @@
 import { z } from 'zod';
 
 import {
-  loadMatcherSchema,
+  entityLoadMatcherSchema,
+  isSelfEntityId,
+  type loadMatcherSchema,
   type MemoryEntity,
 } from '@/session/chat/extensions/memory/writer/entities';
 
@@ -21,7 +23,7 @@ export const snapshotSchema = z.object({
       z.object({ server: z.string(), match: z.record(z.string(), z.string()) }),
     )
     .optional(),
-  loadOn: z.array(loadMatcherSchema).optional(),
+  loadOn: z.array(entityLoadMatcherSchema).optional(),
   relationships: z.record(z.string(), z.array(z.string())).optional(),
   section: z.string().optional(),
   sections: z.array(z.string()).default([]),
@@ -68,6 +70,12 @@ export function parseSnapshot(value: string): MemorySnapshot | null {
     return null;
   }
 }
+export function alwaysLoaded(entity: MemoryEntity): boolean {
+  return (
+    isSelfEntityId(entity.id) ||
+    entity.frontmatter.LoadOn.some((rule) => rule.type === 'always')
+  );
+}
 export function entitySnapshot(entity: MemoryEntity): string {
   return JSON.stringify({
     version: 1,
@@ -107,6 +115,7 @@ export function sectionSnapshot(entity: MemoryEntity, section: string): string {
     kind: 'detail',
     title: entity.id,
     section,
+    ...(alwaysLoaded(entity) ? { loadOn: [{ type: 'always' }] } : {}),
     sections: [],
     body: (entity.sections[section] ?? [])
       .map((fact) => `- ${fact.text}`)

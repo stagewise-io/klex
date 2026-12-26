@@ -4,6 +4,7 @@ export {
   type EntityStore,
   entityFieldsSchema,
   entityIdSchema,
+  entityLoadMatcherSchema,
   entityPatchSchema,
   entityRevision,
   isSelfEntityId,

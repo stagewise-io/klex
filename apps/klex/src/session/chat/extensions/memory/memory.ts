@@ -24,6 +24,7 @@ import {
   recallInputSchema,
   renderObservation,
 } from './retrieval';
+import { migrateSelf } from './self';
 import systemPromptPart from './system-prompt-part.md';
 import { createEntityStore } from './writer/entities';
 import { createWriterState } from './writer/state';
@@ -43,7 +44,7 @@ export async function migrateMemoryDocuments(
   const entities = createEntityStore(join(memoryDirectory, 'entities'), {
     migrate: true,
     dryRun: options.dryRun,
-    // Persist compatibility 7 before layout, matcher or format conversion, including
+    // Persist compatibility 8 before layout, matcher or format conversion, including
     // installs without writer state, so older binaries refuse converted notes.
     beforeConversionWrite: () =>
       createWriterState(memoryDirectory).update(() => undefined),
@@ -68,6 +69,7 @@ export async function migrateMemoryDocuments(
     },
   });
   await entities.start();
+  if (!options.dryRun) await migrateSelf(memoryDirectory, entities);
 }
 
 /** Observation batches sent per step; the rest drains on later steps. */

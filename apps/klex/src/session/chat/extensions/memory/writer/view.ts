@@ -29,6 +29,16 @@ const historyView = createHistoryView({
       roles: ['user', 'assistant'],
       limit: { max: 1_000, truncate: 'middle' },
     },
+    // Events carry the conversation in metadata.data. Push notifications
+    // typically split sender metadata and message text across the two fields.
+    context: {
+      ...(ACTIVITY_HISTORY_FILTER.context as Exclude<
+        typeof ACTIVITY_HISTORY_FILTER.context,
+        false
+      >),
+      metadata: { max: 1_500, truncate: 'middle', json: 'lines' },
+      text: { max: 1_500, truncate: 'middle' },
+    },
     tools: {
       ...(ACTIVITY_HISTORY_FILTER.tools as Exclude<
         typeof ACTIVITY_HISTORY_FILTER.tools,
@@ -40,7 +50,7 @@ const historyView = createHistoryView({
       skip: (name) => HIDDEN_TOOLS.has(name),
     },
   },
-  lines: { messageLimit: 4_000, contextLimit: 2_000 },
+  lines: { messageLimit: 4_000, contextLimit: 3_600 },
 });
 
 const TERMINAL_CODES =

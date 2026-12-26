@@ -1377,6 +1377,33 @@ describe('memory writer tools', () => {
     });
   });
 
+  it('keeps distinct same-day evidence for a preference, even after replaying the addition', async () => {
+    const f = await fixture();
+    const { tools } = createWriterTools({
+      ...f,
+      skillReader: f.registry,
+      signal: f.controller.signal,
+      sourceIds: new Set([source, 'again']),
+    });
+    await call(tools, 'createEntity', create());
+    const id = 'Alex Smith';
+    const op = {
+      op: 'add',
+      section: 'Preferences',
+      text: 'Prefers concise summaries with detailed tradeoffs',
+      sourceIds: [source, 'again'],
+    };
+    for (let attempt = 0; attempt < 2; attempt++)
+      await call(tools, 'updateEntity', {
+        id,
+        revision: entityRevision(f.entities.get(id)!),
+        fields: {},
+        operations: [op],
+      });
+    expect(f.entities.get(id)?.sections.Preferences).toMatchObject([
+      { text: op.text, sources: [{ id: source }, { id: 'again' }] },
+    ]);
+  });
   it('caps merged citations at the newest six and reports identity conflicts', async () => {
     const { tools, entities } = await fixture();
     const old = Array.from({ length: 8 }, (_, i) => ({
@@ -1640,6 +1667,64 @@ describe('memory writer tools', () => {
     ).toMatchObject({ status: 'deleted' });
     expect(skills.get('deploy')).toBeNull();
   });
+  it('finds an account by exact server and keys, and keeps earlier links when learning a new one', async () => {
+    const { tools, entities } = await fixture();
+    const slack = { server: 'slack', match: { user: 'U42' } };
+    const chat = {
+      server: 'chat',
+      match: {
+        'sender.id': 'abc42670-1df4-4a32-b98a-1043b7c37a41',
+        team: 'T1',
+      },
+    };
+    const person = await entities.create(
+      { title: 'Alex Smith', tags: ['people'], linkedIdentities: [slack] },
+      { General: [fact('Owner')] },
+    );
+    const id = person.id;
+    const add = {
+      id,
+      revision: entityRevision(person),
+      fields: { linkedIdentities: [chat] },
+    };
+    expect(await call(tools, 'updateEntity', add)).toMatchObject({
+      status: 'updated',
+    });
+    expect(await call(tools, 'updateEntity', add)).toMatchObject({
+      status: 'rejected',
+    });
+    const lookup = (identity: unknown) =>
+      call(tools, 'listEntities', { identity });
+    expect(
+      await lookup({
+        server: 'chat',
+        match: { team: 'T1', 'sender.id': chat.match['sender.id'] },
+      }),
+    ).toMatchObject({ entities: [{ id }] });
+    expect(
+      await lookup({
+        server: 'chat',
+        match: { 'sender.id': chat.match['sender.id'] },
+      }),
+    ).toMatchObject({ entities: [] });
+    expect(await lookup({ server: 'other', match: slack.match })).toMatchObject(
+      { entities: [] },
+    );
+    for (const linkedIdentities of [[], [chat]]) {
+      expect(
+        await call(tools, 'updateEntity', {
+          id,
+          revision: entityRevision(entities.get(id)!),
+          fields: { linkedIdentities },
+        }),
+      ).toMatchObject({ status: 'updated' });
+      expect(entities.get(id)?.frontmatter.LinkedIdentities).toEqual([
+        slack,
+        chat,
+      ]);
+    }
+    expect(await lookup(slack)).toMatchObject({ entities: [{ id }] });
+  });
   it.each(['writer', 'curation'] as const)(
     'allows %s to clear resource identities without replacement triggers',
     async (mode) => {
@@ -1675,7 +1760,9 @@ describe('memory writer tools', () => {
         await call(tools, 'updateEntity', {
           id: entity.id,
           revision: entityRevision(entity),
-          fields: { linkedIdentities: [] },
+          fields: {
+            removeLinkedIdentities: entity.frontmatter.LinkedIdentities,
+          },
         }),
       ).toMatchObject({ status: 'updated' });
       expect(f.entities.get(entity.id)?.frontmatter).toMatchObject({

@@ -159,7 +159,7 @@ export const linkedIdentitySchema = z
         '1-10 keys',
       )
       .describe(
-        'Exact event-data keys identifying this entity on that server, ANDed, e.g. { user: "U071HL78SDN" } or { channel: "C1", thread_ts: "1792.1" }.',
+        'Stable actor account keys relative to metadata.data, ANDed, e.g. { user: "U071HL78SDN" } or { "sender.id": "42" }. Never use a message, resource, channel or thread ID alone.',
       ),
   })
   .strict();

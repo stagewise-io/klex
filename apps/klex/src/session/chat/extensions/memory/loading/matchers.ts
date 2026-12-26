@@ -18,6 +18,20 @@ interface Evidence {
   value: unknown;
   tool?: string;
 }
+export function matchesIdentity(
+  entity: MemoryEntity,
+  events: readonly Evidence[],
+): boolean {
+  return entity.frontmatter.LinkedIdentities.some((identity) =>
+    events.some(
+      (evidence) =>
+        evidence.server === identity.server &&
+        Object.entries(identity.match).every(
+          ([path, value]) => scalarAt(evidence.value, path) === value,
+        ),
+    ),
+  );
+}
 export interface Projection {
   text: string[];
   events: Evidence[];
@@ -457,19 +471,12 @@ class MatcherEngineModule implements MatcherEngine {
     this.compiled.set(revision, compiled);
     if (this.compiled.size > 4096)
       this.compiled.delete(this.compiled.keys().next().value!);
-    let tier = 0;
-    if (
-      entity?.frontmatter.LinkedIdentities.some((identity) =>
-        [...projection.events, ...projection.tools].some(
-          (evidence) =>
-            evidence.server === identity.server &&
-            Object.entries(identity.match).every(
-              ([path, value]) => scalarAt(evidence.value, path) === value,
-            ),
-        ),
-      )
-    )
-      tier = 2;
+    let tier =
+      entity &&
+      (matchesIdentity(entity, projection.events) ||
+        matchesIdentity(entity, projection.tools))
+        ? 2
+        : 0;
     for (const { matcher, literal } of compiled) {
       signal?.throwIfAborted();
       if (matcher.type === 'contentPattern') {

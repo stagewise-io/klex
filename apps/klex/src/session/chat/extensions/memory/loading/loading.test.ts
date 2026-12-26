@@ -186,6 +186,76 @@ it('loads Character and a newly assigned Job without triggers or spare budget', 
   }
 });
 
+it('opens only current participant preferences, and never for a mention or outbound call', async () => {
+  const ada = entity();
+  ada.frontmatter.Tags = ['people/coworkers'];
+  ada.frontmatter.LinkedIdentities = [
+    { server: 'slack', match: { 'sender.id': '42', team: 'A' } },
+  ];
+  ada.sections.Communication = [fact('Replies in German')];
+  ada.sections.Preferences = [fact('Reviews in English')];
+  let offline = false;
+  const instance = loader(async () => {
+    if (offline) throw new Error('offline');
+    return [ada];
+  });
+  const history: ExtendedUIMessage[] = [];
+  const step = async (
+    parts: unknown[],
+    role: 'user' | 'assistant' = 'user',
+    contextSize = model.contextSize,
+  ) => {
+    const next = message(String(history.length), parts, role);
+    history.push(next);
+    next.parts.push(
+      ...(await instance.prepare(history, { ...model, contextSize })),
+    );
+    return texts(materializeMemories(history));
+  };
+  const incoming = (team: string, origin = 'events') => [
+    {
+      type: 'data-context',
+      data: {
+        sourceEnv: 'slack',
+        metadata: { origin, data: { sender: { id: 42 }, team } },
+        content: [],
+      },
+    },
+  ];
+  const mention = [{ type: 'text', text: 'Ask Ada about PR #42' }];
+  expect(await step(mention)).not.toContain('Replies in German');
+  expect(
+    await step(
+      [
+        createDataPart('mcpInvocations', [
+          {
+            namespace: 'slack',
+            name: 'send',
+            input: { sender: { id: 42 }, team: 'A' },
+          },
+        ]),
+      ],
+      'assistant',
+    ),
+  ).not.toContain('Replies in German');
+  const loaded = await step(incoming('A'));
+  expect(loaded).toContain('Replies in German');
+  expect(loaded).toContain('Reviews in English');
+  expect(loaded).not.toContain('Private detail');
+  expect(await step([], 'assistant')).toContain('Replies in German');
+  expect(await step(incoming('B'))).not.toContain('Replies in German');
+  expect(await step(incoming('A', 'push-notifications'))).toContain(
+    'Replies in German',
+  );
+  offline = true;
+  expect(await step(mention)).not.toContain('Replies in German');
+  offline = false;
+  ada.sections.Preferences = [fact('Feedback '.repeat(60))];
+  const tight = await step(incoming('A'), 'user', 3_000);
+  expect(tight).toContain('Current fact');
+  expect(tight).not.toContain('Feedback');
+});
+
 it('expires automatic details on rename, deletion and unpin but retains them during outages', async () => {
   const self = entity();
   self.id = 'self';

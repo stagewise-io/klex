@@ -28,6 +28,7 @@ import {
   lexical,
   type MemorySnapshot,
   memoryUpdatesSchema,
+  PARTICIPANT_SECTIONS,
   parseSnapshot,
   sectionSnapshot,
 } from './types';
@@ -87,6 +88,7 @@ const loadingStatusSchema = z.object({
   unavailable: z.array(z.string()),
 });
 interface Entry {
+  participant?: boolean;
   index: number;
   filename: string;
   snapshot: MemorySnapshot;
@@ -470,8 +472,12 @@ export function materializeMemories(
           continue;
         }
         let filename = key;
+        let participant = false;
         if (isDataPartOf('loadedMemorySections', part)) {
-          if (!active.has(key) && !mandatory(snapshot)) continue;
+          if (!active.has(key) && !mandatory(snapshot)) {
+            if (!PARTICIPANT_SECTIONS.has(snapshot.section ?? '')) continue;
+            participant = true;
+          }
           try {
             filename = JSON.parse(key)[0];
           } catch {
@@ -479,6 +485,7 @@ export function materializeMemories(
           }
         }
         entries.push({
+          participant,
           index,
           filename,
           snapshot,
@@ -498,6 +505,15 @@ export function materializeMemories(
   );
   const chains = new Map<string, Entry[]>();
   for (const entry of entries) {
+    // A previous sender's details must not follow the next participant,
+    // including when the latest preparation couldn't read the store.
+    if (
+      entry.participant &&
+      (entry.index !== lastEntityRead ||
+        status?.unavailable.includes('entities') ||
+        !current.has(`base:${entry.filename}`))
+    )
+      continue;
     if (
       mandatory(entry.snapshot) &&
       (options.omitAlways ||
@@ -523,6 +539,8 @@ export function materializeMemories(
     return (
       Number(mandatory(bb.at(-1)!.snapshot)) -
         Number(mandatory(aa.at(-1)!.snapshot)) ||
+      // Automatic details must not displace requested sections or General.
+      Number(!!aa.at(-1)!.participant) - Number(!!bb.at(-1)!.participant) ||
       Number(b.startsWith('detail:')) - Number(a.startsWith('detail:')) ||
       (y?.tier ?? 0) - (x?.tier ?? 0) ||
       (y?.recency ?? bb.at(-1)!.index) - (x?.recency ?? aa.at(-1)!.index) ||

@@ -25,6 +25,27 @@ const render = (parts: ExtendedUIMessage['parts']) =>
   );
 
 describe('memory writer view', () => {
+  it('keeps sender metadata and conditional language preferences in the middle of channel messages', () => {
+    const padding = 'x'.repeat(500);
+    const preference = 'Antworten auf Deutsch, aber PRs bitte auf Englisch.';
+    const text = `${padding} ${preference} ${padding}`;
+    const [preview] = render([
+      {
+        type: 'data-context',
+        data: {
+          sourceEnv: 'telegram',
+          metadata: {
+            origin: 'push-notifications',
+            data: { before: padding, senderId: '1234', after: padding },
+          },
+          content: [{ type: 'text', text }],
+        },
+      },
+    ]);
+    expect(preview).toContain('data.senderId: 1234');
+    expect(preview).toContain(preference);
+    expect(preview!.length).toBeLessThan(3_600);
+  });
   it('expands long text, nested event metadata and tool evidence without exposing secrets or reasoning', () => {
     const evidence = `${'a'.repeat(25_000)}IMPORTANT MIDDLE${'z'.repeat(25_000)}`;
     const messages: ExtendedUIMessage[] = [

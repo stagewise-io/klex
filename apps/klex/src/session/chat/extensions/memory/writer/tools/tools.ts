@@ -31,7 +31,9 @@ import {
   type Fact,
   type FactSource,
   factText,
+  identityKey,
   isSelfEntityId,
+  linkedIdentitySchema,
   loadMatcherSchema,
   MAX_FACT_HISTORY,
   type MemoryEntity,
@@ -680,21 +682,19 @@ class WriterToolsModule implements WriterTools {
             )
           : child,
       );
+    // Only the consolidator needs a snapshot of allowed identifiers.
+    const existing = curation ? options.entities.list() : [];
     const existingIdentities = new Set(
-      options.entities
-        .list()
-        .flatMap((entity) => entity.frontmatter.LinkedIdentities.map(stable)),
+      existing.flatMap((entity) =>
+        entity.frontmatter.LinkedIdentities.map(stable),
+      ),
     );
     const existingMatchers = new Set(
       [
-        ...options.entities
-          .list()
-          .flatMap((entity) => entity.frontmatter.LoadOn),
-        ...options.skillReader
-          .list()
-          .flatMap((skill) =>
-            Array.isArray(skill.metadata.loadOn) ? skill.metadata.loadOn : [],
-          ),
+        ...existing.flatMap((entity) => entity.frontmatter.LoadOn),
+        ...(curation ? options.skillReader.list() : []).flatMap((skill) =>
+          Array.isArray(skill.metadata.loadOn) ? skill.metadata.loadOn : [],
+        ),
       ].map(stable),
     );
     const checkExisting = (
@@ -792,9 +792,8 @@ class WriterToolsModule implements WriterTools {
             'Job requires a matching sender and direct quote from an incoming message',
           );
         const label = `${page.startedAt?.slice(0, 10) || 'unknown date'} · ${sourceLabel(page.platforms)}`;
-        // One citation per day and platform: more add bytes, not evidence.
-        if (!result.some((source) => source.label === label))
-          result.push({ label, id });
+        // Distinct messages can support a pattern on the same day and channel.
+        result.push({ label, id });
       }
       if (options.signal.aborted) throw new Error('Writer closed');
       return result;
@@ -1011,9 +1010,14 @@ class WriterToolsModule implements WriterTools {
       },
       listEntities: {
         description:
-          'Find entities. Search before create; Names are unique within each type; disambiguate different identities.',
+          'Find entities before creating. Look up a sender by exact identity first, then search by name if missing.',
         inputSchema: z
           .object({
+            identity: linkedIdentitySchema
+              .optional()
+              .describe(
+                'Exact linked account (server and all match keys). Omit query to find its owner regardless of name.',
+              ),
             query: z
               .string()
               .max(200)
@@ -1024,9 +1028,17 @@ class WriterToolsModule implements WriterTools {
             offset: z.number().int().min(0).default(0),
           })
           .strict(),
-        execute: guarded(({ query, offset }) => {
+        execute: guarded(({ query, offset, identity }) => {
+          const key = identity && identityKey(identity);
           const matches = options.entities
             .list()
+            .filter(
+              (entity) =>
+                !key ||
+                entity.frontmatter.LinkedIdentities.some(
+                  (link) => identityKey(link) === key,
+                ),
+            )
             .map((entity) => searchEntity(entity, query.trim()))
             .filter((entity) => entity !== null)
             .sort(
@@ -1137,7 +1149,16 @@ class WriterToolsModule implements WriterTools {
         inputSchema: z
           .object({
             id: entityIdSchema,
-            fields: entityPatchSchema,
+            fields: entityPatchSchema.extend({
+              linkedIdentities:
+                entityPatchSchema.shape.linkedIdentities.describe(
+                  'Add evidenced accounts. Existing accounts are kept, even for an empty list.',
+                ),
+              removeLinkedIdentities:
+                entityPatchSchema.shape.linkedIdentities.describe(
+                  'Exact links to remove only for a confirmed error or resource ID. Copy from the latest read.',
+                ),
+            }),
             revision: z
               .string()
               .regex(/^[a-f0-9]{16}$/)
@@ -1150,12 +1171,9 @@ class WriterToolsModule implements WriterTools {
           .strict(),
         execute: guarded(async (input) => {
           const { revision, operations } = input;
-          const fields = {
-            ...input.fields,
-            relatedTo:
-              input.fields.relatedTo &&
-              canonical(options.entities, input.fields.relatedTo),
-          };
+          const { removeLinkedIdentities, ...fields } = input.fields;
+          if (fields.relatedTo)
+            fields.relatedTo = canonical(options.entities, fields.relatedTo);
           rejectSecrets(
             [fields, operations],
             (operations as { text: string }[]).map(({ text }) => text),
@@ -1180,6 +1198,22 @@ class WriterToolsModule implements WriterTools {
           if (entityRevision(entity) !== revision)
             throw new Error('Entity changed; read it again before editing');
           checkExisting(fields.linkedIdentities, fields.loadOn);
+          if (fields.linkedIdentities || removeLinkedIdentities) {
+            const links = new Map(
+              entity.frontmatter.LinkedIdentities.map((link) => [
+                identityKey(link),
+                link,
+              ]),
+            );
+            for (const link of removeLinkedIdentities ?? [])
+              if (!links.delete(identityKey(link)))
+                throw new Error(
+                  'Unknown linked identity; read the entity again',
+                );
+            for (const link of fields.linkedIdentities ?? [])
+              links.set(identityKey(link), link);
+            fields.linkedIdentities = [...links.values()];
+          }
           const draft: Record<string, Fact[]> = Object.assign(
             Object.create(null),
             structuredClone(entity.sections),
@@ -1262,7 +1296,19 @@ class WriterToolsModule implements WriterTools {
                   : [],
               };
               if (job) assigned.push(structuredClone(next));
-              if (prior) {
+              // Retrying a later pass can replay a committed add. Preserve
+              // earlier sources and history instead of adding another copy.
+              const duplicate =
+                !self &&
+                !prior &&
+                draft[section]?.find((fact) => fact.text === value);
+              if (duplicate) {
+                duplicate.sources = capSources([
+                  ...duplicate.sources,
+                  ...next.sources,
+                ]);
+                changed.add(section);
+              } else if (prior) {
                 Object.assign(prior, next);
                 changed.add(section);
               } else attach(next, section);

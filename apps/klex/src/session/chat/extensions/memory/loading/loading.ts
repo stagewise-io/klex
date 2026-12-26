@@ -19,6 +19,7 @@ import { cloneHistory } from '@/session/chat/utils/clone-history';
 import {
   createMatcherEngine,
   type MatcherEngine,
+  matchesIdentity,
   type Projection,
   project,
   projectionHash,
@@ -41,6 +42,7 @@ import {
   lexical,
   type MemoryUpdate,
   memoryUpdatesSchema,
+  PARTICIPANT_SECTIONS,
   parseSnapshot,
   type SnapshotMap,
   sectionSnapshot,
@@ -516,11 +518,31 @@ class MemoryLoaderModule implements MemoryLoader {
       string,
       { filename: string; section: string }
     >(recalledSections);
+    // Only the latest incoming audience qualifies. An old match, a name in
+    // prose or an outbound tool argument must not open someone's preferences.
+    const incoming = history.findLastIndex(
+      (message) =>
+        message.role === 'user' &&
+        message.parts.some(
+          (part) => part.type === 'text' || part.type === 'data-context',
+        ),
+    );
+    const audience = projections[incoming]?.events ?? [];
     for (const entity of entities ?? []) {
-      if (!alwaysLoaded(entity)) continue;
+      const pinned = alwaysLoaded(entity);
+      const participant =
+        audience.length > 0 &&
+        entity.frontmatter.Tags.some((tag) =>
+          /^(people|person)(\/|$)/.test(tag),
+        ) &&
+        matchesIdentity(entity, audience);
+      if (!pinned && !participant) continue;
       const filename = `${ENTITY_PREFIX}${entity.id}.md`;
       for (const section of Object.keys(entity.sections)) {
-        if (section !== 'General')
+        if (
+          section !== 'General' &&
+          (pinned || PARTICIPANT_SECTIONS.has(section))
+        )
           subscriptions.set(detailKey(filename, section), {
             filename,
             section,

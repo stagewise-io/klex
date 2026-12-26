@@ -9,7 +9,6 @@ import {
   rename,
   rm,
   rmdir,
-  writeFile,
 } from 'node:fs/promises';
 import { basename, dirname, join, relative, sep } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
@@ -1543,12 +1542,15 @@ class EntityStoreModule implements EntityStore {
       };
       if (entity.id === previousId) await this.persist(entity, signal);
       else
-        await this.identityChange({
-          moves: [
-            { from: previousId, to: entity.id, path: `${previousId}.md` },
-          ],
-          documents: [{ id: entity.id, content: serialize(entity) }],
-        });
+        await this.identityChange(
+          {
+            moves: [
+              { from: previousId, to: entity.id, path: `${previousId}.md` },
+            ],
+            documents: [{ id: entity.id, content: serialize(entity) }],
+          },
+          signal,
+        );
       const saved = this.get(entity.id);
       if (!saved) throw new Error('Saved entity is missing');
       return saved;
@@ -1730,25 +1732,33 @@ class EntityStoreModule implements EntityStore {
     await this.ensureDirectory();
     const file = join(this.directory, path);
     await this.checkParents(path, true);
+    await this.publish(file, content, signal);
+  }
+
+  private async publish(file: string, content: string, signal?: AbortSignal) {
     const temporary = `${file}.${randomUUID()}.tmp`;
+    const handle = await open(temporary, 'wx', 0o600);
     try {
-      await writeFile(temporary, content, { flag: 'wx', mode: 0o600 });
-      const handle = await open(temporary, 'r+');
       try {
+        await handle.writeFile(content);
         await handle.sync();
       } finally {
         await handle.close();
       }
       signal?.throwIfAborted();
       await rename(temporary, file);
-    } finally {
+    } catch (error) {
       await rm(temporary, { force: true });
+      throw error;
     }
   }
 
   /** Journal final document contents, not just names: replay is idempotent even
    * when one new name equals another old name or a merge stops mid-write. */
-  private async commit(journal: MovesJournal): Promise<void> {
+  private async commit(
+    journal: MovesJournal,
+    signal?: AbortSignal,
+  ): Promise<void> {
     validateJournal(journal);
     for (const document of journal.documents)
       this.checkRelationships(
@@ -1760,15 +1770,8 @@ class EntityStoreModule implements EntityStore {
         ).entity,
       );
     const file = join(this.directory, '.moves.json');
-    const temporary = `${file}.${randomUUID()}.tmp`;
-    const handle = await open(temporary, 'wx', 0o600);
-    try {
-      await handle.writeFile(JSON.stringify(journal));
-      await handle.sync();
-    } finally {
-      await handle.close();
-    }
-    await rename(temporary, file);
+    await this.publish(file, JSON.stringify(journal), signal);
+    // Publication commits the move. Replay must finish even if the caller cancels.
     try {
       await this.applyMoves(journal);
       await rm(file);
@@ -1852,7 +1855,10 @@ class EntityStoreModule implements EntityStore {
     }
   }
 
-  private async identityChange(journal: MovesJournal): Promise<void> {
+  private async identityChange(
+    journal: MovesJournal,
+    signal?: AbortSignal,
+  ): Promise<void> {
     const replacements = new Map(
       journal.moves.map(({ from, to }) => [from, to]),
     );
@@ -1873,7 +1879,7 @@ class EntityStoreModule implements EntityStore {
       )
         documents.push({ id: entity.id, content: serialize(rewritten) });
     }
-    await this.commit({ moves: journal.moves, documents });
+    await this.commit({ moves: journal.moves, documents }, signal);
   }
 
   private async load(): Promise<void> {

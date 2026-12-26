@@ -2,6 +2,20 @@
 
 All notable Klex changes are documented here.
 
+## 0.53.1 (2026-12-26)
+
+### Bug Fixes
+
+- stop runaway memory on cancelled requests with Node 26.15.1 (7036ebb)
+- stop reading the whole program file for a log line at startup (b667264)
+- keep checked batch items in compaction summaries (ecaf5f0)
+- drop finished items from compaction summaries and aim for 600 words (0b10eba)
+- keep the previous summary whole in the compaction transcript (e4b45a6)
+
+### Other Changes
+
+- cover compaction keeping the previous summary whole (11d503c)
+
 ## 0.53.0 (2026-12-22)
 
 ### Features

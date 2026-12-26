@@ -20,6 +20,7 @@ import {
   scalarAt,
   validMatchers,
 } from './matchers';
+import { renderAlwaysContext } from './render';
 import { detailKey, entitySnapshot, sectionSnapshot } from './types';
 
 it('classifies memory metadata separately from remembered content', () => {
@@ -172,11 +173,70 @@ it('loads a newly learned Job on the next turn and after compaction with no matc
   self.sections.Job = [fact('Coordinate launches')];
   history.push(message('assigned', await instance.prepare(history, tiny)));
   expect(texts(materializeMemories(history))).toContain('Coordinate launches');
+  const compacted = [message('summary', await instance.carry(history))];
+  compacted.push(message('next', await instance.prepare(compacted, tiny)));
+  expect(texts(materializeMemories(compacted))).toContain(
+    'Coordinate launches',
+  );
+});
+
+it('expires automatic details on rename, deletion and unpin but retains them during outages', async () => {
+  const self = entity();
+  self.id = 'self';
+  const pin = entity();
+  pin.frontmatter.LoadOn = [{ type: 'always' }];
+  pin.sections.Work = [fact('Old pin')];
+  let unavailable = false;
+  const instance = loader(async () => {
+    if (unavailable) throw new Error('offline');
+    return [pin, self];
+  });
+  const history: ExtendedUIMessage[] = [];
+  const step = async () => {
+    history.push(
+      message(String(history.length), await instance.prepare(history, model)),
+    );
+    return texts(materializeMemories(history));
+  };
+  expect(await step()).toContain('Old pin');
+  unavailable = true;
+  expect(await step()).toContain('Private detail');
+  unavailable = false;
+  delete self.sections.Work;
+  self.sections.Renamed = [fact('New detail')];
+  pin.frontmatter.LoadOn = [];
+  const changed = await step();
+  expect(changed).not.toContain('Private detail');
+  expect(changed).not.toContain('Old pin');
+  expect(changed).toContain('New detail');
+  delete self.sections.Renamed;
+  expect(await step()).not.toContain('New detail');
+});
+it('prioritizes Job and Character in bounded voice context without duplicating pins in matched memory', async () => {
+  const self = entity();
+  self.id = 'self';
+  self.sections.Job = [fact('Coordinates launches')];
+  self.sections.Character = [fact('Direct')];
+  const pin = entity();
+  pin.frontmatter.LoadOn = [{ type: 'always' }];
+  pin.sections.Work = Array.from({ length: 35 }, () =>
+    fact('extra '.repeat(60)),
+  );
+  const text = renderAlwaysContext([pin, self], 250);
+  expect(getEncoding('cl100k_base').encode(text).length).toBeLessThanOrEqual(
+    250,
+  );
+  expect(text).toContain('Coordinates launches');
+  expect(text).toContain('Direct');
+  expect(text).toContain('memory-omitted');
+  const parts = await loader(async () => [pin, self]).prepare([], model);
   expect(
     texts(
-      materializeMemories([message('fresh', await instance.prepare([], tiny))]),
+      materializeMemories([message('voice', parts)], undefined, {
+        omitAlways: true,
+      }),
     ),
-  ).toContain('Coordinate launches');
+  ).not.toContain('Coordinates launches');
 });
 it('loads pinned entities and details with no activity or spare budget', async () => {
   const note = entity();

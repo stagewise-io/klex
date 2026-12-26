@@ -78,7 +78,7 @@ import {
   migrateMemoryDocuments,
 } from '@/session/chat/extensions/memory';
 import { withMcpSkills } from '@/session/chat/extensions/memory/loading';
-import { renderAlwaysContext } from '@/session/chat/extensions/memory/loading/format';
+import { renderAlwaysContext } from '@/session/chat/extensions/memory/loading/render';
 import { createMemoryRecall } from '@/session/chat/extensions/memory/recall';
 import { createEntityStore } from '@/session/chat/extensions/memory/writer/entities';
 import { createNameLoaderExt } from '@/session/chat/extensions/name-loader';
@@ -719,7 +719,8 @@ class ApplicationModule implements Application {
     const alwaysContext = () => renderAlwaysContext(entityStore.list());
     /** Shared deps captured by every session created through the factory. */
     const sharedSessionDeps = {
-      getRealtimeMemory: alwaysContext,
+      getRealtimeMemory: (budget: number) =>
+        renderAlwaysContext(entityStore.list(), budget),
       logging,
       config,
       modelResolver: providerRegistry,

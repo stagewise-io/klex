@@ -157,6 +157,7 @@ class SoulModule implements Soul {
   private async commit(
     sections: ReturnType<typeof parseSelfSections>,
     self: MemoryEntity | null,
+    signal?: AbortSignal,
   ): Promise<string> {
     const entities = this.deps.entities;
     // A failed generation or write never truncates the existing document.
@@ -179,8 +180,9 @@ class SoulModule implements Soul {
           [],
           entityRevision(self),
           'admin',
+          signal,
         );
-      else saved = await createSelf(entities, sections);
+      else saved = await createSelf(entities, sections, signal);
     } catch (error) {
       const latest = entities.get(SELF_ENTITY_ID);
       if (latest && (!self || entityRevision(latest) !== entityRevision(self)))
@@ -251,7 +253,7 @@ class SoulModule implements Soul {
           'The soul changed during generation; retry the request',
         );
       }
-      return await this.commit(sections, self);
+      return await this.commit(sections, self, signal);
     } catch (error) {
       if (signal?.aborted) {
         throw new SoulError(

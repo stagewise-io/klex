@@ -5,10 +5,15 @@ import {
   withRealtimeMediaClientCapability,
 } from '../src/index.js';
 
-function listenRequest(id: number, consumerKey: string): Request {
+function listenRequest(
+  id: number,
+  consumerKey: string,
+  signal?: AbortSignal,
+): Request {
   return new Request('https://example.com/mcp', {
     method: 'POST',
     headers: { 'x-consumer': consumerKey },
+    signal,
     body: JSON.stringify({
       jsonrpc: '2.0',
       id,
@@ -89,5 +94,91 @@ describe('Realtime Media HTTP subscriptions', () => {
     );
     expect(await response.text()).toBe('delegate');
     expect(delegate).toHaveBeenCalledOnce();
+  });
+
+  it('does not install a subscription after shutdown during identity resolution', async () => {
+    const resolving = Promise.withResolvers<void>();
+    const identity = Promise.withResolvers<string>();
+    const state = vi.fn();
+    const manager = createRealtimeMediaHttpSubscriptionManager(
+      async () => Response.json({}),
+      {
+        keepAliveMs: 0,
+        resolveConsumerKey: () => {
+          resolving.resolve();
+          return identity.promise;
+        },
+        onSubscriptionStateChanged: state,
+      },
+    );
+
+    const pending = manager.fetch(listenRequest(1, 'consumer-a'));
+    await resolving.promise;
+    manager.close();
+    identity.resolve('consumer-a');
+
+    const response = await pending;
+    try {
+      expect(manager.subscriberCount).toBe(0);
+      expect(state).not.toHaveBeenCalled();
+      expect(await response.json()).toMatchObject({
+        id: 1,
+        error: { code: -32603 },
+      });
+    } finally {
+      if (!response.bodyUsed) await response.body?.cancel();
+    }
+  });
+
+  it('preserves the active subscription if a reconnect aborts during identity resolution', async () => {
+    const resolving = Promise.withResolvers<void>();
+    const identity = Promise.withResolvers<string>();
+    const state = vi.fn();
+    const manager = createRealtimeMediaHttpSubscriptionManager(
+      async () => Response.json({}),
+      {
+        keepAliveMs: 0,
+        resolveConsumerKey: (request) => {
+          if (request.headers.get('x-consumer') === 'consumer-a')
+            return 'consumer-a';
+          resolving.resolve();
+          return identity.promise;
+        },
+        onSubscriptionStateChanged: state,
+      },
+    );
+    const first = (
+      await manager.fetch(listenRequest(1, 'consumer-a'))
+    ).body?.getReader();
+    if (!first) throw new Error('missing stream');
+    await readMessage(first);
+    const controller = new AbortController();
+    const pending = manager.fetch(
+      listenRequest(2, 'pending', controller.signal),
+    );
+    await resolving.promise;
+    controller.abort();
+    identity.resolve('consumer-a');
+
+    const response = await pending;
+    try {
+      expect(manager.subscriberCount).toBe(1);
+      expect(state.mock.calls).toEqual([['consumer-a', true]]);
+      expect(await response.json()).toMatchObject({
+        id: 2,
+        error: { code: -32000, message: 'Subscription request aborted' },
+      });
+      manager.publishSessionEnded('consumer-a', {
+        sessionId: 'session-1',
+        reason: 'remote',
+      });
+      expect(await readMessage(first)).toMatchObject({
+        method: 'io.stagewise/realtime-media/session-ended',
+      });
+    } finally {
+      if (!response.bodyUsed) await response.body?.cancel();
+      await first.cancel();
+      manager.close();
+    }
   });
 });

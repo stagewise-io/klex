@@ -21,16 +21,26 @@ interface Evidence {
 export function matchesIdentity(
   entity: MemoryEntity,
   events: readonly Evidence[],
+  { senderOnly = false } = {},
 ): boolean {
-  return entity.frontmatter.LinkedIdentities.some((identity) =>
-    events.some(
+  return entity.frontmatter.LinkedIdentities.some((identity) => {
+    // Legacy links may match only a conversation or a resource. Require
+    // a direct actor key on this same link before opening personal details.
+    if (
+      senderOnly &&
+      !Object.keys(identity.match).some((key) =>
+        /^(?:sender|user|actor|from)(?:[._]?id)?$/i.test(key),
+      )
+    )
+      return false;
+    return events.some(
       (evidence) =>
         evidence.server === identity.server &&
         Object.entries(identity.match).every(
           ([path, value]) => scalarAt(evidence.value, path) === value,
         ),
-    ),
-  );
+    );
+  });
 }
 export interface Projection {
   text: string[];

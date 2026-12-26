@@ -11,6 +11,7 @@ import type { ActivityHistory } from '@/activity-history';
 import { createActivityFixture } from '@/activity-history/test-support';
 import { createSkillRegistry } from '@/skills';
 
+import { renderAlwaysContext } from '../../loading/render';
 import { createEntityStore, entityRevision } from '../entities';
 import { CURATION_TOOLS, createWriterTools, entityReadResult } from './tools';
 
@@ -54,7 +55,15 @@ async function fixture() {
     signal: controller.signal,
     sourceIds: new Set([source]),
   });
-  return { tools, skills, entities, controller, registry, activities };
+  return {
+    directory,
+    tools,
+    skills,
+    entities,
+    controller,
+    registry,
+    activities,
+  };
 }
 async function call(
   tools: ToolSet,
@@ -406,7 +415,7 @@ describe('memory writer tools', () => {
       },
     ]);
   });
-  it('protects Job and allows only evidence-backed Character additions', async () => {
+  it('protects Job and assigned Character while learned traits evolve on fresh evidence', async () => {
     const f = await fixture();
     const first = {
       ...fact('Short release summary helped'),
@@ -416,13 +425,22 @@ describe('memory writer tools', () => {
       ...fact('Short incident summary helped'),
       sources: [{ label: 'chat', id: 'second' }],
     };
+    const third = {
+      ...fact('Detailed incident debrief clarified a decision'),
+      sources: [{ label: 'chat', id: 'third' }],
+    };
+    const fourth = {
+      ...fact('Design review benefited from clear tradeoffs'),
+      sources: [{ label: '2026-11-18 · chat', id: 'fourth' }],
+    };
+    const assigned = { ...fact('Careful'), sources: [] };
     const self = await f.entities.create(
       { title: 'self', tags: ['self'] },
       {
         General: [fact('Helping')],
         Job: [fact('Own releases')],
-        Character: [fact('Careful')],
-        'Experience & Milestones': [first, second],
+        Character: [assigned],
+        'Experience & Milestones': [first, second, third, fourth],
       },
     );
     await expect(f.entities.update(self.id, {}, {}, ['Job'])).rejects.toThrow(
@@ -431,13 +449,15 @@ describe('memory writer tools', () => {
     await expect(
       f.entities.update(self.id, {}, { Character: [fact('Rewritten')] }),
     ).rejects.toThrow('append');
-    const { tools } = createWriterTools({
-      ...f,
-      skillReader: f.registry,
-      mode: 'curation',
-      signal: f.controller.signal,
-      sourceIds: new Set(),
-    });
+    const curate = () =>
+      createWriterTools({
+        ...f,
+        skillReader: f.registry,
+        mode: 'curation',
+        signal: f.controller.signal,
+        sourceIds: new Set(),
+      }).tools;
+    let tools = curate();
     const update = (operation: object) =>
       call(tools, 'updateEntity', {
         id: self.id,
@@ -471,6 +491,49 @@ describe('memory writer tools', () => {
     expect(await update({ op: 'remove', fact: 'Character#1' })).toMatchObject({
       status: 'rejected',
     });
+    const refine = (index: number, ...experiences: number[]) =>
+      update({
+        op: 'supersede',
+        fact: 'Character#' + index,
+        text: 'Leads with a short summary, then explains consequential tradeoffs',
+        fromFacts: experiences.map((n) => ({
+          entity: 'self',
+          fact: 'Experience & Milestones#' + n,
+        })),
+      });
+    // At most one change per run, even across separate tool calls.
+    expect(await refine(2, 3, 4)).toMatchObject({ status: 'rejected' });
+    tools = curate();
+    expect(await refine(1, 3, 4)).toMatchObject({ status: 'rejected' });
+    expect(await refine(2, 1, 4)).toMatchObject({ status: 'rejected' });
+    expect(await refine(2, 3, 3)).toMatchObject({ status: 'rejected' });
+    expect(await refine(2, 3, 4)).toMatchObject({ status: 'updated' });
+    const reopened = createEntityStore(join(f.directory, 'entities'));
+    await reopened.start();
+    const current = reopened.get('self')!;
+    expect(current.sections.Character).toEqual([
+      assigned,
+      {
+        text: 'Leads with a short summary, then explains consequential tradeoffs',
+        sources: [...third.sources, ...fourth.sources],
+        history: [
+          {
+            text: 'Favors concise updates',
+            sources: [...first.sources, ...second.sources],
+          },
+        ],
+      },
+    ]);
+    expect(entityReadResult(current, ['Character'])).toContain(
+      '2. [learned] [latest evidence 2026-11-18]',
+    );
+    const profile = renderAlwaysContext([current]);
+    expect(profile).toContain('explains consequential tradeoffs');
+    expect(profile).not.toContain('Favors concise updates');
+    expect(profile).not.toContain('[learned]');
+    tools = curate();
+    // Sources retained in history cannot justify another change.
+    expect(await add(1, 2)).toMatchObject({ status: 'rejected' });
   });
   it('restricts curation tools and inherits fact sources without conversation evidence', async () => {
     const f = await fixture();
@@ -1377,33 +1440,41 @@ describe('memory writer tools', () => {
     });
   });
 
-  it('keeps distinct same-day evidence for a preference, even after replaying the addition', async () => {
-    const f = await fixture();
-    const { tools } = createWriterTools({
-      ...f,
-      skillReader: f.registry,
-      signal: f.controller.signal,
-      sourceIds: new Set([source, 'again']),
-    });
-    await call(tools, 'createEntity', create());
-    const id = 'Alex Smith';
-    const op = {
-      op: 'add',
-      section: 'Preferences',
-      text: 'Prefers concise summaries with detailed tradeoffs',
-      sourceIds: [source, 'again'],
-    };
-    for (let attempt = 0; attempt < 2; attempt++)
-      await call(tools, 'updateEntity', {
-        id,
-        revision: entityRevision(f.entities.get(id)!),
-        fields: {},
-        operations: [op],
+  it.each([
+    ['Alex Smith', 'Preferences'],
+    ['self', 'Experience & Milestones'],
+  ] as const)(
+    'keeps same-day evidence for %s without duplicating a replayed addition',
+    async (id, section) => {
+      const f = await fixture();
+      const { tools } = createWriterTools({
+        ...f,
+        skillReader: f.registry,
+        signal: f.controller.signal,
+        sourceIds: new Set([source, 'again']),
       });
-    expect(f.entities.get(id)?.sections.Preferences).toMatchObject([
-      { text: op.text, sources: [{ id: source }, { id: 'again' }] },
-    ]);
-  });
+      await f.entities.create(
+        { title: id, tags: [id === 'self' ? 'self' : 'people'] },
+        { General: [fact('Supports releases')] },
+      );
+      const op = {
+        op: 'add',
+        section,
+        text: 'Prefers concise summaries with detailed tradeoffs',
+        sourceIds: [source, 'again'],
+      };
+      for (let attempt = 0; attempt < 2; attempt++)
+        await call(tools, 'updateEntity', {
+          id,
+          revision: entityRevision(f.entities.get(id)!),
+          fields: {},
+          operations: [op],
+        });
+      expect(f.entities.get(id)?.sections[section]).toMatchObject([
+        { text: op.text, sources: [{ id: source }, { id: 'again' }] },
+      ]);
+    },
+  );
   it('caps merged citations at the newest six and reports identity conflicts', async () => {
     const { tools, entities } = await fixture();
     const old = Array.from({ length: 8 }, (_, i) => ({

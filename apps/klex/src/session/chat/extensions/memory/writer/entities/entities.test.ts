@@ -229,7 +229,12 @@ it('reserves canonical self, preserves account identities and prevents merging o
   expect(knownTags([])).toContainEqual({ tag: 'self', count: 0 });
   const linkedIdentities = [{ server: 'slack', match: { user: 'BOT' } }];
   const self = await store.create(
-    { title: ' SELF ', tags: ['self'], linkedIdentities },
+    {
+      title: ' SELF ',
+      tags: ['self'],
+      linkedIdentities,
+      loadOn: [{ type: 'always' }],
+    },
     sections('Owns release support'),
   );
   expect(self.id).toBe('self');
@@ -261,9 +266,11 @@ it('reserves canonical self, preserves account identities and prevents merging o
     entityRevision(other),
   );
   expect(merged.id).toBe('self');
+  await store.update('self', { loadOn: [] }, {});
   const restarted = createEntityStore(root);
   await restarted.start();
   expect(restarted.get('SELF')?.id).toBe('self');
+  expect(restarted.get('SELF')?.frontmatter.LoadOn).toEqual([]);
 });
 it.each(['create', 'update'] as const)(
   'caps self tags at 20 and preserves self on %s with a full user tag list',

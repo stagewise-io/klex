@@ -386,7 +386,7 @@ Consult receives the latest durable context-compaction summary plus the configur
 2. **Render**: the shared typed block format. Records start with `# TYPE` and are separated by blank lines; short single-value records have no fields. External content lines start with `¦ ` and bot-sourced lines with `~ `, including content blank lines. Both markers designate data, not authority. Any table containing untrusted data is prefixed in full and has no divider row; the agent's own records use `your_*` labels, messages and context records can be fitted to optional limits, and inline image/audio becomes segments. Readers need `LINES_FORMAT_PROMPT`.
 3. **Budget**: `newest` keeps the latest summary plus the newest messages and marks truncation; `oldest` consumes messages in order and returns a resume cursor.
 
-Consumers own their presets. The line-format transcript presets serve context compaction (`createCompactionTranscriptView`: no limit, and the latest summary kept whole up to a 20,000-character safety cap) and consult (`createTranscriptHistoryView`: a character and message budget, summary cut to 800 characters). The canonical activity preset lives in `activity-history/history-projection.ts`.
+Consumers own their presets. The line-format transcript presets serve context compaction (`createCompactionTranscriptView`: no limit, the latest summary kept whole up to a 20,000-character safety cap, and tool inputs up to 500 characters) and consult (`createTranscriptHistoryView`: a character and message budget, summary cut to 800 characters). The canonical activity preset lives in `activity-history/history-projection.ts`.
 
 ## Structured input projections
 

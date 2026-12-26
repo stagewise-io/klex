@@ -2344,16 +2344,33 @@ describe('ContextCompactionExt — transcript rendering', () => {
     expect(line!.length).toBeLessThan(longText.length);
   });
 
-  it('uses your_action headers for tool calls (input omitted)', async () => {
+  it('uses your_action headers with the tool input for tool calls', async () => {
     const prompt = await promptFor([
       makeToolCallMessage('readFile', { path: '/foo.ts' }),
       makeTextMessage('user', 'next'),
     ]);
 
     expect(prompt).toContain(
-      '# your_action\ntool: readFile\nstatus: succeeded\n\n',
+      '# your_action\ntool: readFile\nstatus: succeeded\ninput: |\n~ path: /foo.ts\n\n',
     );
-    expect(prompt).not.toContain('/foo.ts');
+  });
+
+  it('gives the summarizer the text of a reply sent through runInSandbox', async () => {
+    const prompt = await promptFor([
+      makeTextMessage('user', 'Draft the agenda for Friday and send it to me.'),
+      makeToolCallMessage(
+        'runInSandbox',
+        {
+          code: 'return await mcp["chat-simulator"]["sendMessage"]({ message: "Agenda: 1. Sensor calibration 2. Map merge 3. Battery swap" });',
+        },
+        { content: [{ type: 'text', text: 'Message sent: 43a794d0' }] },
+      ),
+      makeTextMessage('user', 'thanks'),
+    ]);
+
+    expect(prompt).toContain(
+      'input: |\n~ code: return await mcp["chat-simulator"]["sendMessage"]({ message: "Agenda: 1. Sensor calibration 2. Map merge 3. Battery swap" });\nresult: |\n¦ Message sent: 43a794d0',
+    );
   });
 
   it('includes tool output in a result section when output-available', async () => {
@@ -2367,7 +2384,7 @@ describe('ContextCompactionExt — transcript rendering', () => {
     ]);
 
     expect(prompt).toContain(
-      '# your_action\ntool: readFile\nstatus: succeeded\nresult: |\n¦ file contents here',
+      '# your_action\ntool: readFile\nstatus: succeeded\ninput: |\n~ path: /foo.ts\nresult: |\n¦ file contents here',
     );
   });
 
@@ -2384,7 +2401,7 @@ describe('ContextCompactionExt — transcript rendering', () => {
     ]);
 
     expect(prompt).toContain(
-      '# your_action\ntool: readFile\nstatus: failed\nerror: |\n¦ File not found',
+      '# your_action\ntool: readFile\nstatus: failed\ninput: |\n~ path: /foo.ts\nerror: |\n¦ File not found',
     );
   });
 
@@ -2400,7 +2417,7 @@ describe('ContextCompactionExt — transcript rendering', () => {
     ]);
 
     expect(prompt).toContain(
-      '# your_action\ntool: readFile\nstatus: denied\n\n',
+      '# your_action\ntool: readFile\nstatus: denied\ninput: |\n~ path: /foo.ts\n\n',
     );
   });
 
@@ -2511,7 +2528,7 @@ describe('ContextCompactionExt — transcript rendering', () => {
     ]);
 
     expect(prompt).toBe(
-      '# your_output\ncontent: |\n~ Let me check\n\n# your_action\ntool: search\nstatus: succeeded\nresult: |\n¦ result data\n\n# user\ncontent: |\n¦ done?',
+      '# your_output\ncontent: |\n~ Let me check\n\n# your_action\ntool: search\nstatus: succeeded\ninput: |\n~ q: test\nresult: |\n¦ result data\n\n# user\ncontent: |\n¦ done?',
     );
   });
 

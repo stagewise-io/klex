@@ -37,6 +37,8 @@ export interface ActivityPage {
 }
 
 export interface ActivityBatch extends ActivityPage {
+  /** Range contains rendered incoming text or channel activity. */
+  hasUserInput?: boolean;
   startedAt: string;
   endedAt: string;
   recordCount: number;
@@ -227,6 +229,8 @@ class ActivityHistoryModule implements ActivityHistory {
     let size = 0;
     let count = 0;
     let truncated = false;
+    const sourceIds: string[] = [];
+    let hasUserInput = false;
     const renderRecords = activityRecordRenderer();
     for (const row of rows) {
       const records = renderActivityRecords(row, view);
@@ -240,6 +244,16 @@ class ActivityHistoryModule implements ActivityHistory {
         break;
       selected.push(row);
       if (text) {
+        sourceIds.push(row.id);
+        hasUserInput ||=
+          row.message?.role === 'user' &&
+          row.message.parts.some(
+            (part) =>
+              part.type === 'text' ||
+              (part.type === 'data-context' &&
+                (part.data.metadata.origin === 'events' ||
+                  part.data.metadata.origin === 'push-notifications')),
+          );
         // An oversized message keeps its tail: outcomes sit at the end, and
         // the cursor moves past this message afterwards.
         const allowed = Math.max(0, maxCharacters - size - separatorSize);
@@ -265,10 +279,8 @@ class ActivityHistoryModule implements ActivityHistory {
     return {
       id: end.id,
       firstSourceId: first.id,
-      sourceIds: selected
-        .filter((row) => renderActivityRecords(row, view).length > 0)
-        .map((row) => row.id)
-        .slice(includeSourceIds ? 0 : -6),
+      sourceIds: includeSourceIds ? sourceIds : sourceIds.slice(-6),
+      hasUserInput,
       startedAt: first.persistedAt,
       endedAt: end.persistedAt,
       recordCount: count,

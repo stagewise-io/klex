@@ -72,6 +72,10 @@ const FIRST_RUN_MAX_AGE_MS = 21 * 24 * 60 * 60_000;
 const FIRST_RUN_MAX_MESSAGES = 3_000;
 // New history per chunk; the fixed prompt and tools dominate smaller chunks.
 const CHUNK_CHARACTERS = 60_000;
+const PEOPLE_FOCUS =
+  'Step 1 only. Check each speaker, account links, reply preferences, behavior and corrections. Leave Self, work items, relations to work and skills to the next pass.';
+const WORK_FOCUS =
+  'Steps 2–6 only, including Self and relationships. People were reviewed after this snapshot. Look up current people before linking, re-read changed records before editing and skip already saved facts.';
 // Pre-opened memory is a shortcut, not a second history budget.
 const OPENED_MEMORY_CHARACTERS = 30_000;
 const SKILL_FILE = /^skills\/(.+)\/SKILL\.md$/;
@@ -495,20 +499,22 @@ class MemoryWriterExtension implements Extension {
     this.removeDeletionGuard = undefined;
   }
 
-  /**
-   * Fresh writer reads of everything the host session has loaded, in the
-   * exact readEntity/readSkill result shape, so the child can edit without
-   * re-reading. Read at chunk start, so revisions are current.
-   */
-  private openedMemory(): string {
+  /** Shared snapshot at chunk start. Later passes must re-read changed records. */
+  private opening(): string {
+    const selfName = this.options.selfName?.()?.trim();
+    const all = this.entities.list();
+    const header = joinDataBlocks([
+      ...(selfName ? [{ type: 'self', value: inline(selfName) }] : []),
+      {
+        type: 'known-tags',
+        fields: [field('tags', renderKnownTags(knownTags(all)), 'trusted')],
+      },
+    ]);
     const { entities, skills } = loadedMemoryTargets(this.deps.getHistory());
-    const pinned = this.entities
-      .list()
-      .filter(alwaysLoaded)
-      .map((entity) => {
-        entities.delete(entity.id);
-        return entityReadResult(entity, Object.keys(entity.sections));
-      });
+    const pinned = all.filter(alwaysLoaded).map((entity) => {
+      entities.delete(entity.id);
+      return entityReadResult(entity, Object.keys(entity.sections));
+    });
     const blocks: string[] = [];
     let remaining = OPENED_MEMORY_CHARACTERS;
     let omitted = 0;
@@ -547,7 +553,7 @@ class MemoryWriterExtension implements Extension {
       }
       blocks.push(notice());
     }
-    return [...pinned, ...blocks].join('\n\n');
+    return [header, ...pinned, ...blocks].join(RECORD_SEPARATOR);
   }
 
   private brokenReferences() {
@@ -763,72 +769,64 @@ class MemoryWriterExtension implements Extension {
             return `[${activityMessageId(id)}]${changed ? ` ${day}` : ''}\n`;
           },
         );
-        const selfName = this.options.selfName?.()?.trim() || undefined;
-        // Static for this session: defaults plus every tag in use right now.
-        const tagSnapshot = renderKnownTags(knownTags(this.entities.list()));
-        const opened = this.openedMemory();
-        this.abort = new AbortController();
-        this.tools = createWriterTools({
-          entities: this.entities,
-          skills,
-          skillReader: this.options.skillReader,
-          activities,
-          signal: this.abort.signal,
-          view: writerView,
-          sourceIds,
-        }).tools;
-        try {
-          await this.createChild();
+        // Freeze the common prefix once. Only the final text part differs
+        // between passes, including when the people pass changes memory.
+        const context = [
+          this.opening(),
+          `<previous-activities>\n${previousText}\n</previous-activities>`,
+          `<new-activities date="${date}">\n${newText}\n</new-activities>`,
+        ].join(RECORD_SEPARATOR);
+        const passes = batch.hasUserInput
+          ? [PEOPLE_FOCUS, WORK_FOCUS]
+          : ['Review all steps.'];
+        for (const focus of passes) {
           if (this.closed) return;
-          const child = this.child;
-          if (!child) throw new Error('Memory writer child unavailable');
-          this.childCompleted = false;
-          child.inbox.sendMessage(
-            {
-              id: randomUUID(),
-              role: 'user',
-              parts: [
-                {
-                  type: 'text',
-                  text: [
-                    joinDataBlocks([
-                      ...(selfName
-                        ? [
-                            {
-                              type: 'self',
-                              value: inline(selfName),
-                            },
-                          ]
-                        : []),
-                      {
-                        type: 'known-tags',
-                        fields: [field('tags', tagSnapshot, 'trusted')],
-                      },
-                    ]),
-                    ...(opened ? [opened] : []),
-                    `<previous-activities>\n${previousText}\n</previous-activities>`,
-                    `<new-activities date="${date}">\n${newText}\n</new-activities>`,
-                  ].join(RECORD_SEPARATOR),
-                },
-              ],
-            },
-            SessionInboxUrgency.Default,
-          );
-          await settleChild(
-            child,
-            'Memory writer',
-            () => this.closed,
-            () => this.childCompleted,
-          );
-          if (this.closed) return;
-        } finally {
-          this.abort.abort();
-          this.tools = {};
-          const child = this.child;
-          this.child = undefined;
-          await child?.close();
+          this.abort = new AbortController();
+          this.tools = createWriterTools({
+            entities: this.entities,
+            skills,
+            skillReader: this.options.skillReader,
+            activities,
+            signal: this.abort.signal,
+            view: writerView,
+            sourceIds,
+          }).tools;
+          try {
+            await this.createChild();
+            if (this.closed) return;
+            const child = this.child;
+            if (!child) throw new Error('Memory writer child unavailable');
+            this.childCompleted = false;
+            const delivered = child.inbox.sendMessage(
+              {
+                id: randomUUID(),
+                role: 'user',
+                parts: [
+                  { type: 'text', text: context },
+                  { type: 'text', text: `\n\n# Writer focus\n${focus}` },
+                ],
+              },
+              SessionInboxUrgency.Default,
+            );
+            if (delivered === false)
+              throw new Error('Memory writer delivery failed');
+            await settleChild(
+              child,
+              'Memory writer',
+              () => this.closed,
+              () => this.childCompleted,
+            );
+            if (this.closed) return;
+          } finally {
+            this.abort.abort();
+            this.tools = {};
+            const child = this.child;
+            this.child = undefined;
+            await child?.close();
+          }
         }
       }
+      if (this.closed) return;
       await this.state.update((draft) => {
         draft.cursor = batch.id;
       });
@@ -974,7 +972,6 @@ class MemoryWriterExtension implements Extension {
       const child = this.child;
       if (!child) throw new Error('Memory writer child unavailable');
       this.childCompleted = false;
-      const selfName = this.options.selfName?.()?.trim();
       const delivered = child.inbox.sendMessage(
         {
           id: randomUUID(),
@@ -983,22 +980,7 @@ class MemoryWriterExtension implements Extension {
             {
               type: 'text',
               text: [
-                joinDataBlocks([
-                  ...(selfName
-                    ? [{ type: 'self', value: inline(selfName) }]
-                    : []),
-                  {
-                    type: 'known-tags',
-                    fields: [
-                      field(
-                        'tags',
-                        renderKnownTags(knownTags(this.entities.list())),
-                        'trusted',
-                      ),
-                    ],
-                  },
-                ]),
-                this.openedMemory(),
+                this.opening(),
                 renderDataRecord(
                   'learning-request',
                   {

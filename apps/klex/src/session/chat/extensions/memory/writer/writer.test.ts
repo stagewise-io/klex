@@ -14,9 +14,11 @@ import type {
   ResolvedModel,
 } from '@/session/chat/extensions/extension-api';
 import type { ExtendedUIMessage } from '@/session/chat/message-types';
+import { convertToModelMessagesExtended } from '@/session/chat/utils/convert-to-model-messages';
 import type { ChildSessionHandle } from '@/session/types';
 import { createSkillRegistry } from '@/skills';
 
+import { materializeMemories } from '../loading';
 import { migrateMemoryDocuments } from '../memory';
 import {
   createEntityStore,
@@ -27,7 +29,6 @@ import { createWriterState } from './state';
 import { skillReadResult } from './tools';
 import { createMemoryWriterExt, firstRunStart } from './writer';
 
-vi.mock('./system-prompt.md', () => ({ default: 'Memory writer' }));
 const directories: string[] = [];
 const closers: (() => Promise<void>)[] = [];
 afterEach(async () => {
@@ -46,6 +47,7 @@ async function fixture(
   selfName?: string,
   entities?: EntityStore,
   loadMemory = false,
+  history?: ActivityHistory,
 ) {
   const root = await mkdtemp(join(tmpdir(), 'memory-writer-'));
   directories.push(root);
@@ -197,7 +199,7 @@ async function fixture(
   const attachSource = vi.fn(() => detachRecall);
   const factory = createMemoryWriterExt({
     entities,
-    activities,
+    activities: history ?? activities,
     recall: { attachSource },
     skillReader: registry,
     loadingSkills: loadMemory ? registry : undefined,
@@ -735,6 +737,155 @@ describe('intentional learning', () => {
 });
 
 describe('oldest-first memory writer', () => {
+  it('shares one immutable input across consecutive people and work passes, then curates both', async ({
+    onTestFinished,
+  }) => {
+    const canonical = await createActivityFixture();
+    onTestFinished(() => canonical.close());
+    canonical.setTime(new Date().toISOString());
+    const store = createEntityStore(join(canonical.directory, 'entities'));
+    const f = await fixture(
+      'normal',
+      'Klex',
+      store,
+      true,
+      canonical.activities,
+    );
+    const incoming: ExtendedUIMessage = {
+      id: 'incoming',
+      role: 'user',
+      parts: [
+        {
+          type: 'data-context',
+          data: {
+            sourceEnv: 'telegram',
+            metadata: {
+              origin: 'push-notifications',
+              data: { senderId: '42', name: 'Ada' },
+            },
+            content: [
+              {
+                type: 'text',
+                text: 'Antworten bitte auf Deutsch. PRs immer auf Englisch. PR #17 fixes retries.',
+              },
+            ],
+          },
+        },
+      ],
+    };
+    await canonical.sync([incoming]);
+    const last = await canonical.append(
+      'PR #17 deduplicates retries by event ID.',
+    );
+    const settle = vi.mocked(f.child.waitForIdle).getMockImplementation()!;
+    const fact = (text: string) => ({ text, sourceIds: ['incoming'] });
+    const writes: unknown[] = [];
+    vi.mocked(f.child.waitForIdle)
+      .mockImplementationOnce(async (...args) => {
+        writes.push(
+          await callTool(f.childTools[0]!, 'createEntity', {
+            fields: {
+              title: 'Ada',
+              tags: ['people'],
+              linkedIdentities: [
+                { server: 'telegram', match: { senderId: '42' } },
+              ],
+            },
+            sections: [
+              { name: 'General', facts: [fact('Prefers German replies')] },
+              { name: 'Preferences', facts: [fact('PRs in English')] },
+            ],
+          }),
+        );
+        return settle(...args);
+      })
+      .mockImplementationOnce(async (...args) => {
+        writes.push(
+          await callTool(f.childTools[1]!, 'createEntity', {
+            fields: { title: 'PR 17', tags: ['work-items/tasks'] },
+            sections: [{ name: 'General', facts: [fact('Fixes retries')] }],
+          }),
+        );
+        return settle(...args);
+      });
+    await f.extension.onStart?.();
+    await vi.waitFor(() => expect(f.children[2]?.close).toHaveBeenCalledOnce());
+    expect(writes).toMatchObject([
+      { status: 'created' },
+      { status: 'created' },
+    ]);
+    expect((await f.state()).cursor).toBe(last.id);
+    const [people, work, curation] = await Promise.all(
+      f.messages.map(
+        async (m) =>
+          (await convertToModelMessagesExtended([m], {}))[0]!.content,
+      ),
+    );
+    expect(f.createChildSession.mock.calls[0]![0].basePrompt).toBe(
+      f.createChildSession.mock.calls[1]![0].basePrompt,
+    );
+    expect(people![0]).toEqual(work![0]);
+    expect(people![0]).toMatchObject({
+      text: expect.stringContaining('data.senderId: 42'),
+    });
+    expect(people![1]).toMatchObject({
+      text: expect.stringContaining('Step 1 only'),
+    });
+    expect(work![1]).toMatchObject({
+      text: expect.stringContaining('Steps 2–6 only'),
+    });
+    const definitions = (tools: ToolSet) =>
+      Object.entries(tools).map(([name, tool]) => [
+        name,
+        tool.description,
+        asSchema(tool.inputSchema).jsonSchema,
+      ]);
+    expect(definitions(f.childTools[0]!)).toEqual(
+      definitions(f.childTools[1]!),
+    );
+    expect(curation![0]).toMatchObject({
+      text: expect.stringContaining('PRs in English'),
+    });
+    expect(curation![0]).toMatchObject({
+      text: expect.stringContaining('Fixes retries'),
+    });
+    const parts = await f.extension.prepareHistoryAnnotations!(
+      [incoming],
+      { contextSize: 128000 } as ResolvedModel,
+      new AbortController().signal,
+    );
+    expect(
+      JSON.stringify(materializeMemories([{ ...incoming, parts }])),
+    ).toContain('PRs in English');
+  });
+  it('revokes both tool sets and retries the chunk when the second pass fails', async () => {
+    const f = await fixture();
+    const read = vi.mocked(f.activities.readRange);
+    const batch = await read(null, id(4), 60_000);
+    const pending = { ...batch!, hasUserInput: true };
+    read.mockResolvedValueOnce(pending).mockResolvedValueOnce(pending);
+    const idle = vi.mocked(f.child.waitForIdle);
+    idle
+      .mockImplementationOnce(idle.getMockImplementation()!)
+      .mockResolvedValueOnce(true);
+    vi.useFakeTimers();
+    await f.extension.onStart?.();
+    await vi.waitFor(() => expect(f.logger.warn).toHaveBeenCalled());
+    expect(await f.state()).toMatchObject({
+      cursor: null,
+      pendingThrough: id(4),
+    });
+    expect(f.children).toHaveLength(2);
+    for (const tools of f.childTools)
+      expect(await callTool(tools, 'listEntities', {})).toEqual({
+        status: 'cancelled',
+      });
+    await vi.advanceTimersByTimeAsync(30_000);
+    vi.useRealTimers();
+    await vi.waitFor(async () => expect((await f.state()).cursor).toBe(id(4)));
+    expect(f.messages[2]!.parts).toEqual(f.messages[0]!.parts);
+    expect(f.messages[3]!.parts).toEqual(f.messages[1]!.parts);
+  });
   it('starts the injected application store instead of creating a private store', async () => {
     const root = await mkdtemp(join(tmpdir(), 'shared-memory-'));
     directories.push(root);
@@ -1059,7 +1210,7 @@ describe('oldest-first memory writer', () => {
     expect((await f.extension.introspect?.())?.ready).toBe(false);
     expect(f.createChildSession).not.toHaveBeenCalled();
   });
-  it('catches up oldest-first with one fresh child and one input per chunk', async () => {
+  it('catches up oldest-first with one fresh child per chunk without incoming messages', async () => {
     const f = await fixture();
     await f.extension.onStart?.();
     expect(await f.extension.introspect?.()).toMatchObject({

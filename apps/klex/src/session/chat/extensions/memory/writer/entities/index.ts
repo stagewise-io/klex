@@ -7,6 +7,7 @@ export {
   entityLoadMatcherSchema,
   entityPatchSchema,
   entityRevision,
+  identityKey,
   isSelfEntityId,
   linkedIdentitySchema,
   loadMatcherSchema,

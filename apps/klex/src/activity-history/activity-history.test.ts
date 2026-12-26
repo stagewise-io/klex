@@ -61,6 +61,7 @@ describe('canonical activity view', () => {
     const range = await activities.readRange(null, last.id, 40_000);
     expect(range?.text.match(/^12:01 #/gm)).toHaveLength(2);
     expect(range?.text).not.toContain('hidden');
+    expect(range?.hasUserInput).toBe(false);
     const page = await activities.readPage(first.id, {
       offset: 0,
       limit: 40_000,

@@ -9,6 +9,11 @@ import {
 
 export type LoadMatcher = z.infer<typeof loadMatcherSchema>;
 export const ENTITY_PREFIX = 'extensions/io.stagewise/memory/entities/';
+export const PARTICIPANT_SECTIONS = new Set([
+  'Communication',
+  'Communication style',
+  'Preferences',
+]);
 export const snapshotSchema = z.object({
   version: z.literal(1),
   kind: z.enum(['entity', 'skill', 'skill-reference', 'detail']),

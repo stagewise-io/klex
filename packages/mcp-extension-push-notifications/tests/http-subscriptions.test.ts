@@ -195,6 +195,82 @@ describe('Push Notifications HTTP subscriptions', () => {
     await second.cancel();
   });
 
+  it('does not install a subscription after shutdown during identity resolution', async () => {
+    const resolving = Promise.withResolvers<void>();
+    const identity = Promise.withResolvers<string>();
+    const state = vi.fn();
+    const manager = createPushNotificationsHttpSubscriptionManager(
+      async () => Response.json({}),
+      {
+        keepAliveMs: 0,
+        resolveConsumerKey: () => {
+          resolving.resolve();
+          return identity.promise;
+        },
+        onSubscriptionStateChanged: state,
+      },
+    );
+
+    const pending = manager.fetch(listenRequest(1));
+    await resolving.promise;
+    manager.close();
+    identity.resolve('agent-a');
+
+    const response = await pending;
+    try {
+      expect(manager.subscriberCount).toBe(0);
+      expect(state).not.toHaveBeenCalled();
+      expect(await response.json()).toMatchObject({
+        id: 1,
+        error: { code: -32603 },
+      });
+    } finally {
+      if (!response.bodyUsed) await response.body?.cancel();
+    }
+  });
+
+  it('preserves the active subscription if a reconnect aborts during identity resolution', async () => {
+    const resolving = Promise.withResolvers<void>();
+    const identity = Promise.withResolvers<string>();
+    const state = vi.fn();
+    const manager = createPushNotificationsHttpSubscriptionManager(
+      async () => Response.json({}),
+      {
+        keepAliveMs: 0,
+        resolveConsumerKey: (request) => {
+          if (request.headers.has('X-Consumer-Key')) return 'agent-a';
+          resolving.resolve();
+          return identity.promise;
+        },
+        onSubscriptionStateChanged: state,
+      },
+    );
+    const first = await subscribe(manager, 1, 'agent-a');
+    const controller = new AbortController();
+    const pending = manager.fetch(
+      listenRequest(2, { signal: controller.signal }),
+    );
+    await resolving.promise;
+    controller.abort();
+    identity.resolve('agent-a');
+
+    const response = await pending;
+    try {
+      expect(manager.subscriberCount).toBe(1);
+      expect(state.mock.calls).toEqual([['agent-a', true]]);
+      expect(await response.json()).toMatchObject({
+        id: 2,
+        error: { code: -32000, message: 'Subscription request aborted' },
+      });
+      manager.publish('agent-a', { event });
+      expect(await readSseMessage(first)).toMatchObject({ params: { event } });
+    } finally {
+      if (!response.bodyUsed) await response.body?.cancel();
+      await first.cancel();
+      manager.close();
+    }
+  });
+
   it('reports subscription lifecycle across replacement, abort, and shutdown', async () => {
     const changes: Array<[string, boolean]> = [];
     const manager = createPushNotificationsHttpSubscriptionManager(

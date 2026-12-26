@@ -199,6 +199,15 @@ class PushNotificationsHttpSubscriptionManagerModule
       return jsonRpcError(id, -32_001, 'Unable to resolve consumer identity');
     }
 
+    // Identity resolution can overlap shutdown or an aborted reconnect.
+    // Do not install a stream or replace the active consumer in either case.
+    if (this.#closed) {
+      return jsonRpcError(id, -32_603, 'Subscription manager is closed');
+    }
+    if (request.signal.aborted) {
+      return jsonRpcError(id, -32_000, 'Subscription request aborted');
+    }
+
     if (
       !this.#subscribers.has(consumerKey) &&
       this.#subscribers.size >= this.#maxSubscriptions

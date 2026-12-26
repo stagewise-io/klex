@@ -29,9 +29,11 @@ import {
   type Fact,
   type FactVersion,
   formatFacts,
+  learnedCharacter,
   MAX_FACT_HISTORY,
   MAX_PROFILE_FACT_LENGTH,
   parseFacts,
+  supersededHistory,
 } from './facts';
 import {
   MEMORY_RELATIONSHIPS_STORE_DEFINITION,
@@ -738,21 +740,30 @@ function checkProfileChange(
   const prior = before.sections.Character ?? [];
   const next = after.sections.Character ?? [];
   if (isDeepStrictEqual(prior, next)) return;
+  const index = next.findIndex((fact, i) => !isDeepStrictEqual(fact, prior[i]));
+  const added = next[index];
+  const replaced = prior[index];
   if (
     authority !== 'consolidator' ||
-    next.length !== prior.length + 1 ||
-    !isDeepStrictEqual(prior, next.slice(0, -1))
+    !added ||
+    (replaced && !learnedCharacter(replaced)) ||
+    !isDeepStrictEqual(prior.slice(index + 1), next.slice(index + 1)) ||
+    !isDeepStrictEqual(added.history, supersededHistory(replaced))
   )
-    throw new Error('Consolidation may only append one Character observation');
-  const added = next.at(-1)!;
+    throw new Error(
+      'Consolidation may only append or supersede one learned Character observation',
+    );
   if (
-    added.history.length ||
     added.text.length > MAX_PROFILE_FACT_LENGTH ||
     prior.some((f) => f.text === added.text)
   )
     throw new Error('Character requires one new concise observation');
   const ids = new Set(added.sources.map((s) => s.id));
-  const used = new Set(prior.flatMap((f) => f.sources.map((s) => s.id)));
+  const used = new Set(
+    prior.flatMap((f) =>
+      [f, ...f.history].flatMap((v) => v.sources.map((s) => s.id)),
+    ),
+  );
   const experiences = before.sections['Experience & Milestones'] ?? [];
   const supporting = experiences.filter((f) =>
     f.sources.some((s) => ids.has(s.id)),

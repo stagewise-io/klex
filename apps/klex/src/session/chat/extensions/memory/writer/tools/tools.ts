@@ -43,9 +43,11 @@ import {
   sectionNameSchema,
 } from '../entities';
 import {
+  learnedCharacter,
   MAX_SECTION_FACTS,
   MAX_SECTION_SIZE,
   sectionSize,
+  supersededHistory,
 } from '../entities/facts';
 import { writerDetailView } from '../view';
 import {
@@ -239,7 +241,7 @@ const curationOperationSchema = operationSchema.extend({
     .max(10)
     .default([])
     .describe(
-      'Required for add: current facts (this or other entities, from latest reads) the new fact restates; their sources are copied.',
+      'Required for add and for superseding learned Character. Cite current facts from latest reads. Their sources are copied.',
     ),
 });
 type Operation = z.infer<typeof operationSchema> & {
@@ -324,6 +326,20 @@ function writerSections(
   entity: MemoryEntity,
   names: readonly string[],
 ): Record<string, string> {
+  // Give the curator a sense of time without exposing activity IDs.
+  const context = (name: string, fact: Fact) => {
+    if (!isSelfEntityId(entity.id)) return '';
+    const learned = name === 'Character' && learnedCharacter(fact);
+    if (!learned && name !== 'Experience & Milestones') return '';
+    const days = fact.sources
+      .flatMap(({ label }) => label.match(/^\d{4}-\d{2}-\d{2}/)?.[0] ?? [])
+      .sort();
+    const latest = days.at(-1);
+    return (
+      (learned ? '[learned] ' : '') +
+      (latest ? `[latest evidence ${latest}] ` : '')
+    );
+  };
   return Object.fromEntries(
     Object.entries(entity.sections)
       .filter(([name]) => name === 'General' || names.includes(name))
@@ -331,7 +347,7 @@ function writerSections(
         name,
         facts
           .flatMap((fact, index) => [
-            `${index + 1}. ${fact.text}`,
+            `${index + 1}. ${context(name, fact)}${fact.text}`,
             ...fact.history.map(
               (version, offset) => `  was ${offset + 1}: ${version.text}`,
             ),
@@ -671,6 +687,7 @@ class WriterToolsModule implements WriterTools {
     if (options.skills.namespace !== 'learning')
       throw new Error('Writer requires learning namespace');
     const curation = options.mode === 'curation';
+    let characterUpdated = false;
     const review = options.mode === 'job-review';
     const reviewedSources = new Set<string>();
     const allowedSources = review ? reviewedSources : options.sourceIds;
@@ -1249,21 +1266,6 @@ class WriterToolsModule implements WriterTools {
           const assigned: Fact[] = [];
           const apply = async (operation: Operation) => {
             const { op, text, sourceIds, destination } = operation;
-            if (self && op === 'add' && operation.section === 'Character') {
-              const refs = operation.fromFacts ?? [];
-              if (
-                !curation ||
-                refs.length < 2 ||
-                refs.some(
-                  (ref) =>
-                    !isSelfEntityId(ref.entity) ||
-                    !ref.fact.startsWith('Experience & Milestones#'),
-                )
-              )
-                throw new Error(
-                  'Character additions require two independent Self experiences during consolidation',
-                );
-            }
             if (op === 'add' || op === 'supersede') {
               const target =
                 op === 'supersede' ? locate(operation.fact) : undefined;
@@ -1271,6 +1273,22 @@ class WriterToolsModule implements WriterTools {
               if (!section) throw new Error('add requires section');
               const prior = target?.fact;
               const value = factText(text);
+              const character = self && section === 'Character';
+              if (character) {
+                const refs = operation.fromFacts ?? [];
+                if (
+                  !curation ||
+                  refs.length < 2 ||
+                  refs.some(
+                    (ref) =>
+                      !isSelfEntityId(ref.entity) ||
+                      !ref.fact.startsWith('Experience & Milestones#'),
+                  )
+                )
+                  throw new Error(
+                    'Character changes require two independent Self experiences during consolidation',
+                  );
+              }
               const job = self && section === 'Job';
               if (job) {
                 if (curation || !operation.assignment || sourceIds.length !== 1)
@@ -1283,23 +1301,21 @@ class WriterToolsModule implements WriterTools {
               const next: Fact = {
                 text: value,
                 sources: curation
-                  ? (prior?.sources ?? inherited(operation.fromFacts ?? []))
+                  ? prior && !character
+                    ? prior.sources
+                    : inherited(operation.fromFacts ?? [])
                   : await sources(
                       sourceIds,
                       job ? operation.assignment : undefined,
                     ),
-                history: prior
-                  ? [
-                      { text: prior.text, sources: prior.sources },
-                      ...prior.history,
-                    ].slice(0, MAX_FACT_HISTORY)
-                  : [],
+                history: supersededHistory(prior),
               };
               if (job) assigned.push(structuredClone(next));
               // Retrying a later pass can replay a committed add. Preserve
               // earlier sources and history instead of adding another copy.
               const duplicate =
-                !self &&
+                !character &&
+                !job &&
                 !prior &&
                 draft[section]?.find((fact) => fact.text === value);
               if (duplicate) {
@@ -1385,6 +1401,9 @@ class WriterToolsModule implements WriterTools {
             self,
           );
           checkRelations(fields.relatedTo ?? entity.frontmatter.RelatedTo);
+          const changingCharacter = self && changed.has('Character');
+          if (changingCharacter && characterUpdated)
+            throw new Error('Only one Character change per consolidation');
           const updated = await options.entities.update(
             id,
             fields,
@@ -1399,6 +1418,7 @@ class WriterToolsModule implements WriterTools {
                 ? { assigned }
                 : 'writer',
           );
+          if (changingCharacter) characterUpdated = true;
           if (fields.relatedTo) {
             try {
               await syncInverses(

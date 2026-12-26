@@ -191,6 +191,9 @@ it('opens only current participant preferences, and never for a mention or outbo
   ada.frontmatter.Tags = ['people/coworkers'];
   ada.frontmatter.LinkedIdentities = [
     { server: 'slack', match: { 'sender.id': '42', team: 'A' } },
+    // Older entries may have a separate conversation or quoted-author link.
+    { server: 'slack', match: { channel: 'C1', thread_ts: 'T1' } },
+    { server: 'slack', match: { 'quoted.user': '42' } },
   ];
   ada.sections.Communication = [fact('Replies in German')];
   ada.sections.Preferences = [fact('Reviews in English')];
@@ -217,7 +220,16 @@ it('opens only current participant preferences, and never for a mention or outbo
       type: 'data-context',
       data: {
         sourceEnv: 'slack',
-        metadata: { origin, data: { sender: { id: 42 }, team } },
+        metadata: {
+          origin,
+          data: {
+            sender: { id: 42 },
+            team,
+            channel: 'C1',
+            thread_ts: 'T1',
+            quoted: { user: '42' },
+          },
+        },
         content: [],
       },
     },

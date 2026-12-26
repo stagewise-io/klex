@@ -535,7 +535,7 @@ class MemoryLoaderModule implements MemoryLoader {
         entity.frontmatter.Tags.some((tag) =>
           /^(people|person)(\/|$)/.test(tag),
         ) &&
-        matchesIdentity(entity, audience);
+        matchesIdentity(entity, audience, { senderOnly: true });
       if (!pinned && !participant) continue;
       const filename = `${ENTITY_PREFIX}${entity.id}.md`;
       for (const section of Object.keys(entity.sections)) {

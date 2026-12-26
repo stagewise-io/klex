@@ -835,13 +835,15 @@ describe('oldest-first memory writer', () => {
       text: expect.stringContaining('Steps 2–6 only'),
     });
     const definitions = (tools: ToolSet) =>
-      Object.entries(tools).map(([name, tool]) => [
-        name,
-        tool.description,
-        asSchema(tool.inputSchema).jsonSchema,
-      ]);
-    expect(definitions(f.childTools[0]!)).toEqual(
-      definitions(f.childTools[1]!),
+      Promise.all(
+        Object.entries(tools).map(async ([name, tool]) => [
+          name,
+          tool.description,
+          await asSchema(tool.inputSchema).jsonSchema,
+        ]),
+      );
+    expect(await definitions(f.childTools[0]!)).toEqual(
+      await definitions(f.childTools[1]!),
     );
     expect(curation![0]).toMatchObject({
       text: expect.stringContaining('PRs in English'),

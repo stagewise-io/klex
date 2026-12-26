@@ -29,6 +29,21 @@ export const sectionSize = (facts: readonly Fact[]) =>
   facts.reduce((total, fact) => total + fact.text.length + 2, 0);
 export const MAX_FACT_LENGTH = 1_000;
 
+export function supersededHistory(prior?: Fact): FactVersion[] {
+  return prior
+    ? [{ text: prior.text, sources: prior.sources }, ...prior.history].slice(
+        0,
+        MAX_FACT_HISTORY,
+      )
+    : [];
+}
+
+// Assigned Character facts have no citations. Only observations with the
+// evidence required for automatic additions are eligible for revision.
+export function learnedCharacter(fact: Fact): boolean {
+  return new Set(fact.sources.map((s) => s.id)).size >= 2;
+}
+
 const HISTORY_PREFIX = '  - was: ';
 const trailingCitation = /\s*\[([^\]\n]*)\]\(history:([A-Za-z0-9_-]+)\)$/;
 const anyCitation = /\[([^\]\n]*)\]\(history:([A-Za-z0-9_-]+)\)/g;

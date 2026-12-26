@@ -21,7 +21,7 @@ use super::encoding::{
     ENCODING_RAW, ENCODING_TIGHT, JPEG_QUALITY_BY_LEVEL, PixelFormat, SERVER_PIXEL_FORMAT,
     encode_raw, encode_tight, encode_tight_jpeg, rect_header,
 };
-use super::filter::{RfbProtocolError, message_length, parse_version};
+use super::filter::{RfbProtocolError, handshake_minor, message_length};
 use super::framebuffer::{EncodedKey, Framebuffer};
 use super::server::{Event, Run};
 use super::{StreamKey, TileRect};
@@ -433,14 +433,7 @@ impl Session {
     fn accept(&mut self, host: &mut Host<'_>, message: &[u8]) -> Result<(), RfbProtocolError> {
         match self.phase {
             Phase::Version => {
-                let minor = parse_version(message)?;
-                self.minor = if minor >= 8 {
-                    8
-                } else if minor == 7 {
-                    7
-                } else {
-                    3
-                };
+                self.minor = handshake_minor(message)?;
                 if self.minor == 3 {
                     self.write(u32::from(SECURITY_NONE).to_be_bytes().to_vec());
                     self.phase = Phase::Init;

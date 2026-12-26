@@ -1,6 +1,11 @@
 import { createRoute, type RouteHandler, z } from '@hono/zod-openapi';
+import type { Context } from 'hono';
 
-import { type Soul, SoulError } from '@/session/chat/extensions/soul';
+import {
+  type Soul,
+  SoulError,
+  type SoulErrorCode,
+} from '@/session/chat/extensions/soul';
 import {
   soulFailureSchema,
   soulStatusSchema,
@@ -181,51 +186,60 @@ export function getSoul(
   return (c) => c.json(deps.soul.get(), 200);
 }
 
-function statusFor(error: SoulError): 400 | 404 | 409 | 502 | 503 {
-  switch (error.code) {
-    case 'invalid_instructions':
-    case 'invalid_soul':
-      return 400;
-    case 'soul_not_found':
-      return 404;
-    case 'operation_in_progress':
-    case 'soul_changed':
-      return 409;
-    case 'generation_failed':
-      return 502;
-    case 'no_chat_models':
-    case 'request_cancelled':
-      return 503;
+const statusFor = {
+  invalid_instructions: 400,
+  invalid_soul: 400,
+  soul_not_found: 404,
+  operation_in_progress: 409,
+  soul_changed: 409,
+  generation_failed: 502,
+  no_chat_models: 503,
+  request_cancelled: 503,
+} as const satisfies Record<SoulErrorCode, number>;
+
+const successStatus = { create: 201, update: 200 } as const;
+
+async function generateProfile<T extends keyof typeof successStatus>(
+  c: Context,
+  deps: SoulRouteDependencies,
+  instructions: string,
+  method: T,
+) {
+  const signal = deps.soulAbortSignal
+    ? AbortSignal.any([c.req.raw.signal, deps.soulAbortSignal])
+    : c.req.raw.signal;
+  try {
+    return c.json(
+      await deps.soul[method](instructions, signal),
+      successStatus[method],
+    );
+  } catch (error) {
+    if (!(error instanceof SoulError)) throw error;
+    return c.json(
+      {
+        error: error.message,
+        code: error.code,
+        ...(error.failure
+          ? { failure: soulFailureSchema.parse(error.failure) }
+          : {}),
+      },
+      statusFor[error.code],
+    );
   }
 }
 
 export function createSoul(
   deps: SoulRouteDependencies,
 ): RouteHandler<typeof createSoulRoute> {
-  return async (c) => {
-    try {
-      const soul = await deps.soul.create(
-        c.req.valid('json').instructions,
-        deps.soulAbortSignal
-          ? AbortSignal.any([c.req.raw.signal, deps.soulAbortSignal])
-          : c.req.raw.signal,
-      );
-      return c.json(soul, 201);
-    } catch (error) {
-      if (error instanceof SoulError)
-        return c.json(
-          {
-            error: error.message,
-            code: error.code,
-            ...(error.failure
-              ? { failure: soulFailureSchema.parse(error.failure) }
-              : {}),
-          },
-          statusFor(error),
-        );
-      throw error;
-    }
-  };
+  return (c) =>
+    generateProfile(c, deps, c.req.valid('json').instructions, 'create');
+}
+
+export function patchSoul(
+  deps: SoulRouteDependencies,
+): RouteHandler<typeof patchSoulRoute> {
+  return (c) =>
+    generateProfile(c, deps, c.req.valid('json').instructions, 'update');
 }
 
 export function putSoul(
@@ -243,36 +257,7 @@ export function putSoul(
       )
         return c.json(
           { error: error.message, code: error.code },
-          error.code === 'invalid_soul' ? 400 : 409,
-        );
-      throw error;
-    }
-  };
-}
-
-export function patchSoul(
-  deps: SoulRouteDependencies,
-): RouteHandler<typeof patchSoulRoute> {
-  return async (c) => {
-    try {
-      const soul = await deps.soul.update(
-        c.req.valid('json').instructions,
-        deps.soulAbortSignal
-          ? AbortSignal.any([c.req.raw.signal, deps.soulAbortSignal])
-          : c.req.raw.signal,
-      );
-      return c.json(soul, 200);
-    } catch (error) {
-      if (error instanceof SoulError)
-        return c.json(
-          {
-            error: error.message,
-            code: error.code,
-            ...(error.failure
-              ? { failure: soulFailureSchema.parse(error.failure) }
-              : {}),
-          },
-          statusFor(error),
+          statusFor[error.code],
         );
       throw error;
     }

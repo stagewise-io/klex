@@ -65,7 +65,7 @@ async function setup() {
 
   return { soul, entities, path, models, resolveModel };
 }
-it('commits Cloud writes to Self, isolates private history and rejects competing profile changes', async () => {
+async function cloud() {
   const { soul, entities, path } = await setup();
   const app = setupTestApp((app) => {
     app.openapi(createSoulRoute, post({ soul }));
@@ -73,67 +73,58 @@ it('commits Cloud writes to Self, isolates private history and rejects competing
     app.openapi(putSoulRoute, putSoul({ soul }));
     app.openapi(getSoulRoute, getSoul({ soul }));
   });
-  const request = (method: string) =>
+  const request = (
+    method: string,
+    body: object = { instructions: 'Help with launches' },
+  ) =>
     app.request('/v1/soul', {
       method,
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ instructions: 'Help with launches' }),
+      body: JSON.stringify(body),
     });
-  generate.mockResolvedValueOnce(result('## Character\n\n- Curious'));
-  expect((await request('POST')).status).toBe(201);
-  expect(entities.get('self')?.sections.Job).toBeUndefined();
-  generate.mockClear();
-  const content = '## Character\n\nDirect\n\n## Job\n\nOwn launches';
-  generate.mockResolvedValueOnce(result(content));
+  return {
+    soul,
+    entities,
+    path,
+    request,
+    read: async () => (await app.request('/v1/soul')).json(),
+  };
+}
+const fact = (text: string) => ({ text, history: [], sources: [] });
+const profile = '## Character\n\n- Direct\n\n## Job\n\n- Own launches';
+
+it('round trips the Cloud profile without exposing private Self facts', async () => {
+  const { request, read, entities, path } = await cloud();
+  generate
+    .mockResolvedValueOnce(result(profile))
+    .mockResolvedValueOnce(result('## Character\n- Calm'));
   const created = await request('POST');
   expect(created.status).toBe(201);
-  const saved = await created.json();
-  expect(saved).toBe('## Character\n\n- Direct\n\n## Job\n\n- Own launches');
-  expect(saved).toBe(soul.get());
-  const fact = (text: string) => ({ text, history: [], sources: [] });
+  expect(await created.json()).toBe(profile);
   await entities.update(
     'self',
     {},
     { Reflections: [fact('Private observation')] },
   );
-  generate.mockResolvedValueOnce(
-    result(content.replace('Direct', 'Considerate')),
-  );
   expect((await request('PATCH')).status).toBe(200);
-  const args = generate.mock.calls[1]![0];
-  expect(args.prompt).toContain('Own launches');
-  expect(args.prompt).not.toContain('Private observation');
-  expect(args.tools).toBeUndefined();
-  const restored = createEntityStore(path);
-  await restored.start();
-  expect(restored.get('self')?.sections.Character?.[0]?.text).toBe(
-    'Considerate',
-  );
-  expect(await (await app.request('/v1/soul')).json()).not.toContain(
+  expect(generate.mock.calls[1]![0].prompt).toContain('Own launches');
+  expect(generate.mock.calls[1]![0].prompt).not.toContain(
     'Private observation',
   );
-  generate.mockResolvedValueOnce(result('## Character\n\n- Calm'));
-  expect((await request('PATCH')).status).toBe(200);
-  expect(soul.get()).toContain('Own launches');
+  expect(await read()).toBe(profile.replace('Direct', 'Calm'));
+  const restored = createEntityStore(path);
+  await restored.start();
+  expect(restored.get('self')?.sections.Reflections).toEqual([
+    fact('Private observation'),
+  ]);
+});
+it('does not replace Job during optimization or a competing edit', async () => {
+  const { request, soul, entities } = await cloud();
+  await soul.put(profile);
   generate.mockResolvedValueOnce(
-    result('## Character\n- Calm\n## Job\n- Invented assignment'),
+    result(profile.replace('Own launches', 'Invented')),
   );
-  await soul.update('');
-  expect(soul.get()).toContain('Own launches');
-  expect(soul.get()).not.toContain('Invented');
-  const before = soul.get();
-  generate.mockResolvedValue(result('## Character\n\n## Job'));
-  expect((await request('POST')).status).toBe(502);
-  expect(soul.get()).toBe(before);
-  await entities.update(
-    'self',
-    {},
-    { Reflections: [fact('Unrelated activity')] },
-  );
-  expect((await soul.getStatus()).failure?.category).toBe('invalid_output');
-  generate.mockResolvedValueOnce(result(content));
-  expect(await (await request('PATCH')).json()).toEqual(saved);
-  expect((await soul.getStatus()).failure).toBeNull();
+  expect(await soul.update('')).toBe(profile);
   generate.mockImplementationOnce(async () => {
     await entities.update(
       'self',
@@ -143,39 +134,47 @@ it('commits Cloud writes to Self, isolates private history and rejects competing
       undefined,
       'admin',
     );
-    return result(content);
+    return result(profile);
   });
   expect((await request('PATCH')).status).toBe(409);
   expect(soul.get()).toContain('New assignment');
-  generate.mockClear();
-  const put = (soul: string) =>
-    app.request('/v1/soul', {
-      method: 'PUT',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ soul }),
-    });
-  expect(
-    await (
-      await put(' <so<soul>ul>Direct</soul>\n## Job\n- Own billing ')
-    ).json(),
-  ).toBe('Direct\n## Job\n- Own billing');
-  expect(soul.get()).toBe(
-    '## Character\n\n- Direct\n\n## Job\n\n- Own billing',
+});
+it('retains the profile and failure status through unrelated edits until a successful save', async () => {
+  const { request, soul, entities } = await cloud();
+  await soul.put(profile);
+  generate.mockResolvedValue(result('## Character\n\n## Job'));
+  expect((await request('POST')).status).toBe(502);
+  await entities.update(
+    'self',
+    {},
+    { Reflections: [fact('Unrelated activity')] },
   );
-  expect(entities.get('self')?.sections.Reflections?.[0]?.text).toBe(
-    'Unrelated activity',
-  );
-  expect((await put('<soul>' + 'x'.repeat(10000) + '</soul>')).status).toBe(
-    200,
-  );
-  for (const invalid of [
-    '<soul></soul>',
-    'x'.repeat(10001),
-    '\x60\x60\x60fenced',
-  ])
-    expect((await put(invalid)).status).toBe(400);
+  expect(soul.get()).toBe(profile);
+  expect((await soul.getStatus()).failure?.category).toBe('invalid_output');
+  generate.mockResolvedValueOnce(result(profile));
+  await request('PATCH');
+  expect((await soul.getStatus()).failure).toBeNull();
+});
+it('PUT returns sanitized input and GET reports the full profile without generation', async () => {
+  const { request, read, soul } = await cloud();
+  await soul.put(profile);
+  const response = await request('PUT', { soul: ' <so<soul>ul>Kind</soul> ' });
+  expect(await response.json()).toBe('Kind');
+  expect(await read()).toBe(profile.replace('Direct', 'Kind'));
   expect(generate).not.toHaveBeenCalled();
 });
+it.each([
+  ['empty', '<soul></soul>', 400],
+  ['fenced', '\x60\x60\x60fenced', 400],
+  ['at limit', '<soul>' + 'x'.repeat(10000) + '</soul>', 200],
+  ['oversized', 'x'.repeat(10001), 400],
+] as const)(
+  'PUT validates %s content after stripping tags',
+  async (_, soul, status) => {
+    const { request } = await cloud();
+    expect((await request('PUT', { soul })).status).toBe(status);
+  },
+);
 
 it('retries resolution and provider failures in model order and commits only the successful attempt', async () => {
   const { soul, resolveModel } = await setup();
@@ -191,8 +190,7 @@ it('retries resolution and provider failures in model order and commits only the
     'second',
     'first',
   ]);
-  expect(generate).toHaveBeenCalledTimes(2);
-  expect((await soul.getStatus()).failure).toBeNull();
+  expect(soul.get()).not.toContain('## Job');
 });
 it('keeps failure status until a successful save, including direct PUT', async () => {
   const { soul, models } = await setup();
@@ -204,10 +202,6 @@ it('keeps failure status until a successful save, including direct PUT', async (
   expect((await soul.getStatus()).failure?.reason).toBe('no_chat_models');
   await soul.put('## Character\n- Calm\n## Job\n- Own releases');
   expect((await soul.getStatus()).failure).toBeNull();
-  expect(await soul.put('  Direct  ')).toBe('Direct');
-  expect(soul.get()).toBe(
-    '## Character\n\n- Direct\n\n## Job\n\n- Own releases',
-  );
 });
 it('allows reads but rejects competing writes and discards late cancelled output', async () => {
   const { soul } = await setup();

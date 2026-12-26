@@ -310,21 +310,15 @@ export function renderAlwaysContext(
       (a, b) =>
         Number(b.id === SELF_ENTITY_ID) - Number(a.id === SELF_ENTITY_ID),
     );
-  pins: for (const entity of pinned) {
+  for (const entity of pinned) {
     const names = Object.keys(entity.sections);
-    if (entity.id === SELF_ENTITY_ID) {
-      const priority = new Map([
-        ['Job', 0],
-        ['Character', 1],
-        ['General', 2],
-      ]);
-      names.sort((a, b) => (priority.get(a) ?? 3) - (priority.get(b) ?? 3));
-    }
-    for (const name of names) {
-      if (remaining <= 4) {
-        omitted = true;
-        break pins;
-      }
+    const ordered =
+      entity.id === SELF_ENTITY_ID
+        ? new Set(['Job', 'Character', 'General', ...names])
+        : names;
+    for (const name of ordered) {
+      if (!Object.hasOwn(entity.sections, name)) continue;
+      if (remaining <= 4) return [...blocks, notice].join('\n\n');
       const raw =
         name === 'General'
           ? entitySnapshot(entity)

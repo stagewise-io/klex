@@ -15,6 +15,7 @@ import {
   createSelf,
   parseGeneratedProfile,
   parseSelfSections,
+  stripSoulTags,
 } from '../memory/self';
 import {
   type EntityStore,
@@ -22,7 +23,6 @@ import {
   type MemoryEntity,
   SELF_ENTITY_ID,
 } from '../memory/writer/entities';
-import { stripSoulTags } from './document';
 import {
   type SoulFailure,
   soulFailureMessages,
@@ -110,8 +110,8 @@ class SoulModule implements Soul {
   }
 
   async getStatus(): Promise<{ failure: SoulFailure | null }> {
-    const state = await readSoulState(this.deps.soulDirectory);
-    const failure = state?.payload.failure;
+    const failure = (await readSoulState(this.deps.soulDirectory))?.payload
+      .failure;
     // A versioned failure refers to the retired SOUL.md, never to Self.
     if (failure?.soulVersion !== undefined) return { failure: null };
     return {
@@ -135,22 +135,7 @@ class SoulModule implements Soul {
         'The soul must contain 1–10,000 characters and must not be a fenced code block',
       );
     }
-    if (this.writing) {
-      throw new SoulError(
-        'operation_in_progress',
-        'A soul operation is already in progress',
-      );
-    }
-    this.writing = true;
-    try {
-      const sections = parseSelfSections(soul);
-      if (!sections.Character.length && !sections.Job.length)
-        throw new SoulError('invalid_soul', 'Provide Character or Job content');
-      await this.commit(sections, this.deps.entities.get(SELF_ENTITY_ID));
-      return soul;
-    } finally {
-      this.writing = false;
-    }
+    return this.write('put', soul);
   }
 
   /** Saves a validated soul exactly as a successful generation does. */
@@ -193,31 +178,15 @@ class SoulModule implements Soul {
       throw error;
     }
     this.deps.issues?.resolve(SOUL_ISSUE_SCOPE);
-    try {
-      await writeSoulFailure(this.deps.soulDirectory, null);
-    } catch (error) {
-      this.deps.logger.warn(
-        { error },
-        'Soul saved but failed to clear generation failure status',
-      );
-    }
+    await this.saveStatus(null);
     return report(saved)!;
   }
 
   private async write(
-    mode: 'create' | 'update',
-    instructions: string,
+    mode: 'create' | 'update' | 'put',
+    input: string,
     signal?: AbortSignal,
   ): Promise<string> {
-    const parsed = instructionsSchema.safeParse(instructions);
-    if (!parsed.success || (mode === 'create' && !parsed.data)) {
-      throw new SoulError(
-        'invalid_instructions',
-        mode === 'create'
-          ? 'Creation instructions must contain 1–10,000 characters'
-          : 'Update instructions must be a string of at most 10,000 characters; leave empty to optimize',
-      );
-    }
     if (this.writing) {
       throw new SoulError(
         'operation_in_progress',
@@ -229,6 +198,24 @@ class SoulModule implements Soul {
       signal?.throwIfAborted();
       const entities = this.deps.entities;
       const initial = entities.get(SELF_ENTITY_ID);
+      if (mode === 'put') {
+        const sections = parseSelfSections(input);
+        if (!sections.Character.length && !sections.Job.length)
+          throw new SoulError(
+            'invalid_soul',
+            'Provide Character or Job content',
+          );
+        await this.commit(sections, initial);
+        return input;
+      }
+      const parsed = instructionsSchema.safeParse(input);
+      if (!parsed.success || (mode === 'create' && !parsed.data))
+        throw new SoulError(
+          'invalid_instructions',
+          mode === 'create'
+            ? 'Creation instructions must contain 1–10,000 characters'
+            : 'Update instructions must be a string of at most 10,000 characters; leave empty to optimize',
+        );
       const previous = report(initial);
       if (mode === 'update' && previous === null) {
         throw new SoulError(
@@ -379,10 +366,7 @@ class SoulModule implements Soul {
         };
         // Never log prompts, responses, or provider errors containing either.
         this.deps.logger.warn(
-          {
-            attempt: attempt + 1,
-            ...failure,
-          },
+          { attempt: attempt + 1, ...failure },
           'Soul generation attempt failed',
         );
       } finally {
@@ -412,13 +396,14 @@ class SoulModule implements Soul {
         modelId: failure.modelId,
       },
     });
+    await this.saveStatus(failure);
+  }
+
+  private async saveStatus(failure: SoulFailure | null) {
     try {
       await writeSoulFailure(this.deps.soulDirectory, failure);
     } catch (error) {
-      this.deps.logger.warn(
-        { error },
-        'Failed to persist soul generation failure status',
-      );
+      this.deps.logger.warn({ error }, 'Failed to save soul generation status');
     }
   }
 }

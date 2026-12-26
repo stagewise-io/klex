@@ -269,4 +269,172 @@ describe('UpdateManager', () => {
     await manager.install();
     expect(runner).toHaveBeenCalledTimes(2);
   });
+
+  it('defers installs while the deferral reports a reason, then installs by itself', async () => {
+    let calling = true;
+    const runner = vi.fn(async () => undefined);
+    const restart = vi.fn();
+    const manager = new UpdateManager({
+      installation,
+      deferredInstallPollMs: 5,
+      fetchImplementation: fetchManifest('1.2.4'),
+      onRestartRequested: restart,
+      runInstaller: runner,
+      validateInstallation: async (version) => validatedInstallation(version),
+    });
+    manager.setInstallDeferral(() =>
+      calling ? 'A realtime call is active' : undefined,
+    );
+    await manager.check();
+    await manager.install({ automatic: true });
+    expect(runner).not.toHaveBeenCalled();
+    expect(manager.getState()).toEqual({
+      status: 'available',
+      version: '1.2.4',
+    });
+    expect(manager.installBlocker()).toEqual({
+      reason: 'deferred',
+      message: 'A realtime call is active',
+    });
+
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(runner).not.toHaveBeenCalled();
+    calling = false;
+    await vi.waitFor(() => expect(restart).toHaveBeenCalledOnce());
+    expect(runner).toHaveBeenCalledOnce();
+  });
+
+  it('drops a pending deferred install when stopped', async () => {
+    const runner = vi.fn(async () => undefined);
+    const manager = new UpdateManager({
+      installation,
+      deferredInstallPollMs: 5,
+      fetchImplementation: fetchManifest('1.2.4'),
+      onRestartRequested: vi.fn(),
+      runInstaller: runner,
+    });
+    let calling = true;
+    manager.setInstallDeferral(() => (calling ? 'call' : undefined));
+    await manager.check();
+    await manager.install({ automatic: true });
+    manager.stop();
+    calling = false;
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(runner).not.toHaveBeenCalled();
+  });
+
+  it('backs off after a full-disk failure instead of retrying every poll', async () => {
+    let now = 1_000_000;
+    const runner = vi
+      .fn()
+      .mockRejectedValueOnce(
+        new Error(
+          'Updater failed with exit code 1: klex: error: not enough free disk space to install klex 1.2.4',
+        ),
+      )
+      .mockRejectedValueOnce(
+        new Error('Updater failed with exit code 1: No space left on device'),
+      )
+      .mockResolvedValueOnce(undefined);
+    const restart = vi.fn();
+    const manager = new UpdateManager({
+      installation,
+      fetchImplementation: fetchManifest('1.2.4'),
+      now: () => now,
+      onRestartRequested: restart,
+      runInstaller: runner,
+      validateInstallation: async (version) => validatedInstallation(version),
+    });
+    await manager.check();
+    await manager.install({ automatic: true });
+    expect(runner).toHaveBeenCalledTimes(1);
+    expect(manager.installBlocker()).toMatchObject({
+      reason: 'disk-space',
+      retryAt: now + 30 * 60_000,
+    });
+
+    // Periodic checks keep re-offering the release; none reaches the installer.
+    now += 29 * 60_000;
+    await manager.check();
+    await manager.install({ automatic: true });
+    expect(runner).toHaveBeenCalledTimes(1);
+
+    now += 2 * 60_000;
+    await manager.check();
+    await manager.install({ automatic: true });
+    expect(runner).toHaveBeenCalledTimes(2);
+    expect(manager.installBlocker()).toMatchObject({
+      reason: 'disk-space',
+      retryAt: now + 60 * 60_000,
+    });
+
+    now += 61 * 60_000;
+    await manager.check();
+    await manager.install({ automatic: true });
+    expect(runner).toHaveBeenCalledTimes(3);
+    expect(restart).toHaveBeenCalledOnce();
+    expect(manager.installBlocker()).toBeUndefined();
+  });
+
+  it('caps the full-disk backoff', async () => {
+    let now = 0;
+    const runner = vi.fn(async () => {
+      throw new Error('ENOSPC: no space left on device, write');
+    });
+    const manager = new UpdateManager({
+      installation,
+      fetchImplementation: fetchManifest('1.2.4'),
+      now: () => now,
+      onRestartRequested: vi.fn(),
+      runInstaller: runner,
+    });
+    for (let attempt = 0; attempt < 6; attempt += 1) {
+      await manager.check();
+      await manager.install({ automatic: true });
+      now = manager.installBlocker()?.retryAt ?? now;
+    }
+    expect(runner).toHaveBeenCalledTimes(6);
+    await manager.check();
+    await manager.install({ automatic: true });
+    expect(manager.installBlocker()?.retryAt).toBe(now + 6 * 60 * 60_000);
+  });
+
+  it('does not back off for other installer failures', async () => {
+    const runner = vi.fn(async () => {
+      throw new Error('checksum mismatch');
+    });
+    const manager = new UpdateManager({
+      installation,
+      fetchImplementation: fetchManifest('1.2.4'),
+      onRestartRequested: vi.fn(),
+      runInstaller: runner,
+    });
+    await manager.check();
+    await manager.install();
+    expect(manager.installBlocker()).toBeUndefined();
+    await manager.install();
+    expect(runner).toHaveBeenCalledTimes(2);
+  });
+
+  it('lets an explicit install bypass the deferral and the full-disk backoff', async () => {
+    const runner = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('No space left on device'))
+      .mockResolvedValueOnce(undefined);
+    const restart = vi.fn();
+    const manager = new UpdateManager({
+      installation,
+      fetchImplementation: fetchManifest('1.2.4'),
+      onRestartRequested: restart,
+      runInstaller: runner,
+      validateInstallation: async (version) => validatedInstallation(version),
+    });
+    manager.setInstallDeferral(() => 'A realtime call is active');
+    await manager.check();
+    await manager.install();
+    expect(manager.installBlocker()).toMatchObject({ reason: 'disk-space' });
+    await manager.install();
+    expect(runner).toHaveBeenCalledTimes(2);
+    expect(restart).toHaveBeenCalledOnce();
+  });
 });

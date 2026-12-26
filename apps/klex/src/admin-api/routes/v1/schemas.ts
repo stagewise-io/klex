@@ -384,6 +384,27 @@ const mcpServerInfoSchema = z
       .optional(),
     supportsRealtimeMedia: z.boolean(),
     supportsResourceSubscription: z.boolean(),
+    skills: z
+      .object({
+        trust: z.enum(['trusted', 'external', 'off']),
+        supported: z.boolean(),
+        skills: z.array(z.string()),
+        dropped: z.array(
+          z.object({
+            uri: z.string().optional(),
+            name: z.string().optional(),
+            reason: z.string(),
+          }),
+        ),
+        truncated: z.array(z.string()),
+        lastError: z.string().optional(),
+        refreshedAt: z.string().datetime().optional(),
+      })
+      .optional()
+      .openapi({
+        description:
+          'MCP Skills extension state. `dropped` lists skills refused by validation or caps.',
+      }),
     transport: z.enum(['stdio', 'http']),
     url: z.url().optional(),
     headerNames: z.array(z.string()),
@@ -419,6 +440,13 @@ const eventWatchConfigSchema = z
   })
   .strict();
 
+const mcpSkillsTrustSchema = z
+  .enum(['trusted', 'external', 'off'])
+  .openapi('McpSkillsTrust', {
+    description:
+      "Who vouches for the server's MCP skills: `trusted` renders them as bot-sourced data, `external` as external data, `off` (the default) ignores them. The Klex Cloud server is always trusted.",
+  });
+
 const createMcpServerBodySchema = z
   .union([
     z
@@ -430,6 +458,7 @@ const createMcpServerBodySchema = z
         env: z.record(z.string(), z.string()).optional(),
         versionNegotiation: mcpVersionNegotiationSchema.optional(),
         events: z.array(eventWatchConfigSchema).max(32).optional(),
+        skills: mcpSkillsTrustSchema.optional(),
       })
       .strict(),
     z
@@ -440,6 +469,7 @@ const createMcpServerBodySchema = z
         headers: z.record(z.string(), z.string()).optional(),
         versionNegotiation: mcpVersionNegotiationSchema.optional(),
         events: z.array(eventWatchConfigSchema).max(32).optional(),
+        skills: mcpSkillsTrustSchema.optional(),
       })
       .strict(),
   ])
@@ -455,6 +485,7 @@ const updateMcpServerBodySchema = z
         env: z.record(z.string(), z.string()).optional(),
         versionNegotiation: mcpVersionNegotiationSchema.optional(),
         events: z.array(eventWatchConfigSchema).max(32).optional(),
+        skills: mcpSkillsTrustSchema.optional(),
       })
       .strict(),
     z
@@ -467,6 +498,7 @@ const updateMcpServerBodySchema = z
           .optional(),
         versionNegotiation: mcpVersionNegotiationSchema.optional(),
         events: z.array(eventWatchConfigSchema).max(32).optional(),
+        skills: mcpSkillsTrustSchema.optional(),
       })
       .strict(),
   ])
@@ -1771,3 +1803,7 @@ export {
   usageResponseSchema,
   usageSplitBySchema,
 };
+
+export const aiDisclosureSettingsSchema = z
+  .object({ aiDisclosure: z.boolean() })
+  .openapi('AiDisclosureSettings');

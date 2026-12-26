@@ -178,7 +178,7 @@ describe('registered memory writer state', () => {
     expect(JSON.parse(await readFile(file, 'utf8'))._klex).toMatchObject({
       schemaVersion: 1,
       compatibilityVersion: 8,
-      minimumKlexVersion: '0.51.0',
+      minimumKlexVersion: '0.54.0',
     });
   });
   it.each([1, 2, 3, 4, 5, 6, 7])(
@@ -228,14 +228,14 @@ describe('registered memory writer state', () => {
       expect(upgraded.cursor).toBe('history:cursor');
       expect(upgraded._klex).toMatchObject({
         compatibilityVersion: 8,
-        minimumKlexVersion: '0.51.0',
+        minimumKlexVersion: '0.54.0',
       });
       const before = await readFile(file, 'utf8');
       await startup(root);
       expect(await readFile(file, 'utf8')).toBe(before);
       // Released older readers refuse compatibility 6 before touching any file.
       for (const [old, klexVersion, minimumKlexVersion] of [
-        [7, '0.50.0', '0.42.0'],
+        [7, '0.53.1', '0.42.0'],
         [2, '0.38.0', '0.37.1'],
         [3, '0.38.1', '0.38.1'],
         [4, '0.38.1', '0.38.1'],
@@ -362,7 +362,7 @@ describe('registered memory writer state', () => {
       expect(bytes).toContain('FormatVersion: 9');
       expect(JSON.parse(await readFile(file, 'utf8'))._klex).toMatchObject({
         compatibilityVersion: 8,
-        minimumKlexVersion: '0.51.0',
+        minimumKlexVersion: '0.54.0',
       });
       const oldReader = createLocalData({
         logging,

@@ -19,6 +19,8 @@ export type RealtimeModelEvent =
       readonly eventId: string;
       readonly text: string;
       readonly interrupted?: boolean;
+      /** A provider delta that carries its own spacing and may split words. */
+      readonly delta?: boolean;
     }
   | {
       readonly type: 'tool-call';
@@ -82,5 +84,10 @@ export interface RealtimeModelSessionFactory {
     sessionId: string;
     signal: AbortSignal;
     context?: PreparedInferenceContext;
+    /**
+     * True when the call can carry video. Providers that bill for negotiated
+     * video only offer it then.
+     */
+    video?: boolean;
   }): Promise<RealtimeModelSession>;
 }

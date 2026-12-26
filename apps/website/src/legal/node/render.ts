@@ -36,7 +36,7 @@ function article(revision: SourceRevision, previous?: SourceRevision): string {
 <header class="legal-document-header"><h1>${escapeHtml(revision.title)}</h1>
 <p class="legal-metadata">Effective <time datetime="${revision.effectiveDate}">${revision.effectiveDate}</time></p>
 </header>
-${changes(revision, previous)}<div class="legal-prose">${renderMarkdown(revision.body)}</div>
+${changes(revision, previous)}<div class="legal-prose">${renderMarkdown(revision.body, revision.policy === 'privacy')}</div>
 </article>`;
 }
 

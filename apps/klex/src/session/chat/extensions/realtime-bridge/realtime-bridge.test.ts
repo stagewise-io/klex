@@ -45,6 +45,8 @@ describe('default-session realtime bridge extension', () => {
     });
     await expect(call.closed).resolves.toBe('agent-ended-call');
     expect(interaction.requests()[0]?.state).toBe('accepted');
+    expect(interaction.activeCallId).toBeUndefined();
+    call.detach();
     interaction.attach('later');
     expect(await end({ callId: 'call' })).toEqual({ status: 'detached' });
     expect(interaction.activeCallId).toBe('later');

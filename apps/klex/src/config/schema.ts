@@ -571,6 +571,45 @@ const mcpEventSubscriptionSchema = z
 
 type McpEventSubscription = z.infer<typeof mcpEventSubscriptionSchema>;
 
+/**
+ * Who vouches for a server's MCP skills (SEP-2640). `trusted` renders them as
+ * bot-sourced data, `external` as external data, `off` ignores them. Absent
+ * means `off`. The Klex Cloud server is always `trusted`.
+ */
+const mcpSkillsTrustSchema = z.enum(['trusted', 'external', 'off']);
+
+type McpSkillsTrust = z.infer<typeof mcpSkillsTrustSchema>;
+
+/** Caps that keep a misbehaving server from bloating the harness or context. */
+const mcpSkillLimitsSchema = z
+  .object({
+    /** Skills kept per trusted server; trusted servers skip the external caps. */
+    trustedPerServer: z.number().int().nonnegative().max(10_000).default(100),
+    externalPerServer: z.number().int().nonnegative().max(10_000).default(10),
+    /** Across all external servers, filled in server config order, then name. */
+    externalTotal: z.number().int().nonnegative().max(10_000).default(25),
+    nameLength: z.number().int().positive().max(64).default(64),
+    /** Longer descriptions are truncated, not dropped. */
+    descriptionLength: z.number().int().positive().max(8_192).default(1_024),
+    /** `SKILL.md` bytes per load. */
+    bodyBytes: z
+      .number()
+      .int()
+      .positive()
+      .max(16 * 1024 * 1024)
+      .default(64 * 1024),
+    /** Bytes of all files of one skill, by its manifest. */
+    skillBytes: z
+      .number()
+      .int()
+      .positive()
+      .max(16 * 1024 * 1024)
+      .default(1024 * 1024),
+  })
+  .strict();
+
+type McpSkillLimits = z.infer<typeof mcpSkillLimitsSchema>;
+
 const stdioServerConfigSchema = z
   .object({
     type: z.literal('stdio').optional(),
@@ -579,6 +618,7 @@ const stdioServerConfigSchema = z
     env: z.record(z.string(), z.string()).optional(),
     versionNegotiation: mcpVersionNegotiationSchema.optional(),
     events: z.array(mcpEventSubscriptionSchema).optional(),
+    skills: mcpSkillsTrustSchema.optional(),
   })
   .strict();
 
@@ -592,6 +632,7 @@ const httpServerConfigSchema = z
     headers: z.record(z.string(), z.string()).optional(),
     versionNegotiation: mcpVersionNegotiationSchema.optional(),
     events: z.array(mcpEventSubscriptionSchema).optional(),
+    skills: mcpSkillsTrustSchema.optional(),
   })
   .strict();
 
@@ -736,11 +777,13 @@ const effortConfigSchema = z
     'Effort floor must not exceed ceiling',
   );
 
-/** Live application config, persisted schema version 16. */
+/** Live application config, persisted schema version 19. */
 const klexConfigSchema = z.object({
   allowAutonomousMcpServers: z.boolean().default(true),
   /** Keeps platform-admin diagnostics reads off; Klex Cloud cannot override it. */
   disableDiagnosticsAccess: z.boolean().default(false),
+  /** Enables AI disclosure for external content and direct identity questions. */
+  aiDisclosure: z.boolean().default(false),
   configVersion: z.literal(2).default(2),
   officialName: z
     .string()
@@ -753,6 +796,8 @@ const klexConfigSchema = z.object({
     .default({}),
   modelSelection: modelSelectionSchema.prefault({}),
   mcpServers: z.record(z.string(), mcpServerConfigSchema).default({}),
+  /** Absent means the defaults; see {@link resolveMcpSkillLimits}. */
+  mcpSkillLimits: mcpSkillLimitsSchema.optional(),
   timezone: timezoneSchema.default('UTC'),
   // `.prefault` (not `.default`) so nested defaults are applied.
   extensions: extensionsConfigSchema.prefault({}),
@@ -769,6 +814,12 @@ function parseKlexConfig(input: unknown): KlexConfig {
   return klexConfigSchema.parse(input);
 }
 
+function resolveMcpSkillLimits(
+  limits: Partial<McpSkillLimits> | undefined,
+): McpSkillLimits {
+  return mcpSkillLimitsSchema.parse(limits ?? {});
+}
+
 export type {
   EpisodeRotationConfig,
   HttpServerConfig,
@@ -778,6 +829,8 @@ export type {
   KlexConfig,
   McpEventSubscription,
   McpServerConfig,
+  McpSkillLimits,
+  McpSkillsTrust,
   McpVersionNegotiation,
   ModelCapabilities,
   ModelDefinition,
@@ -802,6 +855,8 @@ export {
   KLEX_CLOUD_PROTOCOLS,
   klexConfigSchema,
   mcpServerConfigSchema,
+  mcpSkillLimitsSchema,
+  mcpSkillsTrustSchema,
   modelCapabilitiesSchema,
   modelIdSchema,
   modelKindSchema,
@@ -814,6 +869,7 @@ export {
   providerInstanceIdSchema,
   providerSettingKeysForAuthMode,
   providerTypeSchema,
+  resolveMcpSkillLimits,
   stsModelSelectionEntrySchema,
   timezoneSchema,
 };

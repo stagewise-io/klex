@@ -57,6 +57,37 @@ describe('geminiLiveThinking', () => {
     });
   });
 
+  it('keeps the gemini-live-1 fast default and reasons in the background above MINIMAL', () => {
+    expect(geminiLiveThinking('gemini-live-1', undefined)).toEqual({
+      backgroundReasoning: false,
+    });
+    expect(geminiLiveThinking('models/gemini-live-1', 'minimal')).toEqual({
+      thinkingLevel: 'MINIMAL',
+      backgroundReasoning: false,
+    });
+    expect(geminiLiveThinking('google/gemini-live-1', 'low')).toEqual({
+      thinkingLevel: 'LOW',
+      backgroundReasoning: true,
+    });
+  });
+
+  it('gives Gemini Live Duplex 1 its medium default and rejects minimal', () => {
+    expect(geminiLiveThinking('gemini-live-duplex-1', undefined)).toEqual({
+      thinkingLevel: 'MEDIUM',
+      backgroundReasoning: true,
+    });
+    expect(geminiLiveThinking('gemini-live-duplex-1', 'low')).toEqual({
+      thinkingLevel: 'LOW',
+      backgroundReasoning: true,
+    });
+    expect(geminiLiveThinking('gemini-live-duplex-1', 'minimal')).toEqual({
+      thinkingLevel: 'MEDIUM',
+      backgroundReasoning: true,
+      adjustment:
+        "gemini-live-duplex-1 does not accept thinkingLevel 'minimal'; using 'medium'",
+    });
+  });
+
   it('sends a configured level to Flash Live without async tools', () => {
     expect(geminiLiveThinking('gemini-3.1-flash-live-preview', 'high')).toEqual(
       { thinkingLevel: 'HIGH', backgroundReasoning: false },

@@ -172,12 +172,14 @@ describe('ChatSession mid-turn input', () => {
     extensionFactories: ExtensionFactory[] = [],
     mcp: Mcp | null = null,
     identity = 'Test identity',
+    aiDisclosure = false,
   ) {
     const session = createChatSession({
       logging: { child: () => logger } as unknown as RootLogger,
       config: {
         get: () => ({
           officialName: '  Knuth  ',
+          aiDisclosure,
           modelSelection: { chat: ['test:model'], compaction: [] },
         }),
       } as unknown as Config,
@@ -361,6 +363,50 @@ describe('ChatSession mid-turn input', () => {
       createTurn.mockReset();
     }
   });
+
+  it.each([true, false])(
+    'applies voice AI disclosure only when enabled: %s',
+    async (aiDisclosure) => {
+      const { session } = createWatermarkSession(
+        undefined,
+        [],
+        null,
+        'Test identity',
+        aiDisclosure,
+      );
+      vi.spyOn(
+        session as unknown as {
+          generateTextForExtension(args: GenerateTextArgs): Promise<unknown>;
+        },
+        'generateTextForExtension',
+      ).mockResolvedValue({
+        success: true,
+        output: { briefing: 'Current situation', startupUserGreeting: 'Hi' },
+        usage: {},
+      });
+      await session.start();
+      try {
+        const { context } = await session.prepareRealtimeContext(
+          leaseRequest(),
+        );
+        if (aiDisclosure) {
+          expect(context.instructions).toContain(
+            'Test identity\n\n## AI disclosure',
+          );
+          expect(context.instructions).toContain(
+            'Knuth, an AI-powered Klex Bot',
+          );
+          expect(context.instructions).toContain('Do not proactively announce');
+        } else {
+          expect(context.instructions).not.toContain('## AI disclosure');
+        }
+        expect(context.instructions).not.toContain('Created with Klex Bots');
+      } finally {
+        await session.close();
+        createTurn.mockReset();
+      }
+    },
+  );
 
   it('bounds voice history and excludes reasoning and raw tool payloads', async () => {
     const { session } = createWatermarkSession(undefined, []);

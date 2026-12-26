@@ -80,7 +80,7 @@ export function parseGeneratedProfile(content: string) {
   }
 }
 
-function parseSelfSections(content: string) {
+export function parseSelfSections(content: string) {
   const parts = { Character: [] as string[], Job: [] as string[] };
   let current = parts.Character;
   for (const line of content.split(/\r?\n/)) {

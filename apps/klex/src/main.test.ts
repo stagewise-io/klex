@@ -48,6 +48,7 @@ const mocks = vi.hoisted(() => {
       markNotReady: vi.fn(),
     },
     logger,
+    createLogger: vi.fn(() => logger),
     selectedDirectory: 'agents/selected agent',
     createMemoryWriterExt:
       vi.fn<(options: { legacyLearningDirectory: string }) => void>(),
@@ -69,7 +70,7 @@ const mocks = vi.hoisted(() => {
 });
 
 vi.mock('@stagewise/logger', () => ({
-  createLogger: () => mocks.logger,
+  createLogger: mocks.createLogger,
   attachDiagnosticLogTransport: () => () => undefined,
 }));
 vi.mock('@/admin-api', () => ({
@@ -148,6 +149,7 @@ vi.mock('@/self-update', () => ({
       return { status: 'up-to-date' };
     }
     stop() {}
+    setInstallDeferral() {}
     async cancelInstall() {}
   },
 }));
@@ -433,6 +435,17 @@ describe('managed-update agent continuity', () => {
       expect(mocks.logger.fatal).not.toHaveBeenCalled();
     },
   );
+
+  it('turns off source map lookups before creating the logger', async () => {
+    vi.stubEnv('TSLOG_SOURCE_MAPS', undefined);
+    let setting: string | undefined;
+    mocks.createLogger.mockImplementationOnce(() => {
+      setting = process.env.TSLOG_SOURCE_MAPS;
+      return mocks.logger;
+    });
+    await launch();
+    expect(setting).toBe('off');
+  });
 
   it('checks for updates before config loading and survives a config startup failure', async () => {
     const failure = new Error('Existing configuration cannot be loaded');

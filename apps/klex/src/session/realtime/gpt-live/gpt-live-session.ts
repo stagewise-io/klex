@@ -6,6 +6,7 @@ import WebSocket, { type ClientOptions, type RawData } from 'ws';
 import type { ModuleLogger, RootLogger } from '@stagewise/logger';
 
 import {
+  openAILiveSessionsUrl,
   openAILiveWebSocketUrl,
   type ResolvedOpenAILiveConfig,
 } from '@/config';
@@ -30,9 +31,11 @@ import { headText } from '@/shared-utilities/text';
 import { monitorRealtimeAudio } from '../audio-telemetry';
 import { DELEGATION_TOOL } from '../delegation';
 import type {
+  EncodedImageFrame,
   RealtimeModelEvent,
   RealtimeModelSession,
   RealtimeModelSessionFactory,
+  RealtimeVideoInput,
 } from '../model-session';
 import { createGPTLiveProtocolState } from './gpt-live';
 import {
@@ -41,6 +44,12 @@ import {
   truncateToTokenBudget,
 } from './session-config';
 import { createGPTLiveTranscriptGrouper } from './transcript-groups';
+import {
+  GPT_LIVE_MEDIA_UNREACHABLE_CLOSE_CODE,
+  type GPTLiveMediaChannel,
+  GPTLiveWebRTCConnection,
+  type GPTLiveWebRTCOptions,
+} from './webrtc-connection';
 import {
   GPT_LIVE_MAX_AUDIO_DELTA_BYTES,
   type GPTLiveServerEvent,
@@ -62,11 +71,17 @@ export interface GPTLiveWebSocket {
   send(data: string): void;
   close(): void;
   terminate(): void;
+  /** Present when audio, and video if negotiated, travel on RTP tracks. */
+  readonly media?: GPTLiveMediaChannel;
 }
 
 export type GPTLiveWebSocketConnector = (
   url: string,
   options: ClientOptions,
+) => GPTLiveWebSocket;
+
+export type GPTLiveWebRTCConnector = (
+  options: GPTLiveWebRTCOptions,
 ) => GPTLiveWebSocket;
 
 interface Deferred<T> {
@@ -82,6 +97,9 @@ const INPUT_SAMPLE_RATE_HZ = 48_000;
 const OUTPUT_FRAME_BYTES = 480 * 2;
 const OUTPUT_FRAME_DURATION_MS = 20;
 const STARTUP_TIMEOUT_MS = 10_000;
+// WebRTC startup adds ICE gathering, the offer POST and up to 5 s for media to
+// connect, which must expire before the session's own startup deadline.
+const WEBRTC_STARTUP_TIMEOUT_MS = 15_000;
 const CLOSE_TIMEOUT_MS = 2_000;
 const FINALIZATION_TIMEOUT_MS = 2_000;
 const EVENT_DRAIN_TIMEOUT_MS = 2_000;
@@ -115,6 +133,10 @@ const MAX_PENDING_OUTPUT_BYTES = 480_000;
 // for provider-side framing.
 const MAX_THINKING_TOKENS = 450;
 const DEFAULT_VOICE = 'marin';
+// The composite vision lane samples at most once a second and only on change.
+const VIDEO_MAX_FPS = 1;
+// A replacement connection only gets the last frame back if it is this fresh.
+const VIDEO_RESEND_MAX_AGE_MS = 30_000;
 // Klex Cloud gateway closes that a replacement session cannot fix: invalid
 // request, out of credits, policy rejection and no upstream target. Drains
 // (1001) and upstream drops (4502) stay recoverable.
@@ -199,6 +221,11 @@ class GPTLiveSession implements RealtimeModelSession {
   private finalUsageConfirmed = false;
   private readySettled = false;
   private closeTimer: ReturnType<typeof setTimeout> | undefined;
+  private videoNote: string | undefined;
+  private latestVideo:
+    | { frame: EncodedImageFrame; receivedAt: number }
+    | undefined;
+  private videoNotes = 0;
 
   readonly audioInputs = {
     attach: (source: AudioSource) => this.attachSource(source),
@@ -206,6 +233,7 @@ class GPTLiveSession implements RealtimeModelSession {
   readonly audioOutput = this.outputPlayout.audioOutput;
   readonly events = this.eventQueue;
   readonly closed = this.closure.promise;
+  readonly videoInput: RealtimeVideoInput | undefined;
 
   constructor(
     private socket: GPTLiveWebSocket,
@@ -215,7 +243,19 @@ class GPTLiveSession implements RealtimeModelSession {
     private readonly startupTimeoutMs: number,
     private readonly logger: ModuleLogger,
     private readonly span: Span,
+    video = false,
   ) {
+    this.videoInput = video
+      ? {
+          maxFps: VIDEO_MAX_FPS,
+          write: async (frame) => this.writeVideo(frame),
+          clear: () => {
+            this.latestVideo = undefined;
+            this.videoNote = undefined;
+          },
+          describe: async (text) => this.describeVideo(text),
+        }
+      : undefined;
     this.bindSocket(socket);
     signal.addEventListener('abort', this.handleAbort, { once: true });
     this.startupTimer = this.readinessTimer('setup');
@@ -225,6 +265,8 @@ class GPTLiveSession implements RealtimeModelSession {
       provider: 'gpt-live',
       mixer: this.inputMixer,
       playout: this.outputPlayout,
+      logger: this.logger,
+      span: this.span,
       until: this.closed,
     });
     if (signal.aborted) this.handleAbort();
@@ -369,6 +411,7 @@ class GPTLiveSession implements RealtimeModelSession {
     socket.on('unexpected-response', (request, response) =>
       ifCurrent(() => this.handleUnexpectedResponse(socket, request, response)),
     );
+    socket.media?.onAudio((pcm) => ifCurrent(() => this.handleMediaAudio(pcm)));
   }
 
   private readonly handleOpen = (): void => {
@@ -658,11 +701,17 @@ class GPTLiveSession implements RealtimeModelSession {
       'websocket.close_code': code ?? 0,
       'websocket.close_reason': closeReason,
     });
-    if (code !== undefined && TERMINAL_CLOSE_CODES.has(code)) {
+    const failure = this.socket.media?.failure;
+    if (
+      code !== undefined &&
+      (TERMINAL_CLOSE_CODES.has(code) ||
+        code === GPT_LIVE_MEDIA_UNREACHABLE_CLOSE_CODE)
+    ) {
       this.fail(
-        new Error(
-          `GPT-Live session closed by the server: ${closeReason || 'no reason'} (${code})`,
-        ),
+        failure ??
+          new Error(
+            `GPT-Live session closed by the server: ${closeReason || 'no reason'} (${code})`,
+          ),
       );
       return;
     }
@@ -707,13 +756,14 @@ class GPTLiveSession implements RealtimeModelSession {
       }
     }
     this.fail(
-      new Error(
-        hasAmbiguousWork
-          ? 'GPT-Live socket closed during delegated work'
-          : this.recoverySafe
-            ? 'GPT-Live socket closed without session.closed'
-            : 'GPT-Live recovery replay limit exceeded',
-      ),
+      failure ??
+        new Error(
+          hasAmbiguousWork
+            ? 'GPT-Live socket closed during delegated work'
+            : this.recoverySafe
+              ? 'GPT-Live socket closed without session.closed'
+              : 'GPT-Live recovery replay limit exceeded',
+        ),
     );
   };
 
@@ -739,6 +789,13 @@ class GPTLiveSession implements RealtimeModelSession {
         throw new Error('GPT-Live input requires 48 kHz mono PCM16');
       if (frame.data.byteLength === 0 || frame.data.byteLength % 2 !== 0)
         throw new Error('GPT-Live input requires complete PCM16 samples');
+      const media = this.socket.media;
+      if (media) {
+        if (!this.socketReady) continue;
+        this.recoverySafe = false;
+        media.sendAudio(frame.data);
+        continue;
+      }
       const audio = this.inputResampler.process(frame.data);
       if (!this.socketReady) continue;
       this.recoverySafe = false;
@@ -775,6 +832,67 @@ class GPTLiveSession implements RealtimeModelSession {
       .finally(() => {
         this.pendingOutputBytes -= chunk.byteLength;
       });
+  }
+
+  /** Decoded RTP audio is already 48 kHz, so it skips the resampler. */
+  private handleMediaAudio(pcm: Uint8Array): void {
+    if (this.settled || pcm.byteLength === 0 || pcm.byteLength % 2 !== 0)
+      return;
+    if (this.pendingOutputBytes + pcm.byteLength > MAX_PENDING_OUTPUT_BYTES) {
+      this.fail(new Error('GPT-Live pending output audio limit exceeded'));
+      return;
+    }
+    this.recoverySafe = false;
+    this.pendingOutputBytes += pcm.byteLength;
+    const generation = this.connectionGeneration;
+    this.outputWork = this.outputWork
+      .then(async () => {
+        if (generation !== this.connectionGeneration) return;
+        const frame: AudioFrame = {
+          encoding: 'pcm-s16le',
+          sampleRateHz: INPUT_SAMPLE_RATE_HZ,
+          channels: 1,
+          sequence: this.sequence++,
+          timestampUs: this.timestampUs,
+          data: pcm,
+        };
+        this.timestampUs += Math.round(
+          (pcm.byteLength / 2 / INPUT_SAMPLE_RATE_HZ) * 1_000_000,
+        );
+        await this.outputPlayout.write(frame);
+      })
+      .catch((error: unknown) => this.fail(error))
+      .finally(() => {
+        this.pendingOutputBytes -= pcm.byteLength;
+      });
+  }
+
+  private writeVideo(frame: EncodedImageFrame): void {
+    if (this.settled) return;
+    if (frame.mimeType !== 'image/jpeg' || frame.data.byteLength === 0)
+      throw new Error('GPT-Live video input requires non-empty JPEG');
+    this.latestVideo = { frame, receivedAt: Date.now() };
+    if (this.socketReady) this.socket.media?.sendVideo(frame);
+  }
+
+  /** Source notes go in as silent thinking so they never prompt speech. */
+  private describeVideo(text: string): void {
+    const content = truncateToTokenBudget(text.trim(), MAX_THINKING_TOKENS);
+    if (!content || this.settled) return;
+    this.videoNote = content;
+    if (this.socketReady) this.sendVideoNote();
+  }
+
+  private sendVideoNote(): void {
+    const content = this.videoNote;
+    if (!content || !this.acceptingUpdates) return;
+    this.recoverySafe = false;
+    this.send({
+      type: 'session.thinking.append',
+      event_id: `video-note:${this.videoNotes++}`,
+      delegation_id: null,
+      content,
+    });
   }
 
   private async emitOutputAudio(
@@ -816,6 +934,10 @@ class GPTLiveSession implements RealtimeModelSession {
   private markReady(): void {
     this.socketReady = true;
     clearTimeout(this.startupTimer);
+    const latest = this.latestVideo;
+    if (latest && Date.now() - latest.receivedAt <= VIDEO_RESEND_MAX_AGE_MS)
+      this.socket.media?.sendVideo(latest.frame);
+    this.sendVideoNote();
     if (this.reconnectReady !== undefined) {
       this.replayUpdates();
       this.reconnectReady.resolve();
@@ -963,6 +1085,8 @@ class GPTLiveSessionFactory implements RealtimeModelSessionFactory {
   constructor(
     private readonly config: ResolvedOpenAILiveConfig,
     private readonly connect: GPTLiveWebSocketConnector,
+    private readonly connectWebRTC: GPTLiveWebRTCConnector,
+    private readonly videoCapable: boolean,
     private readonly startupTimeoutMs: number,
     private readonly frontendInstructions: string,
     private readonly voice: string,
@@ -974,13 +1098,49 @@ class GPTLiveSessionFactory implements RealtimeModelSessionFactory {
     sessionId: string;
     signal: AbortSignal;
     context?: PreparedInferenceContext;
+    video?: boolean;
   }): Promise<RealtimeModelSession> {
-    const endpoint = new URL(openAILiveWebSocketUrl(this.config.baseUrl));
+    // Negotiating video bills the whole session at the video rate, so the
+    // WebRTC path is used only when the call can carry video.
+    if (!this.videoCapable || options.video !== true)
+      return this.createSession(options, false);
+    let lastConnection: GPTLiveWebSocket | undefined;
+    try {
+      return await this.createSession(options, true, (connection) => {
+        lastConnection = connection;
+      });
+    } catch (error) {
+      if (options.signal.aborted || !lastConnection?.media?.unreachable)
+        throw error;
+      this.logger.warn(
+        { error, namespace: options.namespace, sessionId: options.sessionId },
+        'GPT-Live media unreachable; continuing audio-only over WebSocket',
+      );
+      return this.createSession(options, false);
+    }
+  }
+
+  private async createSession(
+    options: {
+      namespace: string;
+      sessionId: string;
+      signal: AbortSignal;
+      context?: PreparedInferenceContext;
+    },
+    video: boolean,
+    onConnection?: (connection: GPTLiveWebSocket) => void,
+  ): Promise<RealtimeModelSession> {
+    const endpoint = new URL(
+      video
+        ? openAILiveSessionsUrl(this.config.baseUrl)
+        : openAILiveWebSocketUrl(this.config.baseUrl),
+    );
     const span = tracer.startSpan('gpt_live.session', {
       attributes: {
         'gpt_live.external_media_session_id': options.sessionId,
         'gpt_live.namespace': options.namespace,
         'gpt_live.model': this.config.modelId,
+        'gpt_live.transport': video ? 'webrtc' : 'websocket',
         'server.address': endpoint.hostname,
         'server.port': endpoint.port,
         'url.path': endpoint.pathname,
@@ -995,22 +1155,37 @@ class GPTLiveSessionFactory implements RealtimeModelSessionFactory {
         modelId: this.config.modelId,
         frontendInstructions: this.frontendInstructions,
         voice: this.voice,
+        speechEagerness: this.config.speechEagerness,
       });
-      const reconnect = () =>
-        this.connect(endpoint.toString(), {
-          headers: {
-            Authorization: `Bearer ${this.config.apiKey}`,
-          },
-        });
+      const reconnect = video
+        ? () => {
+            const connection = this.connectWebRTC({
+              url: endpoint.toString(),
+              apiKey: this.config.apiKey,
+              video: true,
+              logger: this.logger,
+            });
+            onConnection?.(connection);
+            return connection;
+          }
+        : () =>
+            this.connect(endpoint.toString(), {
+              headers: {
+                Authorization: `Bearer ${this.config.apiKey}`,
+              },
+            });
       const socket = reconnect();
       const session = new GPTLiveSession(
         socket,
         reconnect,
         prepared.session,
         options.signal,
-        this.startupTimeoutMs,
+        video
+          ? Math.max(this.startupTimeoutMs, WEBRTC_STARTUP_TIMEOUT_MS)
+          : this.startupTimeoutMs,
         this.logger,
         span,
+        video,
       );
       spanTransferred = true;
       await session.waitUntilReady();
@@ -1033,6 +1208,12 @@ export function createGPTLiveProcessorFactory(options: {
   logging: RootLogger;
   config: ResolvedOpenAILiveConfig;
   connect?: GPTLiveWebSocketConnector;
+  connectWebRTC?: GPTLiveWebRTCConnector;
+  /**
+   * True when the model accepts video. Sessions then use WebRTC whenever
+   * the call can carry video, unless `config.video` is false.
+   */
+  video?: boolean;
   startupTimeoutMs?: number;
   frontendInstructions?: string;
   voice?: string;
@@ -1041,6 +1222,9 @@ export function createGPTLiveProcessorFactory(options: {
     options.config,
     options.connect ??
       ((url, socketOptions) => new WebSocket(url, socketOptions)),
+    options.connectWebRTC ??
+      ((webRTCOptions) => new GPTLiveWebRTCConnection(webRTCOptions)),
+    options.video === true && options.config.video !== false,
     options.startupTimeoutMs ?? STARTUP_TIMEOUT_MS,
     options.frontendInstructions ?? DEFAULT_FRONTEND_INSTRUCTIONS,
     options.voice ?? options.config.voiceId ?? DEFAULT_VOICE,

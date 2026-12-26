@@ -9,12 +9,18 @@ import type { Mcp } from '@/mcp';
 import type { ExtendedUIMessage } from '@/session/chat/message-types';
 import type { SessionInboxEvent } from '@/session/inbox';
 import {
+  guardRecording,
   type Interaction,
   type InteractionLease,
   type InteractionLeaseRequest,
   type RealtimeConversationAttachment,
   toCanonicalMessage,
 } from '@/session/interaction';
+import {
+  isTranscriptEvent,
+  type RealtimeTranscriptLine,
+  toTranscriptLine,
+} from '@/session/interaction/realtime-transcript';
 import {
   type AgentSession,
   DEFAULT_SESSION_ID,
@@ -90,14 +96,20 @@ class SessionHostModule implements SessionHost {
   private _session: AgentSession | null = null;
   private started = false;
   private draining = false;
-  private realtimeAttachment: RealtimeConversationAttachment | undefined;
+  private realtimeAttachment:
+    | (RealtimeConversationAttachment & { readonly recordable: boolean })
+    | undefined;
   private ackFlushTimer: ReturnType<typeof setInterval> | null = null;
   private ackFlushInFlight: Promise<void> | null = null;
   private sessionsScope: IntrospectionScope | null = null;
 
   /** Events retained until an active replacement accepts them. */
   private pendingEvents: SessionInboxEvent[] = [];
-  private pendingObservations: ExtendedUIMessage[] = [];
+  private pendingObservations: (
+    | { message: ExtendedUIMessage }
+    | { callId: string; line: RealtimeTranscriptLine }
+    | { closeCallId: string }
+  )[] = [];
 
   /**
    * Serializes every mutation of the session (creation, replacement)
@@ -233,11 +245,51 @@ class SessionHostModule implements SessionHost {
       const attachment = this.deps.interaction.attach(
         `${request.namespace}:${request.externalSessionId}:${randomUUID()}`,
       );
-      const conversation: RealtimeConversationAttachment = {
+      const recording = guardRecording(attachment, (event) => {
+        const observation = isTranscriptEvent(event)
+          ? { callId: attachment.id, line: toTranscriptLine(event) }
+          : { message: toCanonicalMessage(event) };
+        const session = this.orderedSession();
+        if (!session) {
+          const last = this.pendingObservations.at(-1);
+          const line = 'line' in observation ? observation.line : undefined;
+          if (
+            line?.delta &&
+            last &&
+            'line' in last &&
+            last.callId === attachment.id &&
+            last.line.speaker === line.speaker &&
+            !last.line.interrupted
+          ) {
+            last.line = {
+              ...last.line,
+              text: last.line.text + line.text,
+              ...(line.interrupted && { interrupted: true }),
+            };
+            return;
+          }
+          if (this.pendingObservations.length >= 4096)
+            throw new Error('Observation queue overflow');
+          this.pendingObservations.push(observation);
+        } else this.applyObservation(session, observation);
+      });
+      const conversation: RealtimeConversationAttachment & {
+        readonly recordable: boolean;
+      } = {
         ...attachment,
         get watermark() {
           return attachment.watermark;
         },
+        get recordable() {
+          return recording.recordable;
+        },
+        detach: (reason) => {
+          recording.detach(reason);
+          const session = this.orderedSession();
+          if (session) session.closeRealtimeTranscript(attachment.id);
+          else this.pendingObservations.push({ closeCallId: attachment.id });
+        },
+        record: recording.record,
         bootstrap: async () => {
           if (this.deps.interaction?.activeCallId !== attachment.id)
             throw new Error('Voice attachment is detached');
@@ -246,19 +298,6 @@ class SessionHostModule implements SessionHost {
             request,
             () => attachment.watermark,
           );
-        },
-        record: (event) => {
-          if (this.deps.interaction?.activeCallId !== attachment.id)
-            throw new Error('Voice attachment is detached');
-          const message = toCanonicalMessage(event);
-          if (message) {
-            const session = this._session;
-            if (!session || session.status === 'terminated') {
-              if (this.pendingObservations.length >= 4096)
-                throw new Error('Observation queue overflow');
-              this.pendingObservations.push(message);
-            } else session.recordRealtimeObservation(message);
-          }
         },
       };
       this.realtimeAttachment = conversation;
@@ -269,6 +308,7 @@ class SessionHostModule implements SessionHost {
   hasActiveRealtimeCall(): boolean {
     return (
       this.deps.interaction?.activeCallId !== undefined ||
+      this.realtimeAttachment?.recordable === true ||
       this.isInteractionLeased()
     );
   }
@@ -463,9 +503,31 @@ class SessionHostModule implements SessionHost {
     }
   }
 
+  /**
+   * The session to apply recordings to directly. While earlier recordings
+   * still wait for a replacement session to finish starting, new ones queue
+   * behind them so a call's lines and its close keep their order.
+   */
+  private orderedSession(): AgentSession | undefined {
+    const session = this._session;
+    if (!session || session.status === 'terminated') return undefined;
+    return this.pendingObservations.length ? undefined : session;
+  }
+
+  private applyObservation(
+    session: AgentSession,
+    observation: SessionHostModule['pendingObservations'][number],
+  ): void {
+    if ('closeCallId' in observation)
+      session.closeRealtimeTranscript(observation.closeCallId);
+    else if ('line' in observation)
+      session.recordRealtimeTranscript(observation.callId, observation.line);
+    else session.recordRealtimeObservation(observation.message);
+  }
+
   private restorePendingEvents(session: AgentSession): void {
     while (this.pendingObservations.length) {
-      session.recordRealtimeObservation(this.pendingObservations[0]!);
+      this.applyObservation(session, this.pendingObservations[0]!);
       this.pendingObservations.shift();
     }
     if (this.pendingEvents.length === 0) return;

@@ -2,6 +2,133 @@
 
 All notable Klex changes are documented here.
 
+## 0.53.1 (2026-12-26)
+
+### Bug Fixes
+
+- stop runaway memory on cancelled requests with Node 26.15.1 (7036ebb)
+- stop reading the whole program file for a log line at startup (b667264)
+- keep checked batch items in compaction summaries (ecaf5f0)
+- drop finished items from compaction summaries and aim for 600 words (0b10eba)
+- keep the previous summary whole in the compaction transcript (e4b45a6)
+
+### Other Changes
+
+- cover compaction keeping the previous summary whole (11d503c)
+
+## 0.53.0 (2026-12-22)
+
+### Features
+
+- show and load MCP skills omitted by a cap (9865cf8)
+- serve MCP server skills (SEP-2640) (37ae86e)
+- add MCP skills trust and limits config with v19 migration (0d409c7)
+- add PUT /v1/soul to save a provided soul without a model call (7303bac)
+
+### Bug Fixes
+
+- keep clipped omitted-skill pages external in history (646f0c5)
+- mark a refused MCP skill's reason as external data (dcc9a23)
+- keep leading slashes when matching refused MCP skills (9262a06)
+- match refused MCP skills whose name or URI holds a slash (9facab7)
+- pin a child's task only when its creator says so (009d945)
+- size memory compaction by the models the session runs on (2671298)
+- redact MCP diagnostic errors with the shared credential scrubber (0d59fd0)
+- hydrate MCP skills after matching, retry failed listings, and redact listing errors (6bee129)
+- cap MCP skill references by the file limit and isolate shared read aborts (35fc447)
+- upgrade MCP SDK to 2.6.0 (5bd658c)
+- strip nested soul tags until stable when loading the soul (0bfe18f)
+- apply the PUT soul length limit after sanitization (b06b609)
+
+### Other Changes
+
+- drop the unused trust flag on refused MCP skills (16f4039)
+
+## 0.52.2 (2026-12-21)
+
+### Bug Fixes
+
+- give tunneled soul writes Klex Cloud's 190 s budget (CLOUD-419) (e36384e)
+
+## 0.52.1 (2026-12-21)
+
+### Bug Fixes
+
+- refresh changed MCP tool lists only with the push capability (b04e522)
+- declare push on legacy-era MCP tool requests (2d7f19d)
+
+## 0.52.0 (2026-12-18)
+
+### Features
+
+- add gpt-live-1.2 with WebRTC camera and screen video (cdc8a77)
+- report Fola as the default voice for Gemini Live 1 and Duplex 1 (01c7f41)
+- run Gemini Live Duplex 1 on the Live Interactions API (126d735)
+- support Gemini Live 1 realtime voice (55a5841)
+
+### Bug Fixes
+
+- keep GPT-Live silence sample-contiguous across stalls (a397c09)
+- keep GPT-Live RTP time across silence stalls (852a53c)
+- pace GPT-Live silence on the RTP clock and catch every media failure (9ae7d95)
+- keep GPT-Live WebRTC audio flowing and tighten media fallback (9cf25d5)
+- let todo triggers end silently and stop empty stops from failing turns (916cd04)
+- reset Duplex intake pause and wait for the dropped socket on reconnect (63ae40d)
+- bound Gemini Live Duplex output playout near 250 ms (bb34e86)
+- wait for a pending reconnect to close before detached completion (dd91c69)
+- harden the Gemini Live Interactions session (a79beb6)
+
+### Other Changes
+
+- assert empty-stop decision precedes instinct commit (8d3a5b3)
+- finish the retried detached completion (a3bdd8b)
+- scope the Live Interactions completion guarantee (c3e0830)
+
+## 0.51.0 (2026-12-18)
+
+### Features
+
+- add opt-in per-bot AI disclosure toggle (85e8c05)
+- batch voice transcripts into one open message per call (595e1c1)
+- align learned skill prompts with problem and outcome context (2fc0a49)
+
+### Bug Fixes
+
+- keep Gemini resumes, reasoning leaks and segment joins out of voice transcripts (7b4fd61)
+- use real timezone abbreviations instead of initials (74746b3)
+- answer MCP config errors by error code, not by route (4be02aa)
+- record voice observations until the attachment is released (5411c2d)
+- log resumed installs and state update limits precisely in docs (8e57d8c)
+- address review findings on update holds and macOS scan (4ed1dd3)
+- prune old installs and hold updates during calls and on full disks (6a33461)
+- pair history references in both directions when comparing (742ef17)
+- compare non-plain history values by structured serialization (b39f0bf)
+- compare history snapshots by structured-clone semantics (7492f24)
+- copy history messages holding non-plain values instead of comparing them (0846e0a)
+- bound memory caches and keep non-plain history values exact (1f2b936)
+- treat null-prototype history objects as plain when comparing snapshots (d091164)
+- address review findings on bounded log output (3ca2eb1)
+- bound console and diagnostics log output so it never blocks (9008a45)
+- count each discarded Gemini frame once and copy kept trimmed audio (2812eef)
+- trim caller silence only while a single source is attached (c99cda4)
+- keep silence trimming active at the mixer memory bound (622afba)
+- keep caller speech through event-loop stalls in realtime calls (5b6ac4c)
+
+### Other Changes
+
+- give the all-zone timezone checks a longer timeout (494a4b8)
+- cover timezone abbreviations in winter and without a CLDR name (e81a559)
+- cover MCP route answers for every config error code (e63865e)
+- skip skill rule edits in the memory fixture when it has no skills (d2ce7af)
+- make memory annotation incremental in message count (a722e02)
+- record a golden memory loading scenario with voice fragments, rule changes and idle, and benchmark a long voice call (7e9e6a4)
+- skip re-hashing unchanged messages in history sync (c0d9dba)
+- fix CI for update deferral mock and multi-call sleep holder (983fab9)
+- make per-step memory loading and history preparation incremental (3d79b60)
+- pin rendered memory context on a realistic session and add a step benchmark (73a2637)
+- note which realtime adapters record audio span events (b2292f8)
+- give OpenAI realtime test loggers an info method (75e323e)
+
 ## 0.50.0 (2026-12-15)
 
 ### Features

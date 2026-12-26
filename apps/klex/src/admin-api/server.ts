@@ -129,6 +129,8 @@ import {
 import {
   getAgentIdentity,
   getAgentIdentityRoute,
+  getAiDisclosureSettings,
+  getAiDisclosureSettingsRoute,
   getMcpSettings,
   getMcpSettingsRoute,
   getModelSelection,
@@ -137,6 +139,8 @@ import {
   getTimezoneRoute,
   patchAgentIdentity,
   patchAgentIdentityRoute,
+  patchAiDisclosureSettings,
+  patchAiDisclosureSettingsRoute,
   patchMcpSettings,
   patchMcpSettingsRoute,
   patchModelSelection,
@@ -177,6 +181,8 @@ import {
   getSoulStatusRoute,
   patchSoul,
   patchSoulRoute,
+  putSoul,
+  putSoulRoute,
 } from './routes/v1/soul';
 import {
   createTodo,
@@ -245,12 +251,15 @@ export function createAdminApp(deps: AdminAppDependencies) {
     .openapi(getSoulStatusRoute, getSoulStatus(deps))
     .openapi(createSoulRoute, createSoul(deps))
     .openapi(patchSoulRoute, patchSoul(deps))
+    .openapi(putSoulRoute, putSoul(deps))
     .openapi(getCloudStatusRoute, getCloudStatus(deps))
     .openapi(enrollCloudRoute, enrollCloud(deps))
     .openapi(getDiagnosticsAccessRoute, getDiagnosticsAccess(deps))
     .openapi(putDiagnosticsAccessRoute, putDiagnosticsAccess(deps))
     .openapi(getDiagnosticsIssuesRoute, getDiagnosticsIssues(deps))
     .openapi(getDiagnosticsDebugLogRoute, getDiagnosticsDebugLog(deps))
+    .openapi(getAiDisclosureSettingsRoute, getAiDisclosureSettings(deps))
+    .openapi(patchAiDisclosureSettingsRoute, patchAiDisclosureSettings(deps))
     .openapi(getMcpSettingsRoute, getMcpSettings(deps))
     .openapi(patchMcpSettingsRoute, patchMcpSettings(deps))
     .openapi(approveMcpServerRoute, approveMcpServer(deps))

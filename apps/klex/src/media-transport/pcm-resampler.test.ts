@@ -81,6 +81,39 @@ describe('PCM resampler', () => {
     expect(amplitude(15_000)).toBeLessThan(2_000);
   });
 
+  it('downsamples to 16 kHz with exact counts and an 8 kHz cutoff', () => {
+    expect(
+      samples(createPcmResampler('48-to-16').process(pcm(Array(961).fill(0)))),
+    ).toEqual(Array(320).fill(0));
+    const input = (frequency: number) =>
+      Array.from({ length: 4_800 }, (_, index) =>
+        Math.round(
+          20_000 * Math.sin((2 * Math.PI * frequency * index) / 48_000),
+        ),
+      );
+    const whole = createPcmResampler('48-to-16').process(pcm(input(1_000)));
+    const chunked = createPcmResampler('48-to-16');
+    const signal = input(1_000);
+    expect(
+      concatenate(
+        [signal.slice(0, 5), signal.slice(5, 1_001), signal.slice(1_001)].map(
+          (part) => chunked.process(pcm(part)),
+        ),
+      ),
+    ).toEqual(whole);
+    const amplitude = (frequency: number) => {
+      const output = samples(
+        createPcmResampler('48-to-16').process(pcm(input(frequency))),
+      ).slice(20);
+      return Math.sqrt(
+        output.reduce((sum, sample) => sum + sample * sample, 0) /
+          output.length,
+      );
+    };
+    expect(amplitude(2_000)).toBeGreaterThan(10_000);
+    expect(amplitude(11_000)).toBeLessThan(2_000);
+  });
+
   it('resets converter history at interruption boundaries', () => {
     const converter = createPcmResampler('24-to-48');
     converter.process(pcm([10_000]));

@@ -198,6 +198,12 @@ function renderRecord(record: FittedRecord, role: HistoryRole): Line[] {
         'recall',
         'recallFromMemory',
       ].includes(record.name);
+      // A page of omitted skills can quote unchecked server text, and clipping
+      // can cut its markers, so the whole page is external.
+      const external =
+        !botResult ||
+        (record.name === 'loadSkill' &&
+          record.output?.startsWith('# omitted-skills'));
       return blockLines({
         type: 'your_action',
         fields: [
@@ -207,7 +213,7 @@ function renderRecord(record: FittedRecord, role: HistoryRole): Line[] {
             ? [field('input', record.input, 'bot')]
             : []),
           ...(record.output !== undefined
-            ? [field('result', record.output, botResult ? 'bot' : 'external')]
+            ? [field('result', record.output, external ? 'external' : 'bot')]
             : []),
           ...(record.error !== undefined ? [field('error', record.error)] : []),
         ],

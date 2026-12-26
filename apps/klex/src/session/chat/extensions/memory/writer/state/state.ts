@@ -33,7 +33,7 @@ export const MEMORY_WRITER_STORE_DEFINITION: JsonStoreDefinition = {
   // 7: format 9 supports registered custom predicates and their inverse semantics.
   // 8: older writers discard always matchers and read identity outside memory.
   compatibilityVersion: 8,
-  minimumKlexVersion: '0.51.0',
+  minimumKlexVersion: '0.54.0',
   versions: [{ version: 1, schema: stateSchema }],
   migrations: [],
 };

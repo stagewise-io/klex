@@ -3,9 +3,12 @@ import { randomUUID } from 'node:crypto';
 import type { LanguageModelUsage } from 'ai';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import type { ModelSelectionEntry } from '@/config';
 import { LINES_FORMAT_PROMPT } from '@/session/chat/utils/history-view';
 
+import { CHECKPOINT_DATA_PART_TRANSFORMERS } from '../../checkpoint';
 import type { ExtendedUIMessage } from '../../message-types';
+import { convertToModelMessagesExtended } from '../../utils/convert-to-model-messages';
 import { descriptionCache } from '../audio-input-optimizer/audio-processing';
 import type {
   CheckpointCommitRequest,
@@ -287,6 +290,13 @@ function makeDeps(
     } as unknown as ExtensionDeps['logging'],
     mcp: {} as unknown as ExtensionDeps['mcp'],
     sessionId: 'test-session-id',
+    // A main session: chat models only, no pinned task.
+    sessionContext: {
+      kind: 'default',
+      name: 'main',
+      sessionId: 'test-session-id',
+    },
+    getSessionModels: vi.fn(() => config.getModelSelection('chat')),
     getDataDir: vi.fn(() => '/tmp/test-ext-data'),
     ...overrides,
   } as ExtensionDeps & { checkpoints: CheckpointsMock };
@@ -1667,6 +1677,63 @@ describe('ContextCompactionExt — checkpoint commit', () => {
     );
   });
 
+  it('passes a long previous summary to the summarizer whole', async () => {
+    // About 2,100 characters, far past the 800 characters consult keeps.
+    const facts = Array.from(
+      { length: 40 },
+      (_, i) =>
+        `- Project P${i}: access code C-${1000 + i}, owner Person ${i}.`,
+    );
+    const window = [
+      makeHeader(facts.join('\n')),
+      makeTextMessage('user', 'new question'),
+      makeTextMessage('assistant', 'new answer'),
+      makeTextMessage('user', 'follow-up'),
+      makeTextMessage('assistant', 'reply'),
+    ];
+    const deps = makeWindowDeps(window, {
+      generateText: vi.fn().mockResolvedValue(genSuccess('Merged summary')),
+    });
+    const ext = createContextCompactionExt.create(deps);
+
+    await step(ext, FALLBACK_COMPACTION_THRESHOLD);
+
+    const prompt = lastPrompt(deps);
+    for (const fact of facts) {
+      expect(prompt).toContain(`~ ${fact}`);
+    }
+    expect(prompt).not.toContain('…');
+    expect(deps.logger.warn).not.toHaveBeenCalled();
+  });
+
+  it('carries the end of summary 1 into the input of compaction 2', async () => {
+    const summary1 = Array.from(
+      { length: 40 },
+      (_, i) =>
+        `- Project P${i}: access code C-${1000 + i}, owner Person ${i}.`,
+    ).join('\n');
+    const window = conversation();
+    const deps = makeWindowDeps(window, {
+      generateText: vi
+        .fn()
+        .mockResolvedValueOnce(genSuccess(summary1))
+        .mockResolvedValueOnce(genSuccess('Summary 2')),
+    });
+    const ext = createContextCompactionExt.create(deps);
+
+    await step(ext, FALLBACK_COMPACTION_THRESHOLD);
+    applyLastCommit(window, deps);
+    // The first step on the trimmed window sets the baseline; the next one,
+    // well above it, starts compaction 2.
+    await step(ext, FALLBACK_COMPACTION_THRESHOLD);
+    await step(ext, FALLBACK_COMPACTION_THRESHOLD * 2);
+
+    expect(deps.generateText).toHaveBeenCalledTimes(2);
+    expect(lastPrompt(deps)).toContain(
+      '~ - Project P39: access code C-1039, owner Person 39.',
+    );
+  });
+
   it('includes a previous header in the summarized slice', async () => {
     const window = [
       makeHeader('old summary text'),
@@ -2477,6 +2544,67 @@ describe('ContextCompactionExt — transcript rendering', () => {
   });
 });
 
+describe('ContextCompactionExt — previous summary safety cap', () => {
+  const CAP_WARNING =
+    'Previous summary is over the compaction cap; its middle is cut';
+
+  async function compactAfter(header: ExtendedUIMessage) {
+    const deps = makeWindowDeps(
+      [
+        header,
+        makeTextMessage('user', 'new question'),
+        makeTextMessage('assistant', 'new answer'),
+        makeTextMessage('user', 'follow-up'),
+        makeTextMessage('assistant', 'reply'),
+      ],
+      { generateText: vi.fn().mockResolvedValue(genSuccess('Merged')) },
+    );
+    await step(
+      createContextCompactionExt.create(deps),
+      FALLBACK_COMPACTION_THRESHOLD,
+    );
+    return { deps, prompt: lastPrompt(deps) };
+  }
+
+  it('cuts a runaway previous summary in the middle and warns', async () => {
+    const summary = `START-MARK ${'a'.repeat(24_000)} MIDDLE-MARK ${'b'.repeat(25_960)} END-MARK`;
+
+    const { deps, prompt } = await compactAfter(makeHeader(summary));
+
+    expect(prompt).toContain('~ START-MARK');
+    expect(prompt).toContain('END-MARK');
+    expect(prompt).not.toContain('MIDDLE-MARK');
+    expect(prompt).toContain('…');
+    expect(prompt.length).toBeLessThan(25_000);
+    expect(deps.logger.warn).toHaveBeenCalledWith(
+      { previousSummaryLength: summary.length, limit: 20_000 },
+      CAP_WARNING,
+    );
+  });
+
+  it('passes a summary of exactly 20,000 characters whole, without a warning', async () => {
+    const summary = `START-MARK ${'a'.repeat(19_980)} END-MARK`;
+
+    const { deps, prompt } = await compactAfter(makeHeader(summary));
+
+    expect(prompt).toContain(`~ ${summary}`);
+    expect(deps.logger.warn).not.toHaveBeenCalled();
+  });
+
+  it.each([42, null, undefined])(
+    'compacts without a warning when the header summary is %s',
+    async (summary) => {
+      const { deps, prompt } = await compactAfter(
+        makeHeader(summary as unknown as string),
+      );
+
+      expect(prompt).toContain('new question');
+      expect(deps.checkpoints.commit).toHaveBeenCalled();
+      expect(deps.logger.warn).not.toHaveBeenCalled();
+    },
+  );
+});
+
 describe('ContextCompactionExt — no window mutation hooks', () => {
   it('neither transforms history nor renders summaries', () => {
     const ext = createContextCompactionExt.create(makeDeps());
@@ -2877,5 +3005,570 @@ describe('ContextCompactionExt — unreadable media and overflow', () => {
 
     await ext.onStepComplete!(overflowResult());
     expect(deps.checkpoints.commit).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('ContextCompactionExt — threshold follows the session models', () => {
+  /** Model selection entries the way `ChatSession` hands them over. */
+  function entries(modelIds: string[]): ModelSelectionEntry[] {
+    return modelIds.map((modelId) => ({ providerId: 'test', modelId }));
+  }
+
+  /** Deps whose session generates with `sessionModels`; sizes by model ID. */
+  function sessionDeps(
+    sessionModels: ModelSelectionEntry[],
+    sizes: Record<string, number | 'unresolvable'>,
+  ): ReturnType<typeof makeDeps> {
+    const resolveModelInfo = vi.fn((entry: ModelSelectionEntry) => {
+      const size = sizes[entry.modelId];
+      if (size === undefined || size === 'unresolvable')
+        throw new Error(`unknown model ${entry.modelId}`);
+      return { contextSize: size, displayName: undefined };
+    });
+    return makeWindowDeps(conversation(), {
+      // Chat models a session-unaware threshold would have used instead.
+      config: {
+        getModelSelection: vi.fn(() => entries(['chat-200k'])),
+        resolveModelInfo,
+      } as unknown as ExtensionDeps['config'],
+      getSessionModels: vi.fn(() => sessionModels),
+      generateText: vi.fn().mockResolvedValue(genSuccess('Summary')),
+    });
+  }
+
+  /** Asserts that compaction starts at `threshold` tokens and not below. */
+  async function expectThreshold(
+    deps: ReturnType<typeof makeDeps>,
+    threshold: number,
+  ): Promise<void> {
+    const ext = createContextCompactionExt.create(deps);
+    await step(ext, threshold - 1);
+    expect(deps.generateText).not.toHaveBeenCalled();
+    await step(ext, threshold);
+    expect(deps.generateText).toHaveBeenCalledTimes(1);
+  }
+
+  it.each([
+    {
+      name: 'memory writer: 32k memory model with a 200k chat fallback',
+      models: ['memory-32k', 'chat-200k'],
+      expected: 16_000,
+    },
+    {
+      name: 'main session: one 200k chat model, capped',
+      models: ['chat-200k'],
+      expected: MAX_COMPACTION_THRESHOLD,
+    },
+    {
+      name: 'memory window larger than the chat fallback',
+      models: ['memory-1m', 'chat-128k'],
+      expected: 64_000,
+    },
+    {
+      name: 'several memory models: the smallest wins',
+      models: ['memory-128k', 'memory-32k', 'chat-200k'],
+      expected: 16_000,
+    },
+    {
+      name: 'the same model listed in two purposes',
+      models: ['memory-32k', 'memory-32k'],
+      expected: 16_000,
+    },
+    {
+      name: 'an unresolvable model is skipped',
+      models: ['unknown', 'memory-32k'],
+      expected: 16_000,
+    },
+    {
+      name: 'zero, negative and non-finite sizes are skipped',
+      models: ['zero', 'negative', 'nan', 'infinite', 'memory-32k'],
+      expected: 16_000,
+    },
+    {
+      name: 'every size unusable: documented fallback',
+      models: ['zero', 'negative', 'nan', 'infinite', 'unknown'],
+      expected: FALLBACK_COMPACTION_THRESHOLD,
+    },
+    {
+      name: 'no models at all: documented fallback',
+      models: [],
+      expected: FALLBACK_COMPACTION_THRESHOLD,
+    },
+    {
+      name: 'a very large window stays capped',
+      models: ['memory-1m'],
+      expected: MAX_COMPACTION_THRESHOLD,
+    },
+    {
+      name: 'a tiny window',
+      models: ['tiny-1k'],
+      expected: 500,
+    },
+  ])('$name → $expected', async ({ models, expected }) => {
+    await expectThreshold(
+      sessionDeps(entries(models), {
+        'chat-200k': 200_000,
+        'chat-128k': 128_000,
+        'memory-1m': 1_000_000,
+        'memory-128k': 128_000,
+        'memory-32k': 32_000,
+        'tiny-1k': 1_000,
+        zero: 0,
+        negative: -5,
+        nan: Number.NaN,
+        infinite: Number.POSITIVE_INFINITY,
+        unknown: 'unresolvable',
+      }),
+      expected,
+    );
+  });
+
+  it('sizes from the session models, not from the chat selection', async () => {
+    // Live repro (issue 5): the writer ran a 32k memory model while
+    // compaction waited for 100,000 tokens taken from the chat model.
+    const deps = sessionDeps(entries(['memory-32k', 'chat-200k']), {
+      'memory-32k': 32_000,
+      'chat-200k': 200_000,
+    });
+    const ext = createContextCompactionExt.create(deps);
+
+    await step(ext, 16_165);
+
+    expect(deps.generateText).toHaveBeenCalledTimes(1);
+    expect(deps.getSessionModels).toHaveBeenCalled();
+    expect(deps.config.getModelSelection).not.toHaveBeenCalledWith('chat');
+  });
+
+  it('a main session keeps its chat-sized threshold at the same size', async () => {
+    const deps = sessionDeps(entries(['chat-200k']), {
+      'chat-200k': 200_000,
+    });
+    const ext = createContextCompactionExt.create(deps);
+
+    await step(ext, 16_165);
+
+    expect(deps.generateText).not.toHaveBeenCalled();
+  });
+
+  it('logs the threshold with the window and model count it came from', async () => {
+    const deps = sessionDeps(entries(['memory-32k', 'chat-200k']), {
+      'memory-32k': 32_000,
+      'chat-200k': 200_000,
+    });
+    await step(createContextCompactionExt.create(deps), 1);
+
+    expect(deps.logger.info).toHaveBeenCalledWith(
+      expect.objectContaining({
+        threshold: 16_000,
+        modelContextSize: 32_000,
+        modelCount: 2,
+      }),
+      'Compaction threshold computed from model context sizes',
+    );
+  });
+
+  it('passes the session entries to the resolver unchanged', async () => {
+    const memory: ModelSelectionEntry = {
+      providerId: 'test',
+      modelId: 'memory-32k',
+      providerOptions: { test: { reasoning: 'low' } },
+    };
+    const chat: ModelSelectionEntry = {
+      providerId: 'test',
+      modelId: 'chat-200k',
+    };
+    const deps = sessionDeps([memory, chat], {
+      'memory-32k': 32_000,
+      'chat-200k': 200_000,
+    });
+
+    await step(createContextCompactionExt.create(deps), 1);
+
+    const seen = vi
+      .mocked(deps.modelResolver.resolveModelInfo)
+      .mock.calls.map(([entry]) => entry);
+    expect(seen).toHaveLength(2);
+    expect(seen[0]).toBe(memory);
+    expect(seen[1]).toBe(chat);
+  });
+});
+
+describe('ContextCompactionExt — a child session keeps its task', () => {
+  const TASK = 'TASK-MARKER: save the payments service catalog';
+
+  function childDeps(
+    window: ExtendedUIMessage[],
+    overrides?: Partial<ExtensionDeps>,
+  ): ReturnType<typeof makeDeps> {
+    return makeWindowDeps(window, {
+      sessionContext: {
+        kind: 'child',
+        name: 'memory-writer',
+        sessionId: 'child-session-id',
+        firstMessageIsTask: true,
+      },
+      generateText: vi.fn().mockResolvedValue(genSuccess('Work summary')),
+      ...overrides,
+    });
+  }
+
+  /** A first user message with text, a file and session state. */
+  function taskMessage(text = TASK): ExtendedUIMessage {
+    return {
+      id: randomUUID(),
+      role: 'user',
+      parts: [
+        { type: 'text', text },
+        { type: 'file', mediaType: 'text/plain', url: 'data:text/plain,x' },
+        { type: 'data-time', data: { now: '2026-12-20T00:00:00Z' } },
+      ],
+    } as unknown as ExtendedUIMessage;
+  }
+
+  /** A header as core builds it: summary, then the carried task content. */
+  function headerWithTask(summary = 'Earlier work summary'): ExtendedUIMessage {
+    const header = makeHeader(summary);
+    header.parts.push({ type: 'text', text: TASK } as never);
+    header.parts.push({ type: 'data-time', data: { now: 'x' } } as never);
+    return header;
+  }
+
+  function overflow(): StepCompleteEvent {
+    return {
+      ...makeResult(null),
+      requestRejected: true,
+      contextOverflow: true,
+    };
+  }
+
+  it('carries the task text and files into the new header, not its state parts', () => {
+    const task = taskMessage();
+    const ext = createContextCompactionExt.create(
+      childDeps([task, makeTextMessage('assistant', 'work')]),
+    );
+
+    const carry = ext.getCheckpointCarry?.([
+      task,
+      makeTextMessage('assistant', 'work'),
+    ]) as ExtendedUIMessage['parts'];
+
+    expect(carry.map((part) => part.type)).toEqual(['text', 'file']);
+    expect(carry[0]).toMatchObject({ type: 'text', text: TASK });
+  });
+
+  it('keeps carrying the task from the previous header on later compactions', () => {
+    const header = headerWithTask();
+    const ext = createContextCompactionExt.create(childDeps([header]));
+
+    const carry = ext.getCheckpointCarry?.([
+      header,
+      makeTextMessage('assistant', 'more work'),
+    ]) as ExtendedUIMessage['parts'];
+
+    expect(carry).toEqual([{ type: 'text', text: TASK }]);
+  });
+
+  it('carries nothing in a main session', () => {
+    const deps = makeWindowDeps([taskMessage()]);
+    const ext = createContextCompactionExt.create(deps);
+
+    expect(ext.getCheckpointCarry?.([taskMessage()])).toEqual([]);
+    expect(ext.getCheckpointCarry?.([headerWithTask()])).toEqual([]);
+  });
+
+  it('carries nothing when the child starts with a non-user message', () => {
+    const ext = createContextCompactionExt.create(childDeps([]));
+
+    expect(
+      ext.getCheckpointCarry?.([makeTextMessage('assistant', 'not a task')]),
+    ).toEqual([]);
+    expect(ext.getCheckpointCarry?.([])).toEqual([]);
+  });
+
+  it('skips compaction when only the task would be summarized', async () => {
+    // As in the live r1 writer: a large task, then one large step whose
+    // result must stay raw, so the only coverable message is the task.
+    const window = [
+      makeTextMessage('user', `${TASK} ${'t'.repeat(25_000)}`),
+      makeTextMessage('assistant', 'w'.repeat(25_000)),
+    ];
+    const deps = childDeps(window);
+
+    await step(
+      createContextCompactionExt.create(deps),
+      FALLBACK_COMPACTION_THRESHOLD,
+    );
+
+    expect(deps.generateText).not.toHaveBeenCalled();
+    expect(deps.checkpoints.commit).not.toHaveBeenCalled();
+    expect(deps.logger.info).toHaveBeenCalledWith(
+      expect.anything(),
+      'Only the pinned task is compactable — skipping compaction',
+    );
+  });
+
+  it('summarizes the work after the task without sending the task to the summarizer', async () => {
+    const work = makeTextMessage('assistant', `WORK-ONE ${'w'.repeat(25_000)}`);
+    const window = [
+      makeTextMessage('user', `${TASK} ${'t'.repeat(2_000)}`),
+      work,
+      makeTextMessage('assistant', `WORK-TWO ${'w'.repeat(25_000)}`),
+    ];
+    const deps = childDeps(window);
+
+    await step(
+      createContextCompactionExt.create(deps),
+      FALLBACK_COMPACTION_THRESHOLD,
+    );
+
+    await vi.waitFor(() => expect(deps.checkpoints.commit).toHaveBeenCalled());
+    expect(
+      deps.checkpoints.commit.mock.calls[0]?.[0].coversThroughMessageId,
+    ).toBe(work.id);
+    expect(lastPrompt(deps)).toContain('WORK-ONE');
+    expect(lastPrompt(deps)).not.toContain('TASK-MARKER');
+  });
+
+  it('does not resend the carried task to the summarizer on re-compaction', async () => {
+    const window = [
+      headerWithTask(),
+      makeTextMessage('assistant', `WORK-THREE ${'w'.repeat(25_000)}`),
+      makeTextMessage('assistant', `WORK-FOUR ${'w'.repeat(25_000)}`),
+    ];
+    const deps = childDeps(window);
+
+    await step(
+      createContextCompactionExt.create(deps),
+      FALLBACK_COMPACTION_THRESHOLD,
+    );
+
+    await vi.waitFor(() => expect(deps.checkpoints.commit).toHaveBeenCalled());
+    expect(lastPrompt(deps)).toContain('Earlier work summary');
+    expect(lastPrompt(deps)).toContain('WORK-THREE');
+    expect(lastPrompt(deps)).not.toContain('TASK-MARKER');
+  });
+
+  it('passes a long previous work summary whole on re-compaction', async () => {
+    const summary = `${'Earlier work. '.repeat(200)}LAST-WORK-FACT`;
+    const window = [
+      headerWithTask(summary),
+      makeTextMessage('assistant', `WORK-THREE ${'w'.repeat(25_000)}`),
+      makeTextMessage('assistant', `WORK-FOUR ${'w'.repeat(25_000)}`),
+    ];
+    const deps = childDeps(window);
+
+    await step(
+      createContextCompactionExt.create(deps),
+      FALLBACK_COMPACTION_THRESHOLD,
+    );
+
+    await vi.waitFor(() => expect(deps.checkpoints.commit).toHaveBeenCalled());
+    expect(lastPrompt(deps)).toContain('LAST-WORK-FACT');
+    expect(lastPrompt(deps)).not.toContain('TASK-MARKER');
+  });
+
+  it('a main session still summarizes its first user message as before', async () => {
+    const window = [
+      makeTextMessage('user', `${TASK} ${'t'.repeat(2_000)}`),
+      makeTextMessage('assistant', `WORK-ONE ${'w'.repeat(25_000)}`),
+      makeTextMessage('assistant', `WORK-TWO ${'w'.repeat(25_000)}`),
+    ];
+    const deps = makeWindowDeps(window, {
+      generateText: vi.fn().mockResolvedValue(genSuccess('Summary')),
+    });
+
+    await step(
+      createContextCompactionExt.create(deps),
+      FALLBACK_COMPACTION_THRESHOLD,
+    );
+
+    await vi.waitFor(() => expect(deps.generateText).toHaveBeenCalled());
+    expect(lastPrompt(deps)).toContain('TASK-MARKER');
+  });
+
+  it('the overflow fallback never drops only the task', async () => {
+    const window = [
+      makeTextMessage('user', `${TASK} ${'t'.repeat(25_000)}`),
+      makeTextMessage('assistant', 'w'.repeat(25_000)),
+    ];
+    const deps = childDeps(window, {
+      generateText: vi.fn().mockResolvedValue(genFailure()),
+    });
+    const ext = createContextCompactionExt.create(deps);
+
+    await ext.onStepComplete?.(overflow());
+    await ext.onStepComplete?.(overflow());
+    await ext.onStepComplete?.(overflow());
+
+    expect(deps.checkpoints.commit).not.toHaveBeenCalled();
+  });
+
+  it('the overflow fallback does not count the carried task as removed', async () => {
+    const task = makeTextMessage('user', TASK);
+    const window = [
+      task,
+      ...Array.from({ length: 60 }, (_, i) =>
+        makeToolCallMessage('read', { i }, 'x'.repeat(400)),
+      ),
+    ];
+    const deps = childDeps(window, {
+      generateText: vi.fn().mockResolvedValue(genFailure()),
+    });
+    const ext = createContextCompactionExt.create(deps);
+
+    await ext.onStepComplete?.(overflow());
+    await ext.onStepComplete?.(overflow());
+
+    expect(deps.checkpoints.commit).toHaveBeenCalledOnce();
+    const request = deps.checkpoints.commit.mock.calls[0]?.[0];
+    const anchorIndex = window.findIndex(
+      (message) => message.id === request?.coversThroughMessageId,
+    );
+    // Messages 0..anchorIndex leave the window; the task (index 0) is carried.
+    expect(request?.summary).toMatch(
+      new RegExp(`^\\[${anchorIndex} earlier messages were removed`),
+    );
+    expect(ext.getCheckpointCarry?.(window.slice(0, anchorIndex + 1))).toEqual(
+      task.parts,
+    );
+  });
+
+  it('the model sees the carried task after the checkpoint', async () => {
+    const header = makeHeader('Earlier work summary');
+    const ext = createContextCompactionExt.create(
+      childDeps([taskMessage(), makeTextMessage('assistant', 'work')]),
+    );
+    const carry = (ext.getCheckpointCarry?.([taskMessage()]) ??
+      []) as ExtendedUIMessage['parts'];
+    expect(carry).not.toEqual([]);
+    header.parts.push(...carry);
+
+    const modelMessages = await convertToModelMessagesExtended(
+      [header, makeTextMessage('assistant', 'more work')],
+      CHECKPOINT_DATA_PART_TRANSFORMERS,
+    );
+
+    const rendered = JSON.stringify(modelMessages);
+    expect(rendered).toContain('Earlier work summary');
+    expect(rendered).toContain('TASK-MARKER');
+  });
+
+  describe('only when its creator declares the first message its task', () => {
+    it.each([
+      { name: 'main session', kind: 'default', flag: undefined, pins: false },
+      {
+        name: 'main session with the flag',
+        kind: 'default',
+        flag: true,
+        pins: false,
+      },
+      {
+        name: 'child without the flag',
+        kind: 'child',
+        flag: undefined,
+        pins: false,
+      },
+      {
+        name: 'child with the flag off',
+        kind: 'child',
+        flag: false,
+        pins: false,
+      },
+      { name: 'child with the flag on', kind: 'child', flag: true, pins: true },
+    ] as const)('$name → pins: $pins', async ({ kind, flag, pins }) => {
+      const window = [
+        makeTextMessage('user', `${TASK} ${'t'.repeat(2_000)}`),
+        makeTextMessage('assistant', `WORK-ONE ${'w'.repeat(25_000)}`),
+        makeTextMessage('assistant', `WORK-TWO ${'w'.repeat(25_000)}`),
+      ];
+      const deps = childDeps(window, {
+        sessionContext: {
+          kind,
+          name: kind === 'child' ? 'some-child' : 'main',
+          sessionId: 'session-id',
+          ...(flag !== undefined && { firstMessageIsTask: flag }),
+        },
+      });
+      const ext = createContextCompactionExt.create(deps);
+
+      const carry = (ext.getCheckpointCarry?.([taskMessage()]) ??
+        []) as ExtendedUIMessage['parts'];
+      expect(carry.map((part) => part.type)).toEqual(
+        pins ? ['text', 'file'] : [],
+      );
+
+      await step(ext, FALLBACK_COMPACTION_THRESHOLD);
+      await vi.waitFor(() => expect(deps.generateText).toHaveBeenCalled());
+      // Without a pin the first message is summarized like any other.
+      expect(lastPrompt(deps).includes('TASK-MARKER')).toBe(!pins);
+    });
+
+    it('a long-lived retrieval child summarizes its first request instead of pinning it', async () => {
+      // Memory retrieval is created once and receives one user message per
+      // recall and observation; its task is its system prompt.
+      const window = [
+        makeTextMessage('user', `RECALL-ONE id=r1 ${'q'.repeat(2_000)}`),
+        makeTextMessage('assistant', `ANSWER-ONE ${'a'.repeat(25_000)}`),
+        makeTextMessage('user', `OBSERVATION ${'o'.repeat(2_000)}`),
+        makeTextMessage('assistant', `ANSWER-TWO ${'a'.repeat(25_000)}`),
+        makeTextMessage('user', `RECALL-TWO id=r2 ${'q'.repeat(2_000)}`),
+        makeTextMessage('assistant', `ANSWER-THREE ${'a'.repeat(25_000)}`),
+      ];
+      const deps = childDeps(window, {
+        sessionContext: {
+          kind: 'child',
+          name: 'memory-retrieval',
+          sessionId: 'retrieval-id',
+          boundedConversation: true,
+        },
+      });
+      const ext = createContextCompactionExt.create(deps);
+
+      await step(ext, FALLBACK_COMPACTION_THRESHOLD);
+
+      await vi.waitFor(() =>
+        expect(deps.checkpoints.commit).toHaveBeenCalled(),
+      );
+      expect(lastPrompt(deps)).toContain('RECALL-ONE');
+      const request = deps.checkpoints.commit.mock.calls[0]?.[0];
+      const anchorIndex = window.findIndex(
+        (message) => message.id === request?.coversThroughMessageId,
+      );
+      expect(anchorIndex).toBeGreaterThanOrEqual(0);
+      // Nothing is carried into the new header: r1 leaves the context.
+      expect(
+        ext.getCheckpointCarry?.(window.slice(0, anchorIndex + 1)),
+      ).toEqual([]);
+    });
+
+    it('an unflagged child compacts a window of its first request and one step', async () => {
+      // With a pin this window is skipped ("only the pinned task"); without
+      // one the first request is ordinary history and gets summarized.
+      const window = [
+        makeTextMessage('user', `${TASK} ${'t'.repeat(25_000)}`),
+        makeTextMessage('assistant', 'w'.repeat(25_000)),
+      ];
+      const deps = childDeps(window, {
+        sessionContext: {
+          kind: 'child',
+          name: 'memory-retrieval',
+          sessionId: 'retrieval-id',
+        },
+      });
+
+      await step(
+        createContextCompactionExt.create(deps),
+        FALLBACK_COMPACTION_THRESHOLD,
+      );
+
+      await vi.waitFor(() =>
+        expect(deps.checkpoints.commit).toHaveBeenCalled(),
+      );
+      expect(lastPrompt(deps)).toContain('TASK-MARKER');
+      expect(deps.logger.info).not.toHaveBeenCalledWith(
+        expect.anything(),
+        'Only the pinned task is compactable — skipping compaction',
+      );
+    });
   });
 });

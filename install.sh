@@ -17,6 +17,12 @@
 #     bin/klex -> ../current/klex   the only entry that goes on PATH
 #     install-receipt.json
 #
+# After a successful install, versions/ is pruned to the newest
+# $KLEX_KEEP_VERSIONS releases. The version current points at, the one it
+# pointed at before (rollback), and any version a running process executes from
+# are always kept, because several bots can share one install root and keep
+# running an older version until they restart.
+#
 # POSIX sh on purpose: no bash, no arrays, no `local`. Verified by
 # `shellcheck --shell=sh install.sh` in CI.
 
@@ -27,6 +33,10 @@ KLEX_DEFAULT_CHANNEL='stable'
 KLEX_MARKER_BEGIN='# >>> klex installer >>>'
 KLEX_MARKER_END='# <<< klex installer <<<'
 KLEX_FETCH_ATTEMPTS=4
+KLEX_KEEP_VERSIONS=3
+# Headroom on top of the estimated archive and unpacked sizes, so an install
+# never takes a filesystem down to its last few blocks.
+KLEX_SPACE_MARGIN_KB=65536
 
 # Option state. Set by parse_arguments, read everywhere else.
 opt_channel=''
@@ -43,6 +53,8 @@ klex_install_dir=''
 klex_bin_dir=''
 klex_manifest_url=''
 klex_staging_dir=''
+klex_unpack_tmp=''
+klex_space_shortfall=''
 klex_modified_path_files=''
 klex_previous_current=''
 klex_lock_dir=''
@@ -99,6 +111,9 @@ EOF
 cleanup() {
 	if [ -n "$klex_staging_dir" ] && [ -d "$klex_staging_dir" ]; then
 		rm -rf "$klex_staging_dir"
+	fi
+	if [ -n "$klex_unpack_tmp" ] && [ -d "$klex_unpack_tmp" ]; then
+		rm -rf "$klex_unpack_tmp"
 	fi
 	release_install_lock
 }
@@ -476,6 +491,7 @@ unpack_archive() {
 	# $1 = archive, $2 = version. Unpacks into versions/<version>, atomically.
 	unpack_archive_final="$klex_install_dir/versions/$2"
 	unpack_archive_tmp="$klex_install_dir/versions/.$2.tmp.$$"
+	klex_unpack_tmp="$unpack_archive_tmp"
 
 	mkdir -p "$klex_install_dir/versions"
 	rm -rf "$unpack_archive_tmp"
@@ -495,6 +511,7 @@ unpack_archive() {
 	# Replacing an existing directory of the same version is a reinstall.
 	rm -rf "$unpack_archive_final"
 	mv "$unpack_archive_tmp" "$unpack_archive_final"
+	klex_unpack_tmp=''
 }
 
 link_current() {
@@ -590,6 +607,251 @@ verify_installation() {
 		return 1
 	fi
 	return 0
+}
+
+# ---------------------------------------------------------------- housekeeping
+
+is_unsigned_integer() {
+	case "$1" in
+	'' | *[!0-9]*) return 1 ;;
+	*) return 0 ;;
+	esac
+}
+
+fs_field() {
+	# $1 = df column (4 = available KiB, 6 = mount point), $2 = existing path.
+	# -P keeps every filesystem on one line, so the second line is the answer.
+	df -Pk "$2" 2>/dev/null | awk -v column="$1" 'NR == 2 { print $column }'
+}
+
+has_disk_space() {
+	# $1 = archive size in bytes. Returns non-zero when the staging or install
+	# filesystem cannot hold the download plus the unpacked release, and leaves a
+	# human-readable reason in klex_space_shortfall. An unreadable df is not a
+	# reason to refuse an install that might well fit.
+	klex_space_shortfall=''
+	has_disk_space_archive_kb=$((($1 + 1023) / 1024))
+	# The unpacked release is roughly twice the archive. The current version is the
+	# best predictor of the next one, so prefer its measured size when it exists.
+	has_disk_space_unpacked_kb=$((has_disk_space_archive_kb * 3))
+	if has_disk_space_current="$(cd "$klex_install_dir/current" 2>/dev/null && pwd -P)"; then
+		has_disk_space_current_kb="$(du -sk "$has_disk_space_current" 2>/dev/null | awk '{ print $1 }')"
+		if is_unsigned_integer "$has_disk_space_current_kb" && [ "$has_disk_space_current_kb" -gt 0 ]; then
+			has_disk_space_unpacked_kb="$has_disk_space_current_kb"
+		fi
+	fi
+
+	has_disk_space_install_avail="$(fs_field 4 "$klex_install_dir")"
+	has_disk_space_staging_avail="$(fs_field 4 "$klex_staging_dir")"
+	if ! is_unsigned_integer "$has_disk_space_install_avail" ||
+		! is_unsigned_integer "$has_disk_space_staging_avail"; then
+		warn 'could not determine free disk space; continuing without a space check'
+		return 0
+	fi
+
+	has_disk_space_install_need=$((has_disk_space_unpacked_kb + KLEX_SPACE_MARGIN_KB))
+	has_disk_space_staging_need=$((has_disk_space_archive_kb + KLEX_SPACE_MARGIN_KB))
+	if [ "$(fs_field 6 "$klex_install_dir")" = "$(fs_field 6 "$klex_staging_dir")" ]; then
+		has_disk_space_install_need=$((has_disk_space_install_need + has_disk_space_archive_kb))
+		has_disk_space_staging_need=0
+	fi
+
+	if [ "$has_disk_space_install_avail" -lt "$has_disk_space_install_need" ]; then
+		klex_space_shortfall="need about $((has_disk_space_install_need / 1024)) MB in $klex_install_dir, $((has_disk_space_install_avail / 1024)) MB available"
+	elif [ "$has_disk_space_staging_avail" -lt "$has_disk_space_staging_need" ]; then
+		klex_space_shortfall="need about $((has_disk_space_staging_need / 1024)) MB in $klex_staging_dir, $((has_disk_space_staging_avail / 1024)) MB available"
+	fi
+	[ -z "$klex_space_shortfall" ]
+}
+
+remove_stale_install_leftovers() {
+	# Unpack and prune directories end in the PID of the run that created them.
+	# This runs under the install lock, so a dead owner means the entry was left
+	# behind by an interrupted install (SIGKILL, power loss, full disk).
+	for remove_stale_entry in "$klex_install_dir/versions"/.*.tmp.* "$klex_install_dir/versions"/.prune.*; do
+		[ -e "$remove_stale_entry" ] || continue
+		remove_stale_owner="${remove_stale_entry##*.}"
+		is_unsigned_integer "$remove_stale_owner" || continue
+		[ "$remove_stale_owner" != "$$" ] || continue
+		if kill -0 "$remove_stale_owner" 2>/dev/null; then
+			continue
+		fi
+		if rm -rf "$remove_stale_entry" 2>/dev/null; then
+			info "removed leftover $remove_stale_entry"
+		else
+			warn "could not remove leftover $remove_stale_entry"
+		fi
+	done
+
+	# Staging directories hold the downloaded archive. Only ones that name a dead
+	# owner are ours to remove; other users' entries in a shared TMPDIR fail
+	# quietly.
+	for remove_stale_entry in "${TMPDIR:-/tmp}"/klex-install.*; do
+		[ -d "$remove_stale_entry" ] || continue
+		[ "$remove_stale_entry" != "$klex_staging_dir" ] || continue
+		remove_stale_owner="$(cat "$remove_stale_entry/.owner-pid" 2>/dev/null || true)"
+		is_unsigned_integer "$remove_stale_owner" || continue
+		if kill -0 "$remove_stale_owner" 2>/dev/null; then
+			continue
+		fi
+		rm -rf "$remove_stale_entry" 2>/dev/null || true
+	done
+}
+
+list_versions_in_use() {
+	# $1 = physical versions directory. Prints the name of every version directory
+	# a running process executes from. Returns non-zero when the scan cannot be
+	# trusted, in which case the caller must not delete anything.
+	case "$(uname -s)" in
+	Linux)
+		[ -r /proc/self/exe ] || return 1
+		list_versions_in_use_blind='no'
+		for list_versions_in_use_exe in /proc/[0-9]*/exe; do
+			if list_versions_in_use_target="$(readlink "$list_versions_in_use_exe" 2>/dev/null)"; then
+				case "$list_versions_in_use_target" in
+				"$1"/*)
+					list_versions_in_use_rest="${list_versions_in_use_target#"$1"/}"
+					printf '%s\n' "${list_versions_in_use_rest%%/*}"
+					;;
+				esac
+				continue
+			fi
+			# Kernel threads, zombies and exited processes have no readable exe, but
+			# neither are they klex. A klex process whose exe is hidden from us (another
+			# user, no privileges) could be running any version.
+			list_versions_in_use_comm="$(cat "${list_versions_in_use_exe%/exe}/comm" 2>/dev/null || true)"
+			if [ "$list_versions_in_use_comm" = 'klex' ]; then
+				list_versions_in_use_blind='yes'
+			fi
+		done
+		[ "$list_versions_in_use_blind" = 'no' ]
+		;;
+	Darwin)
+		command -v lsof >/dev/null 2>&1 || return 1
+		# lsof exits 1 whenever any process could not be fully listed, which is
+		# normal for other users' processes. What matters is that every klex
+		# process was listed: a klex process lsof could not inspect could be
+		# running any version. txt entries are resolved physical paths.
+		list_versions_in_use_listing="$(lsof -nP -w -d txt -Fpn 2>/dev/null || true)"
+		[ -n "$list_versions_in_use_listing" ] || return 1
+		list_versions_in_use_klex="$(ps -axo pid=,comm= 2>/dev/null)" || return 1
+		for list_versions_in_use_pid in $(printf '%s\n' "$list_versions_in_use_klex" | awk '{ pid = $1; sub(/^[ \t]*[0-9]+[ \t]+/, ""); sub(/.*\//, ""); if ($0 == "klex") print pid }'); do
+			if ! printf '%s\n' "$list_versions_in_use_listing" | grep -qx "p$list_versions_in_use_pid"; then
+				return 1
+			fi
+		done
+		printf '%s\n' "$list_versions_in_use_listing" | sed -n 's/^n//p' | while IFS= read -r list_versions_in_use_target; do
+			case "$list_versions_in_use_target" in
+			"$1"/*)
+				list_versions_in_use_rest="${list_versions_in_use_target#"$1"/}"
+				printf '%s\n' "${list_versions_in_use_rest%%/*}"
+				;;
+			esac
+		done
+		;;
+	*)
+		return 1
+		;;
+	esac
+}
+
+release_sort_keys() {
+	# Version names on stdin. Prints "<sortable key><TAB><name>" for each name that
+	# is a Klex release version; anything else is not ours to rank or delete.
+	# Stable sorts above a nightly of the same x.y.z, matching release order.
+	awk '{
+		name = $0
+		core = name
+		pre = ""
+		dash = index(name, "-")
+		if (dash > 0) { core = substr(name, 1, dash - 1); pre = substr(name, dash + 1) }
+		if (split(core, part, ".") != 3) next
+		for (i = 1; i <= 3; i++) if (part[i] !~ /^[0-9]+$/ || length(part[i]) > 9) next
+		if (pre == "") { stable = 1; day = "00000000"; counter = "000" }
+		else if (pre ~ /^nightly[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]c[0-9][0-9][0-9]$/) {
+			stable = 0; day = substr(pre, 8, 8); counter = substr(pre, 17, 3)
+		} else next
+		printf "%09d.%09d.%09d.%d.%s.%s\t%s\n", part[1], part[2], part[3], stable, day, counter, name
+	}'
+}
+
+physical_version_name() {
+	# $1 = path to a version directory, $2 = physical versions directory. Prints
+	# the version name when the path resolves inside $2.
+	physical_version_name_path="$(cd "$1" 2>/dev/null && pwd -P)" || return 0
+	case "$physical_version_name_path" in
+	"$2"/*) printf '%s\n' "${physical_version_name_path#"$2"/}" ;;
+	esac
+}
+
+prune_versions() {
+	# Keeps the newest $KLEX_KEEP_VERSIONS release directories plus every
+	# directory that is published, needed for rollback, or executing. Must run
+	# under the install lock. Never fails the install: every problem is a warning,
+	# and an incomplete picture of running processes deletes nothing.
+	prune_versions_dir="$klex_install_dir/versions"
+	[ -d "$prune_versions_dir" ] || return 0
+	prune_versions_physical="$(cd "$prune_versions_dir" && pwd -P)" || return 0
+	prune_versions_keep="$klex_staging_dir/prune-keep"
+
+	{
+		physical_version_name "$klex_install_dir/current" "$prune_versions_physical"
+		if [ -n "$klex_previous_current" ]; then
+			case "$klex_previous_current" in
+			/*) physical_version_name "$klex_previous_current" "$prune_versions_physical" ;;
+			*) physical_version_name "$klex_install_dir/$klex_previous_current" "$prune_versions_physical" ;;
+			esac
+		fi
+	} >"$prune_versions_keep"
+	if ! list_versions_in_use "$prune_versions_physical" >>"$prune_versions_keep"; then
+		warn 'could not tell which klex versions running processes use; old versions were kept'
+		return 0
+	fi
+
+	for prune_versions_entry in "$prune_versions_dir"/*; do
+		if [ ! -d "$prune_versions_entry" ] || [ -L "$prune_versions_entry" ]; then
+			continue
+		fi
+		printf '%s\n' "${prune_versions_entry##*/}"
+	done | release_sort_keys >"$klex_staging_dir/prune-candidates"
+	LC_ALL=C sort -r "$klex_staging_dir/prune-candidates" | head -n "$KLEX_KEEP_VERSIONS" | cut -f 2 >>"$prune_versions_keep"
+
+	cut -f 2 "$klex_staging_dir/prune-candidates" >"$klex_staging_dir/prune-names"
+	while IFS= read -r prune_versions_name; do
+		[ -n "$prune_versions_name" ] || continue
+		if grep -qxF "$prune_versions_name" "$prune_versions_keep"; then
+			continue
+		fi
+		# Rename first so a half-deleted directory never looks like an installable
+		# version; an interrupted delete is finished by the next install.
+		prune_versions_trash="$prune_versions_dir/.prune.$prune_versions_name.$$"
+		if ! mv "$prune_versions_dir/$prune_versions_name" "$prune_versions_trash" 2>/dev/null; then
+			warn "could not remove old version $prune_versions_name"
+			continue
+		fi
+		if rm -rf "$prune_versions_trash" 2>/dev/null; then
+			info "removed old version $prune_versions_name"
+		else
+			warn "could not fully remove old version $prune_versions_name"
+		fi
+	done <"$klex_staging_dir/prune-names"
+	return 0
+}
+
+ensure_disk_space() {
+	# $1 = archive size in bytes, $2 = version being installed. Runs before the
+	# download so a nearly full disk fails in seconds instead of after fetching
+	# and partially unpacking a release on every retry.
+	is_unsigned_integer "$1" || return 0
+	if has_disk_space "$1"; then
+		return 0
+	fi
+	warn "low disk space ($klex_space_shortfall); removing old klex versions first"
+	prune_versions || true
+	if has_disk_space "$1"; then
+		return 0
+	fi
+	die "not enough free disk space to install klex $2: $klex_space_shortfall. Free up space and retry"
 }
 
 # ---------------------------------------------------------------------- receipt
@@ -908,7 +1170,10 @@ do_install() {
 	resolve_install_dir
 	resolve_manifest_url
 
-	klex_staging_dir="$(mktemp -d 2>/dev/null || mktemp -d -t klex-install)"
+	# A recognizable name plus an owner PID lets a later run remove the archive an
+	# interrupted run left behind.
+	klex_staging_dir="$(mktemp -d "${TMPDIR:-/tmp}/klex-install.XXXXXX" 2>/dev/null || mktemp -d -t klex-install)"
+	printf '%s\n' "$$" >"$klex_staging_dir/.owner-pid"
 
 	info "target $klex_target"
 	info "fetching $klex_manifest_url"
@@ -940,6 +1205,9 @@ do_install() {
 	if [ -z "$do_install_url" ] || [ -z "$do_install_sha" ] || [ -z "$do_install_size" ]; then
 		die "manifest artifact for $klex_target is incomplete"
 	fi
+
+	remove_stale_install_leftovers
+	ensure_disk_space "$do_install_size" "$do_install_version"
 
 	info "installing klex $do_install_version"
 	do_install_archive="$klex_staging_dir/$do_install_name"
@@ -977,6 +1245,10 @@ do_install() {
 		"${do_install_channel:-$opt_channel}" \
 		"$do_install_sha" \
 		"$klex_manifest_url"
+
+	if ! prune_versions; then
+		warn 'could not prune old klex versions'
+	fi
 
 	cleanup
 	klex_staging_dir=''

@@ -8,12 +8,21 @@ import {
   type ReadResourceResult,
   type Resource,
   type ResourceTemplateType,
+  SdkErrorCode,
+  SdkHttpError,
   type ServerCapabilities,
   StreamableHTTPClientTransport,
   type Transport,
   UnauthorizedError,
   type VersionNegotiationOptions,
 } from '@modelcontextprotocol/client';
+import {
+  SKILLS_EXTENSION_ID,
+  type Skill,
+  type SkillFile,
+  type SkillListing,
+  SkillsClient,
+} from '@modelcontextprotocol/client/ext/skills';
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
 
 import type { ModuleLogger } from '@stagewise/logger';
@@ -26,6 +35,7 @@ import {
   type StreamPort,
 } from '@stagewise/mcp-extension-events/client';
 import type { PushNotificationNotification } from '@stagewise/mcp-extension-push-notifications';
+import { withPushNotificationsClientCapability } from '@stagewise/mcp-extension-push-notifications';
 import {
   type RegisteredPushNotificationsClient,
   registerPushNotificationsClient,
@@ -80,6 +90,17 @@ export interface McpServerMetadata {
   supportedVersions?: string[];
 }
 
+/** Host side of the MCP Skills extension (SEP-2640) for one connection. */
+export interface McpSkillsClient {
+  list(signal: AbortSignal): Promise<SkillListing>;
+  /** Reads one file of `skill` and verifies its size, digest and frontmatter. */
+  read(
+    skill: Skill,
+    ref: string | undefined,
+    signal: AbortSignal,
+  ): Promise<SkillFile>;
+}
+
 export interface McpConnection {
   /** A detached snapshot of metadata learned by the SDK during connection. */
   readonly metadata: McpServerMetadata;
@@ -94,6 +115,8 @@ export interface McpConnection {
   readonly supportsRealtimeMedia: boolean;
   /** Whether the server supports resource subscriptions (`resources.subscribe`). */
   readonly supportsResourceSubscription: boolean;
+  /** Present when the server declares the Skills extension. */
+  readonly skills?: McpSkillsClient;
   invoke(
     tool: McpToolDefinition,
     input: JsonObject,
@@ -140,6 +163,8 @@ export interface ConnectMcpServerOptions {
     connection: McpConnection,
     uri: string,
   ): void | Promise<void>;
+  /** `notifications/resources/list_changed`, the Skills extension's refresh signal. */
+  onResourcesListChanged?(connection: McpConnection): void;
   /** `unauthorized` when closed after a post-connect 401 the SDK could not fix. */
   onDisconnect(connection: McpConnection, reason?: 'unauthorized'): void;
   onAuthorizationStatus?(
@@ -159,6 +184,7 @@ export type McpConnectionFactory = (
 
 class McpServerConnection implements McpConnection {
   private closed = false;
+  readonly skills?: McpSkillsClient;
 
   constructor(
     readonly namespace: string,
@@ -174,7 +200,18 @@ class McpServerConnection implements McpConnection {
     readonly events: RegisteredEventsClient,
     readonly eventsStream: StreamPort,
     readonly supportsEvents: boolean,
-  ) {}
+    skills: SkillsClient,
+  ) {
+    if (skills.supported)
+      this.skills = {
+        list: (signal) =>
+          this.request(() => skills.list({}, { signal, timeout: 30_000 })),
+        read: (skill, ref, signal) =>
+          this.request(() =>
+            skills.read(skill, ref, { signal, timeout: 30_000 }),
+          ),
+      };
+  }
 
   get metadata(): McpServerMetadata {
     return structuredClone(this.serverMetadata);
@@ -207,7 +244,11 @@ class McpServerConnection implements McpConnection {
   ): Promise<CallToolResult> {
     return this.request(() =>
       this.client.callTool(
-        { name: tool.name, arguments: input },
+        {
+          name: tool.name,
+          arguments: input,
+          ...legacyPushCapabilityParams(this.client),
+        },
         { signal, toolDefinition: tool },
       ),
     );
@@ -273,6 +314,34 @@ class McpServerConnection implements McpConnection {
 export async function connectMcpServer(
   options: ConnectMcpServerOptions,
 ): Promise<McpConnection> {
+  try {
+    return await connectMcpServerOnce(options);
+  } catch (error) {
+    if (
+      !isProbeServerError(error) ||
+      resolveVersionNegotiation(options.config).mode !== 'auto'
+    )
+      throw error;
+    // Cloud's mcp-proxy answers the probe with 503 for a sleeping machine and
+    // serves the legacy handshake instead, but the SDK treats 5xx as fatal.
+    return connectMcpServerOnce({
+      ...options,
+      config: { ...options.config, versionNegotiation: 'legacy' },
+    });
+  }
+}
+
+function isProbeServerError(error: unknown): boolean {
+  return (
+    error instanceof SdkHttpError &&
+    error.code === SdkErrorCode.EraNegotiationFailed &&
+    error.status >= 500
+  );
+}
+
+async function connectMcpServerOnce(
+  options: ConnectMcpServerOptions,
+): Promise<McpConnection> {
   let connection: McpServerConnection | undefined;
   let expectedClose = false;
   const client = new Client(
@@ -281,10 +350,14 @@ export async function connectMcpServer(
       versionNegotiation: resolveVersionNegotiation(options.config),
       listChanged: {
         tools: {
+          // The SDK's own refetch would omit the legacy push capability.
+          autoRefresh: false,
           onChanged: (error, _tool) => {
             if (error || !connection) return;
             void client
-              .listTools(undefined, { cacheMode: 'refresh' })
+              .listTools(legacyPushCapabilityParams(client), {
+                cacheMode: 'refresh',
+              })
               .then((result) => {
                 if (!connection) return;
                 connection.replaceTools(result.tools);
@@ -293,9 +366,21 @@ export async function connectMcpServer(
               .catch(() => undefined);
           },
         },
+        resources: {
+          autoRefresh: false,
+          onChanged: (error) => {
+            if (error || !connection) return;
+            options.onResourcesListChanged?.(connection);
+          },
+        },
       },
     },
   );
+  client.registerCapabilities({
+    extensions: { [SKILLS_EXTENSION_ID]: {} },
+  });
+  // Invalid entries are reported per entry instead of failing the listing.
+  const skills = new SkillsClient(client, { skipInvalid: true });
   const events = registerEventsClient(client);
   const pushNotifications = registerPushNotificationsClient(client, {
     notifications: () =>
@@ -420,7 +505,9 @@ export async function connectMcpServer(
               request: { signal: options.signal },
             })
           : false,
-        client.listTools(undefined, { signal: options.signal }),
+        client.listTools(legacyPushCapabilityParams(client), {
+          signal: options.signal,
+        }),
       ]);
     const supportsEvents = await events.serverSupportsEvents({
       request: { signal: options.signal },
@@ -439,6 +526,7 @@ export async function connectMcpServer(
       events,
       createSdkStreamPort(client, eventsTap),
       supportsEvents,
+      skills,
     );
     const originalClose = connection.close.bind(connection);
     connection.close = async () => {
@@ -467,6 +555,19 @@ export async function connectMcpServer(
     await oauth?.session.close().catch(() => undefined);
     options.signal.removeEventListener('abort', onAbort);
   }
+}
+
+/**
+ * Legacy-era requests carry no per-request client capability envelope, and
+ * servers such as klex-machine list and accept push-only tools (watchers) only
+ * when the request itself declares the Push Notifications capability.
+ */
+function legacyPushCapabilityParams(
+  client: Client,
+): { _meta: Record<string, unknown> } | undefined {
+  return client.getProtocolEra() === 'legacy'
+    ? { _meta: withPushNotificationsClientCapability({}) }
+    : undefined;
 }
 
 function readServerMetadata(client: Client): McpServerMetadata {

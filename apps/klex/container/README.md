@@ -116,7 +116,7 @@ mkdir -p apps/klex/container/context
 docker run --rm \
   -v "$PWD":/src:ro \
   -v "$PWD/apps/klex/container/context":/out \
-  -w /work node:26.8.1-bookworm bash -ec '
+  -w /work node:26.15.1-bookworm bash -ec '
     cd /src && git config --global --add safe.directory /src
     git ls-files -co --exclude-standard -z | tar --null -T - -cf - | tar -xf - -C /work
     cd /work && npm i -g pnpm@11.22.0 && pnpm install --frozen-lockfile

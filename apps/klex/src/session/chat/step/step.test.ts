@@ -4,7 +4,7 @@ import { context } from '@opentelemetry/api';
 import { isToolUIPart, type LanguageModel } from 'ai';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { toCanonicalMessage } from '@/session/interaction/commit-messages';
+import { OpenRealtimeTranscript } from '@/session/interaction/realtime-transcript';
 import type { SessionHistoryRecorder } from '@/session-history';
 
 import {
@@ -623,14 +623,15 @@ describe('Step — decision: proceed', () => {
           ...[
             "I'll alert you the instant the desktop view is ready.",
             'The machine is back up, just establishing the final connection.',
-          ].map((text, index) =>
-            toCanonicalMessage({
-              type: 'assistant-transcript',
-              eventId: `gemini-asst-${index}`,
-              timestamp: '2026-12-10T13:56:53.405Z',
+          ].map((text) => {
+            const transcript = new OpenRealtimeTranscript('call');
+            transcript.append({
+              speaker: 'assistant',
               text,
-            }),
-          ),
+              timestamp: '2026-12-10T13:56:53.405Z',
+            });
+            return transcript.render();
+          }),
         ],
       }),
     );
@@ -950,6 +951,74 @@ describe('Step — provisional step context', () => {
     },
   );
 
+  const replyOptional = (): ExtendedUIMessage => ({
+    ...makeUserMessage('todos'),
+    metadata: { replyOptional: true },
+  });
+
+  it.each([
+    { name: 'reply-optional input', tail: [replyOptional()], allowed: true },
+    {
+      name: 'stacked reply-optional input',
+      tail: [replyOptional(), replyOptional()],
+      allowed: true,
+    },
+    {
+      name: 'reply-optional input after an answer',
+      tail: [makeUserMessage(), makeAssistantMessage(), replyOptional()],
+      allowed: true,
+    },
+    {
+      name: 'reply-optional input mixed with user input',
+      tail: [replyOptional(), makeUserMessage()],
+      allowed: false,
+    },
+    {
+      name: 'user input before reply-optional input',
+      tail: [makeUserMessage(), replyOptional()],
+      allowed: false,
+    },
+  ])('allows an empty stop for $name: $allowed', async ({ tail, allowed }) => {
+    await createStep(makeDeps({ messages: [...tail] })).run();
+    expect(
+      vi.mocked(createGenerationRunner).mock.calls[0]?.[0].allowEmptyStop,
+    ).toBe(allowed);
+  });
+
+  it('allows an empty stop when marked instinct context follows reply-optional input', async () => {
+    const context: ExtendedUIMessage = {
+      ...makeUserMessage('context'),
+      metadata: { replyOptional: true },
+    };
+    await createStep(makeDeps({ messages: [replyOptional(), context] })).run();
+    expect(
+      vi.mocked(createGenerationRunner).mock.calls[0]?.[0].allowEmptyStop,
+    ).toBe(true);
+  });
+
+  it('decides on an empty stop before this step commits instinct messages', async () => {
+    const committed = makeUserMessage('committed by instinct');
+    const instinctRunner = {
+      lastSummary: null,
+      run: vi.fn(async () => ({
+        status: 'ready',
+        summary: {},
+        persistent: [],
+        provisional: [],
+        ephemeral: [],
+        commit: (messages: ExtendedUIMessage[]) => {
+          messages.push(committed);
+        },
+      })),
+    } as unknown as InstinctRunner;
+    await createStep(
+      makeDeps({ messages: [replyOptional()], instinctRunner }),
+    ).run();
+    const deps = vi.mocked(createGenerationRunner).mock.calls[0]?.[0];
+    expect(deps?.messages).toContain(committed);
+    expect(deps?.allowEmptyStop).toBe(true);
+  });
+
   it('continues a compacted tool-heavy turn with its audio prompt and clock in the header', async () => {
     const now = Math.floor(Date.now() / 1000);
     const old = makeUserMessage('previous turn');
@@ -1012,6 +1081,8 @@ describe('Step — provisional step context', () => {
       logger,
       config: { getModelSelection: () => ['test:model'] },
       modelResolver: { resolveModelInfo: () => ({ contextSize: 20_000 }) },
+      getSessionModels: () => ['test:model'],
+      sessionContext: { kind: 'default', name: 'main', sessionId: 'step' },
       getHistory: () => messages,
       checkpoints: manager,
       generateText: vi.fn(async () => ({

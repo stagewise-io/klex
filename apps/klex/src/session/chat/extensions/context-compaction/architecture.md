@@ -40,6 +40,13 @@ The handler is passed by reference through the turn to the step. The step calls 
 
 ## Compaction summary acceptance
 
+The transcript keeps the previous summary whole (`createCompactionTranscriptView`).
+It is the only copy of everything before the last checkpoint, so cutting it would
+lose those facts at the next compaction. Only a runaway summary over
+`COMPACTION_SUMMARY_MAX_CHARACTERS` (20,000) is cut, in the middle, with a warning.
+The prompt keeps summaries far below that: it asks for open work first, no finished or
+outdated items, and about 600 words. Nothing enforces the length.
+
 Compaction renders safe transcript text and separately collects attachments from the
 covered prefix. Media collection unwraps recognized SDK/MCP and JSON/error-JSON
 tool envelopes, including envelopes nested by UI-to-model conversion. It does not
@@ -79,6 +86,26 @@ token, plus a fixed allowance for file parts referenced by URL. It extends back
 to the latest substantive user input only while that tail stays within half of
 the compaction threshold. A longer autonomous run since that input is
 summarized together with it.
+
+The threshold is 50% of the smallest context size among the models the
+session generates with (`deps.getSessionModels()`: its own model purpose, then
+its fallback purposes), capped at 100,000 tokens. A child session that runs on
+memory models is therefore sized for those models, not for the chat models.
+Zero, negative and non-finite sizes are ignored.
+
+## Child session tasks
+
+A child session whose creator sets `firstMessageIsTask` (memory writer,
+consolidator, recall: one child per job) is started for one task, given as its
+first user message. Compaction keeps that task verbatim:
+`getCheckpointCarry` copies its text and file parts into each new checkpoint
+header (and from that header into the next one), and the summarizer sees only
+the work after it. When the task is the only message a checkpoint would cover,
+compaction is skipped, and the overflow fallback never drops the task alone.
+The main session has no pinned task; its first user message is summarized as
+before. Neither does a child without the flag: the long-lived memory-retrieval
+child receives a new user message per recall and observation (its task is its
+system prompt), so its first request is summarized like any other message.
 
 ## Extension identity
 
@@ -126,6 +153,7 @@ All hooks are optional. An extension can implement any subset.
 | `insertMessageAfter(id, msg)` | Mutates the live history array — inserts a message after the one with the given ID. Returns `false` if not found or session is terminated. |
 | `inbox` | The session inbox — send buffered messages or context events. |
 | `config` | Application config. |
+| `getSessionModels()` | The models this session generates with, in fallback order (own purpose, then fallback purposes), read live from config. |
 | `generateText(args)` | Generates text via model fallback, routed through the session for usage tracking. Returns a discriminated union — `{ success: true, text, modelId, usage }` or `{ success: false, failureReason }`. |
 | `logger` | Module-scoped logger. |
 | `getDataDir(global?)` | Returns a per-extension storage directory. `global=false` → session-scoped; `global=true` → agent-wide. Not guaranteed to exist — the extension must create it. |

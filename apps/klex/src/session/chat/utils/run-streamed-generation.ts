@@ -23,6 +23,7 @@ import { toWellFormedDeep } from '@/shared-utilities/text';
 
 import type { ExtendedUIMessage } from '../message-types';
 import type { AgentTools } from '../tools';
+import { EmptyStopError } from './empty-stop-error';
 import { guardOutgoingMessages } from './outgoing-request-guard';
 import { boundToolInputErrorText } from './tool-call-input';
 import { toolsWithoutExecute } from './tools-without-execute';
@@ -309,10 +310,9 @@ export async function runStreamedGeneration(
   if (message.parts.length === 0 && streamError !== undefined)
     throw streamError;
 
-  if (
-    message.parts.length === 0 &&
-    !(params.allowEmptyStop && finishReason === 'stop')
-  ) {
+  if (message.parts.length === 0 && finishReason === 'stop') {
+    if (!params.allowEmptyStop) throw new EmptyStopError();
+  } else if (message.parts.length === 0) {
     throw new EmptyResponseBodyError({
       message: 'No content received during generation.',
     });

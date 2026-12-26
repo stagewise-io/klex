@@ -20,6 +20,10 @@ import {
   type ChatSessionDependencies,
   createChatSession,
 } from './chat-session';
+import type {
+  ExtensionDeps,
+  ExtensionFactory,
+} from './extensions/extension-api';
 
 it.each([
   'healthy',
@@ -172,6 +176,120 @@ it.each([
         );
         await vi.waitFor(() => expect(attempted.at(-1)).toBe('chat'));
       }
+    } finally {
+      await session.close();
+      await rm(directory, { recursive: true, force: true });
+    }
+  },
+);
+
+it.each([
+  {
+    name: 'memory child with chat fallback (memory writer)',
+    modelPurpose: 'memory' as const,
+    fallbackModelPurposes: ['chat'] as const,
+    memory: ['memory'],
+    chat: ['chat', 'backup'],
+    expected: ['memory', 'chat', 'backup'],
+  },
+  {
+    name: 'main session',
+    modelPurpose: undefined,
+    fallbackModelPurposes: undefined,
+    memory: ['memory'],
+    chat: ['chat'],
+    expected: ['chat'],
+  },
+  {
+    name: 'no memory models configured',
+    modelPurpose: 'memory' as const,
+    fallbackModelPurposes: ['chat'] as const,
+    memory: [],
+    chat: ['chat'],
+    expected: ['chat'],
+  },
+  {
+    name: 'a purpose repeated as its own fallback',
+    modelPurpose: 'chat' as const,
+    fallbackModelPurposes: ['chat'] as const,
+    memory: ['memory'],
+    chat: ['chat'],
+    expected: ['chat'],
+  },
+])(
+  'gives extensions the session model chain: $name',
+  async ({ modelPurpose, fallbackModelPurposes, memory, chat, expected }) => {
+    const directory = await mkdtemp(join(tmpdir(), 'klex-session-models-'));
+    const value = klexConfigSchema.parse({});
+    const entry = (modelId: string) => ({ providerId: 'test', modelId });
+    value.modelSelection.memory = memory.map(entry);
+    value.modelSelection.chat = chat.map(entry);
+    let captured: ExtensionDeps | undefined;
+    const capture: ExtensionFactory = {
+      identifier: 'io.test/capture-deps',
+      create: (deps) => {
+        captured = deps;
+        return {};
+      },
+    };
+    const scope = (): IntrospectionScope => ({
+      path: [],
+      introspect: vi.fn(),
+      child: scope,
+      removeChild: vi.fn(),
+    });
+    const session = createChatSession({
+      logging: createLogger({ name: 'session-models-test' }),
+      config: {
+        get: () => value,
+        getModelSelection: (purpose) => value.modelSelection[purpose],
+      } as Config,
+      modelResolver: {
+        resolveInstinctCandidates: () => [],
+        getLanguageModel: () => {
+          throw new Error('not used');
+        },
+        resolveModel: (selected) => ({
+          ...selected,
+          displayName: 'Test',
+          contextSize: 32_000,
+          capabilities: { input: {}, output: {} },
+          inputCapabilities: {},
+          providerType: 'openai',
+          settings: {},
+        }),
+        resolveModelInfo: () => ({
+          displayName: 'Test',
+          contextSize: 32_000,
+          capabilities: { input: {}, output: {} },
+          inputCapabilities: {},
+        }),
+      },
+      dataDirectory: directory,
+      mcp: null,
+      extensionFactories: [capture],
+      introspectionScope: scope(),
+      sessionContext: {
+        kind: modelPurpose === undefined ? 'default' : 'child',
+        name: 'models-test',
+        sessionId: 'models-test',
+      },
+      basePrompt: 'Test.',
+      ...(modelPurpose && { modelPurpose }),
+      ...(fallbackModelPurposes && { fallbackModelPurposes }),
+    });
+    try {
+      expect(captured).toBeDefined();
+      expect(captured?.getSessionModels().map((m) => m.modelId)).toEqual(
+        expected,
+      );
+
+      // A model selection change is visible on the next read.
+      value.modelSelection.chat = [entry('replacement')];
+      value.modelSelection.memory = [];
+      expect(captured?.getSessionModels().map((m) => m.modelId)).toEqual([
+        'replacement',
+      ]);
     } finally {
       await session.close();
       await rm(directory, { recursive: true, force: true });

@@ -38,6 +38,7 @@ export const globalExclusions = [
   'scripts/agent-site/',
   'scripts/install-e2e.sh',
   'scripts/install-lock-e2e.ps1',
+  'scripts/install-prune-e2e.ps1',
 ];
 
 const rustPaths = [
@@ -58,6 +59,7 @@ export const groups = {
       'install.sh',
       'scripts/install-e2e.sh',
       'scripts/install-lock-e2e.ps1',
+      'scripts/install-prune-e2e.ps1',
     ],
   },
   machine: {

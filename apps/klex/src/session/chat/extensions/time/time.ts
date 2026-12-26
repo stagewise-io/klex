@@ -23,37 +23,61 @@ type TimezoneData = { tz: string; timestamp: number };
 
 // --- formatting helpers ---
 
+const formatters = new Map<string, Intl.DateTimeFormat>();
+
 function tzName(
   d: Date,
   tz: string,
-  style: 'short' | 'long' | 'longOffset',
+  style: 'short' | 'longOffset',
+  locale = 'en-US',
 ): string {
-  return (
-    new Intl.DateTimeFormat('en-US', {
+  const key = `${locale} ${tz} ${style}`;
+  let formatter = formatters.get(key);
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat(locale, {
       timeZone: tz,
       timeZoneName: style,
-    })
-      .formatToParts(d)
-      .find((p) => p.type === 'timeZoneName')?.value ?? ''
+    });
+    formatters.set(key, formatter);
+  }
+  return (
+    formatter.formatToParts(d).find((p) => p.type === 'timeZoneName')?.value ??
+    ''
   );
 }
 
+// en-US names only North American zones. These locales add the names
+// CLDR uses elsewhere (CET, BST, IST, AEST, SAST, ...); none of them
+// gives a zone a different name than another.
+const ABBREVIATION_LOCALES = [
+  'en-US',
+  'en-GB',
+  'en-CA',
+  'en-IE',
+  'en-IN',
+  'en-ZA',
+  'en-NZ',
+  'en-SG',
+  'en-HK',
+  'en-ID',
+  'en-GU',
+  'en-GY',
+];
+
 /**
- * Derives a timezone abbreviation (e.g. "CEST") from the long
- * timezone name (e.g. "Central European Summer Time"). Used as a
- * fallback when the ICU `short` format returns a `GMT+X` offset
- * instead of a named abbreviation.
+ * Returns the zone's abbreviation (e.g. "CET", "CEST") from CLDR. When
+ * no English locale has one, returns the GMT offset (e.g. "GMT+5"),
+ * which is the `z` pattern's own fallback. Abbreviations are never
+ * derived from long names: initials collide with real ones (Pakistan
+ * Standard Time → PST) and lose summer time (Central European Standard
+ * Time → CEST).
  */
 function tzAbbr(d: Date, tz: string): string {
-  const short = tzName(d, tz, 'short');
-  if (!short.startsWith('GMT')) return short;
-  const long = tzName(d, tz, 'long');
-  if (long.startsWith('GMT')) return short;
-  return long
-    .split(' ')
-    .map((w) => w[0])
-    .join('')
-    .toUpperCase();
+  for (const locale of ABBREVIATION_LOCALES) {
+    const short = tzName(d, tz, 'short', locale);
+    if (!/^(GMT|UTC)([+-]|$)/.test(short)) return short;
+  }
+  return tzName(d, tz, 'short');
 }
 
 function tzOffset(d: Date, tz: string): string {

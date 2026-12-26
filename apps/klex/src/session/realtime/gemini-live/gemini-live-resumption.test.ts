@@ -22,6 +22,7 @@ import { parseGeminiLiveServerEvents } from './wire-events';
 
 interface WireMessage {
   readonly setup?: {
+    readonly model?: string;
     readonly sessionResumption?: unknown;
     readonly contextWindowCompression?: unknown;
     readonly tools?: readonly {
@@ -150,13 +151,17 @@ const handleUpdate = (newHandle: string) => ({
 });
 
 async function start(
-  options: { debug?: GeminiLiveDebugOptions; video?: boolean } = {},
+  options: {
+    debug?: GeminiLiveDebugOptions;
+    video?: boolean;
+    modelId?: string;
+  } = {},
 ) {
   const sockets: FakeGeminiSocket[] = [];
   const factory = createGeminiLiveProcessorFactory({
     logging,
     config: {
-      modelId: 'gemini-3.8-live',
+      modelId: options.modelId ?? 'gemini-3.8-live',
       apiKey: 'test-google-key',
       websocketUrl: 'wss://example.test/gemini-live',
     },
@@ -789,6 +794,337 @@ describe('Gemini live session durability', () => {
     );
   });
 
+  it('drops the transcript of audio a resume replays', async () => {
+    const { sockets, processor, input } = await start();
+    processorUnderTest = processor;
+    const events = processor.events[Symbol.asyncIterator]();
+    const first = sockets[0] as FakeGeminiSocket;
+    first.message(handleUpdate('handle-1'));
+    await input.push(frame());
+    await vi.waitFor(() =>
+      expect(first.sent.some((message) => message.realtimeInput)).toBe(true),
+    );
+    const caller = (socket: FakeGeminiSocket, text: string) =>
+      socket.message({ serverContent: { inputTranscription: { text } } });
+    for (const text of [' Ja', ',', ' gena', 'u', '.', ' Book the', ' hotel'])
+      caller(first, text);
+    const heard: string[] = [];
+    for (let index = 0; index < 7; index++) {
+      const event = (await events.next()).value;
+      if (event?.type === 'user-transcript') heard.push(event.text);
+    }
+
+    first.drop(1011, 'Internal error');
+    const second = await nextSocket(sockets, 1);
+    second.open();
+    second.message({ setupComplete: {} });
+    // Google transcribes the replayed tail again, segmented differently.
+    for (const text of [' genau.', ' Book', ' the hotel', ',', ' please.'])
+      caller(second, text);
+    const next = (await events.next()).value;
+    if (next?.type === 'user-transcript') heard.push(next.text);
+
+    expect(heard.join('')).toBe(' Ja, genau. Book the hotel please.');
+  });
+
+  it.each([
+    ['a short word', [' Yes,', ' book the hotel', ' too.']],
+    ['the inside of a word', [' otel', ' book the hotel', ' too.']],
+  ])(
+    'keeps new speech after a resume that starts with %s heard before',
+    async (_, after) => {
+      const { sockets, processor, input } = await start();
+      processorUnderTest = processor;
+      const events = processor.events[Symbol.asyncIterator]();
+      const first = sockets[0] as FakeGeminiSocket;
+      first.message(handleUpdate('handle-1'));
+      await input.push(frame());
+      await vi.waitFor(() =>
+        expect(first.sent.some((message) => message.realtimeInput)).toBe(true),
+      );
+      const caller = (socket: FakeGeminiSocket, text: string) =>
+        socket.message({ serverContent: { inputTranscription: { text } } });
+      caller(first, ' Yes, book the hotel');
+      await events.next();
+
+      first.drop(1011, 'Internal error');
+      const second = await nextSocket(sockets, 1);
+      second.open();
+      second.message({ setupComplete: {} });
+      for (const text of after) caller(second, text);
+      const heard: string[] = [];
+      while (heard.length < after.length) {
+        const event = (await events.next()).value;
+        if (event?.type === 'user-transcript') heard.push(event.text);
+      }
+
+      expect(heard).toEqual(after);
+    },
+  );
+
+  it('keeps repeated speech once the model answered after a resume', async () => {
+    const { sockets, processor, input } = await start();
+    processorUnderTest = processor;
+    const events = processor.events[Symbol.asyncIterator]();
+    const first = sockets[0] as FakeGeminiSocket;
+    first.message(handleUpdate('handle-1'));
+    await input.push(frame());
+    await vi.waitFor(() =>
+      expect(first.sent.some((message) => message.realtimeInput)).toBe(true),
+    );
+    first.message({
+      serverContent: { inputTranscription: { text: ' Book the hotel' } },
+    });
+    await events.next();
+
+    first.drop(1011, 'Internal error');
+    const second = await nextSocket(sockets, 1);
+    second.open();
+    second.message({ setupComplete: {} });
+    second.message({ serverContent: { turnComplete: true } });
+    second.message({
+      serverContent: { inputTranscription: { text: ' the hotel' } },
+    });
+    let next = (await events.next()).value;
+    while (next && next.type !== 'user-transcript')
+      next = (await events.next()).value;
+
+    expect(next).toMatchObject({ type: 'user-transcript', text: ' the hotel' });
+  });
+
+  it('keeps new speech matching only what was heard before the replayed audio', async () => {
+    const { sockets, processor, input } = await start();
+    processorUnderTest = processor;
+    const events = processor.events[Symbol.asyncIterator]();
+    const first = sockets[0] as FakeGeminiSocket;
+    first.message(handleUpdate('handle-1'));
+    first.message({
+      serverContent: { inputTranscription: { text: ' Turn on the lights' } },
+    });
+    await events.next();
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    // Audio captured after the transcript, so the replay cannot repeat it.
+    for (let index = 0; index < 251; index++) await input.push(frame());
+    await vi.waitFor(() =>
+      expect(first.sent.some((message) => message.realtimeInput)).toBe(true),
+    );
+
+    first.drop(1011, 'Internal error');
+    const second = await nextSocket(sockets, 1);
+    second.open();
+    second.message({ setupComplete: {} });
+    second.message({
+      serverContent: { inputTranscription: { text: ' lights' } },
+    });
+    let next = (await events.next()).value;
+    while (next && next.type !== 'user-transcript')
+      next = (await events.next()).value;
+
+    expect(next).toMatchObject({ type: 'user-transcript', text: ' lights' });
+  });
+
+  it('replays untranscribed speech from just before the latest handle', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const { sockets, processor, input } = await start();
+      processorUnderTest = processor;
+      const first = sockets[0] as FakeGeminiSocket;
+      const audio = (socket: FakeGeminiSocket) =>
+        socket.sent.filter((message) => message.realtimeInput?.audio).length;
+      const speech = { ...frame(), data: new Uint8Array(960 * 2).fill(16) };
+      const speak = async (frames: number) => {
+        const before = audio(first);
+        for (let index = 0; index < frames; index++) {
+          await input.push(speech);
+          await vi.advanceTimersByTimeAsync(20);
+        }
+        await vi.waitFor(() => expect(audio(first)).toBe(before + frames));
+      };
+      first.message(handleUpdate('handle-1'));
+      await speak(30);
+      // Heard and transcribed, so the next handle covers it.
+      first.message({
+        serverContent: { inputTranscription: { text: ' Hello.' } },
+      });
+      await speak(200);
+      // Google issues a handle before it notices the next utterance began.
+      first.message(handleUpdate('handle-2'));
+      await speak(20);
+
+      first.drop(1011, 'Internal error');
+      const second = await nextSocket(sockets, 1);
+      second.open();
+      expect(second.setup.sessionResumption).toEqual({ handle: 'handle-2' });
+      second.message({ setupComplete: {} });
+      expect(audio(second)).toBe(150 + 20);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('keeps an unprocessed replay whole across a handle and a second drop', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const { sockets, processor, input } = await start();
+      processorUnderTest = processor;
+      const first = sockets[0] as FakeGeminiSocket;
+      const audio = (socket: FakeGeminiSocket) =>
+        socket.sent.filter((message) => message.realtimeInput?.audio).length;
+      const speech = { ...frame(), data: new Uint8Array(960 * 2).fill(16) };
+      first.message(handleUpdate('handle-1'));
+      for (let index = 0; index < 400; index++) {
+        await input.push(speech);
+        await vi.advanceTimersByTimeAsync(20);
+      }
+      await vi.waitFor(() => expect(audio(first)).toBe(400));
+
+      first.drop(1011, 'Internal error');
+      const second = await nextSocket(sockets, 1);
+      second.open();
+      second.message({ setupComplete: {} });
+      expect(audio(second)).toBe(400);
+      // A handle before Google transcribed the replay predates it.
+      second.message(handleUpdate('handle-2'));
+
+      second.drop(1011, 'Internal error');
+      const third = await nextSocket(sockets, 2);
+      third.open();
+      expect(third.setup.sessionResumption).toEqual({ handle: 'handle-2' });
+      third.message({ setupComplete: {} });
+      expect(audio(third)).toBe(400);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('keeps only the bounded tail of a replay without speech at the next handle', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const { sockets, processor, input } = await start();
+      processorUnderTest = processor;
+      const first = sockets[0] as FakeGeminiSocket;
+      const audio = (socket: FakeGeminiSocket) =>
+        socket.sent.filter((message) => message.realtimeInput?.audio).length;
+      first.message(handleUpdate('handle-1'));
+      for (let index = 0; index < 400; index++) {
+        await input.push(frame());
+        await vi.advanceTimersByTimeAsync(20);
+      }
+      await vi.waitFor(() => expect(audio(first)).toBe(400));
+
+      first.drop(1011, 'Internal error');
+      const second = await nextSocket(sockets, 1);
+      second.open();
+      second.message({ setupComplete: {} });
+      expect(audio(second)).toBe(400);
+      second.message(handleUpdate('handle-2'));
+
+      second.drop(1011, 'Internal error');
+      const third = await nextSocket(sockets, 2);
+      third.open();
+      third.message({ setupComplete: {} });
+      expect(audio(third)).toBe(150);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('keeps untranscribed input across a handle that follows a replayed repeat', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const { sockets, processor, input } = await start();
+      processorUnderTest = processor;
+      const events = processor.events[Symbol.asyncIterator]();
+      const first = sockets[0] as FakeGeminiSocket;
+      const audio = (socket: FakeGeminiSocket) =>
+        socket.sent.filter((message) => message.realtimeInput?.audio).length;
+      const speech = { ...frame(), data: new Uint8Array(960 * 2).fill(16) };
+      const speak = async (frames: number) => {
+        const before = audio(first);
+        for (let index = 0; index < frames; index++) {
+          await input.push(speech);
+          await vi.advanceTimersByTimeAsync(20);
+        }
+        await vi.waitFor(() => expect(audio(first)).toBe(before + frames));
+      };
+      const caller = (socket: FakeGeminiSocket, text: string) =>
+        socket.message({ serverContent: { inputTranscription: { text } } });
+      first.message(handleUpdate('handle-1'));
+      await speak(50);
+      caller(first, ' Book the hotel in Lisbon.');
+      expect((await events.next()).value).toMatchObject({
+        type: 'user-transcript',
+      });
+      await speak(100);
+
+      first.drop(1011, 'Internal error');
+      const second = await nextSocket(sockets, 1);
+      second.open();
+      second.message({ setupComplete: {} });
+      // The repeat is dropped and says nothing about the 100 chunks after it.
+      caller(second, ' Book the hotel in Lisbon.');
+      second.message(handleUpdate('handle-2'));
+
+      second.drop(1011, 'Internal error');
+      const third = await nextSocket(sockets, 2);
+      third.open();
+      third.message({ setupComplete: {} });
+      expect(audio(third)).toBe(100);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('replays a long utterance whole and drops its repeat for as long as the replay lasts', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const { sockets, processor, input } = await start();
+      processorUnderTest = processor;
+      const events = processor.events[Symbol.asyncIterator]();
+      const first = sockets[0] as FakeGeminiSocket;
+      first.message(handleUpdate('handle-1'));
+      const audio = (socket: FakeGeminiSocket) =>
+        socket.sent.filter((message) => message.realtimeInput?.audio).length;
+      // 20 s of speech with no handle, as while Google hears the caller.
+      const speech = { ...frame(), data: new Uint8Array(960 * 2).fill(16) };
+      for (let index = 0; index < 1_000; index++) {
+        await input.push(speech);
+        await vi.advanceTimersByTimeAsync(20);
+      }
+      await vi.advanceTimersByTimeAsync(200);
+      const spoken = audio(first);
+      expect(spoken).toBeGreaterThanOrEqual(990);
+      const caller = (socket: FakeGeminiSocket, text: string) =>
+        socket.message({ serverContent: { inputTranscription: { text } } });
+      const opening =
+        " I'm flying out on the twelfth and I land in the evening around eight,";
+      const rest =
+        ' then I come back on the nineteenth, mostly for a conference about renewable energy, but I also want one free day for sightseeing, a dinner with colleagues near the river, and a quiet morning in the old town before the flight home.';
+      caller(first, opening + rest);
+      expect((await events.next()).value).toMatchObject({
+        type: 'user-transcript',
+      });
+
+      first.drop(1011, 'Internal error');
+      const second = await nextSocket(sockets, 1);
+      second.open();
+      second.message({ setupComplete: {} });
+      expect(audio(second)).toBe(spoken);
+
+      // Google transcribes the whole replay again once it has played out.
+      vi.setSystemTime(Date.now() + 25_000);
+      caller(second, opening);
+      caller(second, rest);
+      caller(second, ' And a car.');
+      expect((await events.next()).value).toMatchObject({
+        type: 'user-transcript',
+        text: ' And a car.',
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('falls back to a fresh session seeded with history and the call so far when the handle is rejected', async () => {
     const { sockets, processor } = await start();
     processorUnderTest = processor;
@@ -837,6 +1173,33 @@ describe('Gemini live session durability', () => {
       expect.objectContaining({ outcome: 'fresh' }),
       'Gemini live session restarted without resumption',
     );
+  });
+
+  it('reseeds a fresh gemini-live-1 session with user-role history only', async () => {
+    const { sockets, processor } = await start({ modelId: 'gemini-live-1' });
+    processorUnderTest = processor;
+    const first = sockets[0] as FakeGeminiSocket;
+    first.message({
+      serverContent: { inputTranscription: { text: 'What is the weather?' } },
+    });
+    first.message({
+      serverContent: {
+        outputTranscription: { text: 'Sunny in Berlin.' },
+        turnComplete: true,
+      },
+    });
+    first.drop();
+
+    const second = await nextSocket(sockets, 1);
+    second.open();
+    expect(second.setup.model).toBe('models/gemini-live-1');
+    second.message({ setupComplete: {} });
+    const seed = second.after(1).filter((message) => message.clientContent);
+    expect(seed.flatMap((message) => message.clientContent?.turns)).toEqual([
+      { role: 'user', parts: [{ text: 'Earlier canonical message' }] },
+      { role: 'user', parts: [{ text: 'What is the weather?' }] },
+      { role: 'user', parts: [{ text: '[Assistant]:\nSunny in Berlin.' }] },
+    ]);
   });
 
   it('completes a pending request after gap audio when starting fresh', async () => {

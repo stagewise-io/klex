@@ -390,6 +390,12 @@ describe('built-in provider model catalogs', () => {
       contextSize: 128_000,
       capabilities: { input: { image: {}, audio: {} }, voice: { sts: true } },
     });
+    expect(openai?.resolveModelMetadata?.('gpt-live-1.2')).toMatchObject({
+      kind: 'speech-to-speech',
+      displayName: 'GPT-Live-1.2',
+      contextSize: 128_000,
+      capabilities: { input: { image: {}, audio: {} }, voice: { sts: true } },
+    });
     expect(openai?.resolveModelMetadata?.('gpt-live-1.1')).toMatchObject({
       kind: 'speech-to-speech',
       displayName: 'GPT-Live-1.1',
@@ -427,6 +433,46 @@ describe('built-in provider model catalogs', () => {
         voice: { sts: true },
       },
     });
+
+    expect(gemini?.resolveModelMetadata?.('gemini-live-1')).toMatchObject({
+      kind: 'speech-to-speech',
+      displayName: 'Gemini Live 1',
+      contextSize: 131_072,
+      capabilities: {
+        input: { image: expect.any(Object), audio: expect.any(Object) },
+        voice: { sts: true },
+        tools: true,
+      },
+      provenance: [
+        expect.objectContaining({
+          source: 'provider-exact',
+          documentationUrl:
+            'https://ai.google.dev/gemini-api/docs/models/gemini-live-1',
+        }),
+      ],
+    });
+    expect(
+      gemini?.resolveModelMetadata?.('models/gemini-live-1'),
+    ).toMatchObject({ displayName: 'Gemini Live 1' });
+
+    const duplex = gemini?.resolveModelMetadata?.('gemini-live-duplex-1');
+    expect(duplex).toMatchObject({
+      kind: 'speech-to-speech',
+      displayName: 'Gemini Live Duplex 1',
+      capabilities: {
+        input: { image: expect.any(Object), audio: expect.any(Object) },
+        voice: { sts: true },
+        tools: true,
+      },
+      provenance: [
+        expect.objectContaining({
+          source: 'provider-exact',
+          documentationUrl:
+            'https://ai.google.dev/gemini-api/docs/models/gemini-live-duplex-1',
+        }),
+      ],
+    });
+    expect(duplex).not.toHaveProperty('contextSize');
 
     expect(gemini?.resolveModelMetadata?.('gemini-4-live')).toMatchObject({
       kind: 'speech-to-speech',

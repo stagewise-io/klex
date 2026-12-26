@@ -3,6 +3,7 @@ export * from './commit-messages';
 export * from './inference-context';
 export * from './interaction';
 export * from './interaction-lease';
+export * from './recording-guard';
 export * from './tool-descriptors';
 export * from './tool-executor';
 export * from './tool-result-limit';

@@ -30,14 +30,24 @@ export type RealtimeAudioProvider = 'gpt-live' | 'openai-realtime' | 'gemini';
 export interface RealtimeAudioSample {
   readonly provider: RealtimeAudioProvider;
   readonly inputBacklogMs: number;
+  readonly inputTrimmedMs: number;
   readonly inputDroppedMs: number;
   readonly outputBufferedMs?: number;
   readonly outputTrimmedMs?: number;
   readonly outputUnderruns?: number;
 }
 
+/** A provider interruption that discarded queued model audio. */
+export interface RealtimeInterruption {
+  readonly provider: RealtimeAudioProvider;
+  readonly discardedMs: number;
+}
+
 let realtimeAudioRecorder: ((sample: RealtimeAudioSample) => void) | null =
   null;
+let realtimeInterruptionRecorder:
+  | ((interruption: RealtimeInterruption) => void)
+  | null = null;
 
 export function setRealtimeAudioRecorder(
   recorder: ((sample: RealtimeAudioSample) => void) | null,
@@ -47,6 +57,40 @@ export function setRealtimeAudioRecorder(
 
 export function recordRealtimeAudio(sample: RealtimeAudioSample): void {
   if (active) realtimeAudioRecorder?.(sample);
+}
+
+export function setRealtimeInterruptionRecorder(
+  recorder: ((interruption: RealtimeInterruption) => void) | null,
+): void {
+  realtimeInterruptionRecorder = recorder;
+}
+
+export function recordRealtimeInterruption(
+  interruption: RealtimeInterruption,
+): void {
+  if (active) realtimeInterruptionRecorder?.(interruption);
+}
+
+export type HistoryPreparationStage = 'memory_loading' | 'transformation';
+
+let historyPreparationRecorder:
+  | ((stage: HistoryPreparationStage, durationMs: number) => void)
+  | null = null;
+
+export function setHistoryPreparationRecorder(
+  recorder:
+    | ((stage: HistoryPreparationStage, durationMs: number) => void)
+    | null,
+): void {
+  historyPreparationRecorder = recorder;
+}
+
+/** Time one chat step spent preparing its history before inference. */
+export function recordHistoryPreparation(
+  stage: HistoryPreparationStage,
+  durationMs: number,
+): void {
+  if (active) historyPreparationRecorder?.(stage, durationMs);
 }
 
 let transportAudioDiscardRecorder: ((durationMs: number) => void) | null = null;

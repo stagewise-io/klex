@@ -1,6 +1,7 @@
 import type { ModelMessage } from 'ai';
 import { getEncoding } from 'js-tiktoken';
 
+import type { GPTLiveSpeechEagerness } from '@/config';
 import { serializeValue } from '@/session/chat/utils/history-view';
 import type { PreparedInferenceContext } from '@/session/interaction';
 
@@ -23,6 +24,7 @@ export interface GPTLiveSessionConfigOptions {
   readonly responsesModel?: string;
   readonly frontendInstructions: string;
   readonly voice?: string;
+  readonly speechEagerness?: GPTLiveSpeechEagerness;
   readonly maxFrontendInstructionTokens?: number;
   readonly maxBackendInstructionTokens?: number;
   readonly maxHistoryTokens?: number;
@@ -43,6 +45,7 @@ interface GPTLiveInitialItem {
 export interface GPTLiveSessionConfig {
   readonly model: string;
   readonly instructions: string;
+  readonly speech_eagerness?: GPTLiveSpeechEagerness;
   readonly audio: {
     readonly format: { readonly type: 'audio/pcm'; readonly rate: 24_000 };
     readonly output: { readonly voice?: string };
@@ -107,8 +110,11 @@ export function buildGPTLiveSessionConfig(
 
   return {
     session: {
-      model: options.modelId ?? 'gpt-live-1.1',
+      model: options.modelId ?? 'gpt-live-1.2',
       instructions: sessionInstructions,
+      ...(options.speechEagerness !== undefined && {
+        speech_eagerness: options.speechEagerness,
+      }),
       audio: {
         format: { type: 'audio/pcm', rate: 24_000 },
         output: {

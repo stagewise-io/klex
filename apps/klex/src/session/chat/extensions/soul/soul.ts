@@ -11,14 +11,18 @@ import {
 } from '@/provider-registry';
 import { summarizeGenerationFailure } from '@/session-history/generation-health';
 
-import { createSelf, parseGeneratedProfile } from '../memory/self';
+import {
+  createSelf,
+  parseGeneratedProfile,
+  parseSelfSections,
+} from '../memory/self';
 import {
   type EntityStore,
   entityRevision,
   type MemoryEntity,
   SELF_ENTITY_ID,
 } from '../memory/writer/entities';
-import { SOUL_TAG_PATTERN } from './document';
+import { stripSoulTags } from './document';
 import {
   type SoulFailure,
   soulFailureMessages,
@@ -49,6 +53,7 @@ function report(self: MemoryEntity | null): string | null {
 
 export type SoulErrorCode =
   | 'invalid_instructions'
+  | 'invalid_soul'
   | 'soul_not_found'
   | 'operation_in_progress'
   | 'soul_changed'
@@ -73,6 +78,8 @@ export interface Soul {
   getStatus(): Promise<{ failure: SoulFailure | null }>;
   create(instructions: string, signal?: AbortSignal): Promise<string>;
   update(instructions: string, signal?: AbortSignal): Promise<string>;
+  /** Saves a provided soul without a model call. */
+  put(content: string): Promise<string>;
 }
 
 const SOUL_ISSUE_SCOPE = 'soul';
@@ -118,6 +125,81 @@ class SoulModule implements Soul {
 
   update(instructions: string, signal?: AbortSignal): Promise<string> {
     return this.write('update', instructions, signal);
+  }
+
+  async put(content: string): Promise<string> {
+    const soul = stripSoulTags(content).trim();
+    if (!soul || soul.length > MAX_SOUL_LENGTH || /^```/u.test(soul)) {
+      throw new SoulError(
+        'invalid_soul',
+        'The soul must contain 1–10,000 characters and must not be a fenced code block',
+      );
+    }
+    if (this.writing) {
+      throw new SoulError(
+        'operation_in_progress',
+        'A soul operation is already in progress',
+      );
+    }
+    this.writing = true;
+    try {
+      const sections = parseSelfSections(soul);
+      if (!sections.Character.length && !sections.Job.length)
+        throw new SoulError('invalid_soul', 'Provide Character or Job content');
+      await this.commit(sections, this.deps.entities.get(SELF_ENTITY_ID));
+      return soul;
+    } finally {
+      this.writing = false;
+    }
+  }
+
+  /** Saves a validated soul exactly as a successful generation does. */
+  private async commit(
+    sections: ReturnType<typeof parseSelfSections>,
+    self: MemoryEntity | null,
+  ): Promise<string> {
+    const entities = this.deps.entities;
+    // A failed generation or write never truncates the existing document.
+    // Preserve source IDs and superseded facts for unchanged observations.
+    for (const key of ['Character', 'Job'] as const) {
+      const prior = self?.sections[key] ?? [];
+      sections[key] = sections[key].map(
+        (f) => prior.find((old) => old.text === f.text) ?? f,
+      );
+    }
+    let saved: MemoryEntity;
+    try {
+      if (self)
+        saved = await entities.update(
+          self.id,
+          {},
+          Object.fromEntries(
+            Object.entries(sections).filter(([, facts]) => facts.length),
+          ),
+          [],
+          entityRevision(self),
+          'admin',
+        );
+      else saved = await createSelf(entities, sections);
+    } catch (error) {
+      const latest = entities.get(SELF_ENTITY_ID);
+      if (latest && (!self || entityRevision(latest) !== entityRevision(self)))
+        throw new SoulError(
+          'soul_changed',
+          'Self changed during generation; retry the request',
+        );
+      throw error;
+    }
+    this.deps.issues?.resolve(SOUL_ISSUE_SCOPE);
+    try {
+      await writeSoulFailure(this.deps.soulDirectory, null);
+    } catch (error) {
+      this.deps.logger.warn(
+        { error },
+        'Soul saved but failed to clear generation failure status',
+      );
+    }
+    return report(saved)!;
   }
 
   private async write(
@@ -169,48 +251,7 @@ class SoulModule implements Soul {
           'The soul changed during generation; retry the request',
         );
       }
-      // A failed generation or write never truncates the existing document.
-      // Preserve source IDs and superseded facts for unchanged observations.
-      for (const key of ['Character', 'Job'] as const) {
-        const prior = self?.sections[key] ?? [];
-        sections[key] = sections[key].map(
-          (f) => prior.find((old) => old.text === f.text) ?? f,
-        );
-      }
-      let saved: MemoryEntity;
-      try {
-        if (self)
-          saved = await entities.update(
-            self.id,
-            {},
-            sections.Job.length ? sections : { Character: sections.Character },
-            [],
-            entityRevision(self),
-            'admin',
-          );
-        else saved = await createSelf(entities, sections);
-      } catch (error) {
-        const latest = entities.get(SELF_ENTITY_ID);
-        if (
-          latest &&
-          (!self || entityRevision(latest) !== entityRevision(self))
-        )
-          throw new SoulError(
-            'soul_changed',
-            'Self changed during generation; retry the request',
-          );
-        throw error;
-      }
-      this.deps.issues?.resolve(SOUL_ISSUE_SCOPE);
-      try {
-        await writeSoulFailure(this.deps.soulDirectory, null);
-      } catch (error) {
-        this.deps.logger.warn(
-          { error },
-          'Soul saved but failed to clear generation failure status',
-        );
-      }
-      return report(saved)!;
+      return await this.commit(sections, self);
     } catch (error) {
       if (signal?.aborted) {
         throw new SoulError(
@@ -297,7 +338,7 @@ class SoulModule implements Soul {
             }),
           attemptSignal,
         );
-        const content = result.text.replace(SOUL_TAG_PATTERN, '').trim();
+        const content = stripSoulTags(result.text).trim();
         const profile =
           content.length <= MAX_SOUL_LENGTH
             ? parseGeneratedProfile(content)

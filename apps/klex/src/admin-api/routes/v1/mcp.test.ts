@@ -3,12 +3,16 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import type { OpenAPIHono } from '@hono/zod-openapi';
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, expectTypeOf, it, vi } from 'vitest';
 
 import type { ModuleLogger, RootLogger } from '@stagewise/logger';
 
 import type { Config, KlexConfig } from '@/config';
-import { ConfigValidationError, createConfig } from '@/config';
+import {
+  ConfigValidationError,
+  type ConfigValidationErrorCode,
+  createConfig,
+} from '@/config';
 import { CONFIG_STORE_DEFINITION } from '@/config/storage-definition';
 import { createLocalData } from '@/local-data';
 import type { Mcp, McpServerInfo, McpToolCallRecord } from '@/mcp';
@@ -573,11 +577,14 @@ describe('POST /v1/mcp-servers — create MCP server', () => {
     expect(response.status).toBe(400);
   });
 
-  it('maps ConfigValidationError to 409', async () => {
+  it('maps a duplicate-name ConfigValidationError to 409', async () => {
     const app = createApp(
       makeDeps({
         addMcpServer: vi.fn(async () => {
-          throw new ConfigValidationError("MCP server 'exists' already exists");
+          throw new ConfigValidationError(
+            "MCP server 'exists' already exists",
+            { code: 'already_exists' },
+          );
         }),
       }),
     );
@@ -593,6 +600,38 @@ describe('POST /v1/mcp-servers — create MCP server', () => {
     const body = (await response.json()) as { error: string };
     expect(body.error).toContain('already exists');
   });
+
+  it.each([
+    'environment_missing',
+    'validation',
+    'type_mismatch',
+    'referential_integrity',
+    'not_found',
+  ] as const)(
+    'maps a %s ConfigValidationError to 400 invalid_config, not 409',
+    async (code) => {
+      const app = createApp(
+        makeDeps({
+          addMcpServer: vi.fn(async () => {
+            throw new ConfigValidationError('Config rejected', { code });
+          }),
+        }),
+      );
+      const response = await app.request('/v1/mcp-servers', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          name: 'new-server',
+          url: 'https://example.com/mcp',
+        }),
+      });
+      expect(response.status).toBe(400);
+      expect(await response.json()).toEqual({
+        error: 'Config rejected',
+        code: 'invalid_config',
+      });
+    },
+  );
 
   it('maps unexpected errors to 500', async () => {
     const app = createApp(
@@ -859,13 +898,15 @@ describe('DELETE /v1/mcp-servers/:name — remove MCP server', () => {
     expect(body.servers).toEqual(statuses);
   });
 
-  it('maps ConfigValidationError to 404', async () => {
+  it('maps a not-found ConfigValidationError to 404', async () => {
     const app = createApp(
       makeDeps(
         {},
         {
           removeServer: vi.fn(async () => {
-            throw new ConfigValidationError("MCP server 'missing' not found");
+            throw new ConfigValidationError("MCP server 'missing' not found", {
+              code: 'not_found',
+            });
           }),
         },
       ),
@@ -1132,4 +1173,366 @@ describe('MCP approval routes', () => {
         .status,
     ).toBe(400);
   });
+});
+
+describe('POST /v1/mcp-servers — real config error mapping', () => {
+  const ref = (name: string) => `\${env:${name}}`;
+  const missing = ref('B3_MISSING');
+  const http = 'https://example.com/mcp';
+  const missingVar =
+    "Required environment variable 'B3_MISSING' is not defined";
+  const cases: Array<{
+    label: string;
+    body: Record<string, unknown>;
+    status: 201 | 400 | 409;
+    code?: string;
+    error?: string;
+  }> = [
+    {
+      label: 'plain new server',
+      body: { name: 'plain', url: http },
+      status: 201,
+    },
+    {
+      label: 'real duplicate name',
+      body: { name: 'existing', url: http },
+      status: 409,
+      code: 'server_exists',
+      error: "MCP server 'existing' already exists",
+    },
+    {
+      label: 'duplicate name with a missing variable',
+      body: { name: 'existing', url: http, headers: { A: missing } },
+      status: 409,
+      code: 'server_exists',
+    },
+    {
+      label: 'missing variable in a header',
+      body: {
+        name: 'c',
+        url: http,
+        headers: { Authorization: `Bearer ${missing}` },
+      },
+      status: 400,
+      code: 'invalid_config',
+      error: missingVar,
+    },
+    {
+      label: 'missing variable in the URL path',
+      body: { name: 'e', url: `https://example.com/${missing}` },
+      status: 400,
+      code: 'invalid_config',
+      error: missingVar,
+    },
+    {
+      label: 'missing variable in the URL query',
+      body: { name: 'e2', url: `${http}?key=${missing}` },
+      status: 400,
+      code: 'invalid_config',
+      error: missingVar,
+    },
+    {
+      label: 'missing variable as stdio command',
+      body: { name: 'f', command: missing },
+      status: 400,
+      code: 'invalid_config',
+      error: missingVar,
+    },
+    {
+      label: 'missing variable in stdio args',
+      body: { name: 'g', command: 'node', args: ['x.js', missing] },
+      status: 400,
+      code: 'invalid_config',
+      error: missingVar,
+    },
+    {
+      label: 'missing variable in stdio env',
+      body: { name: 'h', command: 'node', env: { TOKEN: missing } },
+      status: 400,
+      code: 'invalid_config',
+      error: missingVar,
+    },
+    {
+      label: 'missing variable deep in event arguments',
+      body: {
+        name: 'i',
+        url: http,
+        events: [{ name: 'e', arguments: { deep: { list: [missing] } } }],
+      },
+      status: 400,
+      code: 'invalid_config',
+      error: missingVar,
+    },
+    {
+      label: 'missing variable in a version pin',
+      body: { name: 'u', url: http, versionNegotiation: { pin: missing } },
+      status: 400,
+      code: 'invalid_config',
+      error: missingVar,
+    },
+    {
+      label: 'two missing variables',
+      body: {
+        name: 'o',
+        url: http,
+        headers: { A: missing, B: ref('B3_MISSING_2') },
+      },
+      status: 400,
+      code: 'invalid_config',
+    },
+    {
+      label: 'one set and one missing variable',
+      body: {
+        name: 'p',
+        url: http,
+        headers: { A: ref('B3_SET'), B: missing },
+      },
+      status: 400,
+      code: 'invalid_config',
+      error: missingVar,
+    },
+    {
+      label: 'missing variable with a 5000-character name',
+      body: {
+        name: 'v',
+        url: http,
+        headers: { A: `\${env:${'V'.repeat(5000)}}` },
+      },
+      status: 400,
+      code: 'invalid_config',
+    },
+    {
+      label: 'set variable',
+      body: { name: 'j', url: http, headers: { A: `Bearer ${ref('B3_SET')}` } },
+      status: 201,
+    },
+    {
+      label: 'set but empty variable',
+      body: { name: 'k', url: http, headers: { A: ref('B3_EMPTY') } },
+      status: 201,
+    },
+    {
+      label: 'escaped placeholder',
+      body: { name: 'l', url: http, headers: { A: `$${missing}` } },
+      status: 201,
+    },
+    {
+      label: 'invalid variable name',
+      body: { name: 'm', url: http, headers: { A: ref('1BAD') } },
+      status: 201,
+    },
+    {
+      label: 'empty variable name',
+      body: { name: 'n', url: http, headers: { A: ref('') } },
+      status: 201,
+    },
+    {
+      label: 'unclosed placeholder',
+      body: { name: 'n2', url: http, headers: { A: '${env:B3_MISSING' } },
+      status: 201,
+    },
+    {
+      label: 'placeholder in the server name',
+      body: { name: missing, url: http },
+      status: 201,
+    },
+    {
+      label: 'placeholder in a header name',
+      body: { name: 'x', url: http, headers: { [missing]: 'v' } },
+      status: 201,
+    },
+    {
+      label: 'missing variable as URL host',
+      body: { name: 'd', url: `https://${missing}/mcp` },
+      status: 400,
+      code: 'validation_failed',
+    },
+  ];
+
+  it.each(cases)('$label -> $status', async ({ body, status, code, error }) => {
+    const directory = await mkdtemp(join(tmpdir(), 'klex-api-bug3-'));
+    const logging = {
+      child: () => ({ debug() {}, info() {}, warn() {}, error() {} }),
+    } as unknown as RootLogger;
+    const config = createConfig({
+      logging,
+      dataDirectory: directory,
+      env: {
+        PRIMARY_API_KEY: 'fixture-key',
+        KLEX_CLOUD_TOKEN: 'fixture-cloud-token',
+        B3_SET: 'tok-123',
+        B3_EMPTY: '',
+      },
+    });
+    const local = createLocalData({
+      logging,
+      dataDirectory: directory,
+      klexVersion: '0.39.1',
+      stores: [CONFIG_STORE_DEFINITION],
+    });
+    const mcp = createMcp({
+      config,
+      logging,
+      dataDirectory: directory,
+      connect: vi.fn(async () => {
+        throw new Error('Controlled connection failure');
+      }),
+    });
+    try {
+      await writeFile(
+        join(directory, 'config.json'),
+        await readFile(
+          new URL(
+            '../../../local-data-migration-fixtures/config-v14-klex-cloud.json',
+            import.meta.url,
+          ),
+        ),
+      );
+      await local.start();
+      await config.start();
+      await config.mutate((current) => ({
+        ...current,
+        mcpServers: { existing: { type: 'http', url: http } },
+      }));
+      await mcp.start();
+      const before = Object.keys(config.get().mcpServers);
+      const app = createApp({ config, mcp, logger });
+
+      const response = await app.request('/v1/mcp-servers', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+
+      expect(response.status).toBe(status);
+      const json = (await response.json()) as { error?: string; code?: string };
+      if (code !== undefined) expect(json.code).toBe(code);
+      if (error !== undefined) expect(json.error).toBe(error);
+      const after = Object.keys(config.get().mcpServers);
+      expect(after).toEqual(
+        status === 201 ? [...before, body.name as string] : before,
+      );
+    } finally {
+      await mcp.close();
+      await config.close();
+      await local.close();
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('MCP routes — config error rule', () => {
+  // Every ConfigValidationErrorCode. Adding a code without listing it here fails type checking.
+  const codes = [
+    'already_exists',
+    'not_found',
+    'environment_missing',
+    'validation',
+    'type_mismatch',
+    'referential_integrity',
+  ] as const satisfies readonly ConfigValidationErrorCode[];
+
+  it('lists every ConfigValidationErrorCode (checked by tsc)', () => {
+    expectTypeOf<
+      Exclude<ConfigValidationErrorCode, (typeof codes)[number]>
+    >().toEqualTypeOf<never>();
+  });
+
+  type Answer = { status: number; code: string };
+  const invalid: Answer = { status: 400, code: 'invalid_config' };
+  const notFound: Answer = { status: 404, code: 'server_not_found' };
+  const internal: Answer = { status: 500, code: 'internal_error' };
+  // A special status belongs to exactly one code. Every other code gets the route's general answer.
+  const routes: Array<{
+    route: string;
+    special: Partial<Record<ConfigValidationErrorCode, Answer>>;
+    otherwise: Answer;
+    send: (error: ConfigValidationError) => Response | Promise<Response>;
+  }> = [
+    {
+      route: 'POST /v1/mcp-servers',
+      special: { already_exists: { status: 409, code: 'server_exists' } },
+      otherwise: invalid,
+      send: (error) =>
+        createApp(
+          makeDeps({
+            addMcpServer: vi.fn(async () => {
+              throw error;
+            }),
+          }),
+        ).request('/v1/mcp-servers', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ name: 'n', url: 'https://example.com/mcp' }),
+        }),
+    },
+    {
+      route: 'PATCH /v1/mcp-servers/{name}',
+      special: { not_found: notFound },
+      otherwise: invalid,
+      send: (error) =>
+        createApp(
+          makeDeps({
+            mutate: vi.fn(async () => {
+              throw error;
+            }),
+          }),
+        ).request('/v1/mcp-servers/existing', {
+          method: 'PATCH',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ url: 'https://example.com/mcp' }),
+        }),
+    },
+    {
+      route: 'POST /v1/mcp-servers/{name}/approve',
+      special: { not_found: notFound },
+      otherwise: invalid,
+      send: (error) =>
+        createApp(
+          makeDeps({
+            mutate: vi.fn(async () => {
+              throw error;
+            }),
+          }),
+        ).request('/v1/mcp-servers/existing/approve', { method: 'POST' }),
+    },
+    {
+      route: 'DELETE /v1/mcp-servers/{name}',
+      special: { not_found: notFound },
+      otherwise: internal,
+      send: (error) =>
+        createApp(
+          makeDeps(
+            {},
+            {
+              removeServer: vi.fn(async () => {
+                throw error;
+              }),
+            },
+          ),
+        ).request('/v1/mcp-servers/existing', { method: 'DELETE' }),
+    },
+  ];
+
+  it.each(
+    routes.flatMap(({ route, special, otherwise, send }) =>
+      codes.map((code) => ({
+        route,
+        code,
+        send,
+        expected: special[code] ?? otherwise,
+      })),
+    ),
+  )(
+    '$route answers a $code error with $expected.status',
+    async ({ code, send, expected }) => {
+      const response = await send(
+        new ConfigValidationError('Config rejected', { code }),
+      );
+      expect(response.status).toBe(expected.status);
+      expect(((await response.json()) as { code: string }).code).toBe(
+        expected.code,
+      );
+    },
+  );
 });

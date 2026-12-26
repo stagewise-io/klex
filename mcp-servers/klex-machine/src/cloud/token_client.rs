@@ -77,6 +77,19 @@ impl TokenClient {
         }
     }
 
+    #[cfg(test)]
+    pub fn with_token(options: TokenClientOptions, token: &str) -> Self {
+        let client = Self::new(options);
+        *client
+            .cached
+            .lock()
+            .unwrap_or_else(|error| error.into_inner()) = Some(Cached {
+            value: token.into(),
+            expires_at: i64::MAX,
+        });
+        client
+    }
+
     fn fresh(&self) -> Option<String> {
         let cached = self
             .cached

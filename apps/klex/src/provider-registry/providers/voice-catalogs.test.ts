@@ -53,6 +53,8 @@ function serveSchema(body: unknown = schema()) {
 
 describe('OpenAI schema voice discovery', () => {
   it.each([
+    'gpt-live-1.2',
+    'gpt-live-1.2-2027-03-01',
     'gpt-live-1.1',
     'gpt-live-1.1-2027-01-15',
     'gpt-live-1',
@@ -61,7 +63,7 @@ describe('OpenAI schema voice discovery', () => {
     expect(openAiVoiceProfile(modelId)).toBe('live');
   });
 
-  it.each(['gpt-live-transcribe', 'gpt-live-2', 'gpt-live-1.2'])(
+  it.each(['gpt-live-transcribe', 'gpt-live-2', 'gpt-live-1.3'])(
     'has no OpenAI voice profile for %s',
     (modelId) => expect(openAiVoiceProfile(modelId)).toBeUndefined(),
   );
@@ -265,6 +267,9 @@ components:
 describe('Gemini voice catalogs', () => {
   it('excludes unrelated Gemini models and retains provider defaults', () => {
     expect(isGeminiVoiceModel(`models/${model}`)).toBe(true);
+    expect(isGeminiVoiceModel('gemini-live-1')).toBe(true);
+    expect(isGeminiVoiceModel('models/gemini-live-1')).toBe(true);
+    expect(isGeminiVoiceModel('gemini-live-duplex-1')).toBe(true);
     expect(isGeminiVoiceModel('gemini-4-live')).toBe(true);
     expect(isGeminiVoiceModel('gemini-4-live-translate')).toBe(false);
     expect(isGeminiVoiceModel('gemini-custom-live')).toBe(false);
@@ -344,6 +349,28 @@ describe('Gemini voice catalogs', () => {
       'prebuilt',
     );
     expect(fetcher.mock.calls[0]?.[1].signal).toBeInstanceOf(AbortSignal);
+  });
+
+  it('reports Fola as the default for Live Interactions models only', async () => {
+    const catalog = () =>
+      Response.json({
+        voices: [
+          { id: 'kore', type: 'prebuilt' },
+          { id: 'en-us-fola', type: 'prebuilt', display_name: 'Fola' },
+        ],
+      });
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockImplementation(async () => catalog()),
+    );
+    for (const [modelId, defaultVoiceId] of [
+      ['gemini-live-duplex-1', 'en-us-fola'],
+      ['models/gemini-live-1', 'en-us-fola'],
+      ['gemini-4-live', undefined],
+    ] as const) {
+      const result = await discoverGeminiVoices(instance, modelId, signal());
+      expect(result.ok && result.value.defaultVoiceId).toBe(defaultVoiceId);
+    }
   });
 
   it('returns discovery errors rather than fixed fallback voices and preserves authentication errors', async () => {

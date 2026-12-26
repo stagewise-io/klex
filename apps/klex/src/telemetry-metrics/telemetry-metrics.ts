@@ -31,8 +31,11 @@ import {
   getInteractionTelemetry,
   getRealtimeSessionCount,
   type RealtimeAudioSample,
+  type RealtimeInterruption,
+  setHistoryPreparationRecorder,
   setQueueOverflowRecorder,
   setRealtimeAudioRecorder,
+  setRealtimeInterruptionRecorder,
   setTelemetryActivityEnabled,
   setTransportAudioDiscardRecorder,
 } from './activity';
@@ -361,6 +364,8 @@ class TelemetryMetricsModule implements TelemetryMetrics {
   private realtimeOutputBuffered: Histogram | null = null;
   private realtimeAudioDiscarded: Counter | null = null;
   private realtimeOutputUnderruns: Counter | null = null;
+  private realtimeOutputInterruptions: Counter | null = null;
+  private historyPreparation: Histogram | null = null;
   private closed = false;
   private pendingLevel: MetricsTelemetryLevel | null = null;
   private transitionPromise: Promise<void> | null = null;
@@ -455,6 +460,17 @@ class TelemetryMetricsModule implements TelemetryMetrics {
           aggregation: {
             type: AggregationType.EXPLICIT_BUCKET_HISTOGRAM,
             options: { boundaries: DURATION_BUCKET_BOUNDARIES },
+          },
+        },
+        {
+          instrumentName: 'klex.chat.history_preparation.duration',
+          aggregation: {
+            type: AggregationType.EXPLICIT_BUCKET_HISTOGRAM,
+            options: {
+              boundaries: [
+                1, 2, 5, 10, 25, 50, 100, 250, 500, 1000, 2500, 5000, 10000,
+              ],
+            },
           },
         },
         {
@@ -700,6 +716,14 @@ class TelemetryMetricsModule implements TelemetryMetrics {
         unit: 'ms',
       },
     );
+    this.historyPreparation = meter.createHistogram(
+      'klex.chat.history_preparation.duration',
+      {
+        description:
+          'Time a chat step spends preparing history before inference',
+        unit: 'ms',
+      },
+    );
     this.realtimeAudioDiscarded = meter.createCounter(
       'klex.realtime.audio.discarded',
       {
@@ -712,6 +736,14 @@ class TelemetryMetricsModule implements TelemetryMetrics {
       {
         description: 'Realtime playout buffer underruns',
         unit: '{underrun}',
+      },
+    );
+    this.realtimeOutputInterruptions = meter.createCounter(
+      'klex.realtime.audio.output.interruptions',
+      {
+        description:
+          'Provider interruptions that discarded queued realtime model audio',
+        unit: '{interruption}',
       },
     );
     meter
@@ -918,6 +950,15 @@ class TelemetryMetricsModule implements TelemetryMetrics {
       if (this.started && this.enabled) this.queueOverflow?.add(1);
     });
     setRealtimeAudioRecorder((sample) => this.recordRealtimeAudio(sample));
+    setRealtimeInterruptionRecorder((interruption) =>
+      this.recordRealtimeInterruption(interruption),
+    );
+    setHistoryPreparationRecorder((stage, durationMs) => {
+      if (this.started && this.enabled)
+        this.historyPreparation?.record(durationMs, {
+          'klex.history.stage': stage,
+        });
+    });
     setTransportAudioDiscardRecorder((durationMs) => {
       if (this.started && this.enabled)
         this.realtimeAudioDiscarded?.add(durationMs, {
@@ -1239,6 +1280,8 @@ class TelemetryMetricsModule implements TelemetryMetrics {
     setTelemetryActivityEnabled(false);
     setQueueOverflowRecorder(null);
     setRealtimeAudioRecorder(null);
+    setRealtimeInterruptionRecorder(null);
+    setHistoryPreparationRecorder(null);
     setTransportAudioDiscardRecorder(null);
     this.eventLoopDelay?.disable();
     this.eventLoopDelay = null;
@@ -1330,11 +1373,19 @@ class TelemetryMetricsModule implements TelemetryMetrics {
     if (!this.started || !this.enabled) return;
     const provider = { 'klex.realtime.provider': sample.provider };
     this.realtimeInputBacklog?.record(sample.inputBacklogMs, provider);
+    if (sample.inputTrimmedMs > 0)
+      this.realtimeAudioDiscarded?.add(sample.inputTrimmedMs, {
+        ...provider,
+        'klex.realtime.audio.direction': 'input',
+        'klex.realtime.audio.stage': 'mixer',
+        'klex.realtime.audio.content': 'silence',
+      });
     if (sample.inputDroppedMs > 0)
       this.realtimeAudioDiscarded?.add(sample.inputDroppedMs, {
         ...provider,
         'klex.realtime.audio.direction': 'input',
         'klex.realtime.audio.stage': 'mixer',
+        'klex.realtime.audio.content': 'any',
       });
     if (sample.outputBufferedMs !== undefined)
       this.realtimeOutputBuffered?.record(sample.outputBufferedMs, provider);
@@ -1346,6 +1397,18 @@ class TelemetryMetricsModule implements TelemetryMetrics {
       });
     if (sample.outputUnderruns !== undefined && sample.outputUnderruns > 0)
       this.realtimeOutputUnderruns?.add(sample.outputUnderruns, provider);
+  }
+
+  private recordRealtimeInterruption(interruption: RealtimeInterruption): void {
+    if (!this.started || !this.enabled) return;
+    const provider = { 'klex.realtime.provider': interruption.provider };
+    this.realtimeOutputInterruptions?.add(1, provider);
+    if (interruption.discardedMs > 0)
+      this.realtimeAudioDiscarded?.add(interruption.discardedMs, {
+        ...provider,
+        'klex.realtime.audio.direction': 'output',
+        'klex.realtime.audio.stage': 'interrupt',
+      });
   }
 
   private sampleMemory(): void {

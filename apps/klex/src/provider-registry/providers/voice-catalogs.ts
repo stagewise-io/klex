@@ -19,17 +19,24 @@ const OPENAI_SCHEMA_URL =
 const MAX_SCHEMA_BYTES = 8 * 1024 * 1024;
 // Translate/transcription variants have different output contracts; intentionally excluded.
 const GEMINI_MODELS = new Set([
+  'gemini-live-1',
+  'gemini-live-duplex-1',
   'gemini-4-live',
   'gemini-3.8-live',
   'gemini-3.1-flash-live-preview',
   'gemini-2.5-flash-native-audio-preview-12-2025',
   'gemini-2.5-flash-native-audio-preview-09-2025',
 ]);
+const GEMINI_FOLA_DEFAULT_MODELS = new Set([
+  'gemini-live-1',
+  'gemini-live-duplex-1',
+]);
+const GEMINI_FOLA_VOICE_ID = 'en-us-fola';
 
 export function openAiVoiceProfile(
   modelId: string,
 ): 'live' | 'realtime' | undefined {
-  const live = /^gpt-live-1(?:\.1)?(?:-\d{4}-\d{2}-\d{2})?$/.test(modelId);
+  const live = /^gpt-live-1(?:\.[12])?(?:-\d{4}-\d{2}-\d{2})?$/.test(modelId);
   const realtime =
     /^(?:gpt-realtime(?:-(?:2\.1-mini|2\.1|2|1\.5|mini))?|gpt-4o(?:-mini)?-realtime-preview)(?:-\d{4}-\d{2}-\d{2})?$/.test(
       modelId,
@@ -302,6 +309,11 @@ export async function discoverGeminiVoices(
     if (!voices.size)
       return unavailable('discovery_failed', 'Missing prebuilt voices');
     return available({
+      // Live Interactions models speak as Fola when no voice is sent.
+      ...(GEMINI_FOLA_DEFAULT_MODELS.has(modelId.replace(/^models\//, '')) &&
+        voices.has(GEMINI_FOLA_VOICE_ID) && {
+          defaultVoiceId: GEMINI_FOLA_VOICE_ID,
+        }),
       voices: [...voices.values()],
     });
   } catch {

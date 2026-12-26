@@ -1,11 +1,12 @@
 import { context, type Span, trace } from '@opentelemetry/api';
 import type { ModelMessage } from 'ai';
 
-import type { ModelPurpose, ModelSelectionEntry } from '@/config';
+import type { ModelSelectionEntry } from '@/config';
 import { isCheckpointHeader } from '@/session/chat/checkpoint';
 import {
+  COMPACTION_SUMMARY_MAX_CHARACTERS,
   CONTEXT_SUMMARY_KEY,
-  createTranscriptHistoryView,
+  createCompactionTranscriptView,
   LINES_FORMAT_PROMPT,
 } from '@/session/chat/utils/history-view';
 
@@ -34,8 +35,8 @@ export const MAX_COMPACTION_THRESHOLD = 100_000;
 
 /**
  * Fraction of the model's max context size at which compaction triggers.
- * The threshold is 50% of the smallest context size among the selected
- * threshold-purpose models.
+ * The threshold is 50% of the smallest context size among the models the
+ * session generates with, fallbacks included.
  */
 export const CONTEXT_SIZE_THRESHOLD_RATIO = 0.5;
 
@@ -108,6 +109,15 @@ function checkpointSummary(
       return part.data.summary;
   }
   return null;
+}
+
+/**
+ * The parts of a child session's task message that compaction keeps
+ * verbatim: its text and files. Data parts are session state, which their
+ * own extensions carry.
+ */
+function isTaskContent(part: { type: string }): boolean {
+  return part.type === 'text' || part.type === 'file';
 }
 
 /** Rough serialized-characters-per-token ratio for raw tail sizing. */
@@ -270,25 +280,21 @@ class ContextCompactionExt implements Extension {
   private cachedThreshold: number | null = null;
   private latestSummary: string | null = null;
 
-  constructor(
-    private readonly deps: ExtensionDeps,
-    private readonly thresholdModelPurpose: ModelPurpose = 'chat',
-  ) {}
+  constructor(private readonly deps: ExtensionDeps) {}
 
   /**
    * Computes the compaction threshold as the minimum of
    * {@link MAX_COMPACTION_THRESHOLD} and 50% of the smallest context size
-   * among all configured threshold-purpose models. Falls back to
-   * {@link FALLBACK_COMPACTION_THRESHOLD} when no models are configured.
+   * among the models this session generates with, fallbacks included: the
+   * window has to fit whichever of them a request is sent to. Falls back to
+   * {@link FALLBACK_COMPACTION_THRESHOLD} when no model has a usable size.
    *
    * The result is cached for the lifetime of the extension instance.
    */
   private getCompactionThreshold(): number {
     if (this.cachedThreshold !== null) return this.cachedThreshold;
 
-    const modelIds = [
-      ...this.deps.config.getModelSelection(this.thresholdModelPurpose),
-    ];
+    const modelIds = this.deps.getSessionModels();
 
     if (modelIds.length === 0) {
       this.cachedThreshold = FALLBACK_COMPACTION_THRESHOLD;
@@ -302,7 +308,9 @@ class ContextCompactionExt implements Extension {
       try {
         const ctxSize =
           this.deps.modelResolver.resolveModelInfo(modelId).contextSize;
-        if (ctxSize < contextSize) contextSize = ctxSize;
+        // A zero, negative or non-finite size says nothing about the window.
+        if (Number.isFinite(ctxSize) && ctxSize > 0 && ctxSize < contextSize)
+          contextSize = ctxSize;
       } catch {
         // Model resolution failed — skip this model.
       }
@@ -322,6 +330,7 @@ class ContextCompactionExt implements Extension {
       {
         threshold: this.cachedThreshold,
         modelContextSize: contextSize,
+        modelCount: modelIds.length,
         config: {
           maxTokenThreshold: MAX_COMPACTION_THRESHOLD,
           relativeThresholdRatio: CONTEXT_SIZE_THRESHOLD_RATIO,
@@ -338,6 +347,65 @@ class ContextCompactionExt implements Extension {
       status: this.compacting ? 'compacting' : 'idle',
       latestSummary: this.latestSummary,
     };
+  }
+
+  /**
+   * A child whose creator sets `firstMessageIsTask` is started for one task,
+   * given as its first user message (the memory writer's request and source
+   * material, a recall question). Summarizing that message would leave the
+   * child working without it, so compaction keeps it verbatim:
+   * {@link getCheckpointCarry} copies its content into every new checkpoint
+   * header, and summaries cover only the work after it. A long-lived child
+   * fed a stream of requests (memory retrieval) leaves the flag unset: its
+   * first request is summarized like any other message.
+   */
+  private pinsTask(): boolean {
+    const { kind, firstMessageIsTask } = this.deps.sessionContext;
+    return kind === 'child' && firstMessageIsTask === true;
+  }
+
+  /** Index of the not-yet-compacted task message in `window`, or -1. */
+  private taskIndex(window: readonly ExtendedUIMessage[]): number {
+    const first = window[0];
+    return this.pinsTask() &&
+      first !== undefined &&
+      !isCheckpointHeader(first) &&
+      first.role === 'user'
+      ? 0
+      : -1;
+  }
+
+  /**
+   * Keeps a child session's task in the new header. `dropped` starts with
+   * the task message itself, or with the previous header that already
+   * carries it.
+   */
+  getCheckpointCarry(
+    dropped: readonly ExtendedUIMessage[],
+  ): ExtendedUIMessage['parts'] {
+    const first = dropped[0];
+    if (!this.pinsTask() || first === undefined) return [];
+    if (!isCheckpointHeader(first) && first.role !== 'user') return [];
+    return first.parts.filter(isTaskContent);
+  }
+
+  /**
+   * The covered messages a summary has to describe: the pinned task is
+   * kept verbatim instead, both as a raw first message and as content
+   * carried in a header.
+   */
+  private toSummarize(
+    covered: readonly ExtendedUIMessage[],
+    taskIndex: number,
+  ): ExtendedUIMessage[] {
+    if (!this.pinsTask()) return [...covered];
+    return covered.flatMap((message, index) => {
+      if (index === taskIndex) return [];
+      if (!isCheckpointHeader(message)) return [message];
+      return [
+        { ...message, parts: message.parts.filter((p) => !isTaskContent(p)) },
+      ];
+    });
   }
 
   async onStepComplete(event: StepCompleteEvent): Promise<void> {
@@ -471,7 +539,12 @@ class ContextCompactionExt implements Extension {
     if (!selection || anchorId === undefined) return;
     const header = history[0];
     const hasHeader = isCheckpointHeader(header);
-    const dropped = selection.anchorIndex + 1 - (hasHeader ? 1 : 0);
+    // A pinned task is carried into the new header, so it is not lost.
+    const dropped = this.toSummarize(
+      history.slice(0, selection.anchorIndex + 1),
+      this.taskIndex(history),
+    ).filter((message) => !isCheckpointHeader(message)).length;
+    if (dropped === 0) return;
     const note = `[${dropped} earlier messages were removed from context without a summary: the conversation no longer fit the model's context window and summarizing it failed ${this.overflowFailures} times in a row. Ask the user about anything that seems missing.]`;
     const summary = [hasHeader ? checkpointSummary(header) : null, note]
       .filter((part): part is string => !!part)
@@ -650,11 +723,39 @@ class ContextCompactionExt implements Extension {
       history.length - slice.length,
     );
 
-    const transcript = createTranscriptHistoryView(
-      undefined,
+    const covered = this.toSummarize(slice, this.taskIndex(history));
+    if (!covered.some((message) => !isCheckpointHeader(message))) {
+      // Only the pinned task would leave the window, and the header would
+      // carry it straight back: nothing to gain, so wait for more work.
+      this.deps.logger.info(
+        { totalHistory: history.length },
+        'Only the pinned task is compactable — skipping compaction',
+      );
+      span.addEvent('compaction.skipped', { reason: 'only-pinned-task' });
+      return null;
+    }
+
+    const transcript = createCompactionTranscriptView(
       this.deps.getDataPartTransformers?.(),
-    ).render(slice).text;
+    ).render(covered).text;
     span.setAttribute('compaction.transcriptLength', transcript.length);
+
+    const previousSummary = checkpointSummary(covered[0]);
+    if (
+      previousSummary !== null &&
+      previousSummary.length > COMPACTION_SUMMARY_MAX_CHARACTERS
+    ) {
+      this.deps.logger.warn(
+        {
+          previousSummaryLength: previousSummary.length,
+          limit: COMPACTION_SUMMARY_MAX_CHARACTERS,
+        },
+        'Previous summary is over the compaction cap; its middle is cut',
+      );
+      span.addEvent('compaction.previous_summary_cut', {
+        'compaction.previousSummaryLength': previousSummary.length,
+      });
+    }
 
     if (transcript.trim().length === 0) {
       this.deps.logger.debug('Empty transcript — skipping compaction');
@@ -675,7 +776,7 @@ class ContextCompactionExt implements Extension {
     span.setAttribute('compaction.lastSliceMessageId', anchorId);
 
     const media: ModelMessage[] = [];
-    for (const message of slice) {
+    for (const message of covered) {
       const converted = await convertToModelMessagesExtended([message], {});
       const attachments = collectMedia(converted);
       if (attachments.length > 0)
@@ -929,19 +1030,12 @@ class ContextCompactionExt implements Extension {
   }
 }
 
-/** Compacts long session histories while preserving durable conversational context. */
+/**
+ * Compacts long session histories while preserving durable conversational
+ * context. The threshold follows the models of the session it runs in.
+ */
 export const createContextCompactionExt: ExtensionFactory = {
   identifier: 'io.stagewise/context-compaction',
   displayName: 'Context Compaction',
   create: (deps) => new ContextCompactionExt(deps),
 };
-
-/** Creates compaction with a purpose-specific context-size threshold. */
-export function createContextCompactionExtForPurpose(
-  purpose: ModelPurpose,
-): ExtensionFactory {
-  return {
-    ...createContextCompactionExt,
-    create: (deps) => new ContextCompactionExt(deps, purpose),
-  };
-}

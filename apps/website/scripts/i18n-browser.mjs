@@ -13,7 +13,7 @@ const base = `http://127.0.0.1:${address.port}`;
 let browser;
 try {
   browser = await chromium.launch({ headless: true });
-  for (const width of [1440, 390]) {
+  for (const width of [1440, 390, 320]) {
     const context = await browser.newContext({
       locale: 'de-DE',
       viewport: { width, height: 900 },
@@ -64,6 +64,42 @@ try {
         'none',
         `${locale} hero has no width limit`,
       );
+      for (const spaced of [false, true]) {
+        const spacing = spaced
+          ? await page.addStyleTag({
+              content:
+                '* { line-height: 1.5 !important; letter-spacing: .12em !important; word-spacing: .16em !important; } p { margin-bottom: 2em !important; }',
+            })
+          : null;
+        const footer = await page.locator('.new-footer h2').evaluate((el) => {
+          const box = el.getBoundingClientRect();
+          const range = document.createRange();
+          range.selectNodeContents(el);
+          return {
+            left: box.left,
+            right: box.right,
+            scrollWidth: el.scrollWidth,
+            clientWidth: el.clientWidth,
+            lines: Array.from(range.getClientRects(), (rect) => ({
+              left: rect.left,
+              right: rect.right,
+            })),
+          };
+        });
+        assert(
+          footer.left >= -1 && footer.right <= width + 1,
+          `${locale} footer heading exceeds viewport at ${width}px (spacing=${spaced})`,
+        );
+        assert(
+          footer.scrollWidth <= footer.clientWidth + 1 &&
+            footer.lines.every(
+              (line) =>
+                line.left >= footer.left - 1 && line.right <= footer.right + 1,
+            ),
+          `${locale} footer text overflows its column at ${width}px (spacing=${spaced})`,
+        );
+        if (spacing) await spacing.evaluate((el) => el.remove());
+      }
       if (locale === 'en' && width === 1440)
         assert(
           heading.height / heading.lineHeight >= 1.9,
@@ -102,7 +138,7 @@ try {
       await page.locator('.new-footer-utilities [data-cloud-status]').count(),
       1,
     );
-    if (width === 390) {
+    if (width <= 390) {
       await page
         .getByRole('button', { name: 'Navigation öffnen', exact: true })
         .click();
@@ -310,6 +346,8 @@ try {
     await cloud.evaluate(() => document.cookie),
     'klex-language=auto',
   );
+  // Let in-flight synthetic-origin responses finish before disposing the context.
+  await shared.unrouteAll({ behavior: 'wait' });
   await shared.close();
   console.log(
     'Cross-subdomain cookie sharing, migration, and automatic reset passed on synthetic HTTPS origins.',

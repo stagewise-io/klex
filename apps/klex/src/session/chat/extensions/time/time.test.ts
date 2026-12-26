@@ -729,6 +729,167 @@ describe('TimeExt.dataPartTransformers — timezone', () => {
   });
 });
 
+describe('TimeExt.dataPartTransformers — timezone abbreviation', () => {
+  // 15.12.2026, 12:00 UTC: northern winter, southern summer
+  const TS_DEC = 1_797_336_000;
+  // 15.7.2026, 12:00 UTC: northern summer, southern winter
+  const TS_JUL = 1_784_116_800;
+
+  const transformer = getTransformer(
+    createTimeExt(DEFAULT_CONFIG).create(makeDeps()),
+    TIMEZONE_KEY,
+  );
+
+  function zoneLine(tz: string, timestamp: number) {
+    const result = transformer({ tz, timestamp }, 0);
+    const text = (result[0] as { text?: string } | undefined)?.text ?? '';
+    const prefix = `# timezone ${tz}, `;
+    if (!text.startsWith(prefix)) throw new Error(`no timezone line: ${text}`);
+    const [label = '', offset = ''] = text
+      .slice(prefix.length)
+      .trimEnd()
+      .split(', ');
+    return { label, offset };
+  }
+
+  const isGmtStyle = (label: string) => /^(GMT|UTC)([+-]|$)/.test(label);
+
+  it.each([
+    ['Europe/Berlin', TS_DEC, 'CET, +01:00'],
+    ['Europe/Berlin', TS_JUL, 'CEST, +02:00'],
+    ['Europe/Paris', TS_DEC, 'CET, +01:00'],
+    ['Europe/Athens', TS_DEC, 'EET, +02:00'],
+    ['Europe/Athens', TS_JUL, 'EEST, +03:00'],
+    ['Africa/Cairo', TS_DEC, 'EET, +02:00'],
+    ['Europe/Lisbon', TS_DEC, 'WET, +00:00'],
+    ['Europe/Lisbon', TS_JUL, 'WEST, +01:00'],
+    ['Europe/London', TS_DEC, 'GMT, +00:00'],
+    ['Europe/London', TS_JUL, 'BST, +01:00'],
+    ['Europe/Dublin', TS_JUL, 'IST, +01:00'],
+    ['Africa/Johannesburg', TS_DEC, 'SAST, +02:00'],
+    ['Africa/Nairobi', TS_DEC, 'EAT, +03:00'],
+    ['Asia/Kolkata', TS_DEC, 'IST, +05:30'],
+    ['Asia/Jakarta', TS_DEC, 'WIB, +07:00'],
+    ['Asia/Hong_Kong', TS_DEC, 'HKT, +08:00'],
+    ['Australia/Sydney', TS_DEC, 'AEDT, +11:00'],
+    ['Australia/Sydney', TS_JUL, 'AEST, +10:00'],
+    ['Pacific/Auckland', TS_DEC, 'NZDT, +13:00'],
+    ['America/St_Johns', TS_DEC, 'NST, -03:30'],
+    ['America/New_York', TS_DEC, 'EST, -05:00'],
+    ['America/New_York', TS_JUL, 'EDT, -04:00'],
+    ['America/Los_Angeles', TS_DEC, 'PST, -08:00'],
+  ])('labels %s at %i with its real abbreviation (%s)', (tz, ts, expected) => {
+    expect(transformer({ tz, timestamp: ts }, 0)).toEqual([
+      { type: 'text', text: `# timezone ${tz}, ${expected}\n\n` },
+    ]);
+  });
+
+  it.each([
+    ['Asia/Karachi', 'GMT+5, +05:00'],
+    ['Europe/Moscow', 'GMT+3, +03:00'],
+    ['Europe/Istanbul', 'GMT+3, +03:00'],
+    ['Asia/Tehran', 'GMT+3:30, +03:30'],
+    ['America/Sao_Paulo', 'GMT-3, -03:00'],
+    ['America/Bogota', 'GMT-5, -05:00'],
+    ['Asia/Kathmandu', 'GMT+5:45, +05:45'],
+  ])(
+    'falls back to the GMT offset for %s instead of inventing a name',
+    (tz, expected) => {
+      expect(transformer({ tz, timestamp: TS_DEC }, 0)).toEqual([
+        { type: 'text', text: `# timezone ${tz}, ${expected}\n\n` },
+      ]);
+    },
+  );
+
+  it.each([
+    // POSIX names flip the sign: Etc/GMT+5 is five hours behind UTC
+    ['Etc/GMT+5', TS_DEC, 'GMT-5, -05:00'],
+    ['Etc/UTC', TS_DEC, 'UTC, +00:00'],
+    // legacy aliases and lowercase names are echoed as given
+    ['Asia/Calcutta', TS_DEC, 'IST, +05:30'],
+    ['US/Eastern', TS_DEC, 'EST, -05:00'],
+    ['europe/berlin', TS_DEC, 'CET, +01:00'],
+    // the second before and the second of each clock change
+    ['Europe/Berlin', 1_774_745_999, 'CET, +01:00'],
+    ['Europe/Berlin', 1_774_746_000, 'CEST, +02:00'],
+    ['Europe/Berlin', 1_792_889_999, 'CEST, +02:00'],
+    ['Europe/Berlin', 1_792_890_000, 'CET, +01:00'],
+    // Unix epoch, and 1890 when Berlin still used local mean time
+    ['Europe/Berlin', 0, 'CET, +01:00'],
+    ['Europe/Berlin', -2_524_521_600, 'GMT+0:53:28, +00:53:28'],
+    // quarter-hour, half-hour and two-hour daylight saving
+    ['Pacific/Chatham', TS_DEC, 'CHADT, +13:45'],
+    ['Australia/Lord_Howe', TS_DEC, 'LHDT, +11:00'],
+    ['Australia/Lord_Howe', TS_JUL, 'LHST, +10:30'],
+    ['Antarctica/Troll', TS_JUL, 'GMT+2, +02:00'],
+    // mixed-case abbreviation
+    ['Pacific/Guam', TS_DEC, 'ChST, +10:00'],
+  ])('handles odd input %s at %i (%s)', (tz, ts, expected) => {
+    expect(transformer({ tz, timestamp: ts }, 0)).toEqual([
+      { type: 'text', text: `# timezone ${tz}, ${expected}\n\n` },
+    ]);
+  });
+
+  it('renders nothing for an unknown zone instead of throwing', () => {
+    expect(transformer({ tz: 'Mars/Base', timestamp: TS_DEC }, 0)).toEqual([]);
+  });
+
+  const zones = Intl.supportedValuesOf('timeZone');
+  // Each check formats every zone; the first one also builds the formatters.
+  const ALL_ZONES_TIMEOUT = 30_000;
+
+  it(
+    'changes the label of every zone whose clock changes between seasons',
+    () => {
+      const unchanged = zones.filter((tz) => {
+        const dec = zoneLine(tz, TS_DEC);
+        const jul = zoneLine(tz, TS_JUL);
+        return dec.offset !== jul.offset && dec.label === jul.label;
+      });
+      expect(unchanged).toEqual([]);
+    },
+    ALL_ZONES_TIMEOUT,
+  );
+
+  it(
+    'uses each abbreviation for a single offset on a given day',
+    () => {
+      // Irish Standard Time (+01:00) and India Standard Time (+05:30) really share IST
+      const sharedInRealLife = new Set(['IST']);
+      for (const ts of [TS_DEC, TS_JUL]) {
+        const offsets = new Map<string, Set<string>>();
+        for (const tz of zones) {
+          const { label, offset } = zoneLine(tz, ts);
+          if (isGmtStyle(label) || sharedInRealLife.has(label)) continue;
+          offsets.set(label, (offsets.get(label) ?? new Set()).add(offset));
+        }
+        const ambiguous = [...offsets].filter(([, set]) => set.size > 1);
+        expect(ambiguous).toEqual([]);
+      }
+    },
+    ALL_ZONES_TIMEOUT,
+  );
+
+  it(
+    'writes GMT-style labels that agree with the offset',
+    () => {
+      for (const ts of [TS_DEC, TS_JUL]) {
+        for (const tz of zones) {
+          const { label, offset } = zoneLine(tz, ts);
+          if (!isGmtStyle(label)) continue;
+          const [, sign = '+', h = '0', m = '00', s] =
+            /^(?:GMT|UTC)(?:([+-])(\d{1,2})(?::(\d\d))?(?::(\d\d))?)?$/.exec(
+              label,
+            ) ?? [];
+          const expected = `${sign}${h.padStart(2, '0')}:${m}${s ? `:${s}` : ''}`;
+          expect(`${tz} ${offset}`).toBe(`${tz} ${expected}`);
+        }
+      }
+    },
+    ALL_ZONES_TIMEOUT,
+  );
+});
+
 describe('TimeExt.introspect', () => {
   it('returns configuration and default timezone', () => {
     const ext = createTimeExt({

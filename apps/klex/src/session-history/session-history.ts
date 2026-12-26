@@ -13,6 +13,7 @@ import type { BotIssueReporter } from '@/bot-issues';
 import type { Config, KlexConfig } from '@/config';
 import { assertCurrentSqliteStore } from '@/local-data';
 import type { ExtendedUIMessage } from '@/session/chat/message-types';
+import { messageRevision } from '@/session/chat/utils/message-revision';
 import type { SessionKind } from '@/session/types';
 
 import {
@@ -164,6 +165,12 @@ const PROTECTED_SESSION_ID = 'default';
 
 const SESSION_KINDS: readonly SessionKind[] = ['default', 'god', 'child'];
 
+/**
+ * Every this-many syncs hash every message, so an in-place mutation without
+ * `markMessageChanged` is persisted late rather than never.
+ */
+const FULL_PASS_SYNC_INTERVAL = 50;
+
 export function resolveSessionHistoryMaxBytes(
   config: Readonly<KlexConfig>,
 ): number {
@@ -174,9 +181,8 @@ export function resolveSessionHistoryMaxBytes(
 interface RecordedEntry {
   ord: number;
   /**
-   * Content hash as of the last committed write. Content, not object
-   * identity, decides what is rewritten: history repair mutates older
-   * messages in place.
+   * Content hash as of the last committed write. Content decides what is
+   * rewritten; see {@link RecorderState.written} for when hashing is skipped.
    */
   hash: string;
   /** Instance that wrote the row (differs for restored messages). */
@@ -200,6 +206,19 @@ class RecorderState implements SessionHistoryRecorder {
    * deleting them.
    */
   readonly pendingTrimmed = new Set<string>();
+  /**
+   * Hash and in-place revision of each message object as of its last
+   * committed sync. A sync skips serializing and hashing a message whose
+   * object, revision and hash are unchanged. Mutation sites call
+   * `markMessageChanged`; periodic full passes bound the damage of a missed
+   * one.
+   */
+  written = new WeakMap<
+    ExtendedUIMessage,
+    { hash: string; revision: number }
+  >();
+  /** Syncs since the last one that hashed every message. */
+  syncsSinceFullPass = 0;
   /** Rows written by this instance minus rolled-back ones. */
   messageCount = 0;
   inserted = false;
@@ -541,7 +560,9 @@ class SessionHistoryModule implements SessionHistory {
     const client = this.requireClient();
     // Persist the window first so the anchor and the raw tail are durable.
     recorder.pending = null;
-    await this.writeSnapshot(client, recorder, [...getMessages()]);
+    await this.writeSnapshot(client, recorder, [...getMessages()], {
+      fullPass: true,
+    });
     const anchor = recorder.entries.get(coversThroughMessageId);
     if (!anchor || anchor.isCheckpoint) {
       throw new Error(
@@ -585,13 +606,15 @@ class SessionHistoryModule implements SessionHistory {
     );
     this.nextOrds.set(meta.sessionId, ord + 1);
     recorder.messageCount++;
+    const hash = hashContent(content);
     recorder.entries.set(header.id, {
       ord,
-      hash: hashContent(content),
+      hash,
       instanceId: meta.instanceId,
       isCheckpoint: true,
       seen: false,
     });
+    recorder.written.set(header, { hash, revision: messageRevision(header) });
     this.maybeScheduleEnforcement();
   }
 
@@ -752,12 +775,12 @@ class SessionHistoryModule implements SessionHistory {
     recorder.pending = null;
     this.liveRecorders.delete(recorder.instanceId);
     if (getMessages) {
-      await this.syncRecorder(recorder, getMessages);
+      await this.syncRecorder(recorder, getMessages, { fullPass: true });
       // A failed sync leaves its getter pending. Later schedules are ignored
       // after `end()`, so retry once before the end marker is written.
       const retry = recorder.pending;
       recorder.pending = null;
-      if (retry) await this.syncRecorder(recorder, retry);
+      if (retry) await this.syncRecorder(recorder, retry, { fullPass: true });
     }
     const client = this.client;
     if (!client || !recorder.inserted) return;
@@ -782,12 +805,18 @@ class SessionHistoryModule implements SessionHistory {
   private async syncRecorder(
     recorder: RecorderState,
     getMessages: () => readonly ExtendedUIMessage[],
+    options: { fullPass?: boolean } = {},
   ): Promise<boolean> {
     const client = this.client;
     if (!client) return false;
     try {
       const snapshot = [...getMessages()];
-      const written = await this.writeSnapshot(client, recorder, snapshot);
+      const written = await this.writeSnapshot(
+        client,
+        recorder,
+        snapshot,
+        options,
+      );
       if (written) this.resolveWrite('sync');
       return written;
     } catch (error) {
@@ -806,6 +835,7 @@ class SessionHistoryModule implements SessionHistory {
     client: Client,
     recorder: RecorderState,
     snapshot: readonly ExtendedUIMessage[],
+    options: { fullPass?: boolean } = {},
   ): Promise<boolean> {
     if (snapshot.length === 0 && !recorder.inserted) return false;
 
@@ -847,12 +877,42 @@ class SessionHistoryModule implements SessionHistory {
     let nextOrd = await this.peekOrd(client, meta.sessionId);
     let lastOrd = -1;
     let messageCount = recorder.messageCount;
-    for (const message of snapshot) {
+    const fullPass =
+      options.fullPass ||
+      recorder.syncsSinceFullPass + 1 >= FULL_PASS_SYNC_INTERVAL;
+    const hashed: [ExtendedUIMessage, { hash: string; revision: number }][] =
+      [];
+    for (let index = 0; index < snapshot.length; index++) {
+      const message = snapshot[index]!;
       if (nextEntries.has(message.id)) continue;
+      const previous = recorder.entries.get(message.id);
+      const revision = messageRevision(message);
+      // The latest message is where in-place updates concentrate (tool
+      // results, annotations), so it is always hashed.
+      const memo =
+        fullPass || index === snapshot.length - 1
+          ? undefined
+          : recorder.written.get(message);
+      if (
+        memo &&
+        previous &&
+        memo.hash === previous.hash &&
+        memo.revision === revision
+      ) {
+        if (previous.isCheckpoint) {
+          nextEntries.set(message.id, { ...previous, seen: true });
+          continue;
+        }
+        if (previous.ord > lastOrd) {
+          lastOrd = previous.ord;
+          nextEntries.set(message.id, previous);
+          continue;
+        }
+      }
       const logicalContent = JSON.stringify(message);
       const hash = hashContent(logicalContent);
       const bytes = Buffer.byteLength(logicalContent, 'utf8');
-      const previous = recorder.entries.get(message.id);
+      hashed.push([message, { hash, revision }]);
       // Reordered unchanged messages are rewritten too. Budgets/revisions stay logical.
       const unchanged =
         previous?.hash === hash &&
@@ -978,6 +1038,7 @@ class SessionHistoryModule implements SessionHistory {
     }
     if (!changed) {
       recorder.entries = nextEntries;
+      this.rememberWritten(recorder, hashed, fullPass);
       for (const id of trimmed) recorder.pendingTrimmed.delete(id);
       this.prunePendingTrimmed(recorder);
       return false;
@@ -997,6 +1058,7 @@ class SessionHistoryModule implements SessionHistory {
     await client.batch(statements, 'write');
     this.nextOrds.set(meta.sessionId, nextOrd);
     recorder.entries = nextEntries;
+    this.rememberWritten(recorder, hashed, fullPass);
     recorder.messageCount = messageCount;
     for (const id of trimmed) recorder.pendingTrimmed.delete(id);
     this.prunePendingTrimmed(recorder);
@@ -1005,6 +1067,17 @@ class SessionHistoryModule implements SessionHistory {
       this.notifyActivity();
     }
     return true;
+  }
+
+  private rememberWritten(
+    recorder: RecorderState,
+    hashed: readonly [ExtendedUIMessage, { hash: string; revision: number }][],
+    fullPass: boolean,
+  ): void {
+    for (const [message, memo] of hashed) recorder.written.set(message, memo);
+    recorder.syncsSinceFullPass = fullPass
+      ? 0
+      : recorder.syncsSinceFullPass + 1;
   }
 
   /** Drop trim announcements for IDs that were never persisted. */

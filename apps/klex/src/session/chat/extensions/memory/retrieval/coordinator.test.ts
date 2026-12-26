@@ -30,7 +30,10 @@ const tools = vi.hoisted(() => ({
 }));
 
 vi.mock('@/session/chat/extensions/context-compaction', () => ({
-  createContextCompactionExtForPurpose: vi.fn(() => vi.fn(() => ({}))),
+  createContextCompactionExt: {
+    identifier: 'io.stagewise/context-compaction',
+    create: vi.fn(() => ({})),
+  },
 }));
 vi.mock('../../context-compaction/compaction-prompt.md', () => ({
   default: '',
@@ -198,6 +201,11 @@ describe('memory retrieval coordinator recalls', () => {
         basePrompt: `Retrieve memory.\n\n${LINES_FORMAT_PROMPT}`,
         boundedConversation: true,
       }),
+    );
+    // Long-lived: one user message per recall and observation, so its first
+    // message is not a task compaction should keep.
+    expect(createChildSessionMock).toHaveBeenCalledWith(
+      expect.not.objectContaining({ firstMessageIsTask: expect.anything() }),
     );
     await coordinator.close();
   });

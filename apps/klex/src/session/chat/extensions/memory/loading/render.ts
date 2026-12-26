@@ -31,6 +31,42 @@ const displayFilename = (filename: string) =>
     ? filename.slice(ENTITY_PREFIX.length)
     : filename;
 const encoder = getEncoding('cl100k_base');
+const TOKEN_COUNT_LIMIT = 4096;
+const TOKEN_COUNT_BYTES_LIMIT = 16 * 1024 * 1024;
+const tokenCounts = new Map<string, number>();
+let tokenCountBytes = 0;
+/** Rendered blocks repeat across steps; encoding dominates rendering cost. */
+function countTokens(text: string): number {
+  const cached = tokenCounts.get(text);
+  if (cached !== undefined) {
+    tokenCounts.delete(text);
+    tokenCounts.set(text, cached);
+    return cached;
+  }
+  const count = encoder.encode(text, [], []).length;
+  if (text.length * 2 <= TOKEN_COUNT_BYTES_LIMIT) {
+    tokenCounts.set(text, count);
+    tokenCountBytes += text.length * 2;
+    while (
+      tokenCounts.size > TOKEN_COUNT_LIMIT ||
+      tokenCountBytes > TOKEN_COUNT_BYTES_LIMIT
+    ) {
+      const oldest: string = tokenCounts.keys().next().value!;
+      tokenCounts.delete(oldest);
+      tokenCountBytes -= oldest.length * 2;
+    }
+  }
+  return count;
+}
+const normalized = new WeakMap<MemorySnapshot, string>();
+function normalizedKey(snapshot: MemorySnapshot): string {
+  let key = normalized.get(snapshot);
+  if (key === undefined) {
+    key = JSON.stringify(normalizeSnapshot(snapshot));
+    normalized.set(snapshot, key);
+  }
+  return key;
+}
 const loadingStatusSchema = z.object({
   version: z.literal(1),
   budget: z.number().int().positive().max(8000),
@@ -154,11 +190,44 @@ function metadataDiff(
       : []),
   ];
 }
+type Block = { text: string; kind: 'full' | 'diff' | 'detail' };
+interface RenderedBlocks {
+  initial: Map<string, Block>;
+  following: WeakMap<MemorySnapshot, Map<string, Block>>;
+}
+const blocks = new WeakMap<MemorySnapshot, RenderedBlocks>();
+/** Snapshots are frozen, so a rendered block depends only on these inputs. */
 function block(
   entry: Entry,
   previous?: MemorySnapshot,
   replacement = false,
-): { text: string; kind: 'full' | 'diff' | 'detail' } {
+): Block {
+  let rendered = blocks.get(entry.snapshot);
+  if (!rendered) {
+    rendered = { initial: new Map(), following: new WeakMap() };
+    blocks.set(entry.snapshot, rendered);
+  }
+  let byKey = rendered.initial;
+  if (previous) {
+    const following = rendered.following.get(previous) ?? new Map();
+    rendered.following.set(previous, following);
+    byKey = following;
+  }
+  const key = `${replacement}\0${entry.filename}`;
+  let result = byKey.get(key);
+  if (!result) {
+    // A snapshot is rendered under few filenames; this only caps the outliers.
+    if (byKey.size >= 16) byKey.clear();
+    result = renderBlock(entry, previous, replacement);
+    byKey.set(key, result);
+  }
+  return { ...result };
+}
+function renderBlock(
+  entry: Entry,
+  previous?: MemorySnapshot,
+  replacement = false,
+): Block {
   const snapshot = entry.snapshot;
   const identity = dataFields(
     {
@@ -337,10 +406,11 @@ export function materializeMemories(
   const chains = new Map<string, Entry[]>();
   for (const entry of entries) {
     const chain = chains.get(entry.key) ?? [];
+    const last = chain.at(-1)?.snapshot;
     if (
-      !chain.length ||
-      JSON.stringify(normalizeSnapshot(chain.at(-1)!.snapshot)) !==
-        JSON.stringify(normalizeSnapshot(entry.snapshot))
+      !last ||
+      (last !== entry.snapshot &&
+        normalizedKey(last) !== normalizedKey(entry.snapshot))
     )
       chain.push(entry);
     chains.set(entry.key, chain);
@@ -368,7 +438,7 @@ export function materializeMemories(
   const omittedDetails = new Set<string>();
   // Charge separators as well as blocks. Encoding concatenated text is not
   // necessarily additive, so retain a small per-block framing allowance.
-  const tokenCost = (text: string) => encoder.encode(text, [], []).length + 4;
+  const tokenCost = (text: string) => countTokens(text) + 4;
   const add = (index: number, text: string, sortKey = '\uffff') => {
     const list = output.get(index) ?? [];
     list.push({ text, sortKey });
@@ -521,14 +591,12 @@ export function materializeMemories(
   metrics.emittedTokens = [...output.values()].reduce(
     (total, blocks) =>
       total +
-      encoder.encode(
+      countTokens(
         blocks
           .sort((a, b) => lexical(a.sortKey, b.sortKey))
           .map((block) => block.text)
           .join('\n\n'),
-        [],
-        [],
-      ).length,
+      ),
     0,
   );
   onMetrics?.(metrics);

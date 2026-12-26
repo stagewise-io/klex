@@ -17,7 +17,10 @@ import type {
   InteractionModelMetadata,
 } from '@/session/interaction';
 
-import { createGeminiLiveProcessorFactory } from './gemini-live';
+import {
+  createGeminiLiveInteractionsProcessorFactory,
+  createGeminiLiveProcessorFactory,
+} from './gemini-live';
 import { createGPTLiveProcessorFactory } from './gpt-live';
 import type { RealtimeModelSessionFactory } from './model-session';
 import { createOpenAIRealtimeProcessorFactory } from './openai-realtime';
@@ -126,18 +129,23 @@ class RealtimeModule implements Realtime {
         return createGPTLiveProcessorFactory({
           logging: this.deps.logging,
           config: provider.config,
+          video: provider.model.inputCapabilities.image !== undefined,
         });
       case 'openai-realtime':
         return createOpenAIRealtimeProcessorFactory({
           logging: this.deps.logging,
           config: provider.config,
         });
-      case 'gemini-live':
-        return createGeminiLiveProcessorFactory({
+      case 'gemini-live': {
+        const options = {
           logging: this.deps.logging,
           config: provider.config,
           video: provider.model.inputCapabilities.image !== undefined,
-        });
+        };
+        return provider.config.api === 'live-interactions'
+          ? createGeminiLiveInteractionsProcessorFactory(options)
+          : createGeminiLiveProcessorFactory(options);
+      }
     }
   }
 

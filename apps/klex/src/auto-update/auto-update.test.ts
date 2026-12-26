@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { RootLogger } from '@stagewise/logger';
 
 import type { DrainOutcome } from '@/drain';
-import type { UpdateState } from '@/self-update';
+import type { InstallBlocker, UpdateState } from '@/self-update';
 
 import { createAutoUpdate } from './auto-update';
 
@@ -26,6 +26,7 @@ function createHarness(initialState: UpdateState = { status: 'idle' }) {
       return () => listeners.delete(listener);
     }),
     install: vi.fn(() => Promise.resolve()),
+    installBlocker: vi.fn((): InstallBlocker | undefined => undefined),
   };
   const drain = {
     drain: vi.fn(() => Promise.resolve<DrainOutcome>('drained')),
@@ -67,6 +68,48 @@ describe('AutoUpdate', () => {
 
     harness.emit({ status: 'failed', message: 'boom', version: '1.2.3' });
     expect(harness.updateManager.install).toHaveBeenCalledTimes(1);
+  });
+
+  it('hands held-back offers to the manager without announcing an install', () => {
+    const harness = createHarness();
+    harness.updateManager.installBlocker.mockReturnValue({
+      reason: 'deferred',
+      message: 'A realtime call is active',
+    });
+    harness.autoUpdate.start();
+
+    harness.emit({ status: 'available', version: '1.2.3' });
+    expect(harness.updateManager.install).toHaveBeenCalledWith({
+      automatic: true,
+    });
+    expect(logger.info).not.toHaveBeenCalled();
+    expect(logger.debug).toHaveBeenCalledWith(
+      expect.objectContaining({
+        event: 'auto_update.install_blocked',
+        reason: 'deferred',
+      }),
+      'Automatic update install is on hold',
+    );
+  });
+
+  it('announces every install the manager starts, including resumed ones', () => {
+    const harness = createHarness();
+    harness.autoUpdate.start();
+    harness.emit({
+      status: 'installing',
+      message: 'Preparing update',
+      version: '1.2.3',
+    });
+    harness.emit({
+      status: 'installing',
+      message: 'Downloading',
+      version: '1.2.3',
+    });
+    expect(logger.info).toHaveBeenCalledTimes(1);
+    expect(logger.info).toHaveBeenCalledWith(
+      { event: 'auto_update.install_started', version: '1.2.3' },
+      'Installing update automatically',
+    );
   });
 
   it('installs immediately when an update is already available', () => {

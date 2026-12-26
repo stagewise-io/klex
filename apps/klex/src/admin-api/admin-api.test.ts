@@ -60,6 +60,7 @@ const soul: Soul = {
   get: () => null,
   create: async () => 'Created soul',
   update: async () => 'Updated soul',
+  put: async (content) => content,
 };
 const sessionHistory = {} as unknown as SessionHistory;
 const skillRegistry = {} as SkillRegistry;
@@ -197,11 +198,20 @@ describe('AdminApi', () => {
         expect(response.status).toBe(status);
         expect(await response.json()).toBe(expected);
       }
+      const put = await api.handle(
+        new Request('http://klex.local/v1/soul', {
+          method: 'PUT',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ soul: 'Template soul' }),
+        }),
+      );
+      expect(put.status).toBe(200);
+      expect(await put.json()).toBe('Template soul');
       const spec = await api.handle(
         new Request('http://klex.local/v1/openapi.json'),
       );
       expect(await spec.json()).toMatchObject({
-        paths: { '/v1/soul': { get: {}, post: {}, patch: {} } },
+        paths: { '/v1/soul': { get: {}, post: {}, patch: {}, put: {} } },
       });
     });
 

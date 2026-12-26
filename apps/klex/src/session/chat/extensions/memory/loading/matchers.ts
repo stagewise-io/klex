@@ -139,6 +139,30 @@ export function project(message: ExtendedUIMessage): Projection {
   result.text = result.text.map(normalize);
   return result;
 }
+const projectionHashes = new WeakMap<Projection, string>();
+/** Content hash of a projection; projections are immutable once built. */
+export function projectionHash(projection: Projection): string {
+  let hash = projectionHashes.get(projection);
+  if (hash === undefined) {
+    hash = createHash('sha256')
+      .update(JSON.stringify(projection))
+      .digest('hex');
+    projectionHashes.set(projection, hash);
+  }
+  return hash;
+}
+const ruleKeys = new WeakMap<
+  readonly LoadMatcher[],
+  { identities: unknown; key: string }
+>();
+function ruleKey(matchers: LoadMatcher[], entity?: MemoryEntity): string {
+  const identities = entity?.frontmatter.LinkedIdentities;
+  const cached = ruleKeys.get(matchers);
+  if (cached && cached.identities === identities) return cached.key;
+  const key = JSON.stringify([matchers, identities]);
+  ruleKeys.set(matchers, { identities, key });
+  return key;
+}
 export function validMatchers(value: unknown): LoadMatcher[] {
   return Array.isArray(value)
     ? value.flatMap((item) => {
@@ -148,11 +172,40 @@ export function validMatchers(value: unknown): LoadMatcher[] {
     : [];
 }
 
+export interface MatchRule {
+  readonly matchers: LoadMatcher[];
+  readonly entity?: MemoryEntity;
+}
+/**
+ * One step's rules. `keys[i]` identifies `rules[i]`; rules with equal keys
+ * always produce equal tiers, so hits are reported per key.
+ */
+export interface RuleSet {
+  readonly keys: readonly string[];
+}
+interface RuleSetModule extends RuleSet {
+  /** Distinct rules by key; shared by consecutive sets with the same keys. */
+  readonly generation: ReadonlyMap<string, MatchRule>;
+}
+/** Non-zero tiers by rule key for one projection. */
+export type RuleHits = ReadonlyMap<string, number>;
+
 /** Regex work is isolated; a valid pattern can still backtrack indefinitely. */
 export interface MatcherEngine {
+  /** Projections whose hits were reused without evaluating any rule. */
   readonly cacheHits: number;
   readonly compiledCacheHits: number;
+  ruleSet(rules: readonly MatchRule[]): RuleSet;
+  /** Drops hits for projections outside the current window. */
   retain(projections: readonly Projection[]): void;
+  /** Synchronous lookup; undefined means `hits` must run. */
+  cachedHits(projection: Projection, rules: RuleSet): RuleHits | undefined;
+  /** Evaluates only rules this projection has not been matched against. */
+  hits(
+    projection: Projection,
+    rules: RuleSet,
+    signal?: AbortSignal,
+  ): Promise<RuleHits>;
   match(
     projection: Projection,
     matchers: LoadMatcher[],
@@ -167,24 +220,69 @@ class MatcherEngineModule implements MatcherEngine {
     string,
     { matcher: LoadMatcher; literal?: string }[]
   >();
-  private readonly results = new Map<
+  /**
+   * Hits by projection hash, with the rule generation they cover. Only
+   * non-zero tiers are stored, so memory scales with the window, not with
+   * window size times rule count.
+   */
+  private readonly entries = new Map<
     string,
-    { tier: number; projection: string }
+    { generation: ReadonlyMap<string, MatchRule>; hits: RuleHits }
   >();
+  private generation: ReadonlyMap<string, MatchRule> = new Map();
   private readonly disabled = new Set<string>();
   private regexQueue: Promise<unknown> = Promise.resolve();
   private worker?: Worker;
   private workerReady = false;
   private workerIdleTimer?: ReturnType<typeof setTimeout>;
   constructor(private readonly onTimeout: () => void) {}
+  ruleSet(rules: readonly MatchRule[]): RuleSet {
+    const keys = rules.map((rule) => ruleKey(rule.matchers, rule.entity));
+    const distinct = new Map<string, MatchRule>();
+    for (const [index, key] of keys.entries())
+      if (!distinct.has(key)) distinct.set(key, rules[index]!);
+    const previous = this.generation;
+    if (
+      distinct.size !== previous.size ||
+      [...distinct.keys()].some((key) => !previous.has(key))
+    )
+      this.generation = distinct;
+    const set: RuleSetModule = { keys, generation: this.generation };
+    return set;
+  }
   retain(projections: readonly Projection[]): void {
-    const retained = new Set(
-      projections.map((projection) =>
-        createHash('sha256').update(JSON.stringify(projection)).digest('hex'),
-      ),
-    );
-    for (const [key, result] of this.results)
-      if (!retained.has(result.projection)) this.results.delete(key);
+    const retained = new Set(projections.map(projectionHash));
+    for (const key of this.entries.keys())
+      if (!retained.has(key)) this.entries.delete(key);
+  }
+  cachedHits(projection: Projection, rules: RuleSet): RuleHits | undefined {
+    const entry = this.entries.get(projectionHash(projection));
+    if (entry?.generation !== (rules as RuleSetModule).generation)
+      return undefined;
+    this.cacheHits++;
+    return entry.hits;
+  }
+  async hits(
+    projection: Projection,
+    rules: RuleSet,
+    signal?: AbortSignal,
+  ): Promise<RuleHits> {
+    const { generation } = rules as RuleSetModule;
+    const hash = projectionHash(projection);
+    const entry = this.entries.get(hash);
+    if (entry?.generation === generation) {
+      this.cacheHits++;
+      return entry.hits;
+    }
+    const hits = new Map<string, number>();
+    for (const [key, rule] of generation) {
+      const tier = entry?.generation.has(key)
+        ? (entry.hits.get(key) ?? 0)
+        : await this.match(projection, rule.matchers, rule.entity, signal);
+      if (tier) hits.set(key, tier);
+    }
+    this.entries.set(hash, { generation, hits });
+    return hits;
   }
   private async condition(
     value: string,
@@ -343,22 +441,6 @@ class MatcherEngineModule implements MatcherEngine {
     entity?: MemoryEntity,
     signal?: AbortSignal,
   ): Promise<number> {
-    const key = createHash('sha256')
-      .update(
-        JSON.stringify([
-          projection,
-          matchers,
-          entity?.frontmatter.LinkedIdentities,
-        ]),
-      )
-      .digest('hex');
-    const cached = this.results.get(key);
-    if (cached !== undefined) {
-      this.cacheHits++;
-      this.results.delete(key);
-      this.results.set(key, cached);
-      return cached.tier;
-    }
     const revision = JSON.stringify(matchers);
     let compiled = this.compiled.get(revision);
     if (compiled) {
@@ -432,14 +514,6 @@ class MatcherEngineModule implements MatcherEngine {
         if (passed) tier = 2;
       }
     }
-    this.results.set(key, {
-      tier,
-      projection: createHash('sha256')
-        .update(JSON.stringify(projection))
-        .digest('hex'),
-    });
-    if (this.results.size > 4096)
-      this.results.delete(this.results.keys().next().value!);
     if (this.disabled.size > 4096)
       this.disabled.delete(this.disabled.values().next().value!);
     return tier;

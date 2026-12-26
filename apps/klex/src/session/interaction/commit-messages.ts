@@ -36,29 +36,24 @@ function contextMessage(
 /**
  * Projects a realtime commit event onto canonical chat history.
  *
- * Everything said or done on the call becomes a context entry. Chat acts on
+ * Everything done on the call becomes a context entry; spoken lines are
+ * batched by {@link OpenRealtimeTranscript} instead. Chat acts on
  * delegations, not on speech, and a spoken assistant turn saved as an
  * assistant message would end Chat's turn mid-tool-loop: the step loop treats
  * a trailing text-only assistant message as a finished answer.
  */
 export function toCanonicalMessage(
-  event: RealtimeCommitEvent,
+  event: Exclude<
+    RealtimeCommitEvent,
+    {
+      type:
+        | 'user-transcript'
+        | 'assistant-transcript'
+        | 'approximate-transcript-group';
+    }
+  >,
 ): ExtendedUIMessage {
   switch (event.type) {
-    case 'user-transcript':
-    case 'assistant-transcript': {
-      const speaker = event.type === 'user-transcript' ? 'user' : 'assistant';
-      return contextMessage(
-        event.eventId,
-        {
-          kind: 'realtime-transcript',
-          timestamp: event.timestamp,
-          speaker,
-          ...(event.interrupted && { interrupted: true }),
-        },
-        `[Realtime ${speaker} transcript${event.interrupted ? ', interrupted' : ''}]\n${event.text}`,
-      );
-    }
     case 'session-started':
       return contextMessage(
         event.eventId,
@@ -74,21 +69,6 @@ export function toCanonicalMessage(
           ...(event.reason !== undefined && { reason: event.reason }),
         },
         `The realtime voice call ended${event.reason ? ` (${event.reason})` : ''}.`,
-      );
-    case 'approximate-transcript-group':
-      return contextMessage(
-        event.eventId,
-        {
-          kind: 'realtime-approximate-transcript',
-          timestamp: event.timestamp,
-          provider: 'gpt-live',
-          speaker: event.speaker,
-          startMs: event.startMs,
-          endMs: event.endMs,
-          groupingPolicy: 'provider-grouped-time-interval',
-          approximate: true,
-        },
-        `[Approximate ${event.speaker} realtime transcript, ${event.startMs}-${event.endMs} ms]\n${event.text}`,
       );
     case 'tool-call':
       return contextMessage(

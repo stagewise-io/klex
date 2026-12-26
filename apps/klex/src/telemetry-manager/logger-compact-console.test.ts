@@ -1,25 +1,27 @@
 import { APICallError } from 'ai';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 
-import { createLogger } from '@stagewise/logger';
-
-afterEach(() => {
-  vi.restoreAllMocks();
-});
+import { createLogger, type LineSink } from '@stagewise/logger';
 
 /** Lines a headless (non-verbose console) logger prints. */
-function captureConsole(): string[] {
+function captureConsole(): { lines: string[]; consoleSink: LineSink } {
   const lines: string[] = [];
-  vi.spyOn(console, 'log').mockImplementation((line: unknown) => {
-    lines.push(String(line));
-  });
-  return lines;
+  return {
+    lines,
+    consoleSink: {
+      write: (line) => {
+        lines.push(line);
+        return true;
+      },
+      flush: async () => undefined,
+    },
+  };
 }
 
 describe('compact console log line', () => {
   it('keeps provider errors whole with credentials masked', () => {
-    const lines = captureConsole();
-    const logger = createLogger({ name: 'klex', verbose: false });
+    const { lines, consoleSink } = captureConsole();
+    const logger = createLogger({ name: 'klex', verbose: false, consoleSink });
     const responseBody = JSON.stringify({
       error: {
         message: `Invalid body: failed to parse JSON value. ${'x'.repeat(400)}`,
@@ -55,8 +57,8 @@ describe('compact console log line', () => {
   });
 
   it('still caps non-error fields', () => {
-    const lines = captureConsole();
-    const logger = createLogger({ name: 'klex', verbose: false });
+    const { lines, consoleSink } = captureConsole();
+    const logger = createLogger({ name: 'klex', verbose: false, consoleSink });
 
     logger.warn({ detail: 'y'.repeat(1_000) }, 'Long detail');
 

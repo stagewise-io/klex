@@ -101,7 +101,7 @@ export function skillBody(
 export function formatSkill(
   snapshot: Pick<
     MemorySnapshot,
-    'title' | 'description' | 'body' | 'references'
+    'title' | 'description' | 'body' | 'references' | 'origin' | 'external'
   >,
   options: {
     reference?: string;
@@ -110,10 +110,14 @@ export function formatSkill(
     extra?: readonly BlockField[];
   } = {},
 ): string {
+  const source = skillSource(snapshot);
   return renderDataBlock({
     type: options.reference === undefined ? 'skill' : 'skill-reference',
     fields: [
       blockField('skill', snapshot.title ?? '', 'trusted'),
+      ...(snapshot.origin
+        ? [blockField('origin', snapshot.origin, 'trusted')]
+        : []),
       ...(options.reference === undefined
         ? []
         : [blockField('reference', options.reference, 'trusted')]),
@@ -121,10 +125,10 @@ export function formatSkill(
         ? [blockField('replacement', true, 'trusted')]
         : []),
       ...(snapshot.description
-        ? [blockField('description', snapshot.description, 'bot')]
+        ? [blockField('description', snapshot.description, source)]
         : []),
       ...(options.extra ?? []),
-      blockField('content', skillBody(snapshot, options.referenceTool), 'bot'),
+      blockField('content', skillBody(snapshot, options.referenceTool), source),
     ],
   });
 }
@@ -145,4 +149,11 @@ export function renderAlwaysContext(entities: MemoryEntity[]): string {
       );
     }),
   ].join('\n\n');
+}
+
+/** Skills from external MCP servers are external data; all others bot-sourced. */
+export function skillSource(
+  snapshot: Pick<MemorySnapshot, 'external'>,
+): 'bot' | 'external' {
+  return snapshot.external ? 'external' : 'bot';
 }

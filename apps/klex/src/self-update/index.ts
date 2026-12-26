@@ -10,6 +10,8 @@ export {
   runImmutableInstaller,
 } from './installer-runner';
 export {
+  type InstallBlocker,
+  type InstallDeferral,
   UpdateManager,
   type UpdateManagerOptions,
   type UpdateState,

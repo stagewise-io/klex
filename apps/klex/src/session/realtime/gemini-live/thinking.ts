@@ -5,9 +5,11 @@ import type { GeminiLiveThinkingLevel } from '@/config';
  * the configured `providerOptions.google.live.thinkingLevel`.
  *
  * Live models disagree on `thinkingLevel`: `gemini-3.8-live-extended-thinking`
- * rejects a setup without one and does not accept `MINIMAL`, `gemini-3.8-live`
- * and the 2.5 native-audio models reject it, and `gemini-4-live` and
- * `gemini-3.1-flash-live-preview` accept it optionally.
+ * rejects a setup without one and does not accept `MINIMAL`,
+ * `gemini-live-duplex-1` defaults to `medium` and does not accept `minimal`,
+ * `gemini-3.8-live`
+ * and the 2.5 native-audio models reject it, and `gemini-live-1`,
+ * `gemini-4-live` and `gemini-3.1-flash-live-preview` accept it optionally.
  * See https://ai.google.dev/gemini-api/docs/live-api/thinking.
  */
 export interface GeminiLiveThinking {
@@ -42,7 +44,14 @@ const POLICIES: readonly ThinkingPolicy[] = [
     asyncReasoning: true,
   },
   {
-    pattern: /^gemini-4-live(?:-(?:preview|\d).*)?$/,
+    pattern: /^gemini-live-duplex-1(?:-|$)/,
+    levels: ['low', 'medium', 'high'],
+    // Google's default, sent so the session reports the level it runs with.
+    required: 'medium',
+    asyncReasoning: true,
+  },
+  {
+    pattern: /^(?:gemini-live-1|gemini-4-live)(?:-(?:preview|\d).*)?$/,
     levels: ALL_LEVELS,
     asyncReasoning: true,
   },

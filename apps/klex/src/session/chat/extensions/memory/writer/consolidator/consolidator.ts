@@ -116,6 +116,7 @@ class ConsolidatorModule implements Consolidator {
           ].join('\n\n'),
           modelPurpose: 'memory',
           fallbackModelPurposes: ['chat'],
+          firstMessageIsTask: true,
           extensions: [
             createContextCompactionExt,
             {

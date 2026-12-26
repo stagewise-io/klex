@@ -3,11 +3,13 @@
     "en": {
       "name": "English",
       "line": "Hi, I'm a Klex Bot. This is how I'll sound when we talk.",
+      "prompt": "Hi there! Could you please introduce yourself?",
       "speechLanguage": "en-US"
     },
     "de": {
       "name": "German",
       "line": "Hallo, ich bin ein Klex Bot. So klinge ich, wenn wir miteinander sprechen.",
+      "prompt": "Hallo! Kannst du dich bitte kurz vorstellen?",
       "speechLanguage": "de-DE"
     }
   },
@@ -46,9 +48,31 @@
       "sulafat",
       "schedar",
       "achernar"
+    ],
+    "gemini-live": [
+      "en-us-fola",
+      "en-us-knox",
+      "en-us-cleo",
+      "en-us-gero",
+      "en-us-tari",
+      "en-us-arlo",
+      "en-us-hali",
+      "en-us-elio",
+      "en-us-jori",
+      "en-us-neno",
+      "en-us-kira",
+      "en-us-mako"
     ]
   },
   "models": {
+    "gemini-live-duplex-1": {
+      "protocol": "gemini-live-interactions",
+      "voiceSet": "gemini-live"
+    },
+    "gemini-live-1": {
+      "protocol": "gemini-live-interactions",
+      "voiceSet": "gemini-live"
+    },
     "gpt-live-1.1": {
       "protocol": "openai-live",
       "voiceSet": "openai-live"

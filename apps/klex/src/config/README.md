@@ -303,7 +303,7 @@ Only `modelSelection.voice.sts` entries accept optional `voiceId`. Obtain compat
 
 This is the body for `PATCH /v1/settings/model-selection`; the `voice` object contains only `sts` and is replaced by the patch. To reset, replace the STS reference with the same provider/model and omit `voiceId`. Empty or whitespace-padded IDs are invalid. Other selection purposes reject the field.
 
-New voices are validated atomically against the compatible catalog; unchanged persisted triples can be retained offline. Config loading and new-call resolution do not discover voices over the network. Upstream rejection is an explicit error rather than a silent substitution. Existing selections without a voice keep their defaults: OpenAI Realtime and GPT-Live use `marin`; Gemini leaves its default to the provider. GPT-Live's explicit factory override takes precedence over persistence.
+New voices are validated atomically against the compatible catalog; unchanged persisted triples can be retained offline. Config loading and new-call resolution do not discover voices over the network. Upstream rejection is an explicit error rather than a silent substitution. Existing selections without a voice keep their defaults: OpenAI Realtime and GPT-Live use `marin`; Gemini leaves its default to the provider, which is Fola (`en-us-fola`) on Gemini Live 1 and Gemini Live Duplex 1. GPT-Live's explicit factory override takes precedence over persistence.
 
 Changes apply to new calls; active calls and reconnects retain their startup voice. The field was introduced in schema 5 with compatibility floor 7 and a minimum-version diagnostic of `0.16.0`. Current schema 7 retains `voiceId`, removes TTS/STT selections, and uses compatibility floor 8; older writers reject it before mutation.
 

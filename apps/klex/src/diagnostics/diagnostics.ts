@@ -75,16 +75,28 @@ class DiagnosticsModule implements Diagnostics {
     },
   ) {
     const directory = join(deps.dataDirectory, DIAGNOSTICS_DIRECTORY);
-    // Never log from these handlers: the debug log would feed itself.
-    let lastWarningAt = Number.NEGATIVE_INFINITY;
+    // Never log from these handlers: the debug log would feed itself. One
+    // warning per error code: during ENOSPC every retry fails, and each
+    // warning is a synchronous stderr write.
+    const warnedCodes = new Set<string>();
     const onError = (error: unknown) => {
-      const at = Date.now();
-      if (at - lastWarningAt < 60_000) return;
-      lastWarningAt = at;
+      const code =
+        error instanceof Error && 'code' in error
+          ? String((error as NodeJS.ErrnoException).code)
+          : 'UNKNOWN';
+      if (warnedCodes.has(code)) return;
+      warnedCodes.add(code);
       process.emitWarning(
         `Klex diagnostics log write failed: ${error instanceof Error ? error.message : String(error)}`,
       );
     };
+    const droppedNotice = (count: number) => ({
+      time: this.now().toISOString(),
+      level: 'WARN',
+      logger: 'diagnostics',
+      message: 'Log entries dropped',
+      fields: { count },
+    });
     this.debugLog = new RotatingJsonlFile({
       path: join(directory, 'debug.jsonl'),
       maxBytes: deps.limits?.debugLogBytes ?? DEBUG_LOG_MAX_BYTES,
@@ -99,6 +111,7 @@ class DiagnosticsModule implements Diagnostics {
         message: 'Log entry omitted: too large',
         fields: { bytes },
       }),
+      droppedNotice,
       onError,
     });
     this.issueLog = new RotatingJsonlFile({

@@ -22,6 +22,7 @@ function makeDeps(config: Config): ExtensionDeps {
     inbox: { send: vi.fn(), sendMessage: vi.fn(), close: vi.fn() },
     config,
     modelResolver: {} as ExtensionDeps['modelResolver'],
+    getSessionModels: () => [],
     generateText: vi.fn(),
     makeDecision: vi.fn(),
     logger: {

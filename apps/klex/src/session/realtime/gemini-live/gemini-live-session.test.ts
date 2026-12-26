@@ -12,9 +12,18 @@ import {
   appendExternalInteractionContext,
   type PreparedInferenceContext,
 } from '@/session/interaction';
+import {
+  type RealtimeInterruption,
+  setRealtimeInterruptionRecorder,
+  setTelemetryActivityEnabled,
+} from '@/telemetry-metrics';
 
 import voiceSystemPrompt from '../system-prompt.md';
-import { toGeminiContentTurns } from './conversation-items';
+import {
+  acceptsModelTurns,
+  toGeminiContentTurns,
+  toUserTextTurns,
+} from './conversation-items';
 import {
   createGeminiLiveProcessorFactory,
   type GeminiRealtimeWebSocket,
@@ -243,6 +252,35 @@ it('treats output after a barge-in in the same message as cut off', async () => 
   });
   await processor.sendDelivery!(delivery('After barge-in', 'silent'));
   expect(contentTexts(socket).join('\n')).toContain('After barge-in');
+  controller.abort();
+});
+
+it('drops leaked reasoning and spaces the speech around a tool call', async () => {
+  const { socket, processor, controller } = await activate();
+  const eventsIterator = processor.events[Symbol.asyncIterator]();
+  const say = (text: string) =>
+    socket.message({ serverContent: { outputTranscription: { text } } });
+  say('Just a');
+  say(' sec.');
+  socket.message({
+    toolCall: {
+      functionCalls: [
+        { id: 'todo', name: 'act', args: { intent: 'task', text: 'X' } },
+      ],
+    },
+  });
+  expect((await eventsIterator.next()).value).toMatchObject({
+    type: 'tool-call',
+  });
+  say(
+    'internal thinking\nThe caller wants a to-do (e.g. the hotel). I should confirm it briefly.Added that',
+  );
+  say(' for you.');
+  socket.message({ serverContent: { turnComplete: true } });
+  expect((await eventsIterator.next()).value).toMatchObject({
+    type: 'assistant-transcript',
+    text: 'Just a sec. Added that for you.',
+  });
   controller.abort();
 });
 
@@ -632,6 +670,43 @@ describe('Gemini live processor', () => {
     await processor.close();
   });
 
+  it('records interruptions with the model audio they discard', async () => {
+    const interruptions: RealtimeInterruption[] = [];
+    setTelemetryActivityEnabled(true);
+    setRealtimeInterruptionRecorder((interruption) =>
+      interruptions.push(interruption),
+    );
+    try {
+      const { socket, processor } = await activate();
+      // 300 ms of 24 kHz audio; the output queue takes one 20 ms frame.
+      const audio24 = Buffer.alloc(7_200 * 2, 2).toString('base64');
+      socket.message({
+        serverContent: {
+          modelTurn: {
+            parts: [
+              {
+                inlineData: { mimeType: 'audio/pcm;rate=24000', data: audio24 },
+              },
+            ],
+          },
+        },
+      });
+      const output = processor.audioOutput[Symbol.asyncIterator]();
+      await output.next();
+      socket.message({ serverContent: { interrupted: true } });
+      socket.message({ serverContent: { interrupted: true } });
+
+      expect(interruptions).toEqual([
+        { provider: 'gemini', discardedMs: 280 },
+        { provider: 'gemini', discardedMs: 0 },
+      ]);
+      await processor.close();
+    } finally {
+      setRealtimeInterruptionRecorder(null);
+      setTelemetryActivityEnabled(false);
+    }
+  });
+
   it('commits only the spoken greeting after a thought part', async () => {
     const { socket, processor } = await activate();
     const eventsIterator = processor.events[Symbol.asyncIterator]();
@@ -728,6 +803,54 @@ describe('Gemini live processor', () => {
       );
       await processor.close();
     }
+  });
+
+  it('keeps gemini-live-1 in fast mode by default and reasons in the background when configured', async () => {
+    const fast = await activate(undefined, { modelId: 'gemini-live-1' });
+    expect(fast.setupMsg.setup.model).toBe('models/gemini-live-1');
+    expect(fast.setupMsg.setup.generationConfig).not.toHaveProperty(
+      'thinkingConfig',
+    );
+    expect(
+      fast.setupMsg.setup.tools[0].functionDeclarations[0],
+    ).not.toHaveProperty('behavior');
+    await fast.processor.close();
+
+    const reasoning = await activate(undefined, {
+      modelId: 'gemini-live-1',
+      thinkingLevel: 'medium',
+    });
+    expect(reasoning.setupMsg.setup.generationConfig.thinkingConfig).toEqual({
+      thinkingLevel: 'MEDIUM',
+    });
+    expect(
+      reasoning.setupMsg.setup.tools[0].functionDeclarations[0].behavior,
+    ).toBe('NON_BLOCKING');
+    await reasoning.processor.close();
+  });
+
+  it('seeds gemini-live-1 history without model-role turns', async () => {
+    const { socket, processor } = await activate(
+      {
+        messages: [
+          { role: 'user', content: 'What is the weather today?' },
+          { role: 'assistant', content: 'It is 22 degrees and sunny.' },
+        ],
+      },
+      { modelId: 'gemini-live-1' },
+    );
+    const seedMsg = JSON.parse(socket.sent[1] ?? '{}');
+    expect(seedMsg.clientContent).toEqual({
+      turns: [
+        { role: 'user', parts: [{ text: 'What is the weather today?' }] },
+        {
+          role: 'user',
+          parts: [{ text: '[Assistant]:\nIt is 22 degrees and sunny.' }],
+        },
+      ],
+      turnComplete: false,
+    });
+    await processor.close();
   });
 
   it('keeps the turn open while background reasoning is in progress', async () => {
@@ -1124,6 +1247,67 @@ describe('toGeminiContentTurns', () => {
       {
         role: 'model',
         parts: [{ text: 'The capital of France is Paris.' }],
+      },
+    ]);
+  });
+});
+
+describe('toUserTextTurns', () => {
+  it('only rewrites history for models that reject model-role turns', () => {
+    expect(acceptsModelTurns('gemini-live-1')).toBe(false);
+    expect(acceptsModelTurns('models/gemini-live-1')).toBe(false);
+    expect(acceptsModelTurns('google/gemini-live-1')).toBe(false);
+    expect(acceptsModelTurns('gemini-4-live')).toBe(true);
+    expect(acceptsModelTurns('gemini-3.8-live')).toBe(true);
+  });
+
+  it('renders model text, function calls and responses as user text', () => {
+    expect(
+      toUserTextTurns([
+        { role: 'user', parts: [{ text: 'Find the capital.' }] },
+        {
+          role: 'model',
+          parts: [
+            { text: 'Let me check.' },
+            {
+              functionCall: {
+                id: 'call_1',
+                name: 'search',
+                args: { query: 'capital of France' },
+              },
+            },
+          ],
+        },
+        {
+          role: 'user',
+          parts: [
+            {
+              functionResponse: {
+                id: 'call_1',
+                name: 'search',
+                response: { result: 'Paris' },
+              },
+            },
+          ],
+        },
+      ]),
+    ).toEqual([
+      { role: 'user', parts: [{ text: 'Find the capital.' }] },
+      {
+        role: 'user',
+        parts: [
+          {
+            text: '[Assistant]:\nLet me check.\n[Assistant tool call]: {"name":"search","args":{"query":"capital of France"}}',
+          },
+        ],
+      },
+      {
+        role: 'user',
+        parts: [
+          {
+            text: '[Tool result]: {"name":"search","response":{"result":"Paris"}}',
+          },
+        ],
       },
     ]);
   });

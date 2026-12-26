@@ -72,6 +72,8 @@ function createFakeSession(options: {
     restorePendingEvents: vi.fn(),
     getMessages: vi.fn(() => []),
     recordRealtimeObservation: vi.fn(),
+    recordRealtimeTranscript: vi.fn(),
+    closeRealtimeTranscript: vi.fn(),
     prepareRealtimeContext: vi.fn(),
     getSessionInfo: vi.fn(
       (): SessionInfo => ({
@@ -188,11 +190,89 @@ describe('SessionHost', () => {
     await Promise.resolve();
     ready();
     await replacing;
-    expect(sessions[1]!.recordRealtimeObservation).toHaveBeenCalledOnce();
+    expect(
+      sessions[1]!.recordRealtimeTranscript,
+    ).toHaveBeenCalledExactlyOnceWith(call.id, {
+      speaker: 'user',
+      text: 'Keep going',
+      timestamp: 'now',
+    });
     expect(sessions[1]!.inbox.send).not.toHaveBeenCalled();
     expect(host.hasActiveRealtimeCall()).toBe(true);
     await host.close();
   });
+
+  it.each(['before', 'while'] as const)(
+    'joins Gemini deltas buffered during replacement and closes a call ended %s the replacement starts',
+    async (detachTiming) => {
+      const interaction = createInteraction();
+      interaction.registerEndpoint(() => undefined);
+      const sessions: FakeSession[] = [];
+      let ready!: () => void;
+      const starting = new Promise<void>((resolve) => {
+        ready = resolve;
+      });
+      const host = createHost(
+        (params) => {
+          const session = createFakeSession({
+            hooks: params.hooks,
+            start: sessions.length ? () => starting : undefined,
+          });
+          sessions.push(session);
+          return session;
+        },
+        createFakeMcp(),
+        interaction,
+      );
+      await host.start();
+      const call = await host.attachRealtime({
+        mode: 'realtime',
+        namespace: 'voice',
+        externalSessionId: 'call',
+        signal: new AbortController().signal,
+        model: { modelId: 'voice', contextSize: 32_000, inputCapabilities: {} },
+      });
+      sessions[0]!.status = 'terminated';
+      for (let index = 0; index < 5_000; index++)
+        call.record({
+          type: 'user-transcript',
+          eventId: `fragment-${index}`,
+          timestamp: 'now',
+          text: index % 2 ? 'lo' : ' hal',
+          delta: true,
+        });
+      if (detachTiming === 'before') call.detach('ended');
+      const replacing = sessions[0]!.hooks!.onTerminated!({
+        sessionId: 'default',
+        reason: 'fatal',
+        pendingEvents: [],
+      });
+      await vi.waitFor(() => expect(sessions).toHaveLength(2));
+      if (detachTiming === 'while') call.detach('ended');
+      ready();
+      await replacing;
+      expect(
+        sessions[1]!.recordRealtimeTranscript,
+      ).toHaveBeenCalledExactlyOnceWith(call.id, {
+        speaker: 'user',
+        text: ' hallo'.repeat(2_500),
+        timestamp: 'now',
+        delta: true,
+      });
+      // The call ended during replacement; its transcript still closes.
+      expect(
+        sessions[1]!.closeRealtimeTranscript,
+      ).toHaveBeenCalledExactlyOnceWith(call.id);
+      expect(
+        vi.mocked(sessions[1]!.recordRealtimeTranscript).mock
+          .invocationCallOrder[0],
+      ).toBeLessThan(
+        vi.mocked(sessions[1]!.closeRealtimeTranscript).mock
+          .invocationCallOrder[0]!,
+      );
+      await host.close();
+    },
+  );
 
   it('keeps attachment admission separate from execution quiescence and drain', async () => {
     const interaction = createInteraction();
@@ -217,7 +297,10 @@ describe('SessionHost', () => {
       timestamp: 'now',
       text: 'Hello',
     });
-    expect(session.recordRealtimeObservation).toHaveBeenCalledOnce();
+    expect(session.recordRealtimeTranscript).toHaveBeenCalledExactlyOnceWith(
+      attachment.id,
+      { speaker: 'user', text: 'Hello', timestamp: 'now' },
+    );
     host.beginDrain();
     expect(() =>
       attachment.submit({
@@ -232,6 +315,43 @@ describe('SessionHost', () => {
     attachment.detach();
     expect(host.hasActiveRealtimeCall()).toBe(false);
     expect(interaction.requests()[0]?.state).toBe('accepted');
+    await host.close();
+  });
+
+  it('keeps recording a hung-up call until the voice side detaches', async () => {
+    const interaction = createInteraction();
+    const endpoint = interaction.registerEndpoint(() => undefined);
+    const session = createFakeSession({});
+    const host = createHost(() => session, createFakeMcp(), interaction);
+    await host.start();
+    const attachment = await host.attachRealtime({
+      mode: 'realtime',
+      namespace: 'voice',
+      externalSessionId: 'call',
+      signal: new AbortController().signal,
+      model: { modelId: 'voice', contextSize: 32_000, inputCapabilities: {} },
+    });
+    const final = {
+      type: 'assistant-transcript' as const,
+      eventId: 'final',
+      timestamp: 'now',
+      text: 'Goodbye',
+    };
+    expect(endpoint.endCall(attachment.id)).toBe('accepted');
+    expect(interaction.activeCallId).toBeUndefined();
+    expect(host.hasActiveRealtimeCall()).toBe(true);
+    attachment.record(final);
+    expect(session.recordRealtimeTranscript).toHaveBeenCalledExactlyOnceWith(
+      attachment.id,
+      { speaker: 'assistant', text: 'Goodbye', timestamp: 'now' },
+    );
+    expect(session.closeRealtimeTranscript).not.toHaveBeenCalled();
+    attachment.detach();
+    expect(session.closeRealtimeTranscript).toHaveBeenCalledExactlyOnceWith(
+      attachment.id,
+    );
+    expect(host.hasActiveRealtimeCall()).toBe(false);
+    expect(() => attachment.record(final)).toThrow('detached');
     await host.close();
   });
 

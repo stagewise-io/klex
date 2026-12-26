@@ -93,6 +93,8 @@ export type RealtimeCommitEvent =
       readonly timestamp: string;
       readonly text: string;
       readonly interrupted?: boolean;
+      /** A provider delta that carries its own spacing and may split words. */
+      readonly delta?: boolean;
     }
   | {
       readonly type: 'tool-call';

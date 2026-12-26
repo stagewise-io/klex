@@ -206,17 +206,22 @@ const MODEL_CATALOG = [
   ),
   ...(
     [
-      ['gpt-live-1.1', 'GPT-Live-1.1'],
-      ['gpt-live-1', 'GPT-Live-1'],
+      // GPT-Live-1.2 takes video only over WebRTC; see the GPT-Live adapter.
+      ['gpt-live-1.2', 'GPT-Live-1.2', true],
+      ['gpt-live-1.1', 'GPT-Live-1.1', false],
+      ['gpt-live-1', 'GPT-Live-1', false],
     ] as const
-  ).map(([modelId, displayName]) =>
+  ).map(([modelId, displayName, video]) =>
     exactModel(
       modelId,
       {
         kind: 'speech-to-speech',
         displayName,
         contextSize: 128_000,
-        capabilities: { input: { audio: {} }, voice: { sts: true } },
+        capabilities: {
+          input: { ...(video && { image: {} }), audio: {} },
+          voice: { sts: true },
+        },
       },
       `${MODEL_DOCS}/${modelId}`,
     ),

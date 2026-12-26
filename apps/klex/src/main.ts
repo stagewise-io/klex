@@ -1,4 +1,5 @@
 import './ai-sdk-warnings';
+import './log-source-maps';
 
 import {
   attachDiagnosticLogTransport,

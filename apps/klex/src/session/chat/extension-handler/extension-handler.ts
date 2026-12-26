@@ -29,8 +29,11 @@ import type {
   TransformationFlags,
 } from '../extensions/extension-api';
 import type { ExtendedUIMessage } from '../message-types';
+import { cloneHistory } from '../utils/clone-history';
+import { markMessageChanged } from '../utils/message-revision';
 import { tracer, withExtensionIdentifier } from '../utils/tracing';
 import { extractUsage } from '../utils/usage';
+import { captureHistory, sameHistory } from './history-snapshot';
 
 /**
  * Normalizes a transformation hook return value into `{ history, flags }`.
@@ -298,6 +301,9 @@ class ExtensionHandlerModule implements ExtensionHandler {
   /** Maps each extension instance to its factory identifier for logging. */
   private readonly identifiersByExtension: Map<Extension, string>;
 
+  /** Pristine copy of the last annotated window; never handed to extensions. */
+  private annotationSnapshot: readonly ExtendedUIMessage[] = [];
+
   /** Maps each extension identifier to its factory-declared display name. */
   private readonly displayNamesByIdentifier: Map<string, string | undefined>;
 
@@ -564,6 +570,7 @@ class ExtensionHandlerModule implements ExtensionHandler {
             ...latest.parts.filter((part) => !keys.has(part.type)),
             ...structuredClone(parts),
           ];
+          markMessageChanged(latest);
         }
       } catch (error) {
         this.extensionDeps.logger.error(
@@ -697,7 +704,7 @@ class ExtensionHandlerModule implements ExtensionHandler {
       if (!ext.getProvisionalStepContext) continue;
       try {
         const result = await ext.getProvisionalStepContext(
-          structuredClone(history),
+          cloneHistory(history),
           model,
         );
         parts.push(...result.parts);
@@ -725,8 +732,8 @@ class ExtensionHandlerModule implements ExtensionHandler {
     if (!providers.length) return;
     for (let attempt = 0; attempt < 3; attempt++) {
       signal?.throwIfAborted();
-      const captured = JSON.stringify(history);
-      const snapshot = structuredClone(history);
+      const snapshot = captureHistory(history, this.annotationSnapshot);
+      this.annotationSnapshot = snapshot;
       const staged: ExtendedUIMessage['parts'] = [];
       const commits: (() => void)[] = [];
       const keys = new Set<string>();
@@ -737,7 +744,7 @@ class ExtensionHandlerModule implements ExtensionHandler {
         let parts: ExtendedUIMessage['parts'];
         try {
           parts = await ext.prepareHistoryAnnotations!(
-            structuredClone(snapshot),
+            cloneHistory(snapshot),
             model,
             signal,
           );
@@ -770,7 +777,7 @@ class ExtensionHandlerModule implements ExtensionHandler {
         }
       }
       signal?.throwIfAborted();
-      if (captured !== JSON.stringify(history)) continue;
+      if (!sameHistory(history, snapshot)) continue;
       if (!staged.length) return;
       let latest = history.at(-1);
       if (!latest) {
@@ -781,6 +788,7 @@ class ExtensionHandlerModule implements ExtensionHandler {
         ...latest.parts.filter((part) => !keys.has(part.type)),
         ...structuredClone(staged),
       ];
+      markMessageChanged(latest);
       if (options.commit) for (const commit of commits) commit();
       return;
     }

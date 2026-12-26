@@ -84,7 +84,7 @@ describe('MCP connection metadata', () => {
           };
         } else if (message.method === 'server/discover') {
           result = {
-            serverInfo,
+            _meta: { 'io.modelcontextprotocol/serverInfo': serverInfo },
             capabilities,
             instructions: '',
             supportedVersions: ['2026-07-28', '2025-11-25'],

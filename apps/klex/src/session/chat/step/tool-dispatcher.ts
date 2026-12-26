@@ -13,6 +13,7 @@ import { createInvocationEvidence } from '@/tool-provider';
 
 import type { ExtendedUIMessage } from '../message-types';
 import type { AgentTools } from '../tools';
+import { markMessageChanged } from '../utils/message-revision';
 
 /**
  * Owns at-most-once tool dispatch, tool execution, in-flight tracking, and
@@ -105,7 +106,9 @@ export class ToolDispatcher {
    */
   reconcile(message: ExtendedUIMessage | null): void {
     if (!message) return;
+    let changed = false;
     if (this.invocations.values().length) {
+      changed = true;
       message.parts = message.parts.filter(
         (part) => part.type !== ('data-mcpInvocations' as string),
       );
@@ -119,6 +122,7 @@ export class ToolDispatcher {
       if (!isToolUIPart(part)) continue;
       const terminal = this.terminalParts.get(part.toolCallId);
       if (!terminal) continue;
+      changed = true;
       if (terminal.state === 'output-available') {
         Object.assign(part, terminal);
         delete (part as DynamicToolUIPart).errorText;
@@ -127,6 +131,8 @@ export class ToolDispatcher {
         delete (part as DynamicToolUIPart).output;
       }
     }
+    // Tool results land after the message is pushed to history.
+    if (changed) markMessageChanged(message);
   }
 
   /**

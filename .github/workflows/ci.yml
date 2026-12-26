@@ -367,6 +367,9 @@ jobs:
             exit 1
           }
           Write-Host 'install.ps1 parsed cleanly'
+      - name: Exercise install.ps1 version pruning
+        shell: pwsh
+        run: ./scripts/install-prune-e2e.ps1
 
   installer-lock-windows:
     name: Installer Lock End-to-End (Windows)
@@ -378,6 +381,10 @@ jobs:
       - name: Exercise exclusive installer lock
         shell: pwsh
         run: ./scripts/install-lock-e2e.ps1
+      # Windows PowerShell 5.1 is what the documented one-liner runs under.
+      - name: Exercise version pruning
+        shell: powershell
+        run: ./scripts/install-prune-e2e.ps1
 
   installer-e2e:
     name: Installer End-to-End (${{ matrix.os }})

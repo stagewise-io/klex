@@ -65,6 +65,10 @@ export type RealtimeDeliveryStatus =
 export interface RealtimeAttachment {
   readonly id: string;
   readonly updates: AsyncIterable<RealtimeDelivery>;
+  /**
+   * Resolves once deliveries stop. The call keeps its slot until `detach`, so
+   * a hangup does not let another call attach while this one still drains.
+   */
   readonly closed: Promise<string>;
   readonly watermark: number;
   submit(input: RealtimeDelegation): RealtimeRequest;
@@ -80,6 +84,7 @@ export interface Interaction {
     close(): void;
   };
   requests(): readonly RealtimeRequest[];
+  /** The attached call while it still accepts deliveries. */
   readonly activeCallId: string | undefined;
   beginDrain(): void;
 }
@@ -88,7 +93,14 @@ interface Call {
   id: string;
   queue: RealtimeDelivery[];
   reader?: (result: IteratorResult<RealtimeDelivery>) => void;
+  /**
+   * Ends deliveries and resolves `closed`, but keeps the call attached so the
+   * voice side can still drain and record its final observations.
+   */
+  stop(reason: string): void;
+  /** Stops deliveries and releases the call slot. */
   close(reason: string): void;
+  delivering: boolean;
   sequence: number;
   events: Map<string, RealtimeRequest>;
   outputs: Set<string>;
@@ -113,7 +125,7 @@ class InteractionModule implements Interaction {
   constructor(private readonly capacity: number) {}
 
   get activeCallId(): string | undefined {
-    return this.call?.id;
+    return this.call?.delivering ? this.call.id : undefined;
   }
 
   beginDrain(): void {
@@ -131,8 +143,8 @@ class InteractionModule implements Interaction {
       endCall: (callId: string): RealtimeDeliveryStatus => {
         if (this.endpoint?.token !== token) return 'stale';
         const call = this.call;
-        if (call?.id !== callId) return 'detached';
-        call.close('agent-ended-call');
+        if (call?.id !== callId || !call.delivering) return 'detached';
+        call.stop('agent-ended-call');
         return 'accepted';
       },
       publish: (output: RealtimeOutput): RealtimeDeliveryStatus =>
@@ -155,16 +167,21 @@ class InteractionModule implements Interaction {
     const call: Call = {
       id: callId,
       queue: [],
+      delivering: true,
       sequence: 0,
       events: new Map(),
       outputs: new Set(),
-      close: (reason) => {
-        if (this.call !== call) return;
-        this.call = undefined;
+      stop: (reason) => {
+        if (!call.delivering) return;
+        call.delivering = false;
         call.queue.length = 0;
         call.reader?.({ done: true, value: undefined });
         call.reader = undefined;
         resolveClosed(reason);
+      },
+      close: (reason) => {
+        call.stop(reason);
+        if (this.call === call) this.call = undefined;
       },
     };
     this.call = call;
@@ -187,7 +204,7 @@ class InteractionModule implements Interaction {
                 update = call.queue.shift();
               if (update)
                 return Promise.resolve({ done: false as const, value: update });
-              if (this.call !== call)
+              if (!call.delivering)
                 return Promise.resolve({
                   done: true as const,
                   value: undefined,
@@ -201,7 +218,7 @@ class InteractionModule implements Interaction {
               );
             },
             return: async () => {
-              call.close('consumer-closed');
+              call.stop('consumer-closed');
               return { done: true as const, value: undefined };
             },
           };
@@ -214,7 +231,8 @@ class InteractionModule implements Interaction {
   }
 
   private isCurrent(call: Call, output: RealtimeOutput): boolean {
-    if (this.call !== call || output.callId !== call.id) return false;
+    if (this.call !== call || !call.delivering || output.callId !== call.id)
+      return false;
     if (!output.requestId) return true;
     const request = this.pending.get(output.requestId);
     return (
@@ -227,7 +245,8 @@ class InteractionModule implements Interaction {
   }
 
   private submit(call: Call, input: RealtimeDelegation): RealtimeRequest {
-    if (this.call !== call) throw new Error('Voice attachment is detached');
+    if (this.call !== call || !call.delivering)
+      throw new Error('Voice attachment is detached');
     if (
       !input.eventId ||
       input.eventId.length > 512 ||
@@ -377,12 +396,12 @@ class InteractionModule implements Interaction {
       const { image: _image, ...summary } = request;
       this.pending.set(request.requestId, { ...summary, state });
     };
-    if (!call || call.id !== output.callId) {
+    if (!call || call.id !== output.callId || !call.delivering) {
       record();
       return 'detached';
     }
     if (call.outputs.size >= MAX_EVENTS) {
-      call.close('delivery-overflow');
+      call.stop('delivery-overflow');
       return 'overflow';
     }
     // Coalesce progress only; never evict a terminal update to make space.
@@ -392,7 +411,7 @@ class InteractionModule implements Interaction {
           item.kind !== 'progress' || item.requestId !== output.requestId,
       );
     if (call.queue.length >= this.capacity) {
-      call.close('delivery-overflow');
+      call.stop('delivery-overflow');
       return 'overflow';
     }
     record();

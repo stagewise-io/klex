@@ -19,6 +19,8 @@ import {
   getSoulStatusRoute,
   patchSoul,
   patchSoulRoute,
+  putSoul,
+  putSoulRoute,
 } from './soul';
 import { setupTestApp } from './test-utils';
 
@@ -28,15 +30,17 @@ function setup() {
     get: vi.fn<Soul['get']>(() => null),
     create: vi.fn<Soul['create']>(async () => 'Created soul'),
     update: vi.fn<Soul['update']>(async () => 'Updated soul'),
+    put: vi.fn<Soul['put']>(async (content) => content.trim()),
   };
   const app = setupTestApp((app) => {
     app.openapi(getSoulRoute, getSoul({ soul }));
     app.openapi(getSoulStatusRoute, getSoulStatus({ soul }));
     app.openapi(createSoulRoute, createSoul({ soul }));
     app.openapi(patchSoulRoute, patchSoul({ soul }));
+    app.openapi(putSoulRoute, putSoul({ soul }));
   });
   function mutate(
-    method: 'POST' | 'PATCH',
+    method: 'POST' | 'PATCH' | 'PUT',
     body: unknown = { instructions: 'Be precise' },
   ) {
     return app.request('/v1/soul', {
@@ -183,6 +187,60 @@ describe('Soul admin routes', () => {
         error: 'Public error',
       });
     }
+  });
+
+  it('PUT saves the provided soul and returns 200 with the saved document', async () => {
+    const { soul, mutate } = setup();
+    const response = await mutate('PUT', { soul: '  Template soul\n' });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toBe('Template soul');
+    expect(soul.put).toHaveBeenCalledWith('Template soul');
+    expect(soul.create).not.toHaveBeenCalled();
+    expect(soul.update).not.toHaveBeenCalled();
+  });
+
+  it('PUT leaves the 10,000-character limit to the sanitized soul', async () => {
+    const { soul, mutate } = setup();
+    const wrapped = `<soul>${'x'.repeat(10_000)}</soul>`;
+    expect((await mutate('PUT', { soul: wrapped })).status).toBe(200);
+    expect(soul.put).toHaveBeenCalledWith(wrapped);
+  });
+
+  it.each([
+    {},
+    { instructions: 'Be precise' },
+    { soul: '' },
+    { soul: '   ' },
+    { soul: 1 },
+    { soul: null },
+    { soul: 'x'.repeat(20_001) },
+  ])('PUT rejects a missing, empty or oversized soul (%#)', async (body) => {
+    const { soul, mutate } = setup();
+    const response = await mutate('PUT', body);
+    expect(response.status).toBe(400);
+    expect(soul.put).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['invalid_soul', 400],
+    ['operation_in_progress', 409],
+  ] as const)('PUT maps %s to HTTP %i', async (code, status) => {
+    const { soul, mutate } = setup();
+    soul.put.mockRejectedValue(new SoulError(code, 'Public error'));
+    const response = await mutate('PUT', { soul: 'Template soul' });
+    expect(response.status).toBe(status);
+    expect(await response.json()).toMatchObject({
+      code,
+      error: 'Public error',
+    });
+  });
+
+  it('PUT does not expose details of unexpected failures', async () => {
+    const { soul, mutate } = setup();
+    soul.put.mockRejectedValue(new Error('secret filesystem details'));
+    const response = await mutate('PUT', { soul: 'Template soul' });
+    expect(response.status).toBe(500);
+    expect(await response.text()).not.toContain('secret filesystem details');
   });
 
   it('does not expose filesystem or provider details on unexpected failures', async () => {

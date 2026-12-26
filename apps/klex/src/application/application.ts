@@ -60,6 +60,7 @@ import {
 import { KLEX_VERSION, resolveReleaseTarget } from '@/release';
 import { discoverManagedInstallation, UpdateManager } from '@/self-update';
 import { createChatSession } from '@/session/chat';
+import { createAiDisclosureExt } from '@/session/chat/extensions/ai-disclosure';
 import { createAudioInputOptimizerExt } from '@/session/chat/extensions/audio-input-optimizer';
 import { createConsultExt } from '@/session/chat/extensions/consult';
 import { createContextCompactionExt } from '@/session/chat/extensions/context-compaction';
@@ -76,6 +77,7 @@ import {
   createMemoryWriterExt,
   migrateMemoryDocuments,
 } from '@/session/chat/extensions/memory';
+import { withMcpSkills } from '@/session/chat/extensions/memory/loading';
 import { renderAlwaysContext } from '@/session/chat/extensions/memory/loading/format';
 import { createMemoryRecall } from '@/session/chat/extensions/memory/recall';
 import { createEntityStore } from '@/session/chat/extensions/memory/writer/entities';
@@ -779,6 +781,7 @@ class ApplicationModule implements Application {
     const defaultSessionFactory = makeSessionFactory([
       createEffortExt,
       createNameLoaderExt,
+      createAiDisclosureExt,
       createRealtimeBridgeExt(interaction),
       createJsReplSandboxExt,
       createContextCompactionExt,
@@ -801,7 +804,14 @@ class ApplicationModule implements Application {
         activities,
         recall: memoryRecall,
         skillReader: skillRegistry,
-        loadingSkills: skillRegistry,
+        loadingSkills: withMcpSkills(
+          skillRegistry,
+          () => mcp.skills,
+          logging.child({
+            name: 'mcp-skills',
+            bindings: { module: 'mcp-skills' },
+          }),
+        ),
         selfName: () => config.get().officialName,
         legacyLearningDirectory: join(
           dataDirectory,
@@ -976,6 +986,9 @@ class ApplicationModule implements Application {
         });
         const updateState = updateManager?.getState();
         autoUpdate?.close();
+        // Also drops a pending deferred install, which must not start an
+        // installer while the process is exiting.
+        updateManager?.setInstallDeferral(undefined);
         if (!this.deps.updateManager) {
           updateManager?.stop();
           if (updateState?.status !== 'restarting') {
@@ -1097,9 +1110,18 @@ class ApplicationModule implements Application {
     }
 
     if (cli.autoUpdate && updateManager && drain) {
+      const automaticUpdateManager = updateManager;
+      // Installing downloads and unpacks a few hundred megabytes. Doing that
+      // during a call competes with realtime audio, so wait until it ends.
+      automaticUpdateManager.setInstallDeferral(() =>
+        sessionHost.hasActiveRealtimeCall()
+          ? 'A realtime call is active'
+          : undefined,
+      );
       autoUpdate = createAutoUpdate({ logging, updateManager, drain });
       this.resources.push(async () => {
         autoUpdate?.close();
+        automaticUpdateManager.setInstallDeferral(undefined);
       });
     }
 

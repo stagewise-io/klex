@@ -14,7 +14,7 @@
 }
 
 .new-footer h2 {
-  max-width: 58rem;
+  max-width: min(58rem, 100%);
   margin: 0;
   font-family: "Fraunces", Georgia, serif;
   font-size: clamp(3rem, 6vw, 6rem);
@@ -180,6 +180,12 @@
 @media (max-width: 600px) {
   .new-footer-main {
     gap: 2rem;
+  }
+
+  .new-footer h2 {
+    font-size: clamp(2.25rem, 10vw, 3rem);
+    overflow-wrap: anywhere;
+    hyphens: auto;
   }
 
   .new-footer-bottom {

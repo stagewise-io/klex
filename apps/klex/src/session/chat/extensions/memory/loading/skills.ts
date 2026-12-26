@@ -9,6 +9,7 @@ import {
 import type { ExtendedUIMessage } from '@/session/chat/message-types';
 import type { Skill, SkillRegistry } from '@/skills';
 
+import { formatOmittedSkills, omittedNames } from './render-skills';
 import { lexical, type SnapshotMap } from './types';
 
 const UNKNOWN_REFERENCE_HINT =
@@ -36,8 +37,34 @@ export function resolveSkillReference(
   return value.replace(/^references\//u, '').replace(/\.md$/iu, '');
 }
 
-export type LoadingSkills = Pick<SkillRegistry, 'snapshot'> &
-  Partial<Pick<SkillRegistry, 'readReference' | 'recordRead'>>;
+/** A skill as the loader sees it; MCP skills carry their server as origin. */
+export interface LoadingSkill extends Skill {
+  origin?: string;
+  /** From a server whose skills render as external data. */
+  external?: boolean;
+  /** Over its server's cap: loadable, but only named in the catalogue. */
+  omitted?: boolean;
+}
+/** Skills of one namespace that failed validation; they never load. */
+export interface RefusedSkills {
+  origin: string;
+  skills: readonly { name: string; reason: string }[];
+}
+export interface LoadingSkills
+  extends Partial<Pick<SkillRegistry, 'readReference' | 'recordRead'>> {
+  snapshot(): Promise<readonly LoadingSkill[]>;
+  /** Fetches content that is not local yet; resolves to an error message on failure. */
+  prepare?(
+    id: string,
+    reference: string | undefined,
+    signal?: AbortSignal,
+  ): Promise<string | undefined>;
+  /** Body fetched by `prepare` after `snapshot()` was taken. */
+  readBody?(id: string): string | undefined;
+  refused?(namespace: string): RefusedSkills | undefined;
+}
+/** Bounds fetching remote bodies of active skills per preparation. */
+const HYDRATE_TIMEOUT_MS = 5_000;
 export interface SkillSubscriptions {
   version: 1;
   window?: string;
@@ -50,16 +77,19 @@ export interface SkillContext {
   load(
     skill: string,
     reference?: string | null,
-  ): Promise<Record<string, unknown>>;
+    page?: number | null,
+  ): Promise<Record<string, unknown> | string>;
   match(id: string, reference?: string): void;
   eligible(messageId: string, projection: string): boolean;
   observe(evidence: readonly { id: string; projection: string }[]): void;
   idle(): void;
+  /** Fetches remote content of active skills before their snapshots render. */
+  hydrate(signal?: AbortSignal): Promise<void>;
   parts(
-    skills: readonly Skill[] | undefined,
+    skills: readonly LoadingSkill[] | undefined,
     window?: string,
   ): ExtendedUIMessage['parts'];
-  snapshots(skills: readonly Skill[], window?: string): SnapshotMap;
+  snapshots(skills: readonly LoadingSkill[], window?: string): SnapshotMap;
 }
 class SkillContextModule implements SkillContext {
   private initialized = false;
@@ -124,27 +154,35 @@ class SkillContextModule implements SkillContext {
   async load(
     id: string,
     requested?: string | null,
-  ): Promise<Record<string, unknown>> {
+    page?: number | null,
+  ): Promise<Record<string, unknown> | string> {
     const skills = await this.registry.snapshot();
     const skill = skills.find((item) => item.id === id);
     if (!skill)
-      return {
-        error: 'Unknown skill',
-        available: skills.map((item) => item.id),
-      };
+      return (
+        this.describeOmitted(skills, id, page ?? 1) ?? {
+          error: 'Unknown skill',
+          available: skills
+            .filter((item) => !item.omitted)
+            .map((item) => item.id),
+        }
+      );
     const reference = resolveSkillReference(id, requested);
+    const unknownReference = {
+      error: 'Unknown reference',
+      skill: id,
+      available: skill.references ?? [],
+      hint: UNKNOWN_REFERENCE_HINT,
+    };
+    if (reference !== undefined && !skill.references?.includes(reference))
+      return unknownReference;
+    const failure = await this.registry.prepare?.(id, reference);
+    if (failure) return { error: failure, skill: id };
     if (
       reference !== undefined &&
-      (!skill.references?.includes(reference) ||
-        this.registry.readReference?.(id, reference) == null)
-    ) {
-      return {
-        error: 'Unknown reference',
-        skill: id,
-        available: skill.references ?? [],
-        hint: UNKNOWN_REFERENCE_HINT,
-      };
-    }
+      this.registry.readReference?.(id, reference) == null
+    )
+      return unknownReference;
     this.match(id);
     if (reference !== undefined) this.active.get(id)!.add(reference);
     try {
@@ -153,6 +191,29 @@ class SkillContextModule implements SkillContext {
       this.logger.debug({ skill: id, error }, 'Recording skill read failed');
     }
     return { loaded: id, ...(reference === undefined ? {} : { reference }) };
+  }
+  /** A page of the namespace `id`, or why the skill `id` was refused. */
+  private describeOmitted(
+    skills: readonly LoadingSkill[],
+    id: string,
+    page: number,
+  ): Record<string, unknown> | string | undefined {
+    // A refused skill may have no valid name, only a URI with more slashes.
+    const [, namespace = '', name] = /^([^/]*)\/?(.*)$/su.exec(id) ?? [];
+    const refused = this.registry.refused?.(namespace);
+    if (name) {
+      const match = refused?.skills.find((item) => item.name === name);
+      return (
+        refused &&
+        match &&
+        formatOmittedSkills([], { ...refused, skills: [match] }, 1)
+      );
+    }
+    const omitted = skills.filter(
+      (item) => item.omitted && item.namespace === namespace,
+    );
+    if (!omitted.length && !refused) return undefined;
+    return formatOmittedSkills(omitted, refused, page);
   }
   match(id: string, reference?: string): void {
     if (!this.active.has(id)) this.active.set(id, new Set());
@@ -172,8 +233,21 @@ class SkillContextModule implements SkillContext {
     for (const item of this.evidence)
       this.consumed.set(item.id, item.projection);
   }
+  async hydrate(signal?: AbortSignal): Promise<void> {
+    const prepare = this.registry.prepare?.bind(this.registry);
+    if (!prepare || !this.active.size) return;
+    const timeout = AbortSignal.timeout(HYDRATE_TIMEOUT_MS);
+    const bounded = signal ? AbortSignal.any([signal, timeout]) : timeout;
+    await Promise.all(
+      [...this.active].flatMap(([id, refs]) =>
+        [undefined, ...refs].map((reference) =>
+          prepare(id, reference, bounded).catch(() => undefined),
+        ),
+      ),
+    );
+  }
   parts(
-    skills: readonly Skill[] | undefined,
+    skills: readonly LoadingSkill[] | undefined,
     window?: string,
   ): ExtendedUIMessage['parts'] {
     if (window !== undefined) this.window = window;
@@ -188,12 +262,27 @@ class SkillContextModule implements SkillContext {
         : [
             createDataPart(
               'availableSkills',
+              // Trusted MCP skills first in server order, then local, then
+              // external, then the omitted ones as one entry per namespace.
               skills
+                .filter((skill) => !skill.omitted)
                 .map((skill) => ({
                   name: skill.id,
                   description: skill.description,
+                  ...(skill.origin === undefined
+                    ? {}
+                    : { origin: skill.origin }),
+                  ...(skill.external ? { external: true } : {}),
                 }))
-                .sort((a, b) => lexical(a.name, b.name)),
+                .sort((a, b) => {
+                  const rank = (item: typeof a) =>
+                    item.origin === undefined ? 1 : item.external ? 2 : 0;
+                  return (
+                    rank(a) - rank(b) ||
+                    (rank(a) === 1 ? lexical(a.name, b.name) : 0)
+                  );
+                })
+                .concat(omittedNames(skills)),
             ),
           ]),
       createDataPart('activeSkills', {
@@ -208,11 +297,17 @@ class SkillContextModule implements SkillContext {
       }),
     ] as unknown as ExtendedUIMessage['parts'];
   }
-  snapshots(skills: readonly Skill[], window?: string): SnapshotMap {
+  snapshots(skills: readonly LoadingSkill[], window?: string): SnapshotMap {
     const loaded: SnapshotMap = Object.create(null);
     for (const skill of skills) {
       const refs = this.active.get(skill.id);
-      if (!refs) continue;
+      const body = skill.body || this.registry.readBody?.(skill.id);
+      // A remote body that could not be fetched yet renders on a later step.
+      if (!refs || !body) continue;
+      const origin = {
+        ...(skill.origin === undefined ? {} : { origin: skill.origin }),
+        ...(skill.external ? { external: true } : {}),
+      };
       loaded[`skills/${skill.id}/SKILL.md`] = JSON.stringify({
         version: 1,
         kind: 'skill',
@@ -220,13 +315,15 @@ class SkillContextModule implements SkillContext {
         title: skill.id,
         description: skill.description,
         sections: [],
-        body: skill.body,
+        body,
         references: skill.references ?? [],
+        ...origin,
       });
       for (const reference of [...refs].sort(lexical)) {
-        const body = this.registry.readReference?.(skill.id, reference);
-        if (body == null) {
-          refs.delete(reference);
+        const content = this.registry.readReference?.(skill.id, reference);
+        if (content == null) {
+          // A listed remote reference not fetched yet stays active.
+          if (!skill.references?.includes(reference)) refs.delete(reference);
           continue;
         }
         loaded[`skills/${skill.id}/references/${reference}.md`] =
@@ -237,7 +334,8 @@ class SkillContextModule implements SkillContext {
             title: skill.id,
             section: reference,
             sections: [],
-            body,
+            body: content,
+            ...origin,
           });
       }
     }

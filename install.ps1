@@ -17,6 +17,10 @@ layout is versioned directories behind a junction:
     bin\klex.cmd                  shim forwarding to current\klex.exe
     install-receipt.json
 
+After a successful install, versions\ is pruned to the newest releases. The
+published version, the previous one (rollback), and any version a running
+process executes from are always kept.
+
 A junction rather than a symlink because junctions need neither elevation nor
 Developer Mode. A .cmd shim rather than a symlink for the same reason.
 
@@ -70,6 +74,10 @@ Set-StrictMode -Version 1.0
 $script:Repository = 'stagewise-io/klex'
 $script:DefaultChannel = 'stable'
 $script:FetchAttempts = 4
+# Pruning keeps this many newest releases, plus whatever is published, needed for
+# rollback, or still executing.
+$script:KeepVersions = 3
+$script:SpaceMarginBytes = 64MB
 # Written into bin\klex.cmd so a later run can tell its own shim apart from a
 # file that happened to be there first.
 $script:ShimMarker = 'klex installer shim; managed by install.ps1'
@@ -473,6 +481,179 @@ function Test-Installation {
 	return $true
 }
 
+# ---------------------------------------------------------------- housekeeping
+
+function Test-ProcessAlive {
+	param([Parameter(Mandatory = $true)][int] $ProcessId)
+	return [bool] (Get-Process -Id $ProcessId -ErrorAction SilentlyContinue)
+}
+
+function Remove-StaleInstallLeftovers {
+	param(
+		[Parameter(Mandatory = $true)][string] $VersionsDir,
+		[Parameter(Mandatory = $true)][string] $CurrentStaging
+	)
+
+	# Unpack and prune directories end in the PID of the run that created them.
+	# This runs under the install lock, so a dead owner means an interrupted run.
+	if (Test-Path -LiteralPath $VersionsDir) {
+		foreach ($entry in @(Get-ChildItem -LiteralPath $VersionsDir -Directory -Force -ErrorAction SilentlyContinue)) {
+			if ($entry.Name -notmatch '^\.(.+\.tmp|prune\..+)\.(\d+)$') { continue }
+			$owner = 0
+			if (-not [int]::TryParse($Matches[2], [ref] $owner)) { continue }
+			if ($owner -eq $PID -or (Test-ProcessAlive -ProcessId $owner)) { continue }
+			try {
+				Remove-Item -LiteralPath $entry.FullName -Recurse -Force
+				Write-Info "removed leftover $($entry.FullName)"
+			} catch {
+				Write-Warn "could not remove leftover $($entry.FullName)"
+			}
+		}
+	}
+
+	foreach ($entry in @(Get-ChildItem -LiteralPath ([IO.Path]::GetTempPath()) -Directory -Filter 'klex-install-*' -ErrorAction SilentlyContinue)) {
+		if ($entry.FullName -eq $CurrentStaging) { continue }
+		$ownerFile = Join-Path $entry.FullName '.owner-pid'
+		if (-not (Test-Path -LiteralPath $ownerFile)) { continue }
+		$owner = 0
+		if (-not [int]::TryParse(([IO.File]::ReadAllText($ownerFile)).Trim(), [ref] $owner)) { continue }
+		if (Test-ProcessAlive -ProcessId $owner) { continue }
+		Remove-Item -LiteralPath $entry.FullName -Recurse -Force -ErrorAction SilentlyContinue
+	}
+}
+
+function Get-ReleaseSortKey {
+	param([Parameter(Mandatory = $true)][string] $Name)
+
+	# $null for anything that is not a Klex release version: it is not ours to rank
+	# or delete. Stable sorts above a nightly of the same x.y.z.
+	if ($Name -notmatch '^(\d{1,9})\.(\d{1,9})\.(\d{1,9})(-nightly(\d{8})c(\d{3}))?$') { return $null }
+	$stable = if ($Matches[4]) { 0 } else { 1 }
+	$day = if ($Matches[5]) { $Matches[5] } else { '00000000' }
+	$counter = if ($Matches[6]) { $Matches[6] } else { '000' }
+	return '{0:D9}.{1:D9}.{2:D9}.{3}.{4}.{5}' -f [int] $Matches[1], [int] $Matches[2], [int] $Matches[3], $stable, $day, $counter
+}
+
+function Get-VersionsInUse {
+	param([Parameter(Mandatory = $true)][string] $VersionsDir)
+
+	# Version names that a running process executes from, or $null when the scan
+	# cannot be trusted: a klex process whose path is hidden from us could be
+	# running any version.
+	$prefix = (Get-ComparablePath $VersionsDir) + [IO.Path]::DirectorySeparatorChar
+	$inUse = @()
+	foreach ($process in @(Get-Process -ErrorAction SilentlyContinue)) {
+		$path = $null
+		try { $path = $process.Path } catch { $path = $null }
+		if (-not $path) {
+			if ($process.ProcessName -eq 'klex') { return $null }
+			continue
+		}
+		$full = Get-ComparablePath $path
+		if ($full.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) {
+			$inUse += ($full.Substring($prefix.Length) -split '[\\/]')[0]
+		}
+	}
+	return , $inUse
+}
+
+function Remove-OldVersions {
+	param(
+		[Parameter(Mandatory = $true)][string] $VersionsDir,
+		[string] $CurrentTarget,
+		[string] $PreviousTarget
+	)
+
+	# Never fails the install: every problem is a warning, and an incomplete picture
+	# of running processes deletes nothing. A running klex.exe also locks its own
+	# directory, so a missed process makes the delete fail rather than succeed.
+	try {
+		if (-not (Test-Path -LiteralPath $VersionsDir)) { return }
+		$inUse = Get-VersionsInUse -VersionsDir $VersionsDir
+		if ($null -eq $inUse) {
+			Write-Warn 'could not tell which klex versions running processes use; old versions were kept'
+			return
+		}
+		$keep = @{}
+		foreach ($name in $inUse) { $keep[$name.ToLowerInvariant()] = $true }
+		foreach ($target in @($CurrentTarget, $PreviousTarget)) {
+			if ($target) { $keep[(Split-Path -Leaf (Get-ComparablePath $target)).ToLowerInvariant()] = $true }
+		}
+
+		$releases = @(Get-ChildItem -LiteralPath $VersionsDir -Directory -ErrorAction SilentlyContinue |
+			Where-Object { -not ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) -and -not $_.Name.StartsWith('.') } |
+			ForEach-Object { [pscustomobject]@{ Name = $_.Name; Key = (Get-ReleaseSortKey -Name $_.Name) } } |
+			Where-Object { $_.Key } |
+			Sort-Object -Property Key -Descending)
+		for ($index = 0; $index -lt [Math]::Min($script:KeepVersions, $releases.Count); $index++) {
+			$keep[$releases[$index].Name.ToLowerInvariant()] = $true
+		}
+
+		foreach ($release in $releases) {
+			if ($keep.ContainsKey($release.Name.ToLowerInvariant())) { continue }
+			# Rename first so a half-deleted directory never looks like an installable
+			# version; an interrupted delete is finished by the next install.
+			$trash = Join-Path $VersionsDir (".prune.{0}.{1}" -f $release.Name, $PID)
+			try {
+				Rename-Item -LiteralPath (Join-Path $VersionsDir $release.Name) -NewName (Split-Path -Leaf $trash)
+			} catch {
+				Write-Warn "could not remove old version $($release.Name)"
+				continue
+			}
+			try {
+				Remove-Item -LiteralPath $trash -Recurse -Force
+				Write-Info "removed old version $($release.Name)"
+			} catch {
+				Write-Warn "could not fully remove old version $($release.Name)"
+			}
+		}
+	} catch {
+		Write-Warn "could not prune old klex versions: $($_.Exception.Message)"
+	}
+}
+
+function Get-DiskSpaceShortfall {
+	param(
+		[Parameter(Mandatory = $true)][string] $Root,
+		[Parameter(Mandatory = $true)][string] $Staging,
+		[Parameter(Mandatory = $true)][long] $ArchiveSize
+	)
+
+	# A human-readable shortage, or $null when both locations have room for the
+	# download plus the unpacked release. Unknown free space never blocks.
+	try {
+		# The unpacked release is roughly twice the archive. The current version is
+		# the best predictor of the next one, so prefer its measured size.
+		$unpacked = $ArchiveSize * 3
+		$currentTarget = Get-DirectoryLinkTarget -Path (Join-Path $Root 'current')
+		if ($currentTarget -and (Test-Path -LiteralPath $currentTarget)) {
+			$measured = (Get-ChildItem -LiteralPath $currentTarget -Recurse -File -Force -ErrorAction SilentlyContinue |
+				Measure-Object -Property Length -Sum).Sum
+			if ($measured -gt 0) { $unpacked = [long] $measured }
+		}
+		$rootDrive = [IO.Path]::GetPathRoot([IO.Path]::GetFullPath($Root))
+		$stagingDrive = [IO.Path]::GetPathRoot([IO.Path]::GetFullPath($Staging))
+		$rootFree = (New-Object IO.DriveInfo($rootDrive)).AvailableFreeSpace
+		$stagingFree = (New-Object IO.DriveInfo($stagingDrive)).AvailableFreeSpace
+		$rootNeed = $unpacked + $script:SpaceMarginBytes
+		$stagingNeed = $ArchiveSize + $script:SpaceMarginBytes
+		if ($rootDrive -ieq $stagingDrive) {
+			$rootNeed += $ArchiveSize
+			$stagingNeed = 0
+		}
+		if ($rootFree -lt $rootNeed) {
+			return "need about $([long]($rootNeed / 1MB)) MB in $Root, $([long]($rootFree / 1MB)) MB available"
+		}
+		if ($stagingFree -lt $stagingNeed) {
+			return "need about $([long]($stagingNeed / 1MB)) MB in $Staging, $([long]($stagingFree / 1MB)) MB available"
+		}
+		return $null
+	} catch {
+		Write-Warn 'could not determine free disk space; continuing without a space check'
+		return $null
+	}
+}
+
 # --------------------------------------------------------------------- receipt
 
 function Write-Receipt {
@@ -635,6 +816,8 @@ function Invoke-Install {
 
 	$staging = Join-Path ([IO.Path]::GetTempPath()) ("klex-install-{0}" -f [Guid]::NewGuid().ToString('N'))
 	New-Item -ItemType Directory -Path $staging -Force | Out-Null
+	# The owner PID lets a later run remove the archive an interrupted run left.
+	[IO.File]::WriteAllText((Join-Path $staging '.owner-pid'), "$PID")
 
 	try {
 		Write-Info "target $target"
@@ -663,13 +846,28 @@ function Invoke-Install {
 			Stop-WithError "manifest artifact for $target is incomplete"
 		}
 
+		# Before the download, so a nearly full disk fails in seconds instead of
+		# after fetching and partially unpacking a release on every retry.
+		$versionsDir = Join-Path $root 'versions'
+		New-Item -ItemType Directory -Path $root -Force | Out-Null
+		Remove-StaleInstallLeftovers -VersionsDir $versionsDir -CurrentStaging $staging
+		$shortfall = Get-DiskSpaceShortfall -Root $root -Staging $staging -ArchiveSize ([long] $artifact.archiveSize)
+		if ($shortfall) {
+			Write-Warn "low disk space ($shortfall); removing old klex versions first"
+			Remove-OldVersions -VersionsDir $versionsDir -CurrentTarget (Get-DirectoryLinkTarget -Path (Join-Path $root 'current'))
+			$shortfall = Get-DiskSpaceShortfall -Root $root -Staging $staging -ArchiveSize ([long] $artifact.archiveSize)
+			if ($shortfall) {
+				Stop-WithError "not enough free disk space to install klex $($manifest.version): $shortfall. Free up space and retry"
+			}
+		}
+
 		Write-Info "installing klex $($manifest.version)"
 		$archivePath = Join-Path $staging $artifact.archiveFileName
 		Invoke-Download -Url $artifact.url -Destination $archivePath -Description 'release archive'
 		Assert-Checksum -Path $archivePath -ExpectedSha256 $artifact.archiveSha256 -ExpectedSize ([long] $artifact.archiveSize)
 
 		New-Item -ItemType Directory -Path $root -Force | Out-Null
-		$versionDir = Expand-Artifact -ArchivePath $archivePath -VersionsDir (Join-Path $root 'versions') -ArtifactVersion $manifest.version
+		$versionDir = Expand-Artifact -ArchivePath $archivePath -VersionsDir $versionsDir -ArtifactVersion $manifest.version
 
 		$current = Join-Path $root 'current'
 		$previousTarget = Get-DirectoryLinkTarget -Path $current
@@ -714,6 +912,8 @@ function Invoke-Install {
 			-Sha256 $artifact.archiveSha256 `
 			-ManifestUrl $manifestUrl `
 			-PathModified $pathModified
+
+		Remove-OldVersions -VersionsDir $versionsDir -CurrentTarget $versionDir -PreviousTarget $previousTarget
 
 		Write-Info "klex $($manifest.version) installed to $root"
 		Write-Host ''

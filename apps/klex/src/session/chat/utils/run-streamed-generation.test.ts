@@ -15,6 +15,7 @@ import { classifyGenerationError } from '@/utils/llm';
 import type { ExtendedUIMessage } from '../message-types';
 import { testLogger as logger } from '../test-helpers';
 import type { AgentTools } from '../tools';
+import { EmptyStopError } from './empty-stop-error';
 import {
   attachStreamError,
   runStreamedGeneration,
@@ -403,21 +404,23 @@ describe('runStreamedGeneration — empty response', () => {
     { allowEmptyStop: true, finishReason: 'error' },
   ])('rejects empty responses with %j', async (options) => {
     setupSuccessResult({ finishReason: options.finishReason });
-    await expect(
-      runStreamedGeneration({
-        model,
-        modelMessages: [],
-        tools,
-        onUpdate: vi.fn(),
-        abortSignal,
-        logger,
-        modelContext,
-        sessionId: '',
-        compacted: false,
-        basePrompt: 'mock system prompt',
-        allowEmptyStop: options.allowEmptyStop,
-      }),
-    ).rejects.toBeInstanceOf(EmptyResponseBodyError);
+    const error = await runStreamedGeneration({
+      model,
+      modelMessages: [],
+      tools,
+      onUpdate: vi.fn(),
+      abortSignal,
+      logger,
+      modelContext,
+      sessionId: '',
+      compacted: false,
+      basePrompt: 'mock system prompt',
+      allowEmptyStop: options.allowEmptyStop,
+    }).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(EmptyResponseBodyError);
+    expect(error instanceof EmptyStopError).toBe(
+      options.finishReason === 'stop',
+    );
   });
 
   it('preserves provider errors consumed by the UI stream instead of reporting an empty response', async () => {

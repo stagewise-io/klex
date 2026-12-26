@@ -14,6 +14,7 @@ import type {
   InteractionLeaseRequest,
   PreparedInferenceContextHandle,
 } from './interaction';
+import type { RealtimeTranscriptLine } from './interaction/realtime-transcript';
 
 /** Stable identifier assigned to the default session. */
 export const DEFAULT_SESSION_ID = 'default';
@@ -190,6 +191,14 @@ export interface ChatSessionHandle extends AgentSession {
 export interface AgentSession extends ConversationHost {
   /** Records passive voice evidence at a safe history boundary without waking generation. */
   recordRealtimeObservation(message: ExtendedUIMessage): void;
+  /**
+   * Adds a spoken line to the call's open transcript message without waking
+   * generation. The message is written in place while main is idle and
+   * closed at the next main step.
+   */
+  recordRealtimeTranscript(callId: string, line: RealtimeTranscriptLine): void;
+  /** Closes the call's open transcript message, writing pending lines. */
+  closeRealtimeTranscript(callId: string): void;
   /** Read-only, tool-free voice snapshot; does not acquire the generation lane. */
   prepareRealtimeContext(
     request: InteractionLeaseRequest,
@@ -285,6 +294,12 @@ export interface SessionContext {
    * `default` and `memory-retrieval` sessions.
    */
   boundedConversation?: boolean;
+  /**
+   * The child's first user message is its whole task, as declared by its
+   * creator. Context compaction keeps that message verbatim instead of
+   * summarizing it.
+   */
+  firstMessageIsTask?: boolean;
 }
 
 /**
@@ -317,6 +332,13 @@ export interface ChildSessionOptions {
    * sessions so telemetry stays well below backend conversation limits.
    */
   boundedConversation?: boolean;
+  /**
+   * Set when the first user message sent to this child is its whole task
+   * (one job per child). Context compaction then keeps that message
+   * verbatim. Leave unset for a long-lived child that receives a stream of
+   * requests: its first one is not a standing task.
+   */
+  firstMessageIsTask?: boolean;
 }
 
 /**

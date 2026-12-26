@@ -18,6 +18,19 @@ if (
   changes.scrollIntoView({ block: 'start' });
 }
 
+// Keep wide-table regions keyboard reachable without JavaScript. When scripts
+// are available, remove the extra tab stops at desktop widths.
+const narrowTables = matchMedia('screen and (max-width: 767px)');
+const updateTableTabStops = () => {
+  document
+    .querySelectorAll<HTMLElement>('.legal-table-scroll')
+    .forEach((region) => {
+      region.tabIndex = narrowTables.matches ? 0 : -1;
+    });
+};
+updateTableTabStops();
+narrowTables.addEventListener('change', updateTableTabStops);
+
 const disposeLanguage = mountLanguage({ preserveEnglish: true });
 const disposeLanguageSelector = mountLanguageSelector();
 const disposeNavigation = mountNavigation();
@@ -25,6 +38,7 @@ const disposeLogos = mountLogoMenus(document.body);
 
 import.meta.hot?.dispose(() => {
   theme.removeEventListener('change', updateTheme);
+  narrowTables.removeEventListener('change', updateTableTabStops);
   disposeLanguage();
   disposeLanguageSelector();
   disposeLogos();

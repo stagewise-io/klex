@@ -5,6 +5,7 @@ import { z } from 'zod';
 
 import type { ModuleLogger } from '@stagewise/logger';
 
+import { sameValue } from '@/session/chat/extension-handler/history-snapshot';
 import {
   createDataPart,
   isDataPartOf,
@@ -13,12 +14,14 @@ import {
 import { parseRecallAnswer } from '@/session/chat/extensions/memory/recall';
 import type { MemoryEntity } from '@/session/chat/extensions/memory/writer/entities';
 import type { ExtendedUIMessage } from '@/session/chat/message-types';
+import { cloneHistory } from '@/session/chat/utils/clone-history';
 
 import {
   createMatcherEngine,
   type MatcherEngine,
   type Projection,
   project,
+  projectionHash,
   validMatchers,
 } from './matchers';
 import {
@@ -41,6 +44,24 @@ import {
   type SnapshotMap,
   sectionSnapshot,
 } from './types';
+
+/** The loader's own annotations; they never affect what a message projects to. */
+const ANNOTATION_PART_TYPES = new Set([
+  'data-loadedMemories',
+  'data-loadedMemorySections',
+  'data-memoryLoadingStatus',
+  'data-memoryUpdates',
+  'data-availableSkills',
+  'data-activeSkills',
+]);
+
+/** Snapshot payload size for diagnostics, without serializing the maps. */
+function snapshotBytes(snapshots: SnapshotMap): number {
+  let bytes = 0;
+  for (const value of Object.values(snapshots))
+    bytes += Buffer.byteLength(value);
+  return bytes;
+}
 
 export interface MemoryLoader {
   prepare(
@@ -81,10 +102,30 @@ class MemoryLoaderModule implements MemoryLoader {
     this.sectionVersions = prepared.sectionVersions;
     this.prepared.delete(parts);
   }
+  /**
+   * Projections by message id, with a private copy of the parts they were
+   * built from. A structural comparison against that copy replaces hashing
+   * the serialized parts; strings are shared between history copies, so
+   * unchanged messages compare by reference. Pruned to the window each step.
+   */
   private readonly projections = new Map<
     string,
-    { source: string; value: Projection }
+    { parts: ExtendedUIMessage['parts']; value: Projection }
   >();
+  private projectionCacheHits = 0;
+  private projectionOf(message: ExtendedUIMessage): Projection {
+    const parts = message.parts.filter(
+      (part) => !ANNOTATION_PART_TYPES.has(part.type),
+    );
+    const cached = this.projections.get(message.id);
+    if (cached && sameValue(parts, cached.parts)) {
+      this.projectionCacheHits++;
+      return cached.value;
+    }
+    const value = project(message);
+    this.projections.set(message.id, { parts: cloneHistory(parts), value });
+    return value;
+  }
   private readonly invalidRules = new Map<string, string>();
   private readonly snapshots = new Map<string, string>();
   private snapshotBytes = 0;
@@ -117,7 +158,7 @@ class MemoryLoaderModule implements MemoryLoader {
     this.tools = {
       loadSkill: {
         description:
-          'Load a skill body (its SKILL.md) into context until full idle. Use its qualified name from available-skills and omit reference, or pass null. Set reference only to a name listed under References in a loaded skill; it loads both the skill and that reference. Do not reload blocks already present in context.',
+          'Load a skill body (its SKILL.md) into context until full idle. Use its qualified name from available-skills and omit reference, or pass null. Pass only the `mcp-` name of an omitted entry to list its skills with descriptions. Set reference only to a name listed under References in a loaded skill; it loads both the skill and that reference. Do not reload blocks already present in context.',
         inputSchema: z
           .object({
             skill: z.string().trim().min(1),
@@ -128,11 +169,12 @@ class MemoryLoaderModule implements MemoryLoader {
               .describe(
                 'Reference file name from the loaded skill. Omit or null for the skill body.',
               ),
+            page: z.number().int().min(1).nullish().describe('List page.'),
           })
           .strict(),
-        execute: async ({ skill, reference }) => {
+        execute: async ({ skill, reference, page }) => {
           this.skillContext.initialize(this.lastHistory);
-          return this.skillContext.load(skill, reference);
+          return this.skillContext.load(skill, reference, page);
         },
       },
       readMemorySection: {
@@ -176,9 +218,7 @@ class MemoryLoaderModule implements MemoryLoader {
     this.skillContext.observe(
       history.map((message) => ({
         id: message.id,
-        projection: createHash('sha256')
-          .update(JSON.stringify(project(message)))
-          .digest('hex'),
+        projection: projectionHash(this.projectionOf(message)),
       })),
     );
     this.skillContext.idle();
@@ -232,6 +272,7 @@ class MemoryLoaderModule implements MemoryLoader {
   async carry(history = this.lastHistory): Promise<ExtendedUIMessage['parts']> {
     this.skillContext.initialize(history);
     const window = randomUUID();
+    await this.skillContext.hydrate();
     // During registry outages, compact only if every active skill body can be retained.
     const skills = await this.deps.skills
       .snapshot()
@@ -276,7 +317,7 @@ class MemoryLoaderModule implements MemoryLoader {
     const startedAt = performance.now();
     const cacheHitsBefore = this.matcher.cacheHits;
     const compiledHitsBefore = this.matcher.compiledCacheHits;
-    let projectionCacheHits = 0;
+    const projectionHitsBefore = this.projectionCacheHits;
     const retained = new Set(history.map((message) => message.id));
     for (const id of this.projections.keys())
       if (!retained.has(id)) this.projections.delete(id);
@@ -292,41 +333,10 @@ class MemoryLoaderModule implements MemoryLoader {
       }),
     ]);
     if (skills) this.lastSkills = skills;
-    const projections = history.map((message) => {
-      const source = createHash('sha256')
-        .update(
-          JSON.stringify(
-            message.parts.filter(
-              (part) =>
-                ![
-                  'data-loadedMemories',
-                  'data-loadedMemorySections',
-                  'data-memoryLoadingStatus',
-                  'data-memoryUpdates',
-                  'data-availableSkills',
-                  'data-activeSkills',
-                ].includes(part.type),
-            ),
-          ),
-        )
-        .digest('hex');
-      const cached = this.projections.get(message.id);
-      if (cached?.source === source) {
-        projectionCacheHits++;
-        return cached.value;
-      }
-      const value = project(message);
-      this.projections.delete(message.id);
-      this.projections.set(message.id, { source, value });
-      if (this.projections.size > 4096)
-        this.projections.delete(this.projections.keys().next().value!);
-      return value;
-    });
+    const projections = history.map((message) => this.projectionOf(message));
     const evidence = projections.map((projection, index) => ({
       id: history[index]!.id,
-      projection: createHash('sha256')
-        .update(JSON.stringify(projection))
-        .digest('hex'),
+      projection: projectionHash(projection),
     }));
     skillContext.observe(evidence);
     this.matcher.retain(projections);
@@ -404,6 +414,8 @@ class MemoryLoaderModule implements MemoryLoader {
       catalogue.add(filename);
       for (const reference of skill.references ?? [])
         catalogue.add(`skills/${skill.id}/references/${reference}.md`);
+      // Omitted skills carry no matchers; only loadSkill activates them.
+      if (skill.omitted) continue;
       candidates.push({
         filename,
         content: JSON.stringify({
@@ -440,44 +452,58 @@ class MemoryLoaderModule implements MemoryLoader {
         })(),
       });
     }
-    for (const candidate of candidates.sort((a, b) =>
-      lexical(a.filename, b.filename),
-    )) {
-      const recallIndex = recalled.get(candidate.filename);
-      let tier =
-          recallIndex === undefined &&
-          !(candidate.entity && alwaysLoaded(candidate.entity))
-            ? 0
-            : 2,
-        recency = recallIndex ?? -1;
-      for (let index = 0; index < projections.length; index++) {
-        const hit = await this.matcher.match(
-          projections[index]!,
-          candidate.matchers,
-          candidate.entity,
-          signal,
-        );
-        if (
-          hit &&
-          (!candidate.filename.startsWith('skills/') ||
-            (!history[index]!.parts.some((part) =>
-              isDataPartOf('context-summary', part),
-            ) &&
+    candidates.sort((a, b) => lexical(a.filename, b.filename));
+    const tiers = candidates.map(({ filename, entity }): number =>
+      recalled.has(filename) || (entity && alwaysLoaded(entity)) ? 2 : 0,
+    );
+    const recencies = candidates.map(
+      ({ filename }) => recalled.get(filename) ?? -1,
+    );
+    const rules = this.matcher.ruleSet(candidates);
+    const byKey = new Map<string, number[]>();
+    for (const [index, key] of rules.keys.entries()) {
+      const indices = byKey.get(key);
+      if (indices) indices.push(index);
+      else byKey.set(key, [index]);
+    }
+    // Message-major: a warm step costs one lookup per message plus one per
+    // hit, instead of one per candidate and message.
+    for (let index = 0; index < projections.length; index++) {
+      const hits =
+        this.matcher.cachedHits(projections[index]!, rules) ??
+        (await this.matcher.hits(projections[index]!, rules, signal));
+      let skillEligible: boolean | undefined;
+      for (const [key, hit] of hits)
+        for (const candidate of byKey.get(key) ?? []) {
+          if (candidates[candidate]!.filename.startsWith('skills/')) {
+            skillEligible ??=
+              !history[index]!.parts.some((part) =>
+                isDataPartOf('context-summary', part),
+              ) &&
               skillContext.eligible(
                 evidence[index]!.id,
                 evidence[index]!.projection,
-              )))
-        ) {
-          tier = Math.max(tier, hit);
-          recency = Math.max(recency, index);
+              );
+            if (!skillEligible) continue;
+          }
+          tiers[candidate] = Math.max(tiers[candidate]!, hit);
+          recencies[candidate] = Math.max(recencies[candidate]!, index);
         }
-      }
+    }
+    for (const [position, candidate] of candidates.entries()) {
+      const tier = tiers[position]!;
+      const recency = recencies[position]!;
       if (tier) {
         if (candidate.filename.startsWith('skills/'))
           skillContext.match(candidate.filename.slice(7, -9));
         else loaded[candidate.filename] = this.intern(candidate.content);
         ranked.push({ filename: candidate.filename, tier, recency });
       }
+    }
+    if (skills) {
+      // After every match, so newly matched remote skills are fetched too.
+      await skillContext.hydrate(signal);
+      signal?.throwIfAborted();
     }
     Object.assign(
       loaded,
@@ -607,11 +633,11 @@ class MemoryLoaderModule implements MemoryLoader {
         candidates: candidates.length,
         matched: ranked.length,
         details: subscriptions.size,
-        snapshotBytes: Buffer.byteLength(JSON.stringify([loaded, details])),
+        snapshotBytes: snapshotBytes(loaded) + snapshotBytes(details),
         internedSnapshotBytes: this.snapshotBytes,
         internedSnapshots: this.snapshots.size,
         matchingDurationMs: performance.now() - startedAt,
-        projectionCacheHits,
+        projectionCacheHits: this.projectionCacheHits - projectionHitsBefore,
         matcherCacheHits: this.matcher.cacheHits - cacheHitsBefore,
         compiledMatcherCacheHits:
           this.matcher.compiledCacheHits - compiledHitsBefore,

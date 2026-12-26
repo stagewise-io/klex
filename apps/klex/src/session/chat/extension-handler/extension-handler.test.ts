@@ -30,6 +30,7 @@ import {
 import type { MemoryEntity } from '../extensions/memory/writer/entities';
 import { MEMORY_DATA_PART_TRANSFORMERS } from '../extensions/memory/writer/writer';
 import type { ExtendedUIMessage } from '../message-types';
+import { messageRevision } from '../utils/message-revision';
 import { getExtensionIdentifier } from '../utils/tracing';
 import { createExtensionHandler } from './extension-handler';
 
@@ -107,6 +108,7 @@ const noopDeps: BaseExtensionDeps = {
   },
   config: { get: () => ({}) } as unknown as BaseExtensionDeps['config'],
   modelResolver: {} as BaseExtensionDeps['modelResolver'],
+  getSessionModels: () => [],
   makeDecision: vi.fn(async () => ({ status: 'unavailable' as const })),
   generateText: vi.fn(() =>
     Promise.resolve({
@@ -327,7 +329,9 @@ describe('ExtensionHandler — history annotation preparation', () => {
     });
     await handler.prepareHistoryAnnotations(history, mockResolvedModel);
     expect(committed).toHaveBeenCalledExactlyOnceWith([annotation('2')]);
+    expect(messageRevision(history[0]!)).toBe(1);
     handler.runIdleHooks(history);
+    expect(messageRevision(history[0]!)).toBe(2);
     expect(history).toHaveLength(1);
     expect(history[0]!.parts).toEqual([
       { type: 'text', text: 'unrelated' },

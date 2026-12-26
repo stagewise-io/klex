@@ -31,6 +31,8 @@ import {
   ConfigValidationError,
   type McpEventSubscription,
   type McpServerConfig,
+  type McpSkillsTrust,
+  resolveMcpSkillLimits,
 } from '@/config';
 import {
   createInboundEventSourceRegistry,
@@ -63,6 +65,7 @@ import {
   type McpServerMetadata,
   shouldUseAutomaticOAuth,
 } from './connection';
+import { safeDiagnosticError } from './diagnostic-error';
 import {
   createEventsSource,
   type EventSubscriptionStatus,
@@ -93,6 +96,11 @@ import {
   type McpRegistry,
   normalizeCallToolResult,
 } from './registry';
+import {
+  McpSkillCatalog,
+  type McpSkillServerStatus,
+  type McpSkillSource,
+} from './skills/catalog';
 
 const RETRY_INITIAL_MS = 1_000;
 const RETRY_MAX_MS = 30_000;
@@ -190,6 +198,8 @@ export interface McpServerInfo extends McpServerMetadata {
   supportsRealtimeMedia: boolean;
   /** Whether the server supports resource subscriptions. */
   supportsResourceSubscription: boolean;
+  /** MCP Skills extension state, once the server connected. */
+  skills?: McpSkillServerStatus;
   /** Server type: stdio or http. */
   transport: 'stdio' | 'http';
   /** Configured server URL when transport is 'http'. */
@@ -325,6 +335,8 @@ export interface Mcp extends ToolProvider {
   ): Promise<void>;
   endRealtimeMediaSession(namespace: string, sessionId: string): Promise<void>;
   close(): Promise<void>;
+  /** Skills served through the MCP Skills extension. */
+  readonly skills?: McpSkillSource;
 
   /** Returns the current status of all configured MCP servers. */
   getServerStatuses(): McpServerInfo[];
@@ -505,6 +517,7 @@ class McpModule implements Mcp {
   private static readonly MAX_RESOURCE_PAGES = 10_000;
   private static readonly MAX_RESOURCE_CATALOG_ENTRIES = 10_000;
   private static readonly MAX_RESOURCE_CATALOG_BYTES = 5 * 1024 * 1024;
+  private readonly skillCatalog: McpSkillCatalog;
 
   constructor(
     private readonly deps: {
@@ -532,6 +545,22 @@ class McpModule implements Mcp {
       settleDelivered: () => this.acknowledgeDeliveredPushEvents(),
       pause: () => this.pausePushSource(),
     });
+    this.skillCatalog = new McpSkillCatalog({
+      logger: deps.logger,
+      limits: () => resolveMcpSkillLimits(deps.config.get?.()?.mcpSkillLimits),
+      servers: () =>
+        Object.entries(deps.config.getMcpServers()).map(([name, config]) => ({
+          name,
+          trust: mcpSkillsTrust(
+            config,
+            deps.cloudConnectivity?.getCloudBaseUrl?.(),
+          ),
+        })),
+    });
+  }
+
+  get skills(): McpSkillSource {
+    return this.skillCatalog;
   }
 
   async start(): Promise<void> {
@@ -1177,6 +1206,8 @@ class McpModule implements Mcp {
       if (this.removals.has(runtime.namespace)) continue;
       const next = servers[runtime.namespace];
       if (next && runtime.signature === signature(next)) {
+        if (runtime.config.skills !== next.skills)
+          runtime.config = { ...runtime.config, skills: next.skills };
         if (
           canonicalConfigSignature(runtime.config.events ?? []) !==
           canonicalConfigSignature(next.events ?? [])
@@ -1192,6 +1223,7 @@ class McpModule implements Mcp {
       }
       const reason = next ? 'configuration-changed' : 'configuration-removed';
       const connection = this.invalidateRuntime(runtime);
+      if (!next) this.skillCatalog.remove(runtime.namespace);
       if (connection) this.closeConnection(connection, runtime.namespace);
       this.deps.logger.info(
         { namespace: runtime.namespace, reason },
@@ -1213,6 +1245,7 @@ class McpModule implements Mcp {
       this.servers.set(namespace, runtime);
       this.activateRuntime(runtime);
     }
+    this.skillCatalog.reconfigure();
 
     this.deps.logger.debug(
       { configuredServerCount: this.servers.size },
@@ -1292,6 +1325,10 @@ class McpModule implements Mcp {
           if (!this.isCurrentConnection(runtime, changed)) return;
           await this.publishResourceUpdated(changed, uri);
         },
+        onResourcesListChanged: (changed) => {
+          if (!this.isCurrentConnection(runtime, changed)) return;
+          void this.skillCatalog.refresh(runtime.namespace);
+        },
         onAuthorizationStatus: (status) => {
           if (!this.isCurrentAttempt(runtime, attempt)) return;
           runtime.status = status;
@@ -1300,6 +1337,7 @@ class McpModule implements Mcp {
         onDisconnect: (disconnected, reason) => {
           if (!this.isCurrentConnection(runtime, disconnected)) return;
           runtime.connection = undefined;
+          this.skillCatalog.detach(runtime.namespace);
           if (reason === 'unauthorized' && this.exhaustUnauthorized(runtime))
             return;
           runtime.status = 'error';
@@ -1382,6 +1420,7 @@ class McpModule implements Mcp {
         }
         if (connection.supportsRealtimeMedia)
           this.startRealtimeWorker(connection);
+        this.skillCatalog.attach(runtime.namespace, connection.skills);
         this.deps.logger.info(
           {
             namespace: runtime.namespace,
@@ -1450,6 +1489,7 @@ class McpModule implements Mcp {
     this.clearRetry(runtime);
     this.stopEventWorker(runtime.namespace);
     this.stopRealtimeWorker(runtime.namespace);
+    this.skillCatalog.detach(runtime.namespace);
     const connection = runtime.connection;
     runtime.connection = undefined;
     return connection;
@@ -2045,6 +2085,9 @@ class McpModule implements Mcp {
         supportsRealtimeMedia: connection?.supportsRealtimeMedia ?? false,
         supportsResourceSubscription:
           connection?.supportsResourceSubscription ?? false,
+        ...(this.skillCatalog.status(name)
+          ? { skills: this.skillCatalog.status(name) }
+          : {}),
         transport,
         ...(transport === 'http' &&
         persistedConfig &&
@@ -2620,29 +2663,44 @@ export function createMcp(deps: McpDependencies): Mcp {
 }
 
 function signature(config: McpServerConfig): string {
-  const { events: _events, ...transport } = config;
+  const { events: _events, skills: _skills, ...transport } = config;
   return canonicalConfigSignature(transport);
+}
+
+/** Path of the Klex Cloud MCP server on the cloud origin. */
+const CLOUD_MCP_PATH = '/api/integrations/cloud/';
+
+/**
+ * The operator's Klex Cloud server is always trusted. Any other server serves
+ * skills only once a human sets `skills`; until then it is off.
+ */
+export function mcpSkillsTrust(
+  config: McpServerConfig,
+  cloudBaseUrl: string | undefined,
+): McpSkillsTrust {
+  if (
+    !('command' in config) &&
+    cloudBaseUrl &&
+    isCloudServer(config.url, cloudBaseUrl)
+  )
+    return 'trusted';
+  return config.skills ?? 'off';
+}
+
+function isCloudServer(url: string, cloudBaseUrl: string): boolean {
+  try {
+    const server = new URL(url);
+    return (
+      server.origin === new URL(cloudBaseUrl).origin &&
+      server.pathname.startsWith(CLOUD_MCP_PATH)
+    );
+  } catch {
+    return false;
+  }
 }
 
 function mcpIssueScope(namespace: string): string {
   return `mcp:${namespace}`;
-}
-
-function safeDiagnosticError(error: unknown): {
-  name: string;
-  message: string;
-} {
-  const name = error instanceof Error ? error.name : 'Error';
-  const message = error instanceof Error ? error.message : String(error);
-  return {
-    name,
-    message: message
-      .replace(/Bearer\s+[^\s,;]+/gi, 'Bearer [REDACTED]')
-      .replace(
-        /(["']?(?:authorization|access_token|client_assertion)["']?\s*[:=]\s*["']?)[^\s,"';]+/gi,
-        '$1[REDACTED]',
-      ),
-  };
 }
 
 function abortableDelay(

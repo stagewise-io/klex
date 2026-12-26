@@ -126,7 +126,9 @@ The script needs Node 22 or later and ffmpeg/ffprobe. It keeps existing samples
 unless `--force` is passed, and regenerates every sample of a locale whose line
 changed. Each recording is trimmed, loudness-normalized and encoded as mono
 48 kbps MP3. An OpenAI transcription must match the line, otherwise the sample is
-retried. Missing samples are listed at the end and the exit code is 1. Listen to
+retried. Gemini Live Duplex 1 takes no text turns, so for the Live Interactions
+models the script speaks the locale's `prompt` with Gemini TTS and asks the model
+to answer it with the line. Missing samples are listed at the end and the exit code is 1. Listen to
 new samples before committing them. Samples keep their URLs and are cached for a
 day, so a regenerated sample can take up to a day to reach every listener.
 

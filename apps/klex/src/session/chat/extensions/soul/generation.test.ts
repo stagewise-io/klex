@@ -12,6 +12,8 @@ import {
   patchSoul,
   patchSoulRoute,
   createSoul as post,
+  putSoul,
+  putSoulRoute,
 } from '@/admin-api/routes/v1/soul';
 import { setupTestApp } from '@/admin-api/routes/v1/test-utils';
 
@@ -44,6 +46,7 @@ it('commits Cloud writes to Self, isolates private history and rejects competing
     const app = setupTestApp((app) => {
       app.openapi(createSoulRoute, post({ soul }));
       app.openapi(patchSoulRoute, patchSoul({ soul }));
+      app.openapi(putSoulRoute, putSoul({ soul }));
       app.openapi(getSoulRoute, getSoul({ soul }));
     });
     const request = (method: string) =>
@@ -125,6 +128,34 @@ it('commits Cloud writes to Self, isolates private history and rejects competing
     });
     expect((await request('PATCH')).status).toBe(409);
     expect(soul.get()).toContain('New assignment');
+    generate.mockClear();
+    const put = (soul: string) =>
+      app.request('/v1/soul', {
+        method: 'PUT',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ soul }),
+      });
+    expect(
+      await (
+        await put(' <so<soul>ul>Direct</soul>\n## Job\n- Own billing ')
+      ).json(),
+    ).toBe('Direct\n## Job\n- Own billing');
+    expect(soul.get()).toBe(
+      '## Character\n\n- Direct\n\n## Job\n\n- Own billing',
+    );
+    expect(entities.get('self')?.sections.Reflections?.[0]?.text).toBe(
+      'Unrelated activity',
+    );
+    expect((await put('<soul>' + 'x'.repeat(10000) + '</soul>')).status).toBe(
+      200,
+    );
+    for (const invalid of [
+      '<soul></soul>',
+      'x'.repeat(10001),
+      '\x60\x60\x60fenced',
+    ])
+      expect((await put(invalid)).status).toBe(400);
+    expect(generate).not.toHaveBeenCalled();
   } finally {
     await rm(root, { recursive: true, force: true });
   }

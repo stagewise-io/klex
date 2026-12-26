@@ -26,6 +26,7 @@ import {
   ADMIN_WRITABLE_SKILL_NAMESPACES,
   MAX_METADATA_BYTES,
   MAX_REFERENCES_PER_SKILL,
+  MCP_SKILL_NAMESPACE_PREFIX,
   RESERVED_SKILL_NAMESPACES,
   TEMPLATE_SKILL_NAMESPACE,
   USER_SKILL_NAMESPACE,
@@ -739,7 +740,10 @@ class SkillRegistryModule implements SkillRegistry {
     );
     for (const entry of entries) {
       if (!entry.isDirectory()) continue;
-      if (!isValidSkillNamespace(entry.name)) {
+      if (
+        !isValidSkillNamespace(entry.name) ||
+        entry.name.startsWith(MCP_SKILL_NAMESPACE_PREFIX)
+      ) {
         this.options.logger.warn(
           { namespace: entry.name },
           'Skipping skill folder with an invalid namespace',
@@ -810,7 +814,10 @@ function assertNamespace(namespace: string): void {
   if (!isValidSkillNamespace(namespace)) {
     throw new Error(`Invalid skill namespace "${namespace}"`);
   }
-  if (RESERVED_SKILL_NAMESPACES.includes(namespace)) {
+  if (
+    RESERVED_SKILL_NAMESPACES.includes(namespace) ||
+    namespace.startsWith(MCP_SKILL_NAMESPACE_PREFIX)
+  ) {
     throw new Error(`Skill namespace "${namespace}" is reserved`);
   }
 }

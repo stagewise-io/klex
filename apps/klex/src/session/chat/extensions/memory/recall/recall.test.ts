@@ -425,6 +425,7 @@ describe('temporary memory recall', () => {
       name: 'memory-recall',
       modelPurpose: 'memory',
       fallbackModelPurposes: ['chat'],
+      firstMessageIsTask: true,
     });
     expect(h.child.inbox.sendMessage.mock.calls[0]).toBeDefined();
     const sent = (

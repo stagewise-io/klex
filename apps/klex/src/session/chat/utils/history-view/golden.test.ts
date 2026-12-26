@@ -1,12 +1,15 @@
 import { describe, expect, it } from 'vitest';
 
-import { createTranscriptHistoryView } from './presets';
+import {
+  createCompactionTranscriptView,
+  createTranscriptHistoryView,
+} from './presets';
 import { GOLDEN_HISTORY, LONG_HISTORY } from './test-fixtures';
 
-// Consult and compaction share the line-format transcript preset.
+// Compaction keeps the latest summary whole; consult cuts it to 800 characters.
 
 function compaction(history: typeof GOLDEN_HISTORY): string {
-  return createTranscriptHistoryView().render(history).text;
+  return createCompactionTranscriptView().render(history).text;
 }
 
 function consult(

@@ -6,7 +6,7 @@ import { stringify } from 'yaml';
 import { z } from 'zod';
 
 import type { ActivityHistory } from '@/activity-history';
-import { createContextCompactionExtForPurpose } from '@/session/chat/extensions/context-compaction';
+import { createContextCompactionExt } from '@/session/chat/extensions/context-compaction';
 import type {
   Extension,
   ExtensionDeps,
@@ -703,11 +703,12 @@ class RecallExtension implements Extension {
         extensionIdentifier: 'io.stagewise/memory-recall',
         modelPurpose: 'memory',
         fallbackModelPurposes: ['chat'],
+        firstMessageIsTask: true,
         basePrompt: `${prompt.trimEnd()}\n\n${LINES_FORMAT_PROMPT}`,
         extensions: [
           createNameLoaderExt,
           createTimeExt(this.options.time),
-          createContextCompactionExtForPurpose('memory'),
+          createContextCompactionExt,
           {
             identifier: 'io.stagewise/memory-recall-reader',
             create: (deps) =>

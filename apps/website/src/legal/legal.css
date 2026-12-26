@@ -237,6 +237,71 @@
   /* biome-ignore lint/complexity/noImportantStyles: Native hidden must override layout display declarations. */
   display: none !important;
 }
+.legal-table-hint,
+.legal-table-rail {
+  display: none;
+}
+
+@media screen {
+  .legal-table-scroll:focus-visible {
+    outline: 3px solid var(--primary);
+    outline-offset: 3px;
+  }
+}
+
+@media screen and (max-width: 767px) {
+  .legal-table-outer {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 0;
+  }
+  .legal-table-hint {
+    display: block;
+    grid-column: 1 / -1;
+    font-size: 0.875rem;
+    margin: 1rem 0 0.5rem;
+  }
+  .legal-table-scroll {
+    grid-column: 1;
+    min-width: 0;
+    max-width: 100%;
+    overflow-x: auto;
+    border: 1px solid var(--border);
+    scroll-margin-top: 100px;
+  }
+  .legal-prose .legal-table-scroll table {
+    display: table;
+    width: 100%;
+    min-width: 46rem;
+    overflow: visible;
+    margin-block: 0;
+  }
+  .legal-prose .legal-table-scroll :is(th, td) {
+    overflow-wrap: normal;
+    word-break: normal;
+  }
+  .legal-table-rail {
+    display: block;
+    grid-column: 2;
+    grid-row: 2;
+    width: 16px;
+    margin-left: 3px;
+    text-align: center;
+  }
+  .legal-table-rail span {
+    position: sticky;
+    top: 84px;
+    display: block;
+    font-size: 16px;
+    font-weight: 600;
+    line-height: 28px;
+  }
+}
+@media (forced-colors: active) {
+  .legal-table-scroll:focus-visible {
+    outline-color: Highlight;
+  }
+}
+
 @media (max-width: 767px) {
   .legal-main {
     padding-bottom: 3rem;

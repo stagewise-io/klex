@@ -80,6 +80,7 @@ const TEARDOWN_PHASE_TIMEOUT_MS = 5_000;
  */
 const PICKUP_MARGIN_MS = 7_000;
 const MAX_CONSECUTIVE_DELIVERY_FAILURES = 3;
+const MAX_RECORDED_EVENT_IDS = 4096;
 
 interface ActiveRealtimeSession {
   key: string;
@@ -103,6 +104,7 @@ interface ActiveRealtimeSession {
   contextSettled: boolean;
   externalContext?: ExternalInteractionContext;
   contextInvalid?: boolean;
+  startRecorded?: boolean;
   recordedEvents?: Set<string>;
   mcpEvents: BoundedAsyncQueue<InteractionUpdateEnvelope>;
   mcpEventIds: Set<string>;
@@ -411,6 +413,7 @@ class RealtimeSessionCoordinatorModule implements RealtimeSessionCoordinator {
       sessionId: session.sessionId,
       signal: session.controller.signal,
       context: handle.context,
+      video: this.deps.mcp.realtimeMediaVideoNegotiated(session.namespace),
     });
     session.processor = processor;
     if (session.controller.signal.aborted) {
@@ -448,6 +451,7 @@ class RealtimeSessionCoordinatorModule implements RealtimeSessionCoordinator {
       eventId: startedEventId,
       timestamp: startedTimestamp,
     });
+    session.startRecorded = true;
 
     const modelEventTask = this.consumeModelEvents(session, lease, processor);
     session.modelEventTask = modelEventTask;
@@ -651,10 +655,14 @@ class RealtimeSessionCoordinatorModule implements RealtimeSessionCoordinator {
       return;
     }
     if (event.type !== 'tool-call' && session) {
+      // Deduplicate against recent ids only: a long call must keep recording
+      // instead of failing once it has produced many transcripts.
       session.recordedEvents ??= new Set();
       if (session.recordedEvents.has(event.eventId)) return;
-      if (session.recordedEvents.size >= 4096)
-        throw new Error('Voice observation capacity exceeded');
+      if (session.recordedEvents.size >= MAX_RECORDED_EVENT_IDS) {
+        const oldest = session.recordedEvents.values().next().value;
+        if (oldest !== undefined) session.recordedEvents.delete(oldest);
+      }
       session.recordedEvents.add(event.eventId);
     }
     if (event.type === 'approximate-transcript-group') {
@@ -673,6 +681,7 @@ class RealtimeSessionCoordinatorModule implements RealtimeSessionCoordinator {
         ...(event.interrupted !== undefined && {
           interrupted: event.interrupted,
         }),
+        ...(event.delta && { delta: true }),
       });
       return;
     }
@@ -729,15 +738,15 @@ class RealtimeSessionCoordinatorModule implements RealtimeSessionCoordinator {
     if (!lease) return;
     session.lease = undefined;
     const reason = session.failureReason ?? session.endReason;
-    const finalEvent =
-      session.accepted || session.failureReason !== undefined
-        ? {
-            type: 'session-ended' as const,
-            eventId: `realtime:${session.namespace}:${session.sessionId}:ended`,
-            timestamp: this.timestamp(),
-            ...(reason !== undefined && { reason }),
-          }
-        : undefined;
+    // An end marker without its start would describe a call Chat never saw.
+    const finalEvent = session.startRecorded
+      ? {
+          type: 'session-ended' as const,
+          eventId: `realtime:${session.namespace}:${session.sessionId}:ended`,
+          timestamp: this.timestamp(),
+          ...(reason !== undefined && { reason }),
+        }
+      : undefined;
     try {
       if (finalEvent) lease.record(finalEvent);
     } catch (error) {

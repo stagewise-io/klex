@@ -7,7 +7,9 @@ import { describe, expect, it, vi } from 'vitest';
 
 import {
   interactionQueueOverflowed,
+  recordHistoryPreparation,
   recordRealtimeAudio,
+  recordRealtimeInterruption,
   recordTransportAudioDiscarded,
 } from './activity';
 import { createTelemetryMetrics } from './telemetry-metrics';
@@ -584,6 +586,39 @@ describe('TelemetryMetrics', () => {
     vi.useRealTimers();
   });
 
+  it('exports history preparation durations at basic and none while disabled', async () => {
+    vi.useFakeTimers();
+    const exporter = new FakeExporter();
+    const metrics = createMetrics(exporter);
+    await metrics.start();
+    await metrics.setLevel('no');
+    recordHistoryPreparation('memory_loading', 999);
+    await metrics.setLevel('basic');
+    recordHistoryPreparation('memory_loading', 12);
+    recordHistoryPreparation('transformation', 30);
+    await vi.advanceTimersByTimeAsync(60_000);
+    const [metric] = metricsNamed(
+      exporter,
+      'klex.chat.history_preparation.duration',
+    );
+    expect(metric?.unit).toBe('ms');
+    expect(metric?.dataPointType).toBe(DataPointType.HISTOGRAM);
+    const points = metricsNamed(
+      exporter,
+      'klex.chat.history_preparation.duration',
+    )
+      .flatMap((exported) => exported.dataPoints ?? [])
+      .map((point) => ({
+        stage: point.attributes?.['klex.history.stage'],
+        sum: (point.value as { sum?: number }).sum,
+      }));
+    expect(points).toContainEqual({ stage: 'memory_loading', sum: 12 });
+    expect(points).toContainEqual({ stage: 'transformation', sum: 30 });
+    expect(points.some((point) => point.sum === 999)).toBe(false);
+    await metrics.close();
+    vi.useRealTimers();
+  });
+
   it('preserves the instrument contract and awaits level transitions', async () => {
     vi.useFakeTimers();
     const exporter = new FakeExporter();
@@ -597,11 +632,13 @@ describe('TelemetryMetrics', () => {
     recordRealtimeAudio({
       provider: 'gpt-live',
       inputBacklogMs: 20,
+      inputTrimmedMs: 80,
       inputDroppedMs: 40,
       outputBufferedMs: 300,
       outputTrimmedMs: 60,
       outputUnderruns: 1,
     });
+    recordRealtimeInterruption({ provider: 'gemini', discardedMs: 1_200 });
     recordTransportAudioDiscarded(20);
     metrics.recordModelCall({
       inputTokens: 1,
@@ -634,6 +671,7 @@ describe('TelemetryMetrics', () => {
       ['klex.realtime.audio.output.buffered', 'ms'],
       ['klex.realtime.audio.discarded', 'ms'],
       ['klex.realtime.audio.output.underruns', '{underrun}'],
+      ['klex.realtime.audio.output.interruptions', '{interruption}'],
       ['klex.process.memory.rss', 'By'],
       ['klex.process.cpu.utilization.distribution', '1'],
     ]);
@@ -671,6 +709,7 @@ describe('TelemetryMetrics', () => {
       ['klex.realtime.audio.output.buffered', DataPointType.HISTOGRAM],
       ['klex.realtime.audio.discarded', DataPointType.SUM],
       ['klex.realtime.audio.output.underruns', DataPointType.SUM],
+      ['klex.realtime.audio.output.interruptions', DataPointType.SUM],
       ['klex.process.memory.rss', DataPointType.HISTOGRAM],
       ['klex.process.cpu.utilization.distribution', DataPointType.HISTOGRAM],
     ]);
@@ -685,7 +724,20 @@ describe('TelemetryMetrics', () => {
           ),
       ),
     );
-    expect(discardedStages).toEqual(new Set(['mixer', 'playout', 'transport']));
+    expect(discardedStages).toEqual(
+      new Set(['mixer', 'playout', 'transport', 'interrupt']),
+    );
+    const inputContent = new Set(
+      metricsNamed(exporter, 'klex.realtime.audio.discarded').flatMap(
+        (metric) =>
+          (metric.dataPoints ?? []).flatMap((point) =>
+            point.attributes?.['klex.realtime.audio.stage'] === 'mixer'
+              ? [point.attributes['klex.realtime.audio.content']]
+              : [],
+          ),
+      ),
+    );
+    expect(inputContent).toEqual(new Set(['silence', 'any']));
     await metrics.close();
     vi.useRealTimers();
   });

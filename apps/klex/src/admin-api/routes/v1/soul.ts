@@ -138,6 +138,43 @@ export const patchSoulRoute = createRoute({
   },
 });
 
+export const putSoulRoute = createRoute({
+  deprecated: true,
+  method: 'put',
+  path: '/v1/soul',
+  tags: ['Soul'],
+  summary: 'Save a provided soul without a model call',
+  description:
+    'Saves the supplied Character and Job sections directly to Self without a model call. Unstructured input sets Character. Omitted sections are preserved. Removes nested soul tags and trims the document like a generated one, then requires 1–10,000 characters that are not a fenced code block. The raw value may have up to 20,000 characters to leave room for removed tags. Clears the soul failure status, and chat turns run from the next step.',
+  request: {
+    body: {
+      content: {
+        'application/json': {
+          // The 10,000-character limit applies after soul tags are removed;
+          // this bound leaves room for tags and caps sanitization work.
+          schema: z.object({ soul: z.string().trim().min(1).max(20_000) }),
+        },
+      },
+      required: true,
+    },
+  },
+  responses: {
+    200: {
+      content: { 'application/json': { schema: soulSchema } },
+      description: 'The saved soul document',
+    },
+    400: {
+      content: { 'application/json': { schema: errorResponseSchema } },
+      description: 'Missing, empty, oversized, or fenced soul',
+    },
+    409: {
+      content: { 'application/json': { schema: errorResponseSchema } },
+      description: 'Another soul operation is in progress',
+    },
+    500: failureResponses[500],
+  },
+});
+
 export function getSoul(
   deps: SoulRouteDependencies,
 ): RouteHandler<typeof getSoulRoute> {
@@ -147,6 +184,7 @@ export function getSoul(
 function statusFor(error: SoulError): 400 | 404 | 409 | 502 | 503 {
   switch (error.code) {
     case 'invalid_instructions':
+    case 'invalid_soul':
       return 400;
     case 'soul_not_found':
       return 404;
@@ -184,6 +222,28 @@ export function createSoul(
               : {}),
           },
           statusFor(error),
+        );
+      throw error;
+    }
+  };
+}
+
+export function putSoul(
+  deps: SoulRouteDependencies,
+): RouteHandler<typeof putSoulRoute> {
+  return async (c) => {
+    try {
+      return c.json(await deps.soul.put(c.req.valid('json').soul), 200);
+    } catch (error) {
+      if (
+        error instanceof SoulError &&
+        (error.code === 'soul_changed' ||
+          error.code === 'invalid_soul' ||
+          error.code === 'operation_in_progress')
+      )
+        return c.json(
+          { error: error.message, code: error.code },
+          error.code === 'invalid_soul' ? 400 : 409,
         );
       throw error;
     }

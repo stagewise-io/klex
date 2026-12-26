@@ -945,6 +945,63 @@ describe('Turn — failure budget and todo progress stall', () => {
     expect(result.stopReason).toBe('failure_budget_exhausted');
   });
 
+  const EMPTY_STOP: Partial<StepCompleteEvent> = {
+    ...MODEL_ERROR,
+    unexpectedEmptyStop: true,
+  };
+
+  it('retries an empty stop once on the next model, then ends quietly', async () => {
+    const markConsumed = vi.fn();
+    vi.mocked(createStep).mockImplementation(
+      () => makeMockStep(EMPTY_STOP) as never,
+    );
+
+    const result = await createTurn(
+      makeDeps({
+        fallbackManager: makeFallbackManager(3) as never,
+        beginStepInputWindow: () => markConsumed,
+      }),
+    ).run();
+
+    expect(createStep).toHaveBeenCalledTimes(2);
+    expect(result.stopReason).toBe('empty_response');
+    expect(result.completeFailure).toBe(false);
+    expect(result.fatalError).toBe(false);
+    expect(markConsumed).toHaveBeenCalledOnce();
+  });
+
+  it('ends quietly on a repeated empty stop with a single model', async () => {
+    vi.mocked(createStep).mockImplementation(
+      () => makeMockStep(EMPTY_STOP) as never,
+    );
+
+    const result = await createTurn(
+      makeDeps({ fallbackManager: makeFallbackManager(1) as never }),
+    ).run();
+
+    expect(createStep).toHaveBeenCalledTimes(2);
+    expect(result.stopReason).toBe('empty_response');
+    expect(result.completeFailure).toBe(false);
+  });
+
+  it('counts only consecutive empty stops', async () => {
+    const steps = [
+      makeMockStep(EMPTY_STOP),
+      makeMockStep(MODEL_ERROR),
+      makeMockStep(EMPTY_STOP),
+      makeMockStep(MODEL_ERROR),
+    ];
+    for (const step of steps) vi.mocked(createStep).mockReturnValueOnce(step);
+
+    const result = await createTurn(
+      makeDeps({ fallbackManager: makeFallbackManager(3) as never }),
+    ).run();
+
+    expect(createStep).toHaveBeenCalledTimes(4);
+    expect(result.stopReason).toBe('failure_budget_exhausted');
+    expect(result.completeFailure).toBe(true);
+  });
+
   it('resets the failure budget after a successful step', async () => {
     const steps = [
       makeMockStep(REJECTED),

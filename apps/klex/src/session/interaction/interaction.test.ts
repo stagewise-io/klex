@@ -218,6 +218,36 @@ describe('interaction bridge', () => {
     await expect(call.closed).resolves.toBe('delivery-overflow');
   });
 
+  it('stops deliveries on hangup or overflow but holds the call until detach', async () => {
+    for (const stop of ['end-call', 'overflow', 'consumer-closed'] as const) {
+      const { bridge, call, endpoint, output } = setup(1);
+      const updates = call.updates[Symbol.asyncIterator]();
+      if (stop === 'end-call')
+        expect(endpoint.endCall('call')).toBe('accepted');
+      else if (stop === 'overflow') {
+        endpoint.publish({ ...output, kind: 'progress' });
+        endpoint.publish({ ...output, eventId: 'result', kind: 'result' });
+      } else await updates.return?.();
+      await expect(call.closed).resolves.toBe(
+        stop === 'end-call'
+          ? 'agent-ended-call'
+          : stop === 'overflow'
+            ? 'delivery-overflow'
+            : 'consumer-closed',
+      );
+      expect(bridge.activeCallId).toBeUndefined();
+      expect(endpoint.endCall('call')).toBe('detached');
+      expect(endpoint.publish({ ...output, eventId: 'late' })).toBe('detached');
+      expect(() =>
+        call.submit({ eventId: 'late', intent: 'task', text: 'More' }),
+      ).toThrow('detached');
+      await expect(updates.next()).resolves.toMatchObject({ done: true });
+      expect(() => bridge.attach('next')).toThrow('already active');
+      call.detach();
+      expect(bridge.attach('next').id).toBe('next');
+    }
+  });
+
   it('prioritizes cancellation without accepting obsolete success', () => {
     const { call, request, endpoint, output } = setup();
     call.submit({

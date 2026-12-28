@@ -18,6 +18,7 @@ import type {
   GenerateTextResult,
   StepCompleteEvent,
 } from '../extension-api';
+import { MEMORY_DATA_PART_TRANSFORMERS } from '../memory/writer/writer';
 import {
   COMPACTION_RETRY_BASE_DELAY_MS,
   COMPACTION_RETRY_MAX_DELAY_MS,
@@ -168,6 +169,18 @@ function makeToolCallMessage(
     role: 'assistant',
     parts: [part],
   } as ExtendedUIMessage;
+}
+
+/** Adds a stored data part of the given type to a message. */
+function withDataPart(
+  message: ExtendedUIMessage,
+  type: string,
+  data: unknown,
+): ExtendedUIMessage {
+  return {
+    ...message,
+    parts: [...message.parts, { type, data } as never],
+  };
 }
 
 function makeContextMessage(
@@ -1318,6 +1331,239 @@ describe('selectCheckpointAnchor', () => {
         0,
       ),
     ).toEqual({ anchorIndex: 2 });
+  });
+});
+
+describe('raw tail budget and session bookkeeping', () => {
+  const BIG = 'x'.repeat(5_000);
+  const uncounted = [
+    'data-activeSkills',
+    'data-mcpInvocations',
+    'data-memoryLoadingStatus',
+  ];
+  const counted = [
+    'data-availableSkills',
+    'data-loadedMemories',
+    'data-loadedMemorySections',
+    'data-memoryUpdates',
+  ];
+  const plain = Array.from({ length: 6 }, (_, i) =>
+    makeTextMessage(i % 2 ? 'assistant' : 'user', `message ${i}`),
+  );
+  const sizeOf = (messages: ExtendedUIMessage[]) =>
+    messages.reduce((sum, message) => sum + JSON.stringify(message).length, 0);
+  /** Fits exactly the newest four messages of `plain`. */
+  const budget = sizeOf(plain.slice(2));
+  const convert = (messages: ExtendedUIMessage[]) =>
+    convertToModelMessagesExtended(messages, {
+      ...CHECKPOINT_DATA_PART_TRANSFORMERS,
+      ...MEMORY_DATA_PART_TRANSFORMERS,
+    });
+
+  it.each<[string, { type: string; data?: unknown }[]]>([
+    ...uncounted.map((type): [string, { type: string; data: string }[]] => [
+      type,
+      [{ type, data: BIG }],
+    ]),
+    [
+      'all kinds at once, one of them twice',
+      [...uncounted, 'data-activeSkills'].map((type) => ({ type, data: BIG })),
+    ],
+    ['null data', [{ type: 'data-activeSkills', data: null }]],
+    ['missing data', [{ type: 'data-mcpInvocations' }]],
+    [
+      'a tool call record that names a media URL',
+      [
+        {
+          type: 'data-mcpInvocations',
+          data: [
+            {
+              input: { type: 'image-url', url: 'https://example.com/a.png' },
+            },
+          ],
+        },
+      ],
+    ],
+  ])('keeps the same tail with %s, at any budget', (_name, extra) => {
+    const window = plain.map((message, i) => ({
+      ...message,
+      parts:
+        i % 2 ? [...message.parts, ...extra] : [...extra, ...message.parts],
+    })) as ExtendedUIMessage[];
+    const before = structuredClone(window);
+
+    for (let chars = 0; chars <= sizeOf(plain) + 50; chars += 25)
+      for (const pinned of [0, chars, 2 * chars, undefined])
+        expect(selectCheckpointAnchor(window, chars, pinned)).toEqual(
+          selectCheckpointAnchor(plain, chars, pinned),
+        );
+    expect(window).toEqual(before);
+  });
+
+  it('counts a message that holds only bookkeeping as an empty message', () => {
+    const windowWith = (parts: unknown[]) =>
+      plain.map((message, i) =>
+        i === 3 ? ({ ...message, parts } as ExtendedUIMessage) : message,
+      );
+
+    for (let chars = 0; chars <= sizeOf(plain); chars += 25)
+      expect(
+        selectCheckpointAnchor(
+          windowWith([{ type: 'data-activeSkills', data: BIG }]),
+          chars,
+        ),
+      ).toEqual(selectCheckpointAnchor(windowWith([]), chars));
+  });
+
+  it.each(counted)('still counts %s, which the model reads', (type) => {
+    const window = plain.map((message) => withDataPart(message, type, BIG));
+
+    expect(selectCheckpointAnchor(window, budget)).toEqual({ anchorIndex: 3 });
+  });
+
+  it('has decided for every memory part whether it counts', () => {
+    expect(
+      Object.keys(MEMORY_DATA_PART_TRANSFORMERS)
+        .map((key) => `data-${key}`)
+        .sort(),
+    ).toEqual(
+      [...counted, 'data-activeSkills', 'data-memoryLoadingStatus'].sort(),
+    );
+  });
+
+  it.each<[string, ExtendedUIMessage]>([
+    ['text', makeTextMessage('assistant', `data-activeSkills ${BIG}`)],
+    [
+      'a tool call',
+      makeToolCallMessage('read', { type: 'data-activeSkills', data: BIG }),
+    ],
+    [
+      'a file by URL',
+      {
+        ...makeTextMessage('assistant', 'screenshot'),
+        parts: [
+          { type: 'data-activeSkills', data: BIG } as never,
+          {
+            type: 'file',
+            mediaType: 'image/png',
+            url: 'https://example.com/a.png',
+          },
+        ],
+      },
+    ],
+  ])('still counts %s next to or named like bookkeeping', (_name, large) => {
+    const window = [...plain.slice(0, 3), large, ...plain.slice(4)];
+
+    expect(selectCheckpointAnchor(window, 2_000)).toEqual({ anchorIndex: 3 });
+  });
+
+  it.each(uncounted)('keeps the latest user input despite %s', (type) => {
+    const window = [
+      makeTextMessage('user', 'old question'),
+      makeTextMessage('assistant', 'old answer'),
+      makeTextMessage('user', 'current question'),
+      withDataPart(makeTextMessage('assistant', 'step 1'), type, BIG),
+      makeTextMessage('assistant', 'step 2'),
+    ];
+
+    expect(selectCheckpointAnchor(window, 10, 2_000)).toEqual({
+      anchorIndex: 1,
+    });
+  });
+
+  // Threshold 10_000 (20_000 * 0.5): tail budget 8_000 chars.
+  const longChat = (type: string) => [
+    makeTextMessage('user', 'x'.repeat(8_000)),
+    ...plain.map((message) => withDataPart(message, type, BIG)),
+  ];
+
+  it.each(uncounted)(
+    'summarizes only the old message with %s',
+    async (type) => {
+      const window = longChat(type);
+      const deps = makeWindowDeps(window, {
+        generateText: vi.fn().mockResolvedValue(genSuccess('Summary')),
+      });
+      const ext = createContextCompactionExt.create(deps);
+
+      await step(ext, FALLBACK_COMPACTION_THRESHOLD);
+
+      expect(deps.checkpoints.commit).toHaveBeenCalledWith(
+        expect.objectContaining({ coversThroughMessageId: window[0]?.id }),
+      );
+    },
+  );
+
+  it.each(uncounted)(
+    'drops only the old message with %s when no model can summarize',
+    async (type) => {
+      const window = longChat(type);
+      const deps = makeWindowDeps(window);
+      const ext = createContextCompactionExt.create(deps);
+      const overflow = { ...makeResult(null), contextOverflow: true };
+
+      await ext.onStepComplete?.(overflow);
+      await ext.onStepComplete?.(overflow);
+
+      expect(deps.checkpoints.commit).toHaveBeenCalledWith(
+        expect.objectContaining({ coversThroughMessageId: window[0]?.id }),
+      );
+    },
+  );
+
+  it.each([
+    [
+      'data-activeSkills',
+      {
+        version: 1,
+        window: 'w1',
+        consumed: { m1: 'hash' },
+        skills: { 'local/demo': [] },
+      },
+    ],
+    [
+      'data-mcpInvocations',
+      [
+        {
+          id: 'i1',
+          executionId: 'c1',
+          namespace: 'chat',
+          name: 'sendMessage',
+          input: { message: 'hi' },
+        },
+      ],
+    ],
+    [
+      'data-memoryLoadingStatus',
+      {
+        version: 1,
+        budget: 8_000,
+        ranked: [{ filename: 'entities/a.md', tier: 1, recency: 0 }],
+        removed: [],
+        unavailable: [],
+      },
+    ],
+  ])('never sends %s to the model', async (type, data) => {
+    expect(
+      await convert(plain.map((message) => withDataPart(message, type, data))),
+    ).toEqual(await convert(plain));
+  });
+
+  it('builds the memory notice from the newest status only', async () => {
+    const type = 'data-memoryLoadingStatus';
+    const status = {
+      version: 1,
+      budget: 8_000,
+      ranked: [],
+      removed: ['entities/old-project.md'],
+      unavailable: ['skills'],
+    };
+    const everywhere = plain.map((m) => withDataPart(m, type, status));
+    const newestOnly = [...plain.slice(0, -1), ...everywhere.slice(-1)];
+
+    const sent = await convert(everywhere);
+    expect(sent).toEqual(await convert(newestOnly));
+    expect(JSON.stringify(sent)).toContain('memory-unavailable');
   });
 });
 

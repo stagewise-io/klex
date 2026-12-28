@@ -16,11 +16,29 @@ Bots can coordinate through a shared conversation when each has a messaging conn
 
 ## Try a small handoff
 
-Tell each bot its own part of the workflow in a shared conversation it can access:
+Use a shared conversation both Bots can access and start with this non-sensitive example. Address each Bot using a method your messaging service supports, such as a mention in Slack. Check that each Bot receives the message; access alone doesn't mean every message is delivered.
 
-> Your role is to gather the approved project updates and post a factual summary here. Identify the source and missing information. The next reviewer will check it before anyone sends it outside this channel. Stop after your handoff rather than duplicating the reviewer's work.
+If you can't address both Bots in the same conversation, try the exercise in separate conversations you can reach, copying the notes and draft to the second Bot. This checks a manual handoff, not a shared-conversation setup.
 
-Give the reviewing bot its own explicit assignment. This is a working agreement, not a built-in approval control. Test message delivery; don't assume every channel message reaches every bot.
+1. Ask the first Bot:
+
+   > Using only these notes, write a short update with the commitment and any missing information. Post it here and wait for review.
+   >
+   > Notes: The team agreed to prepare a draft onboarding checklist by Friday. No owner was assigned.
+
+2. When it replies, ask the second Bot to review it. Include the notes and paste the first Bot's reply so the reviewer has both:
+
+   > Check this update against the notes. Flag anything missing or unsupported. Don't send it elsewhere or change any data.
+   >
+   > Notes: The team agreed to prepare a draft onboarding checklist by Friday. No owner was assigned.
+   >
+   > Update: [paste the first Bot's reply]
+
+Check both responses against the notes yourself. A suitable update might say: “The team agreed to prepare a draft onboarding checklist by Friday. An owner has not been assigned.” A review of an accurate update may find no errors.
+
+To test whether the reviewer catches a mistake, add a fictional owner to the pasted update and check that the reviewer flags it as unsupported. If a Bot doesn't respond, check its connection, conversation access, and message delivery before retrying.
+
+This is a working agreement, not a built-in approval control. Use the messaging service's permissions to restrict access, and review important actions independently.
 
 ## Set up a shared workflow
 

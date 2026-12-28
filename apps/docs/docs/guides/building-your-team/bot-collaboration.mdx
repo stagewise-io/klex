@@ -16,7 +16,9 @@ Bots can coordinate through a shared conversation when each has a messaging conn
 
 ## Try a small handoff
 
-Use a shared conversation both Bots can access and start with this non-sensitive example. Address each Bot using a method your messaging service supports; don't assume it receives every message in the conversation.
+Use a shared conversation both Bots can access and start with this non-sensitive example. Address each Bot using a method your messaging service supports, such as a mention in Slack. Check that each Bot receives the message; access alone doesn't mean every message is delivered.
+
+If you can't address both Bots in the same conversation, try the exercise in separate conversations you can reach, copying the notes and draft to the second Bot. This checks a manual handoff, not a shared-conversation setup.
 
 1. Ask the first Bot:
 
@@ -32,7 +34,9 @@ Use a shared conversation both Bots can access and start with this non-sensitive
    >
    > Update: [paste the first Bot's reply]
 
-Check the review yourself. The update should include the Friday deadline and say the owner is missing; the reviewer should flag an invented owner or other unsupported detail. If a Bot doesn't respond, check its connection, conversation access, and message delivery before retrying.
+Check both responses against the notes yourself. A suitable update might say: “The team agreed to prepare a draft onboarding checklist by Friday. An owner has not been assigned.” A review of an accurate update may find no errors.
+
+To test whether the reviewer catches a mistake, add a fictional owner to the pasted update and check that the reviewer flags it as unsupported. If a Bot doesn't respond, check its connection, conversation access, and message delivery before retrying.
 
 This is a working agreement, not a built-in approval control. Use the messaging service's permissions to restrict access, and review important actions independently.
 

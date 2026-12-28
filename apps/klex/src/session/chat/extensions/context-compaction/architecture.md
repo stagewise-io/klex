@@ -82,10 +82,11 @@ reports no usage, so compaction also runs, and is awaited, when the step
 event carries `contextOverflow`.
 
 The raw tail kept after the checkpoint is sized by serialized characters per
-token, plus a fixed allowance for file parts referenced by URL. It extends back
-to the latest substantive user input only while that tail stays within half of
-the compaction threshold. A longer autonomous run since that input is
-summarized together with it.
+token, plus a fixed allowance for file parts referenced by URL. Session
+bookkeeping that the model never receives (`BOOKKEEPING_PARTS`) is not counted.
+The tail extends back to the latest substantive user input only while it stays
+within half of the compaction threshold. A longer autonomous run since that
+input is summarized together with it.
 
 The threshold is 50% of the smallest context size among the models the
 session generates with (`deps.getSessionModels()`: its own model purpose, then

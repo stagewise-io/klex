@@ -161,12 +161,25 @@ function countUrlMedia(value: unknown, depth = 0): number {
   return count;
 }
 
+/**
+ * Session bookkeeping stored in messages. The model never receives these
+ * parts, so they must not use up the raw tail budget. The only text made from
+ * them is a short notice about the newest `memoryLoadingStatus`, which is
+ * rendered per request under the memory token budget.
+ */
+const BOOKKEEPING_PARTS: ReadonlySet<string> = new Set([
+  'data-activeSkills',
+  'data-mcpInvocations',
+  'data-memoryLoadingStatus',
+]);
+
 function estimateMessageChars(message: ExtendedUIMessage): number {
+  const parts = message.parts.filter(
+    (part) => !BOOKKEEPING_PARTS.has(part.type),
+  );
   return (
-    JSON.stringify(message).length +
-    countUrlMedia(message.parts) *
-      RAW_TAIL_MEDIA_TOKENS *
-      RAW_TAIL_CHARS_PER_TOKEN
+    JSON.stringify({ ...message, parts }).length +
+    countUrlMedia(parts) * RAW_TAIL_MEDIA_TOKENS * RAW_TAIL_CHARS_PER_TOKEN
   );
 }
 

@@ -35,10 +35,22 @@ klex --no-cloud
 
 1. Press `a` to create a Bot and enter its name.
 2. In **Settings → Providers & Endpoints**, configure a model provider. In **Model Selection**, select a chat model.
-3. Optionally, open **Settings → Self memory** to review the Bot’s character and job.
+3. In another terminal, check your version with `klex --version`. In Klex 0.53.1, [create a Soul](#soul-0531) before sending work. In builds with Self memory, you can open **Settings → Self memory** to review the Bot’s character and job.
 4. In **Settings → MCP Servers**, connect the servers the Bot needs. Configure its account permissions in the connected apps.
 
 To receive events from an external channel, connect a server that supports the relevant MCP Events, live resources, or Klex's [push-notification extension](https://github.com/stagewise-io/klex/tree/main/packages/mcp-extension-push-notifications). MCP Events require a watch, and live resource updates require the resource to be open. Some servers also require separate setup in the connected service.
+
+<a id="soul-0531"></a>
+
+## Create a Soul in Klex 0.53.1
+
+Klex 0.53.1 uses a Soul instead of Self memory. The Bot cannot process regular work until a Soul is saved.
+
+1. Open **Settings → Soul**. If no Soul is configured, press `c` to create one.
+2. Describe the Bot’s personality, purpose, voice, and priorities, then press Enter to generate and save it. For example: “Help triage support questions. Be concise and ask when an answer is uncertain.”
+3. Review the saved Soul on screen. If generation fails, check the configured chat model and try again.
+
+For a new headless Bot without a Soul, send `POST /v1/soul` with a JSON body containing an `instructions` string. Use `GET /v1/soul` to review the result. POST re-creates an existing Soul, so do not repeat it without intending to replace one. See [local Admin API access and security](/bot/guides/observability#access-the-local-admin-api) before enabling the API.
 
 ## Create a Bot without the picker
 
@@ -48,7 +60,7 @@ To create a standalone Bot without the interactive picker, provide a name:
 klex --create-bot --no-cloud --bot-name Ada
 ```
 
-Add `--headless` to run without the terminal UI. Configure a provider and chat model before the Bot can work. To configure a new Bot interactively, omit `--headless` and use the settings above. For headless configuration, use the Admin API; see its [local access and security limits](/bot/guides/observability#access-the-local-admin-api). Creation cannot be combined with `--data-dir` or `KLEX_DATA_DIR`; those select an existing Bot. For stopping a headless Bot, see [Control your Klex Bot](/bot/guides/control-and-limits#stop-a-headless-bot).
+Add `--headless` to run without the terminal UI. Configure a provider and chat model before the Bot can work. In Klex 0.53.1, also [create a Soul](#soul-0531). To configure a new Bot interactively, omit `--headless` and use the settings above. For headless configuration, use the Admin API; see its [local access and security limits](/bot/guides/observability#access-the-local-admin-api). Creation cannot be combined with `--data-dir` or `KLEX_DATA_DIR`; those select an existing Bot. For stopping a headless Bot, see [Control your Klex Bot](/bot/guides/control-and-limits#stop-a-headless-bot).
 
 ## Turn off product analytics
 

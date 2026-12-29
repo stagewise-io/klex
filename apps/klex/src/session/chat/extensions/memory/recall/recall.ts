@@ -1,11 +1,11 @@
 import { randomUUID } from 'node:crypto';
 
 import type { JSONValue } from '@ai-sdk/provider';
-import type { ToolSet } from 'ai';
+import { isToolUIPart, type ToolSet } from 'ai';
 import { stringify } from 'yaml';
 import { z } from 'zod';
 
-import type { ActivityHistory } from '@/activity-history';
+import { type ActivityHistory, activityMessageId } from '@/activity-history';
 import { createContextCompactionExt } from '@/session/chat/extensions/context-compaction';
 import type {
   Extension,
@@ -129,6 +129,24 @@ function inheritedContext(
   ).flatMap((message) => message.parts.filter((part) => part.type === 'text'));
 }
 
+/**
+ * Input the asking session has not finished answering. The question under
+ * recall is not evidence for its own answer. A finished reply calls no tool.
+ */
+function unansweredInputIds(
+  history: readonly ExtendedUIMessage[],
+): ReadonlySet<string> {
+  const lastReply = history.findLastIndex(
+    ({ role, parts }) => role === 'assistant' && !parts.some(isToolUIPart),
+  );
+  return new Set(
+    history
+      .slice(lastReply + 1)
+      .filter(({ role }) => role === 'user')
+      .map(({ id }) => id),
+  );
+}
+
 export const RECALL_LIMITS = {
   steps: 8,
   calls: 12,
@@ -186,10 +204,17 @@ class RecallReader implements Extension {
   constructor(
     private readonly options: MemoryRecallOptions,
     private readonly source: MemoryRecallSource,
+    private readonly unanswered: ReadonlySet<string>,
     private readonly inbox: ExtensionDeps['inbox'],
     private readonly answer: (answer: RecallAnswer) => void,
     private readonly signal: AbortSignal,
   ) {}
+
+  private evidence<T extends { id: string }>(sources: T[]): T[] {
+    return sources.filter(
+      ({ id }) => !this.unanswered.has(activityMessageId(id) ?? ''),
+    );
+  }
 
   onStepComplete(event: StepCompleteEvent): void {
     if (event.generation) {
@@ -416,7 +441,7 @@ class RecallReader implements Extension {
           .object({ offset: z.number().int().min(0).default(0) })
           .strict(),
         execute: async ({ offset }) => {
-          const sources = (await activities.manifest()).reverse();
+          const sources = this.evidence(await activities.manifest()).reverse();
           return {
             sources: sources.slice(offset, offset + 100),
             nextOffset: offset + 100 < sources.length ? offset + 100 : null,
@@ -438,7 +463,7 @@ class RecallReader implements Extension {
         execute: async ({ query, offset, after, before, sourceEnv }) => {
           const afterTime = after ? Date.parse(after) : -Infinity;
           const beforeTime = before ? Date.parse(before) : Infinity;
-          const sources = (await activities.manifest())
+          const sources = this.evidence(await activities.manifest())
             .filter((source) => {
               const persistedTime = Date.parse(source.persistedAt);
               return (
@@ -559,7 +584,10 @@ class RecallReader implements Extension {
         inputSchema: z
           .object({ count: z.number().int().min(1).max(40).default(20) })
           .strict(),
-        execute: async ({ count }) => activities.latest(count),
+        execute: async ({ count }) =>
+          this.evidence(
+            await activities.latest(count + this.unanswered.size),
+          ).slice(-count),
       },
       listHistoryNeighbors: {
         description:
@@ -570,7 +598,8 @@ class RecallReader implements Extension {
             count: z.number().int().min(1).max(5).default(2),
           })
           .strict(),
-        execute: async ({ id, count }) => activities.listNeighbors(id, count),
+        execute: async ({ id, count }) =>
+          this.evidence(await activities.listNeighbors(id, count)),
       },
     };
     if (this.finalizing) return { answerRecall: tools.answerRecall! };
@@ -698,6 +727,7 @@ class RecallExtension implements Extension {
     try {
       abort.signal.throwIfAborted();
       const context = inheritedContext(source.getHistory());
+      const unanswered = unansweredInputIds(this.deps.getHistory());
       child = await this.deps.createChildSession({
         name: 'memory-recall',
         extensionIdentifier: 'io.stagewise/memory-recall',
@@ -715,6 +745,7 @@ class RecallExtension implements Extension {
               (reader = new RecallReader(
                 this.options,
                 source,
+                unanswered,
                 deps.inbox,
                 (value) => {
                   answer ??= value;

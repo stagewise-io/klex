@@ -131,13 +131,19 @@ function inheritedContext(
 
 /**
  * Input the asking session has not finished answering. The question under
- * recall is not evidence for its own answer. A finished reply calls no tool.
+ * recall is not evidence for its own answer. A finished reply calls no tool and
+ * is not resumed by a continue or check message.
  */
 function unansweredInputIds(
   history: readonly ExtendedUIMessage[],
 ): ReadonlySet<string> {
   const lastReply = history.findLastIndex(
-    ({ role, parts }) => role === 'assistant' && !parts.some(isToolUIPart),
+    ({ role, parts }, index) =>
+      role === 'assistant' &&
+      !parts.some(isToolUIPart) &&
+      !history[index + 1]?.parts.some(
+        ({ type }) => type === 'data-continue' || type === 'data-check',
+      ),
   );
   return new Set(
     history
@@ -585,9 +591,7 @@ class RecallReader implements Extension {
           .object({ count: z.number().int().min(1).max(40).default(20) })
           .strict(),
         execute: async ({ count }) =>
-          this.evidence(
-            await activities.latest(count + this.unanswered.size),
-          ).slice(-count),
+          this.evidence(await activities.manifest()).slice(-count),
       },
       listHistoryNeighbors: {
         description:

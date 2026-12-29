@@ -953,8 +953,6 @@ describe('the question being answered is not evidence', () => {
       persistedAt: '2026-12-20T02:59:43.573Z',
     }));
     h.activities.manifest.mockImplementation(async () => [...sources]);
-    h.activities.latest.mockImplementation((async (count: number) =>
-      sources.slice(-count)) as never);
     h.activities.listNeighbors.mockImplementation(
       (async () => sources) as never,
     );
@@ -1042,6 +1040,32 @@ describe('the question being answered is not evidence', () => {
     expect(await search()).toEqual(['question', 'reply']);
   });
 
+  it.each(['data-continue', 'data-check'])(
+    'leaves out the question while %s keeps its reply going',
+    async (type) => {
+      const partial = message('partial', 'assistant', 'text');
+      const { search } = await ask(
+        ['reply', 'question', 'partial', 'signal', 'step'],
+        [reply, question, partial, message('signal', 'user', type), step],
+      );
+      expect(await search()).toEqual(['reply', 'partial', 'step']);
+    },
+  );
+
+  it('keeps the question once its continued reply is finished', async () => {
+    const { search } = await ask(
+      ['question', 'partial', 'reply', 'next'],
+      [
+        question,
+        message('partial', 'assistant', 'text'),
+        message('signal', 'user', 'data-continue'),
+        reply,
+        message('next', 'user', 'text'),
+      ],
+    );
+    expect(await search()).toEqual(['question', 'partial', 'reply']);
+  });
+
   it('keeps main-session input when a consult session asks', async () => {
     const { search } = await ask(['question'], [question], (h) =>
       h.recall.extension.create(
@@ -1064,6 +1088,20 @@ describe('the question being answered is not evidence', () => {
     expect(
       await run('listHistoryNeighbors', { id: sourceId('reply', 1), count: 1 }),
     ).toEqual(['old', 'reply']);
+  });
+
+  it('lists the full count of recent history behind a long unanswered burst', async () => {
+    const waiting = Array.from({ length: 250 }, (_, i) =>
+      message(`waiting ${i}`, 'user', 'data-context'),
+    );
+    const { run } = await ask(
+      ['old', 'reply', ...waiting.map(({ id }) => id)],
+      [reply, ...waiting],
+    );
+    expect(await run('listRecentHistory', { count: 2 })).toEqual([
+      'old',
+      'reply',
+    ]);
   });
 
   it('still reads the question by its exact id', async () => {

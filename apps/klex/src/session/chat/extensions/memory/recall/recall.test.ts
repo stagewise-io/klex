@@ -924,3 +924,171 @@ describe('temporary memory recall', () => {
     ).resolves.toHaveProperty('answer');
   });
 });
+
+describe('the question being answered is not evidence', () => {
+  const message = (
+    id: string,
+    role: 'user' | 'assistant',
+    ...types: string[]
+  ) =>
+    ({
+      id,
+      role,
+      parts: types.map((type) => ({ type, text: id })),
+    }) as unknown as ExtendedUIMessage;
+  const sourceId = (messageId: string, ordinal: number) =>
+    `history:${Buffer.from(JSON.stringify([ordinal, 'instance', messageId])).toString('base64url')}`;
+
+  /** Stores `stored` (oldest first) and asks from a session whose live window is `window`. */
+  async function ask(
+    stored: string[],
+    window: ExtendedUIMessage[],
+    extension?: (h: ReturnType<typeof setup>) => Extension,
+  ) {
+    const h = setup();
+    const sources = stored.map((id, ordinal) => ({
+      id: sourceId(id, ordinal),
+      ordinal,
+      bytes: 100,
+      persistedAt: '2026-12-20T02:59:43.573Z',
+    }));
+    h.activities.manifest.mockImplementation(async () => [...sources]);
+    h.activities.latest.mockImplementation((async (count: number) =>
+      sources.slice(-count)) as never);
+    h.activities.listNeighbors.mockImplementation(
+      (async () => sources) as never,
+    );
+    h.activities.readPage.mockImplementation((async (id: string) => ({
+      text: `quota ${stored[sources.findIndex((source) => source.id === id)]}`,
+      scannedBytes: 100,
+      truncated: false,
+    })) as never);
+    h.deps.getHistory = () => window;
+    h.source.getHistory = () => window;
+    await call(tools(extension?.(h) ?? h.extension), 'recallFromMemory', {
+      question: 'When was the quota raised?',
+    });
+    const run = async (name: string, input: unknown) => {
+      const text = String(await call(tools(h.reader()), name, input));
+      return stored.filter((id, ordinal) =>
+        text.includes(sourceId(id, ordinal)),
+      );
+    };
+    return { h, run, search: () => run('searchHistory', search) };
+  }
+  const search = { query: 'quota', offset: 0 };
+  const question = message('question', 'user', 'data-context');
+  const reply = message('reply', 'assistant', 'step-start', 'text');
+  const step = message('step', 'assistant', 'text', 'tool-runInSandbox');
+
+  it('returns the stored answer without the question', async () => {
+    const { search } = await ask(['reply', 'question'], [reply, question]);
+    expect(await search()).toEqual(['reply']);
+  });
+
+  it('reports no match when only the question contains the words', async () => {
+    const { h } = await ask(['question'], [question]);
+    expect(await call(tools(h.reader()), 'searchHistory', search)).toContain(
+      'No match in scanned evidence.',
+    );
+  });
+
+  it.each([
+    ['a notification', message('later', 'user', 'data-context')],
+    ['a todo reminder', message('later', 'user', 'text')],
+    ['the time', message('later', 'user', 'data-time')],
+    ['a file', message('later', 'user', 'file')],
+  ])('leaves out the question when %s follows it', async (_, later) => {
+    const { search } = await ask(
+      ['reply', 'question', 'later'],
+      [reply, question, later],
+    );
+    expect(await search()).toEqual(['reply']);
+  });
+
+  it('leaves out the question when input arrives between tool steps', async () => {
+    const { search } = await ask(
+      ['reply', 'question', 'step', 'later'],
+      [reply, question, step, message('later', 'user', 'data-context')],
+    );
+    expect(await search()).toEqual(['reply', 'step']);
+  });
+
+  it.each(['tool-runInSandbox', 'dynamic-tool'])(
+    'keeps what the bot found with %s since the question',
+    async (type) => {
+      const { search } = await ask(
+        ['question', 'found'],
+        [question, message('found', 'assistant', type)],
+      );
+      expect(await search()).toEqual(['found']);
+    },
+  );
+
+  it('keeps an earlier question that already got its reply', async () => {
+    const { search } = await ask(
+      ['asked before', 'reply', 'question'],
+      [message('asked before', 'user', 'data-context'), reply, question],
+    );
+    expect(await search()).toEqual(['asked before', 'reply']);
+  });
+
+  it.each([
+    ['is empty', []],
+    ['ends with a finished reply', [question, reply]],
+    ['no longer holds the stored messages', [message('new', 'user', 'text')]],
+  ])('keeps everything when the live window %s', async (_, window) => {
+    const { search } = await ask(['question', 'reply'], window);
+    expect(await search()).toEqual(['question', 'reply']);
+  });
+
+  it('keeps main-session input when a consult session asks', async () => {
+    const { search } = await ask(['question'], [question], (h) =>
+      h.recall.extension.create(
+        makeDeps({
+          getHistory: () => [message('consult question', 'user', 'text')],
+          createChildSession: h.deps.createChildSession,
+        }),
+      ),
+    );
+    expect(await search()).toEqual(['question']);
+  });
+
+  it('leaves the question out of every history listing', async () => {
+    const { run } = await ask(['old', 'reply', 'question'], [reply, question]);
+    expect(await run('listHistory', { offset: 0 })).toEqual(['old', 'reply']);
+    expect(await run('listRecentHistory', { count: 2 })).toEqual([
+      'old',
+      'reply',
+    ]);
+    expect(
+      await run('listHistoryNeighbors', { id: sourceId('reply', 1), count: 1 }),
+    ).toEqual(['old', 'reply']);
+  });
+
+  it('still reads the question by its exact id', async () => {
+    const { h } = await ask(['question'], [question]);
+    expect(
+      await call(tools(h.reader()), 'readHistory', {
+        id: sourceId('question', 0),
+        offset: 0,
+      }),
+    ).toContain('quota question');
+  });
+
+  it('keeps page offsets stable while the main session moves on', async () => {
+    const stored = Array.from({ length: 150 }, (_, i) => `old ${i}`);
+    const window = [reply, question];
+    const { h, run } = await ask([...stored, 'question'], window);
+    const first = await call(tools(h.reader()), 'searchHistory', {
+      query: 'absent',
+      offset: 0,
+    });
+    expect(first).toContain('"offset":100');
+    window.push(reply);
+    expect(
+      await run('searchHistory', { query: 'quota old 49', offset: 100 }),
+    ).toEqual(['old 49']);
+    expect(await run('searchHistory', search)).not.toContain('question');
+  });
+});

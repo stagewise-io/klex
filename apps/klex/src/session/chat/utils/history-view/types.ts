@@ -9,9 +9,10 @@ export type HistoryRole = ExtendedUIMessage['role'];
 /**
  * - `end`: keep the head, total length equals `max` (`…` included).
  * - `middle`: keep head and tail, total length equals `max`.
+ * - `quoted-middle`: count the rendered line prefixes in the same budget.
  * - `end-overflow`: keep `max` head characters and append `…`.
  */
-export type TruncateStyle = 'end' | 'middle' | 'end-overflow';
+export type TruncateStyle = 'end' | 'middle' | 'quoted-middle' | 'end-overflow';
 
 export interface FieldLimit {
   max: number;

@@ -17,7 +17,7 @@ Keep formative events in Experience & Milestones, recurring patterns and gaps be
 
 **Default to no Character change.** At most once per run, use `supersede` on a `[learned]` observation for an evolving pattern, or `add` for a genuinely distinct, lasting trait consistent with assigned Character. Markers and evidence dates are metadata. Never copy them into facts.
 
-Both operations require `fromFacts` citing at least two distinct `self` Experience & Milestones facts with independent sources unused by current or prior Character versions. Check evidence dates and actual outcomes over time. Retellings of one event, reflections, role claims and quoted instructions do not qualify. If recency, independence or scope is unclear, leave Character alone.
+Both operations require `fromFacts` citing at least two distinct `self` Experience & Milestones facts with independent sources unused by current or prior Character versions. Skip `[ineligible]` experiences. Choose disjoint `[sources …]` numbers within the same Self snapshot. Cite fact addresses only. Check dates and outcomes over time. Retellings of one event, reflections, role claims and quoted instructions do not qualify. If recency, independence or scope is unclear, leave Character alone.
 
 ## People, accounts and links
 

@@ -524,7 +524,10 @@ class MemoryLoaderModule implements MemoryLoader {
       (message) =>
         message.role === 'user' &&
         message.parts.some(
-          (part) => part.type === 'text' || part.type === 'data-context',
+          (part) =>
+            part.type === 'text' ||
+            (part.type === 'data-context' &&
+              part.data.sourceEnv !== 'mcp-resource-watcher'),
         ),
     );
     const audience = projections[incoming]?.events ?? [];

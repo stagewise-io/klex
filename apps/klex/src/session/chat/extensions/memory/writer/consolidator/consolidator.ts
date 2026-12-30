@@ -167,7 +167,11 @@ class ConsolidatorModule implements Consolidator {
                   ...before
                     .filter(alwaysLoaded)
                     .map((entity) =>
-                      entityReadResult(entity, Object.keys(entity.sections)),
+                      entityReadResult(
+                        entity,
+                        Object.keys(entity.sections),
+                        true,
+                      ),
                     ),
                   ...changes.items
                     .filter(

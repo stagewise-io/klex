@@ -13,6 +13,21 @@ import type {
   RealtimeDelivery,
 } from '@/session/interaction';
 
+/** Mixer frames must contain at least one complete mono PCM16 sample. */
+export function validateRealtimeAudioInput(
+  frame: AudioFrame,
+  provider: string,
+): void {
+  if (
+    frame.encoding !== 'pcm-s16le' ||
+    frame.sampleRateHz !== 48_000 ||
+    frame.channels !== 1
+  )
+    throw new Error(`${provider} input requires 48 kHz mono PCM16`);
+  if (frame.data.byteLength === 0 || frame.data.byteLength % 2 !== 0)
+    throw new Error(`${provider} input requires complete PCM16 samples`);
+}
+
 export type RealtimeModelEvent =
   | {
       readonly type: 'user-transcript' | 'assistant-transcript';

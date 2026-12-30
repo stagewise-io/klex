@@ -30,12 +30,13 @@ import { headText } from '@/shared-utilities/text';
 
 import { monitorRealtimeAudio } from '../audio-telemetry';
 import { DELEGATION_TOOL } from '../delegation';
-import type {
-  EncodedImageFrame,
-  RealtimeModelEvent,
-  RealtimeModelSession,
-  RealtimeModelSessionFactory,
-  RealtimeVideoInput,
+import {
+  type EncodedImageFrame,
+  type RealtimeModelEvent,
+  type RealtimeModelSession,
+  type RealtimeModelSessionFactory,
+  type RealtimeVideoInput,
+  validateRealtimeAudioInput,
 } from '../model-session';
 import { createGPTLiveProtocolState } from './gpt-live';
 import {
@@ -781,14 +782,7 @@ class GPTLiveSession implements RealtimeModelSession {
   private async consumeMixedInput(): Promise<void> {
     for await (const frame of this.inputMixer.audioOutput) {
       if (this.settled) return;
-      if (
-        frame.encoding !== 'pcm-s16le' ||
-        frame.sampleRateHz !== INPUT_SAMPLE_RATE_HZ ||
-        frame.channels !== 1
-      )
-        throw new Error('GPT-Live input requires 48 kHz mono PCM16');
-      if (frame.data.byteLength === 0 || frame.data.byteLength % 2 !== 0)
-        throw new Error('GPT-Live input requires complete PCM16 samples');
+      validateRealtimeAudioInput(frame, 'GPT-Live');
       const media = this.socket.media;
       if (media) {
         if (!this.socketReady) continue;

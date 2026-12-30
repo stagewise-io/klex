@@ -72,10 +72,6 @@ const FIRST_RUN_MAX_AGE_MS = 21 * 24 * 60 * 60_000;
 const FIRST_RUN_MAX_MESSAGES = 3_000;
 // New history per chunk; the fixed prompt and tools dominate smaller chunks.
 const CHUNK_CHARACTERS = 60_000;
-const PEOPLE_FOCUS =
-  'Step 1 only. Review each speaker, account, preference and correction. Defer relationships and all other steps.';
-const SELF_AND_WORK_FOCUS =
-  'Steps 2–6 only. Review Self first, then work and relationships. People were reviewed after this snapshot. Look up current people before linking. Reread changed records before editing.';
 // Pre-opened memory is a shortcut, not a second history budget.
 const OPENED_MEMORY_CHARACTERS = 30_000;
 const SKILL_FILE = /^skills\/(.+)\/SKILL\.md$/;
@@ -88,6 +84,38 @@ const MAX_LEARNING_OPERATIONS = 40;
 const LEARNING_TIMEOUT_MS = 120_000;
 const LEARNING_MAX_STEPS = 12;
 const LEARNING_MAX_TOOL_CALLS = 40;
+
+// Only host-authored text belongs in the final task. Keep briefs in the quoted input.
+const WRITER_TASKS = {
+  people: `Review the new activities for people only. Check each speaker, including bots, even in technical discussions.
+- Who are they? Which verified accounts belong to them?
+- What do they own, decide or approve?
+- How do they communicate? How do they want you to respond?
+- Which languages, tools, workflows and behaviors do they prefer?
+- What corrections, conditions or exceptions change what you know?
+
+Update supported details. Defer Self, work, skills and relationship links to the next pass.`,
+  selfAndWork: `Review Self first against the new activities.
+- Which experiences and feedback mattered?
+- How did your conduct compare with Character?
+- What supports or challenges prior reflections?
+- Have assigned responsibilities or working relationships changed?
+
+Then review work and relationships.
+- Capture products, architecture and technical knowledge.
+- Preserve significant events, decisions, reasons and constraints.
+- Link work items to participants and affected systems.
+- Save reusable skills supported by a demonstrated gap.
+
+People were reviewed after this snapshot. Look up current people before linking. Reread changed records before editing.`,
+  combined:
+    'Review new activities for people and Self, then products, events, work items, skills and relationships. Compare conduct and outcomes with Character and prior reflections.',
+  learn:
+    'Review only the topic in # learning-request. Verify it against the supplied activities, reconcile existing knowledge and report the outcome.',
+  jobReview:
+    'Recover a missing standing assignment from existing memory. Read self and search other entities for current responsibilities. Use readActivity on readEntity citations to verify the original sender, authority and exact assignment. Check for later changes. If unambiguous, add all supported Job facts to self in one update with empty fields. Otherwise leave Job unset. Never infer a job from repeated work.',
+};
+type WriterTask = keyof typeof WRITER_TASKS;
 
 type SourceSnapshot = Pick<
   ActivityPage,
@@ -776,10 +804,10 @@ class MemoryWriterExtension implements Extension {
           `<previous-activities>\n${previousText}\n</previous-activities>`,
           `<new-activities date="${date}">\n${newText}\n</new-activities>`,
         ].join(RECORD_SEPARATOR);
-        const passes = batch.hasUserInput
-          ? [PEOPLE_FOCUS, SELF_AND_WORK_FOCUS]
-          : ['Review steps 1–6 and relationships.'];
-        for (const focus of passes) {
+        const passes: WriterTask[] = batch.hasUserInput
+          ? ['people', 'selfAndWork']
+          : ['combined'];
+        for (const task of passes) {
           if (this.closed) return;
           this.abort = new AbortController();
           this.tools = createWriterTools({
@@ -794,28 +822,7 @@ class MemoryWriterExtension implements Extension {
           try {
             await this.createChild();
             if (this.closed) return;
-            const child = this.child;
-            if (!child) throw new Error('Memory writer child unavailable');
-            this.childCompleted = false;
-            const delivered = child.inbox.sendMessage(
-              {
-                id: randomUUID(),
-                role: 'user',
-                parts: [
-                  { type: 'text', text: context },
-                  { type: 'text', text: `\n\n# Writer focus\n${focus}` },
-                ],
-              },
-              SessionInboxUrgency.Default,
-            );
-            if (delivered === false)
-              throw new Error('Memory writer delivery failed');
-            await settleChild(
-              child,
-              'Memory writer',
-              () => this.closed,
-              () => this.childCompleted,
-            );
+            await this.runTask(context, task, this.abort.signal);
             if (this.closed) return;
           } finally {
             this.abort.abort();
@@ -842,8 +849,7 @@ class MemoryWriterExtension implements Extension {
       const job: LearningJob = {
         id: randomUUID(),
         status: 'queued',
-        brief:
-          'Recover a missing standing assignment from existing memory. Read self and search other entities for current responsibilities. readEntity returns citations for current facts. Use readActivity on those IDs to verify the original sender, their authority and exact assignment. Check for later changes. If unambiguous, add all supported Job facts to self in one update with empty fields. Otherwise leave Job unset. Never infer a job from repeated work.',
+        brief: '',
         context: '',
         contextTruncated: false,
         sources: new Map(),
@@ -969,42 +975,23 @@ class MemoryWriterExtension implements Extension {
       if (abort.signal.aborted) stopChild();
       abort.signal.throwIfAborted();
       if (this.closed) return;
-      const child = this.child;
-      if (!child) throw new Error('Memory writer child unavailable');
-      this.childCompleted = false;
-      const delivered = child.inbox.sendMessage(
-        {
-          id: randomUUID(),
-          role: 'user',
-          parts: [
+      const input = [this.opening()];
+      if (mode === 'writer')
+        input.push(
+          renderDataRecord(
+            'learning-request',
             {
-              type: 'text',
-              text: [
-                this.opening(),
-                renderDataRecord(
-                  'learning-request',
-                  {
-                    brief: job.brief,
-                    contextTruncated: String(job.contextTruncated),
-                  },
-                  'bot',
-                ),
-                `<new-activities date="${new Date().toISOString().slice(0, 10)}">\n${job.context}\n</new-activities>`,
-              ]
-                .filter(Boolean)
-                .join(RECORD_SEPARATOR),
+              brief: job.brief,
+              contextTruncated: String(job.contextTruncated),
             },
-          ],
-        },
-        SessionInboxUrgency.Default,
-      );
-      if (delivered === false)
-        throw new Error('Learning request delivery failed');
-      await settleChild(
-        child,
-        'Intentional memory writer',
-        () => this.closed || abort.signal.aborted,
-        () => this.childCompleted,
+            'bot',
+          ),
+          `<new-activities date="${new Date().toISOString().slice(0, 10)}">\n${job.context}\n</new-activities>`,
+        );
+      await this.runTask(
+        input.join(RECORD_SEPARATOR),
+        mode === 'job-review' ? 'jobReview' : 'learn',
+        abort.signal,
       );
       abort.signal.throwIfAborted();
       if (!this.closed) job.status = 'completed';
@@ -1033,6 +1020,37 @@ class MemoryWriterExtension implements Extension {
         job.sources.clear();
       }
     }
+  }
+
+  private runTask(
+    input: string,
+    task: WriterTask,
+    signal: AbortSignal,
+  ): Promise<void> {
+    const child = this.child;
+    if (!child) throw new Error('Memory writer child unavailable');
+    this.childCompleted = false;
+    const delivered = child.inbox.sendMessage(
+      {
+        id: randomUUID(),
+        role: 'user',
+        parts: [
+          { type: 'text', text: `<writer-input>\n${input}\n</writer-input>` },
+          {
+            type: 'text',
+            text: `\n\n<writer-task>\n${WRITER_TASKS[task]}\n</writer-task>`,
+          },
+        ],
+      },
+      SessionInboxUrgency.Default,
+    );
+    if (delivered === false) throw new Error('Memory writer delivery failed');
+    return settleChild(
+      child,
+      `Memory writer (${task})`,
+      () => this.closed || signal.aborted,
+      () => this.childCompleted,
+    );
   }
 
   private async createChild(

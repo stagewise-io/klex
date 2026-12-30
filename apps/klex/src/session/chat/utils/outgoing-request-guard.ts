@@ -30,6 +30,11 @@ export interface OutgoingRequestGuard {
   repairedToolCallIds: string[];
   /** Rough input token estimate; media counts as a fixed allowance. */
   estimatedTokens: number;
+  /** Text and serialized tool payloads after guarding; excludes media. */
+  historyChars: number;
+  /** Subset of historyChars for tool inputs and results. */
+  toolChars: number;
+  estimatedMediaTokens: number;
 }
 
 type Part = Record<string, unknown>;
@@ -51,6 +56,7 @@ export function guardOutgoingMessages(
     omittedMedia: [] as string[],
     shortenedTexts: 0,
     chars: 0,
+    toolChars: 0,
     media: 0,
   };
   let changed = false;
@@ -76,6 +82,9 @@ export function guardOutgoingMessages(
     omittedMedia: state.omittedMedia,
     shortenedTexts: state.shortenedTexts,
     repairedToolCallIds,
+    historyChars: state.chars,
+    toolChars: state.toolChars,
+    estimatedMediaTokens: state.media * MEDIA_TOKENS,
     estimatedTokens:
       Math.ceil(state.chars / CHARS_PER_TOKEN) + state.media * MEDIA_TOKENS,
   };
@@ -85,6 +94,7 @@ type GuardState = {
   omittedMedia: string[];
   shortenedTexts: number;
   chars: number;
+  toolChars: number;
   media: number;
 };
 
@@ -111,11 +121,16 @@ function guardPart(part: Part, state: GuardState): Part {
       const text = boundText(part.text, state);
       return text === part.text ? part : { ...part, text };
     }
-    case 'tool-call':
-      state.chars += serializedLength(part.input);
+    case 'tool-call': {
+      const size = serializedLength(part.input);
+      state.chars += size;
+      state.toolChars += size;
       return part;
+    }
     case 'tool-result': {
+      const before = state.chars;
       const output = guardToolOutput(part.output as Part, state);
+      state.toolChars += state.chars - before;
       return output === part.output ? part : { ...part, output };
     }
     default:

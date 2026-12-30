@@ -86,6 +86,8 @@ describe('guardOutgoingMessages', () => {
       },
     ]);
     expect(guard.repairedToolCallIds).toEqual(['call', 'call']);
+    expect(guard.toolChars).toBeGreaterThan(0);
+    expect(guard.toolChars).toBe(guard.historyChars);
     expect(JSON.stringify(guard.messages).length).toBeLessThan(
       MAX_OUTGOING_TEXT_LENGTH,
     );
@@ -211,6 +213,8 @@ describe('guardOutgoingMessages', () => {
       },
     ]);
     expect(guard.estimatedTokens).toBe(1000 + 1500);
+    expect(guard.estimatedMediaTokens).toBe(1500);
+    expect(guard.historyChars).toBe(4000);
   });
 });
 

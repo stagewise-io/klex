@@ -2411,26 +2411,24 @@ describe('ContextCompactionExt — threshold computation', () => {
     expect(deps.generateText).toHaveBeenCalledTimes(1);
   });
 
-  it('caches the threshold for the extension lifetime', async () => {
-    const resolveModelInfo = vi.fn(() => ({
-      contextSize: 30_000,
-      displayName: undefined,
-    }));
-    const deps = makeWindowDeps(conversation(), {
-      config: {
-        getModelSelection: vi.fn(() => ['remote:gpt-4o']),
-        resolveModelInfo,
-      } as unknown as ExtensionDeps['config'],
-    });
+  it('tracks a changing fallback window within one session', async () => {
+    let models = ['remote:large', 'remote:small'];
+    const deps = depsWithContextSize(
+      (id) => ({
+        contextSize: id === 'remote:small' ? 20_000 : 80_000,
+        displayName: undefined,
+      }),
+      () => models,
+    );
     const ext = createContextCompactionExt.create(deps);
 
-    await step(ext, 1_000);
-    expect(resolveModelInfo).toHaveBeenCalled();
-
-    resolveModelInfo.mockClear();
-    await step(ext, 1_000);
-
-    expect(resolveModelInfo).not.toHaveBeenCalled();
+    await step(ext, 9_999);
+    models = ['remote:large'];
+    await step(ext, 10_000);
+    expect(deps.generateText).not.toHaveBeenCalled();
+    models.push('remote:small');
+    await step(ext, 10_000);
+    expect(deps.generateText).toHaveBeenCalledTimes(1);
   });
 
   it('skips models whose context size cannot be resolved', async () => {

@@ -396,7 +396,6 @@ class MemoryLoaderModule implements MemoryLoader {
       }
     const candidates: {
       filename: string;
-      content: string;
       matchers: ReturnType<typeof validMatchers>;
       entity?: MemoryEntity;
     }[] = [];
@@ -405,7 +404,6 @@ class MemoryLoaderModule implements MemoryLoader {
       catalogue.add(filename);
       candidates.push({
         filename,
-        content: entitySnapshot(entity),
         matchers: effectiveLoadOn(entity).filter(
           (rule) => rule.type !== 'always',
         ),
@@ -421,14 +419,6 @@ class MemoryLoaderModule implements MemoryLoader {
       if (skill.omitted) continue;
       candidates.push({
         filename,
-        content: JSON.stringify({
-          version: 1,
-          kind: 'skill',
-          title: skill.id,
-          description: skill.description,
-          sections: [],
-          body: skill.body,
-        }),
         matchers: (() => {
           const rules = validMatchers(skill.metadata.loadOn);
           const raw = skill.metadata.loadOn;
@@ -497,9 +487,11 @@ class MemoryLoaderModule implements MemoryLoader {
       const tier = tiers[position]!;
       const recency = recencies[position]!;
       if (tier) {
-        if (candidate.filename.startsWith('skills/'))
-          skillContext.match(candidate.filename.slice(7, -9));
-        else loaded[candidate.filename] = this.intern(candidate.content);
+        if (candidate.entity)
+          loaded[candidate.filename] = this.intern(
+            entitySnapshot(candidate.entity),
+          );
+        else skillContext.match(candidate.filename.slice(7, -9));
         ranked.push({ filename: candidate.filename, tier, recency });
       }
     }

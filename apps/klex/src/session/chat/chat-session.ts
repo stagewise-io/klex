@@ -88,7 +88,6 @@ import type {
   MakeDecisionArgs,
   MakeDecisionResult,
 } from './extensions/extension-api';
-import { materializeMemories } from './extensions/memory/loading';
 import { isMemoryResultMessage } from './extensions/memory/retrieval/memory-result';
 import {
   type ChatSessionInbox,
@@ -109,10 +108,7 @@ import {
 import type { ExtendedUIMessage } from './message-types';
 import { createTurn, type Turn, type TurnResult } from './turn';
 import { BackoffManager } from './utils/backoff-manager';
-import {
-  createHistoryView,
-  createTranscriptHistoryView,
-} from './utils/history-view';
+import { createTranscriptHistoryView } from './utils/history-view';
 import { markMessageChanged } from './utils/message-revision';
 import { ModelFallbackManager } from './utils/model-fallback-manager';
 import { guardOutgoingMessages } from './utils/outgoing-request-guard';
@@ -124,6 +120,10 @@ import {
   withExtensionIdentifier,
 } from './utils/tracing';
 import { extractUsage } from './utils/usage';
+import {
+  createCallerContext,
+  renderVoiceBriefingEvidence,
+} from './voice-briefing-evidence';
 
 /**
  * Maximum consecutive complete-failure turns before the session terminates.
@@ -1572,31 +1572,7 @@ class ChatSessionModule implements AgentSession {
       ...this.messages,
       ...this.pendingImmediate.map((entry) => entry.message),
     ]);
-    const callerContext: ExtendedUIMessage = {
-      id: `realtime:${request.namespace}:${request.externalSessionId}:context`,
-      role: 'user',
-      parts: [
-        {
-          type: 'data-context',
-          data: {
-            sourceEnv: request.namespace,
-            metadata: {
-              origin: 'events',
-              data: z.json().parse(request.externalContext?.metadata ?? {}),
-            },
-            content: [
-              {
-                type: 'text',
-                text: JSON.stringify({
-                  callId: request.externalSessionId,
-                  context: request.externalContext ?? null,
-                }),
-              },
-            ],
-          },
-        },
-      ],
-    };
+    const callerContext = createCallerContext(request);
     // Match memories against the current audience without committing loader
     // state or call-local annotations into the running Chat session.
     snapshot.push(callerContext);
@@ -1618,57 +1594,11 @@ class ChatSessionModule implements AgentSession {
     );
     request.signal.throwIfAborted();
     if (this.status === 'terminated') throw new Error('Session is terminated');
-    const presented = materializeMemories(
-      structuredClone(prepared.history),
-      undefined,
-      { omitAlways: true },
+    const { memory, text } = renderVoiceBriefingEvidence(
+      prepared.history,
+      callerContext,
+      this.extensionHandler.getDataPartTransformers(),
     );
-    const memory = createHistoryView({
-      filter: {
-        text: { roles: ['user'], limit: { max: 4_000, truncate: 'end' } },
-        reasoning: false,
-        tools: false,
-        context: false,
-        summary: false,
-      },
-      budget: { keep: 'newest', maxCharacters: 5_000 },
-    }).render(
-      materializeMemories([structuredClone(callerContext)], undefined, {
-        omitAlways: true,
-      }).filter((message) => message.id.endsWith('/memory-context')),
-    ).text;
-    const text = createHistoryView({
-      filter: {
-        text: {
-          roles: ['user', 'assistant'],
-          limit: { max: 500, truncate: 'end' },
-        },
-        reasoning: false,
-        tools: { input: false, output: false, error: false },
-        context: {
-          metadata: false,
-          text: { max: 300, truncate: 'end' },
-          resources: 'placeholder',
-          media: 'placeholder',
-        },
-        summary: {
-          key: 'context-summary',
-          limit: { max: 800, truncate: 'end' },
-        },
-        dataParts: {
-          keys: ['todos'],
-          limit: { max: 500, truncate: 'end' },
-        },
-      },
-      transformers: this.extensionHandler.getDataPartTransformers(),
-      budget: { keep: 'newest', maxCharacters: 5_000 },
-    }).render(
-      presented.filter(
-        (message) =>
-          message.id !== callerContext.id &&
-          !message.id.endsWith('/memory-context'),
-      ),
-    ).text;
     // The caller waits on the briefing, so it uses the faster compaction role.
     const briefingStartedAt = performance.now();
     const budgetMs = Math.min(

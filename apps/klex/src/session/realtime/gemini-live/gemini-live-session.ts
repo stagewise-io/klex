@@ -42,10 +42,11 @@ import {
   type RealtimeAudioMonitor,
 } from '../audio-telemetry';
 import { DELEGATION_TOOL, deliveryEnvelope } from '../delegation';
-import type {
-  RealtimeModelEvent,
-  RealtimeModelSession,
-  RealtimeModelSessionFactory,
+import {
+  type RealtimeModelEvent,
+  type RealtimeModelSession,
+  type RealtimeModelSessionFactory,
+  validateRealtimeAudioInput,
 } from '../model-session';
 import voiceSystemPrompt from '../system-prompt.md';
 import {
@@ -521,14 +522,7 @@ export class GeminiLiveSession implements RealtimeModelSession {
   }
 
   private writeAudio(frame: AudioFrame): void {
-    if (
-      frame.encoding !== 'pcm-s16le' ||
-      frame.sampleRateHz !== 48_000 ||
-      frame.channels !== 1
-    )
-      throw new Error('Gemini live input requires 48 kHz mono PCM16');
-    if (frame.data.byteLength === 0 || frame.data.byteLength % 2 !== 0)
-      throw new Error('Gemini live input requires complete PCM16 samples');
+    validateRealtimeAudioInput(frame, 'Gemini live');
     const data = Buffer.from(this.inputResampler.process(frame.data)).toString(
       'base64',
     );

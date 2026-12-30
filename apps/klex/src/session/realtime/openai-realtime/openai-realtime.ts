@@ -25,10 +25,11 @@ import { headText } from '@/shared-utilities/text';
 
 import { monitorRealtimeAudio } from '../audio-telemetry';
 import { DELEGATION_TOOL, deliveryEnvelope } from '../delegation';
-import type {
-  RealtimeModelEvent,
-  RealtimeModelSession,
-  RealtimeModelSessionFactory,
+import {
+  type RealtimeModelEvent,
+  type RealtimeModelSession,
+  type RealtimeModelSessionFactory,
+  validateRealtimeAudioInput,
 } from '../model-session';
 import voiceSystemPrompt from '../system-prompt.md';
 import {
@@ -274,14 +275,7 @@ class OpenAIRealtimeSession implements RealtimeModelSession {
   }
 
   private writeAudio(frame: AudioFrame): void {
-    if (
-      frame.encoding !== 'pcm-s16le' ||
-      frame.sampleRateHz !== 48_000 ||
-      frame.channels !== 1
-    )
-      throw new Error('OpenAI realtime input requires 48 kHz mono PCM16');
-    if (frame.data.byteLength === 0 || frame.data.byteLength % 2 !== 0)
-      throw new Error('OpenAI realtime input requires complete PCM16 samples');
+    validateRealtimeAudioInput(frame, 'OpenAI realtime');
     const audio = this.inputResampler.process(frame.data);
     this.send({
       type: 'input_audio_buffer.append',

@@ -454,7 +454,7 @@ class ExtensionHandlerModule implements ExtensionHandler {
       const extensionIdentifier = this.identifiersByExtension.get(ext)!;
       try {
         const request = ext.getInstinctClassificationRequest(
-          structuredClone(input),
+          cloneHistory(input),
         );
         if (request) collected.push({ extensionIdentifier, request });
       } catch (error) {

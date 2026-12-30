@@ -685,7 +685,7 @@ describe('ChatSession mid-turn input', () => {
         expect(prepared.context.instructions).toContain(
           '¦ Automatic briefing unavailable.',
         );
-        expect(prepared.context.instructions).toContain(
+        expect(prepared.context.instructions).not.toContain(
           'Please book the train to Lyon',
         );
         expect(prepared.context.startupUserGreeting).toBeUndefined();
@@ -790,7 +790,7 @@ describe('ChatSession mid-turn input', () => {
         deadline: Date.now() + 200,
       });
       expect(generate).not.toHaveBeenCalled();
-      expect(prepared.context.instructions).toContain(
+      expect(prepared.context.instructions).not.toContain(
         'Please book the train to Lyon',
       );
       expect(issues.report).toHaveBeenCalledWith(

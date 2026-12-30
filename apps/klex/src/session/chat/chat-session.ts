@@ -1739,7 +1739,7 @@ class ChatSessionModule implements AgentSession {
       });
     const briefingText = parsed?.success
       ? parsed.data.briefing
-      : `Automatic briefing unavailable. Raw recent history from before this call follows; it may involve other people. Current call metadata identifies the present audience; unknown audience means do not disclose private history.\n\n${text || 'No recent history.'}`;
+      : 'Automatic briefing unavailable. Start with a neutral greeting and let the caller establish the topic. Do not assume continuity with a previous call.';
     const capabilities = await this.describeVoiceCapabilities(request.signal);
     return {
       context: {

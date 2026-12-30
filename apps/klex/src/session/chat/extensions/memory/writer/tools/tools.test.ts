@@ -339,23 +339,17 @@ describe('memory writer tools', () => {
     expect(entities.get('self')).not.toBeNull();
     expect(tools.deleteEntity).toBeUndefined();
   });
-  const assignment = { sender: 'U123', quote: 'Own support going forward' };
-  const message = '# user\ncontent: |\n¦ U123: ' + assignment.quote;
-  async function jobFixture(role = 'user', text = message) {
+  it('reserves Self Job for administrators while ordinary learning remains available', async () => {
     const { entities, tools, activities } = await fixture();
     await entities.create(
       { title: 'self', tags: ['self'] },
       {
         General: [fact('Helping')],
-        Character: [fact('Direct')],
-        'Experience & Milestones': [fact('Shipped v1')],
-        'Working Relationships': [fact('Pairs with Ada')],
-        'Reflections & Growth': [fact('Short summaries helped')],
       },
     );
     vi.mocked(activities.readPage).mockResolvedValue({
-      role,
-      text,
+      role: 'user',
+      text: '# user\ncontent: |\n¦ U123: Own support going forward',
       truncated: false,
     } as never);
     const update = (operation: object) =>
@@ -365,55 +359,27 @@ describe('memory writer tools', () => {
         fields: {},
         operations: [{ sourceIds: [source], ...operation }],
       });
-    return { entities, update };
-  }
-  const addJob = { op: 'add', section: 'Job', text: 'Own support' };
-  it.each([
-    ['missing assignment', undefined],
-    ['renderer label', { ...assignment, sender: 'user' }],
-    ['wrong sender', { ...assignment, sender: 'U456' }],
-    ['partial sender', { ...assignment, sender: 'U12' }],
-    ['wrong quote', { ...assignment, quote: 'Own releases' }],
-  ] as const)('rejects Job evidence with %s', async (_, evidence) => {
-    const { update } = await jobFixture();
-    expect(await update({ ...addJob, assignment: evidence })).toMatchObject({
+    const add = { op: 'add', section: 'Job', text: 'Own support' };
+    expect(await update(add)).toMatchObject({
       status: 'rejected',
+      reason: expect.stringContaining('administrator'),
     });
-  });
-  it.each([
-    ['assistant', message],
-    [
-      'user',
-      '# user\ncontent: |\n¦ U123: Hello\n\n# user\ncontent: |\n¦ U456: ' +
-        assignment.quote,
-    ],
-  ])('rejects indirect Job evidence in a %s message', async (role, text) => {
-    const { update } = await jobFixture(role, text);
-    expect(await update({ ...addJob, assignment })).toMatchObject({
-      status: 'rejected',
-    });
-  });
-  it('adds and supersedes cited Job facts alongside a full autobiography', async () => {
-    const { entities, update } = await jobFixture(
-      'user',
-      message + '\n¦ U123: Own releases instead',
+    expect(entities.get('self')?.sections.Job).toBeUndefined();
+    await entities.update(
+      'self',
+      {},
+      { Job: [fact('Own releases')] },
+      [],
+      undefined,
+      'admin',
     );
-    const add = { ...addJob, assignment };
-    expect(await update(add)).toMatchObject({ status: 'updated' });
-    expect(await update(add)).toMatchObject({ status: 'rejected' });
-    await update({
-      op: 'supersede',
-      fact: 'Job#1',
-      text: 'Own releases',
-      assignment: { sender: 'U123', quote: 'Own releases instead' },
-    });
-    expect(entities.get('self')?.sections.Job).toMatchObject([
-      {
-        text: 'Own releases',
-        sources: [{ id: source }],
-        history: [{ text: 'Own support', sources: [{ id: source }] }],
-      },
-    ]);
+    expect(
+      await update({ op: 'supersede', fact: 'Job#1', text: 'Own support' }),
+    ).toMatchObject({ status: 'rejected' });
+    expect(
+      await update({ ...add, section: 'General', text: 'Works with Ada' }),
+    ).toMatchObject({ status: 'updated' });
+    expect(entities.get('self')?.sections.Job?.[0]?.text).toBe('Own releases');
   });
   it('protects Job and assigned Character while learned traits evolve on fresh evidence', async () => {
     const f = await fixture();
@@ -450,7 +416,7 @@ describe('memory writer tools', () => {
       },
     );
     await expect(f.entities.update(self.id, {}, {}, ['Job'])).rejects.toThrow(
-      'cited assignment',
+      'administrator',
     );
     await expect(
       f.entities.update(self.id, {}, { Character: [fact('Rewritten')] }),

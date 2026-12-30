@@ -10,7 +10,7 @@ import {
   formatMemory,
   formatSkill,
 } from '@/session/chat/extensions/memory/loading';
-import { field, RECORD_SEPARATOR } from '@/session/chat/utils/history-view';
+import { field } from '@/session/chat/utils/history-view';
 import { sliceText } from '@/shared-utilities/text';
 import {
   MAX_BODY_LENGTH,
@@ -204,16 +204,6 @@ const operationSchema = z
       .max(100)
       .default('')
       .describe('New section name for move or renameSection.'),
-    assignment: z
-      .object({
-        sender: z.string().trim().min(1).max(200),
-        quote: z.string().trim().min(1).max(1000),
-      })
-      .strict()
-      .optional()
-      .describe(
-        'Self Job only. Exact incoming sender ID and verbatim assignment.',
-      ),
     sourceIds: sourceIdsSchema
       .default([])
       .describe(
@@ -681,7 +671,6 @@ export interface WriterToolsOptions {
     string,
     {
       text: string;
-      role?: string;
       /** Detailed evidence frozen at enqueue time; never replaced by later history. */
       detail?: { text: string; truncated: boolean };
       startedAt: string | null;
@@ -694,7 +683,7 @@ export interface WriterToolsOptions {
    * `curation`: maintenance without a batch. Only `CURATION_TOOLS`; facts
    * inherit sources of the facts they replace or restate. Default `writer`.
    */
-  mode?: 'writer' | 'curation' | 'job-review';
+  mode?: 'writer' | 'curation';
 }
 export interface WriterTools {
   tools: ToolSet;
@@ -707,9 +696,6 @@ class WriterToolsModule implements WriterTools {
       throw new Error('Writer requires learning namespace');
     const curation = options.mode === 'curation';
     let characterUpdated = false;
-    const review = options.mode === 'job-review';
-    const reviewedSources = new Set<string>();
-    const allowedSources = review ? reviewedSources : options.sourceIds;
     const stable = (value: unknown): string =>
       JSON.stringify(value, (_key, child) =>
         child && typeof child === 'object' && !Array.isArray(child)
@@ -780,53 +766,22 @@ class WriterToolsModule implements WriterTools {
           ),
         ),
       ].join(', ') || 'agent';
-    const sources = async (
-      ids: string[],
-      assignment?: Operation['assignment'],
-    ): Promise<FactSource[]> => {
+    const sources = async (ids: string[]): Promise<FactSource[]> => {
       if (!ids.length) throw new Error('This operation requires sourceIds');
       const result: FactSource[] = [];
-      const sender =
-        assignment &&
-        new RegExp(
-          '(?<![\\w-])' + RegExp.escape(assignment.sender) + '(?![\\w-])',
-        );
       for (const id of [...new Set(ids)]) {
-        if (!allowedSources.has(id))
+        if (!options.sourceIds.has(id))
           throw new Error('Source ID was not supplied in this batch');
         const page =
           options.sourceSnapshots?.get(id) ??
           (await options.activities.readPage(id, {
             offset: 0,
-            limit: assignment ? 60_000 : 1,
+            limit: 1,
             maxBytes: 2_000_000,
-            view: assignment ? writerDetailView : options.view,
+            view: options.view,
           }));
         if (!page?.text || page.truncated)
           throw new Error('Source is unavailable or omitted');
-        const evidenceText =
-          options.sourceSnapshots?.get(id)?.detail?.text || page.text;
-        if (
-          assignment &&
-          sender &&
-          (page.role !== 'user' ||
-            !evidenceText.split(RECORD_SEPARATOR).some((record) => {
-              // Only external payload lines can attest to an assignment.
-              // Keep blank lines and record boundaries, but discard renderer labels.
-              const payload = record
-                .split('\n')
-                .filter((line) => line.startsWith('¦ '))
-                .map((line) => line.slice(2))
-                .join('\n');
-              return (
-                payload.includes(assignment.quote.replace(/\r\n?/g, '\n')) &&
-                sender.test(payload)
-              );
-            }))
-        )
-          throw new Error(
-            'Job requires a matching sender and direct quote from an incoming message',
-          );
         const label = `${page.startedAt?.slice(0, 10) || 'unknown date'} · ${sourceLabel(page.platforms)}`;
         // Distinct messages can support a pattern on the same day and channel.
         result.push({ label, id });
@@ -951,7 +906,7 @@ class WriterToolsModule implements WriterTools {
     this.tools = {
       readActivity: {
         description:
-          'Expand clipped or ambiguous evidence by supplied sourceId or Job review citation. Follow nextOffset until null if needed. Truncated content remains unknown. Cite the original ID. No linked media or URL fetching.',
+          'Expand clipped or ambiguous evidence by supplied sourceId. Follow nextOffset until null if needed. Truncated content remains unknown. Cite the original ID. No linked media or URL fetching.',
         inputSchema: z
           .object({
             sourceId: z.string().min(1).max(4096),
@@ -974,7 +929,7 @@ class WriterToolsModule implements WriterTools {
             offset: number;
             limit: number;
           }) => {
-            if (!allowedSources.has(sourceId))
+            if (!options.sourceIds.has(sourceId))
               throw new Error('Source ID was not supplied in this batch');
             const snapshot = options.sourceSnapshots?.get(sourceId);
             if (options.sourceSnapshots) {
@@ -1108,22 +1063,7 @@ class WriterToolsModule implements WriterTools {
         execute: guarded(({ id, sections: names }) => {
           const entity = options.entities.get(id);
           if (!entity) return { status: 'not-found' };
-          const record = entityReadResult(entity, names, curation);
-          if (!review) return record;
-          const citations: Record<string, string[]> = {};
-          for (const [section, facts] of Object.entries(entity.sections)) {
-            if (section !== 'General' && !names.includes(section)) continue;
-            facts.forEach((fact, i) => {
-              if (!fact.sources.length) return;
-              citations[section + '#' + (i + 1)] = fact.sources.map(
-                ({ id }) => {
-                  reviewedSources.add(id);
-                  return id;
-                },
-              );
-            });
-          }
-          return { record, citations };
+          return entityReadResult(entity, names, curation);
         }),
       },
       createEntity: {
@@ -1217,19 +1157,6 @@ class WriterToolsModule implements WriterTools {
           if (!entity) throw new Error('Unknown entity');
           const id = entity.id;
           const self = isSelfEntityId(id);
-          if (
-            review &&
-            (!self ||
-              entity.sections.Job?.length ||
-              Object.keys(input.fields).length ||
-              !operations.length ||
-              operations.some(
-                (op: Operation) => op.op !== 'add' || op.section !== 'Job',
-              ))
-          )
-            throw new Error(
-              'Review can only fill an absent Self Job in one update',
-            );
           if (entityRevision(entity) !== revision)
             throw new Error('Entity changed; read it again before editing');
           checkExisting(fields.linkedIdentities, fields.loadOn);
@@ -1281,7 +1208,6 @@ class WriterToolsModule implements WriterTools {
             draft[section].push(fact);
             changed.add(section);
           };
-          const assigned: Fact[] = [];
           const apply = async (operation: Operation) => {
             const { op, text, sourceIds, destination } = operation;
             if (op === 'add' || op === 'supersede') {
@@ -1307,28 +1233,15 @@ class WriterToolsModule implements WriterTools {
                     'Character changes require two independent Self experiences during consolidation',
                   );
               }
-              const job = self && section === 'Job';
-              if (job) {
-                if (curation || !operation.assignment || sourceIds.length !== 1)
-                  throw new Error(
-                    'Job needs one explicit assignment with sender, quote and source ID',
-                  );
-                if (draft.Job?.some((fact) => fact.text === value))
-                  throw new Error('Job already contains this assignment');
-              }
               const next: Fact = {
                 text: value,
                 sources: curation
                   ? prior && !character
                     ? prior.sources
                     : inherited(operation.fromFacts ?? [])
-                  : await sources(
-                      sourceIds,
-                      job ? operation.assignment : undefined,
-                    ),
+                  : await sources(sourceIds),
                 history: supersededHistory(prior),
               };
-              if (job) assigned.push(structuredClone(next));
               // Retrying a later pass can replay a committed add. Preserve
               // earlier sources and history instead of adding another copy.
               if (
@@ -1344,7 +1257,6 @@ class WriterToolsModule implements WriterTools {
                 return;
               const duplicate =
                 !character &&
-                !job &&
                 !prior &&
                 draft[section]?.find((fact) => fact.text === value);
               if (duplicate) {
@@ -1443,11 +1355,7 @@ class WriterToolsModule implements WriterTools {
               (name) => !Object.hasOwn(draft, name),
             ),
             revision,
-            curation
-              ? 'consolidator'
-              : assigned.length
-                ? { assigned }
-                : 'writer',
+            curation ? 'consolidator' : 'writer',
           );
           if (changingCharacter) characterUpdated = true;
           if (fields.relatedTo) {
@@ -1768,14 +1676,9 @@ class WriterToolsModule implements WriterTools {
         ),
       },
     };
-    const allowed = review
-      ? ['listEntities', 'readEntity', 'readActivity', 'updateEntity']
-      : curation
-        ? CURATION_TOOLS
-        : null;
-    if (allowed)
+    if (curation)
       this.tools = Object.fromEntries(
-        allowed.map((name) => [name, this.tools[name]]),
+        CURATION_TOOLS.map((name) => [name, this.tools[name]]),
       ) as ToolSet;
     for (const tool of Object.values(this.tools)) {
       const local = asSchema(tool.inputSchema);

@@ -286,7 +286,7 @@ function liveHistory(length = 5): ExtendedUIMessage[] {
   }));
 }
 
-it('recovers a Job once from a cited project fact through the restricted writer', async () => {
+it('preserves pending review state without inferring Job from cited history on startup', async () => {
   const f = await fixture();
   f.hostHistory.push(...liveHistory());
   const directory = join(f.root, 'extensions/io.stagewise/memory');
@@ -306,95 +306,21 @@ it('recovers a Job once from a cited project fact through the restricted writer'
     },
   );
   await migrateMemoryDocuments(f.root, f.logger);
-  const canonical = await createActivityFixture();
-  const assignment = {
-    sender: 'U123',
-    quote: 'Please own\nrelease coordination going forward',
-  };
-  try {
-    await canonical.sync([
-      {
-        id: 'm1',
-        role: 'user',
-        parts: [
-          {
-            type: 'text',
-            text:
-              'U123: ' + 'x'.repeat(2000) + assignment.quote + 'y'.repeat(2000),
-          },
-        ],
-      },
-    ]);
-    f.activities.readPage = canonical.activities.readPage.bind(
-      canonical.activities,
-    );
-    const settle = vi.mocked(f.child.waitForIdle).getMockImplementation()!;
-    const restored = createEntityStore(path);
-    await restored.start();
-    const self = restored.get('self')!;
-    const update = {
-      id: 'self',
-      revision: entityRevision(self),
-      fields: {},
-      operations: [
-        {
-          op: 'add',
-          section: 'Job',
-          text: 'Coordinates releases',
-          sourceIds: ['m1'],
-          assignment,
-        },
-      ],
-    };
-    const results: unknown[] = [];
-    vi.mocked(f.child.waitForIdle).mockImplementationOnce(async (...args) => {
-      const tools = f.childTools[0]!;
-      results.push(await callTool(tools, 'updateEntity', update));
-      results.push(await callTool(tools, 'readEntity', { id: 'Launch' }));
-      results.push(await callTool(tools, 'readActivity', { sourceId: 'm1' }));
-      results.push(
-        await callTool(tools, 'updateEntity', {
-          ...update,
-          fields: { tags: ['projects'] },
-        }),
-      );
-      results.push(await callTool(tools, 'updateEntity', update));
-      return settle(...args);
-    });
-    await f.extension.onStart?.();
-    await vi.waitFor(async () => {
-      const after = createWriterState(directory);
-      await after.start();
-      expect(after.get().jobReviewPending).toBe(false);
-    });
-    expect(f.messages[0]?.parts).toMatchObject([
-      { text: expect.not.stringContaining('# learning-request') },
-      {
-        text: expect.stringMatching(
-          /^\s*<writer-task>\nRecover .*Job.*<\/writer-task>$/s,
-        ),
-      },
-    ]);
-    expect(results).toMatchObject([
-      { status: 'rejected' },
-      { citations: { 'General#1': ['m1'] } },
-      {
-        status: 'ok',
-        text: expect.stringContaining('release coordination going forward'),
-      },
-      { status: 'rejected' },
-      { status: 'updated' },
-    ]);
-    await migrateMemoryDocuments(f.root, f.logger);
-    const saved = createEntityStore(path);
-    await saved.start();
-    expect(saved.get('self')?.sections.Job).toMatchObject([
-      { text: 'Coordinates releases', sources: [{ id: 'm1' }] },
-    ]);
-  } finally {
-    await canonical.close();
-  }
+  // All activity is still live. The startup worker should reach its normal
+  // history scan without launching a separate review.
+  const scan = vi.spyOn(f.activities, 'manifest');
+  await f.extension.onStart?.();
+  await vi.waitFor(() => expect(scan).toHaveBeenCalled());
+  await f.extension.onClose?.();
+  expect(f.createChildSession).not.toHaveBeenCalled();
+  const state = createWriterState(directory);
+  await state.start();
+  expect(state.get().jobReviewPending).toBe(true);
+  const saved = createEntityStore(path);
+  await saved.start();
+  expect(saved.get('self')!.sections.Job).toBeUndefined();
 });
+
 describe('intentional learning', () => {
   it('hands off live evidence asynchronously, writes facts and skills, and exposes receipts', async () => {
     const f = await fixture();

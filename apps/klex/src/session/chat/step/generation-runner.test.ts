@@ -1218,6 +1218,30 @@ describe('GenerationRunner — stream progress', () => {
     );
   });
 
+  it('reports cache reads even without write metrics and preserves unknowns', async () => {
+    const response = makeGenResult(
+      makeAssistantMessage([{ type: 'text', text: 'ok' }]),
+      'stop',
+    );
+    response.usage.inputTokenDetails = {
+      cacheReadTokens: 7,
+      cacheWriteTokens: undefined,
+      noCacheTokens: undefined,
+    };
+    vi.mocked(runStreamedGeneration).mockResolvedValueOnce(response);
+    const deps = makeDeps();
+    const events = vi.spyOn(deps.stepSpan, 'addEvent');
+    await new GenerationRunner(deps).run();
+    const usage = events.mock.calls.find(
+      ([name]) => name === 'step.generation_finished',
+    )?.[1];
+    expect(usage).toMatchObject({
+      'generation.usage.cacheReadTokens': 7,
+      'generation.usage.cacheReadRatio': 0.7,
+    });
+    expect(usage).not.toHaveProperty(['generation.usage.cacheWriteTokens']);
+  });
+
   it('sets chunkCount attribute on step span', async () => {
     const msg = makeAssistantMessage([{ type: 'text', text: 'hello' }]);
 

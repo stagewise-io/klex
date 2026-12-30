@@ -291,10 +291,26 @@ export class GenerationRunner {
         stepSpan.setAttribute('step.chunkCount', chunkCount);
         latestMessage = response.message;
 
+        const { inputTokens, inputTokenDetails } = response.usage;
+        const cacheRead = inputTokenDetails?.cacheReadTokens;
+        const cacheWrite = inputTokenDetails?.cacheWriteTokens;
         stepSpan.addEvent('step.generation_finished', {
           'generation.finishReason': response.finishReason,
-          'generation.usage.inputTokens': response.usage.inputTokens,
+          'generation.usage.inputTokens': inputTokens,
           'generation.usage.outputTokens': response.usage.outputTokens,
+          // Read and write usage are reported independently by providers.
+          ...(cacheRead != null && {
+            'generation.usage.cacheReadTokens': cacheRead,
+          }),
+          ...(cacheWrite != null && {
+            'generation.usage.cacheWriteTokens': cacheWrite,
+          }),
+          ...(cacheRead != null &&
+            inputTokens != null &&
+            inputTokens > 0 && {
+              'generation.usage.cacheReadRatio': cacheRead / inputTokens,
+            }),
+          'generation.compacted': this.deps.compacted,
           'generation.attempt': attempt,
           ...timingAttributes(watchdog),
         });

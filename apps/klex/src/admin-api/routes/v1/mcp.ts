@@ -396,7 +396,7 @@ export const getMcpToolCallHistoryRoute = createRoute({
   tags: ['MCP Servers'],
   summary: 'Get tool call history',
   description:
-    'Returns the recorded history of tool calls made to MCP servers. When a name is provided, results are filtered to that namespace.',
+    'Returns recent tool calls for this namespace. Input and result previews mask credential fields and replace oversized payloads with { truncated: true }. Free text may still contain private data.',
   request: {
     params: mcpServerNameParamSchema,
   },

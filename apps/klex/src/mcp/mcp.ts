@@ -43,6 +43,7 @@ import {
   createInMemoryPushNotificationInbox,
   type PushNotificationInbox,
 } from '@/mcp/push-notification-inbox';
+import { isAlwaysForbiddenTelemetryAttribute } from '@/telemetry-policy';
 import {
   type JsonObject,
   type JsonValue,
@@ -237,6 +238,31 @@ export interface McpServerErrorInfo {
   message: string;
   /** ISO timestamp of the failure. */
   at: string;
+}
+
+// Two 8 KiB payloads per record, at most 500 records (under 8 MiB of
+// serialized payloads). Never retain the live result in diagnostic history.
+const PREVIEW_BYTES = 8192;
+function diagnosticPreview(value: JsonObject): JsonObject;
+function diagnosticPreview(value: JsonValue): JsonValue;
+function diagnosticPreview(value: JsonValue): JsonValue {
+  try {
+    let remaining = PREVIEW_BYTES;
+    const json = JSON.stringify(value, (key, item: JsonValue) => {
+      const safe = isAlwaysForbiddenTelemetryAttribute(key)
+        ? '[redacted]'
+        : item;
+      // Stop before copying large strings or traversing a very wide tree.
+      remaining -=
+        key.length + 1 + (typeof safe === 'string' ? safe.length : 0);
+      if (remaining < 0) throw new RangeError();
+      return safe;
+    });
+    if (Buffer.byteLength(json) <= PREVIEW_BYTES) return JSON.parse(json);
+  } catch {
+    // Diagnostic limits and serialization failures must never fail a tool call.
+  }
+  return { truncated: true };
 }
 
 /** Record of a tool call made to an MCP server. */
@@ -962,7 +988,7 @@ class McpModule implements Mcp {
       id: randomUUID(),
       namespace: reference.namespace,
       toolName: reference.name,
-      input: structuredClone(input),
+      input: diagnosticPreview(input),
       result: null,
       isError: false,
       sessionId: context.sessionId ?? null,
@@ -973,15 +999,13 @@ class McpModule implements Mcp {
     try {
       const result = await connection.invoke(tool, input, context.signal);
       const normalized = normalizeCallToolResult(result);
-      record.result = normalized;
+      record.result = diagnosticPreview(normalized);
       record.isError = Boolean(result.isError);
       record.finishedAt = new Date().toISOString();
       return normalized;
     } catch (error) {
       record.isError = true;
-      record.result = {
-        error: error instanceof Error ? error.message : String(error),
-      };
+      record.result = { error: 'MCP invocation failed' };
       record.finishedAt = new Date().toISOString();
       throw error;
     }

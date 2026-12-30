@@ -85,7 +85,7 @@ describe('canonical activity search index', () => {
         args: [sourceId],
       });
     const original = (await rows()).rows[0];
-    replace(['migration original', 'migration appended']);
+    replace(['migration original', 'migration appended MIGRATION']);
     await index.reconcile();
     expect((await rows()).rows[0]).toEqual(original);
     expect(await index.search('original', 5)).toHaveLength(1);

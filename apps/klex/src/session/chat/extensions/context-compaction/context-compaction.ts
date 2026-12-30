@@ -290,7 +290,7 @@ class ContextCompactionExt implements Extension {
   /** Epoch ms before which threshold-triggered compaction stays paused. */
   private retryNotBefore = 0;
   private inFlight: Promise<void> | null = null;
-  private cachedThreshold: number | null = null;
+  private lastLoggedThreshold: number | null = null;
   private latestSummary: string | null = null;
 
   constructor(private readonly deps: ExtensionDeps) {}
@@ -302,17 +302,10 @@ class ContextCompactionExt implements Extension {
    * window has to fit whichever of them a request is sent to. Falls back to
    * {@link FALLBACK_COMPACTION_THRESHOLD} when no model has a usable size.
    *
-   * The result is cached for the lifetime of the extension instance.
+   * Session models and their resolved sizes can change between steps.
    */
   private getCompactionThreshold(): number {
-    if (this.cachedThreshold !== null) return this.cachedThreshold;
-
     const modelIds = this.deps.getSessionModels();
-
-    if (modelIds.length === 0) {
-      this.cachedThreshold = FALLBACK_COMPACTION_THRESHOLD;
-      return this.cachedThreshold;
-    }
 
     let contextSize = Infinity;
     // We take the lowest context size of all configured models as a base
@@ -330,29 +323,30 @@ class ContextCompactionExt implements Extension {
     }
 
     if (contextSize === Infinity) {
-      this.cachedThreshold = FALLBACK_COMPACTION_THRESHOLD;
-      return this.cachedThreshold;
+      this.lastLoggedThreshold = null;
+      return FALLBACK_COMPACTION_THRESHOLD;
     }
 
     const dynamicThreshold = Math.floor(
       contextSize * CONTEXT_SIZE_THRESHOLD_RATIO,
     );
-    this.cachedThreshold = Math.min(dynamicThreshold, MAX_COMPACTION_THRESHOLD);
-
-    this.deps.logger.info(
-      {
-        threshold: this.cachedThreshold,
-        modelContextSize: contextSize,
-        modelCount: modelIds.length,
-        config: {
-          maxTokenThreshold: MAX_COMPACTION_THRESHOLD,
-          relativeThresholdRatio: CONTEXT_SIZE_THRESHOLD_RATIO,
+    const threshold = Math.min(dynamicThreshold, MAX_COMPACTION_THRESHOLD);
+    if (threshold !== this.lastLoggedThreshold) {
+      this.lastLoggedThreshold = threshold;
+      this.deps.logger.info(
+        {
+          threshold,
+          modelContextSize: contextSize,
+          modelCount: modelIds.length,
+          config: {
+            maxTokenThreshold: MAX_COMPACTION_THRESHOLD,
+            relativeThresholdRatio: CONTEXT_SIZE_THRESHOLD_RATIO,
+          },
         },
-      },
-      'Compaction threshold computed from model context sizes',
-    );
-
-    return this.cachedThreshold;
+        'Compaction threshold computed from model context sizes',
+      );
+    }
+    return threshold;
   }
 
   introspect(): Record<string, unknown> {

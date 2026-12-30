@@ -464,6 +464,16 @@ describe('canonical activity search index', () => {
     expect(await index.search('"[bad FTS syntax"', 5)).toEqual([]);
   });
 
+  it('treats recency words inside quotes as literal search terms', async () => {
+    const { index } = await setup([
+      'latest billing migration',
+      'billing migration',
+    ]);
+    expect(await index.search('"latest"', 5)).toHaveLength(1);
+    expect(await index.search('newest "latest billing"', 5)).toHaveLength(1);
+    expect(await index.search('latest "billing migration"', 5)).toHaveLength(2);
+  });
+
   it('matches quoted phrases containing n as phrases', async () => {
     const { index } = await setup([
       'I finished the billing migration',

@@ -319,7 +319,7 @@ export class EpisodicSearchIndex {
   ): Promise<{ query: string; expandedTerms: string[] }> {
     const expandedTerms: string[] = [];
     if (!this.client) return { query, expandedTerms };
-    const terms = tokenizeTerms(stripRecencyTerms(query)).slice(
+    const terms = tokenizeTerms(parseRecency(query).contentQuery).slice(
       0,
       MAX_FUZZY_QUERY_TERMS,
     );
@@ -360,7 +360,7 @@ export class EpisodicSearchIndex {
     limit: number,
     owner = 'default',
   ): Promise<SearchHit[]> {
-    const contentQuery = stripRecencyTerms(query);
+    const { contentQuery, recent } = parseRecency(query);
     if (!this.client || !contentQuery) return [];
     const expression = ftsQuery(contentQuery);
     if (!expression) return [];
@@ -370,7 +370,7 @@ export class EpisodicSearchIndex {
         snippet(activity_entries, 0, '[', ']', '…', 36) AS snippet
         FROM activity_entries
         WHERE activity_entries MATCH ?
-        ORDER BY ${impliesRecency(query) ? 'occurred_at DESC, rank' : 'rank'}
+        ORDER BY ${recent ? 'occurred_at DESC, rank' : 'rank'}
         LIMIT ?`,
       args: [expression, Math.max(1, Math.min(limit, 20))],
     });
@@ -602,8 +602,17 @@ function normalizeForSearch(value: string): string {
     .trim();
 }
 
-function stripRecencyTerms(query: string): string {
-  return query.replace(/\b(?:latest|newest|most\s+recent)\b/giu, ' ').trim();
+function parseRecency(query: string) {
+  let recent = false;
+  const contentQuery = query.replace(
+    /"[^"\n]*"|\b(?:latest|newest|most\s+recent)\b/giu,
+    (match) => {
+      if (match.startsWith('"')) return match;
+      recent = true;
+      return ' ';
+    },
+  );
+  return { contentQuery: contentQuery.trim(), recent };
 }
 
 function ftsQuery(query: string): string {
@@ -618,10 +627,6 @@ function ftsQuery(query: string): string {
     })
     .filter(Boolean)
     .join(' OR ');
-}
-
-function impliesRecency(query: string): boolean {
-  return /\b(?:latest|newest|most\s+recent)\b/iu.test(query);
 }
 
 function scoreBand(

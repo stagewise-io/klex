@@ -695,11 +695,7 @@ export const sectionNameSchema = z
   // Hex escapes avoid ambiguous nested/escaped brackets in provider validators.
   .regex(/^[^\r\n#\x5b\x5d<>]+$/);
 
-type ProfileAuthority =
-  | 'admin'
-  | 'consolidator'
-  | 'writer'
-  | { assigned: Fact[] };
+type ProfileAuthority = 'admin' | 'consolidator' | 'writer';
 
 function checkProfileChange(
   before: MemoryEntity,
@@ -710,27 +706,11 @@ function checkProfileChange(
   if (!isSelfEntityId(before.id))
     throw new Error('Cannot rename another entity to Self');
   if (authority === 'admin') return;
-  const oldJob = before.sections.Job ?? [];
-  const newJob = after.sections.Job ?? [];
-  if (!isDeepStrictEqual(oldJob, newJob)) {
-    if (typeof authority !== 'object' || newJob.length < oldJob.length)
-      throw new Error('Job changes require a cited assignment');
-    for (const [index, fact] of newJob.entries()) {
-      const prior = oldJob[index];
-      if (isDeepStrictEqual(prior, fact)) continue;
-      if (
-        !authority.assigned.some((item) => isDeepStrictEqual(item, fact)) ||
-        !fact.sources.length ||
-        fact.text.length > MAX_PROFILE_FACT_LENGTH ||
-        (prior &&
-          !isDeepStrictEqual(fact.history[0], {
-            text: prior.text,
-            sources: prior.sources,
-          }))
-      )
-        throw new Error('Only explicitly assigned Job facts may change');
-    }
-  }
+  // Channel text cannot establish who is authorized to set standing duties.
+  if (!isDeepStrictEqual(before.sections.Job ?? [], after.sections.Job ?? []))
+    throw new Error(
+      'Ask an administrator to approve and apply Self Job changes through the Soul API',
+    );
   const prior = before.sections.Character ?? [];
   const next = after.sections.Character ?? [];
   if (isDeepStrictEqual(prior, next)) return;

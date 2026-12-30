@@ -659,6 +659,7 @@ class ApplicationModule implements Application {
     };
     const realtimeMediaCapability = PRODUCTION_REALTIME_MEDIA_CAPABILITY;
     const mcp = createMcp({
+      blockedTools: process.env.KLEX_MCP_BLOCKED_TOOLS,
       logging,
       config,
       realtimeMediaCapability,

@@ -28,6 +28,7 @@ export type McpRegistry = ReadonlyMap<string, RegisteredMcpNamespace>;
 
 export function buildMcpRegistry(
   connections: ReadonlyMap<string, McpConnection>,
+  blockedTools?: ReadonlyMap<string, ReadonlySet<string>>,
 ): McpRegistry {
   const registry = new Map<string, RegisteredMcpNamespace>();
   for (const namespace of [...connections.keys()].sort()) {
@@ -37,6 +38,7 @@ export function buildMcpRegistry(
     for (const tool of [...connection.tools].sort((a, b) =>
       a.name.localeCompare(b.name),
     )) {
+      if (blockedTools?.get(namespace)?.has(tool.name)) continue;
       if (tools.has(tool.name))
         throw new Error(`Duplicate MCP tool name: ${namespace}.${tool.name}`);
       const inputSchema = normalizeInputSchema(tool.inputSchema);

@@ -398,6 +398,8 @@ export type RequestAuthorizationResult =
   | { outcome: 'timeout' };
 
 export interface McpDependencies {
+  /** Operator-supplied JSON. A model or channel cannot override this. */
+  blockedTools?: string;
   logging: RootLogger;
   config: Config;
   realtimeMediaCapability?: RealtimeMediaExtensionCapability;
@@ -523,6 +525,7 @@ class McpModule implements Mcp {
     private readonly deps: {
       logger: ModuleLogger;
       config: Config;
+      blockedTools: ReadonlyMap<string, ReadonlySet<string>>;
       pushNotificationInbox: PushNotificationInbox;
       realtimeMediaCapability: RealtimeMediaExtensionCapability | undefined;
       connect: McpConnectionFactory;
@@ -957,6 +960,10 @@ class McpModule implements Mcp {
     input: JsonObject,
     context: ToolRequestContext,
   ): Promise<JsonValue> {
+    // Resolve from the policy-filtered registry at dispatch, even if a
+    // session obtained its tool reference before removal started.
+    if (this.removals.has(reference.namespace))
+      throw new Error('MCP server removal in progress');
     const { connection, tool } = this.getTool(reference);
     const record: McpToolCallRecord = {
       id: randomUUID(),
@@ -2048,7 +2055,7 @@ class McpModule implements Mcp {
       if (runtime.connection)
         connections.set(runtime.namespace, runtime.connection);
     }
-    this.registry = buildMcpRegistry(connections);
+    this.registry = buildMcpRegistry(connections, this.deps.blockedTools);
   }
 
   getServerStatuses(): McpServerInfo[] {
@@ -2564,7 +2571,26 @@ export function isCloudAuthorizationAvailable(
   );
 }
 
+function blockedTools(raw?: string): Map<string, Set<string>> {
+  if (raw === undefined) return new Map();
+  try {
+    const name = z.string().min(1);
+    const rules = z.record(name, z.array(name)).parse(JSON.parse(raw));
+    return new Map(
+      Object.entries(rules).map(([namespace, names]) => [
+        namespace,
+        new Set(names),
+      ]),
+    );
+  } catch {
+    throw new Error(
+      'KLEX_MCP_BLOCKED_TOOLS must be a JSON object mapping server names to arrays of tool names',
+    );
+  }
+}
+
 export function createMcp(deps: McpDependencies): Mcp {
+  const blocked = blockedTools(deps.blockedTools);
   const logger = deps.logging.child({
     name: 'mcp',
     bindings: { module: 'mcp' },
@@ -2630,6 +2656,7 @@ export function createMcp(deps: McpDependencies): Mcp {
           },
         });
   return new McpModule({
+    blockedTools: blocked,
     logger,
     config: deps.config,
     pushNotificationInbox: createInMemoryPushNotificationInbox(),

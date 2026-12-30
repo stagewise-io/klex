@@ -11,6 +11,12 @@ The MCP module is the environment boundary between the agent core and external M
 
 The module exposes `onPushNotification()` to the MCP ingress extension installed in the default session. MCP access and MCP ingress are separate capabilities: providing an `Mcp` instance does not implicitly subscribe a session to push notifications.
 
+## Operator restrictions
+
+Set `KLEX_MCP_BLOCKED_TOOLS` at process startup to a JSON object such as `{"calendar":["delete_event"]}`. Exact namespace and tool names are case-sensitive. Invalid input stops startup. Omit the variable to keep all server tools available. Restart after changing it.
+
+Blocked pairs are excluded on each registry publication. Discovery and execution both resolve against that registry. Removing a server also blocks new invocations during credential cleanup. These restrictions apply to everyone. They do not authenticate a requester or cover equivalent operations through another tool, alias or server. Enforce resource and user permissions at the service as well.
+
 ## Events extension (SEP-3415)
 
 Klex can also consume `io.modelcontextprotocol/events`, pinned to draft SEP commit

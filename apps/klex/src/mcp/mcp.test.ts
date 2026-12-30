@@ -2959,6 +2959,54 @@ describe('MCP Resource Subscriptions', () => {
 });
 
 describe('MCP approval gate', () => {
+  it('excludes operator-blocked tools from discovery and direct dispatch only on the named server', async () => {
+    const server = connection('private');
+    const other = connection('other');
+    const config = createConfigHarness({
+      private: { url: 'https://private.example/mcp' },
+      other: { url: 'https://other.example/mcp' },
+    });
+    const deps = {
+      logging,
+      config: config.config,
+      dataDirectory: join(tmpdir(), randomTestDirectory()),
+      connect: async ({ namespace }: ConnectMcpServerOptions) =>
+        namespace === 'private' ? server : other,
+    };
+    expect(() =>
+      createMcp({ ...deps, blockedTools: '{"private":"echo"}' }),
+    ).toThrow('KLEX_MCP_BLOCKED_TOOLS');
+    config.config.removeMcpServer = vi.fn(async () => {
+      await config.publish({ private: { url: 'https://private.example/mcp' } });
+      return config.config.get();
+    });
+    const mcp = createMcp({ ...deps, blockedTools: '{"private":["echo"]}' });
+    await mcp.start();
+    try {
+      await waitForNamespace(mcp, 'private');
+      await waitForNamespace(mcp, 'other');
+      const reference = { namespace: 'private', name: 'echo' };
+      await expect(mcp.describe(reference, toolContext)).rejects.toThrow(
+        'Unknown MCP tool',
+      );
+      await expect(mcp.invoke(reference, {}, toolContext)).rejects.toThrow(
+        'Unknown MCP tool',
+      );
+      expect(server.invoke).not.toHaveBeenCalled();
+      vi.mocked(other.invoke).mockResolvedValue({ content: [] });
+      await mcp.invoke({ namespace: 'other', name: 'echo' }, {}, toolContext);
+      expect(other.invoke).toHaveBeenCalledOnce();
+      const removal = mcp.removeServer('other');
+      await expect(
+        mcp.invoke({ namespace: 'other', name: 'echo' }, {}, toolContext),
+      ).rejects.toThrow('removal in progress');
+      await removal;
+      expect(other.invoke).toHaveBeenCalledOnce();
+    } finally {
+      await mcp.close();
+    }
+  });
+
   it.each([undefined, 'http', 'streamable-http'] as const)(
     'never connects pending %s servers, including OAuth; connects after approval',
     async (type) => {

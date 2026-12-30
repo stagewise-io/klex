@@ -360,6 +360,10 @@ export function renderAlwaysContext(
 }
 
 export interface MemoryRenderingMetrics {
+  /** Admitted entity and detail costs including framing, excluding skills and notices.
+   * Matched includes recalled and explicitly requested content. */
+  alwaysMemoryTokenCost: number;
+  matchedMemoryTokenCost: number;
   emittedFull: number;
   emittedDiff: number;
   emittedDetail: number;
@@ -374,6 +378,8 @@ export function materializeMemories(
   options: { omitAlways?: boolean } = {},
 ): ExtendedUIMessage[] {
   const metrics: MemoryRenderingMetrics = {
+    alwaysMemoryTokenCost: 0,
+    matchedMemoryTokenCost: 0,
     emittedFull: 0,
     emittedDiff: 0,
     emittedDetail: 0,
@@ -556,7 +562,8 @@ export function materializeMemories(
     output.set(index, list);
   };
   for (const [, chain] of ordered) {
-    const required = mandatory(chain.at(-1)!.snapshot);
+    const snapshot = chain.at(-1)!.snapshot;
+    const required = mandatory(snapshot);
     let rendered = chain.map((entry, index) => ({
       index: entry.index,
       ...block(entry, chain[index - 1]?.snapshot),
@@ -580,6 +587,9 @@ export function materializeMemories(
       continue;
     }
     remaining = Math.max(0, remaining - cost);
+    if (required) metrics.alwaysMemoryTokenCost += cost;
+    else if (snapshot.kind === 'entity' || snapshot.kind === 'detail')
+      metrics.matchedMemoryTokenCost += cost;
     for (const item of rendered) {
       if (item.kind === 'detail') metrics.emittedDetail++;
       else if (item.kind === 'diff') metrics.emittedDiff++;

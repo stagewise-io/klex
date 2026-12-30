@@ -347,7 +347,11 @@ it('loads pinned entities and details with no activity or spare budget', async (
     ...model,
     contextSize: 10,
   });
-  const output = texts(materializeMemories([message('pin', parts)]));
+  const metrics = vi.fn();
+  const output = texts(materializeMemories([message('pin', parts)], metrics));
+  const cost = metrics.mock.calls[0]![0];
+  expect(cost.alwaysMemoryTokenCost).toBeGreaterThan(0);
+  expect(cost.matchedMemoryTokenCost).toBe(0);
   expect(output).toContain('Current fact');
   expect(output).toContain('Private detail');
 });
@@ -1346,6 +1350,7 @@ describe('memory materialization', () => {
       getEncoding('cl100k_base').encode(output, [], []).length,
     ).toBeLessThanOrEqual(80);
     expect(metrics.mock.calls[0]![0].emittedTokens).toBeLessThanOrEqual(80);
+    expect(metrics.mock.calls[0]![0].matchedMemoryTokenCost).toBe(0);
   });
 
   it('returns an explicit error instead of acknowledging a detail rejected by budget', () => {
@@ -1401,8 +1406,10 @@ describe('memory materialization', () => {
       ],
       metrics,
     );
+    expect(metrics.mock.calls[0]![0].matchedMemoryTokenCost).toBeGreaterThan(0);
     expect(metrics).toHaveBeenCalledWith(
       expect.objectContaining({
+        alwaysMemoryTokenCost: 0,
         emittedFull: 1,
         emittedDiff: 0,
         emittedDetail: 0,

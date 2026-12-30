@@ -14,6 +14,7 @@ import type {
   StepEffortRecommendation,
 } from '@/session/chat/extensions/extension-api';
 import type { ExtendedUIMessage } from '@/session/chat/message-types';
+import { cloneHistory } from '@/session/chat/utils/clone-history';
 import { tracer } from '@/session/chat/utils/tracing';
 
 import {
@@ -148,7 +149,7 @@ class InstinctRunnerModule implements InstinctRunner {
     const deadline = AbortSignal.timeout(config.timeoutMs);
     const signal = AbortSignal.any([options.signal, deadline]);
 
-    const history = structuredClone(options.history) as ExtendedUIMessage[];
+    const history = cloneHistory(options.history) as ExtendedUIMessage[];
     const pending = this.deltaTracker.compute(history);
     const input: InstinctInput = { history, delta: pending.delta };
 
@@ -184,7 +185,7 @@ class InstinctRunnerModule implements InstinctRunner {
             );
             buffers.set(extensionIdentifier, prepare);
             return {
-              ...structuredClone(input),
+              ...cloneHistory(input),
               classification: outcomes.get(extensionIdentifier) ?? null,
               signal,
               deadline: deadlineAt,

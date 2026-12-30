@@ -202,16 +202,6 @@ export function selectCheckpointAnchor(
   const firstRawIndex = isCheckpointHeader(window[0]) ? 1 : 0;
   if (window.length - firstRawIndex < 2) return null;
 
-  const sizes = window.map(estimateMessageChars);
-  let tailStart = window.length;
-  let tailChars = 0;
-  for (let i = window.length - 1; i >= firstRawIndex; i--) {
-    const size = sizes[i] ?? 0;
-    if (tailChars + size > maxTailChars) break;
-    tailChars += size;
-    tailStart = i;
-  }
-
   const lastAssistant = window.findLastIndex(
     (message, index) => index >= firstRawIndex && message.role === 'assistant',
   );
@@ -220,8 +210,6 @@ export function selectCheckpointAnchor(
     firstRawIndex + 1,
     lastAssistant !== -1 ? lastAssistant : window.length - 1,
   );
-  tailStart = Math.min(tailStart, minimalStart);
-  if (tailStart - 1 < firstRawIndex) tailStart = minimalStart;
 
   // UI tool parts contain both call and result, so message boundaries are
   // atomic. Keep the initiating user input too, even for a long tool loop.
@@ -238,13 +226,24 @@ export function selectCheckpointAnchor(
             !/<(?:todo-reminder|resource|time|timezone)>/.test(part.text)),
       ),
   );
-  // Defer if the active input is first: no raw anchor can preserve that turn.
-  if (latestUser >= firstRawIndex) {
-    let pinnedChars = 0;
-    for (let i = latestUser; i < window.length; i++) pinnedChars += sizes[i]!;
-    if (pinnedChars <= maxPinnedTailChars)
-      tailStart = Math.min(tailStart, latestUser);
+  // Both budgets measure suffixes. Stop serializing once neither can grow.
+  let tailStart = minimalStart;
+  let tailChars = 0;
+  let pinUser = false;
+  for (let i = window.length - 1; i >= firstRawIndex; i--) {
+    tailChars += estimateMessageChars(window[i]!);
+    if (i === latestUser) pinUser = tailChars <= maxPinnedTailChars;
+    if (tailChars <= maxTailChars) tailStart = Math.min(tailStart, i);
+    else if (
+      latestUser < firstRawIndex ||
+      i <= latestUser ||
+      tailChars > maxPinnedTailChars
+    )
+      break;
   }
+  if (tailStart === firstRawIndex) tailStart = minimalStart;
+  // Defer if the active input is first: no raw anchor can preserve that turn.
+  if (pinUser) tailStart = Math.min(tailStart, latestUser);
 
   const anchorIndex = tailStart - 1;
   if (anchorIndex < firstRawIndex) return null;

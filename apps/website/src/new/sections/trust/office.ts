@@ -710,6 +710,24 @@ function roomDrawing() {
 
 const floorCorner = project([-7.8, 0, 5]);
 
+// Include the same localized profile details in the agent-facing Markdown.
+function escapeText(value: string): string {
+  return value.replace(
+    /[&<>"']/g,
+    (character) =>
+      ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[
+        character
+      ] ?? character,
+  );
+}
+const officeBotDescriptions = officeMembers
+  .filter((member) => member.kind === 'bot')
+  .map(
+    (member) =>
+      `<li><strong>${escapeText(member.name)}</strong> · ${escapeText(member.role)}: ${escapeText(member.work)}</li>`,
+  )
+  .join('');
+
 export const officeMarkup = `
   <section class="trust-office" id="our-first-office" aria-label="${html('The stagewise office')}">
     <figure class="office-room" style="--office-caption-y: ${((floorCorner.y - 100) / 1600) * 100}%;">
@@ -725,5 +743,6 @@ export const officeMarkup = `
         ${html('Our Klex Bots are not physically in the office… but sometimes it almost feels like they are.')}
       </figcaption>
     </figure>
+    <ul hidden data-markdown="include">${officeBotDescriptions}</ul>
   </section>
 `;

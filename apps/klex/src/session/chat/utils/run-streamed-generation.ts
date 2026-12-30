@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 
 import type { JSONObject, LanguageModelV4CallOptions } from '@ai-sdk/provider';
+import { trace } from '@opentelemetry/api';
 import {
   APICallError,
   EmptyResponseBodyError,
@@ -184,9 +185,23 @@ export async function runStreamedGeneration(
     params.basePrompt,
     params.extensionSystemPromptParts ?? [],
   );
+  // Reuse guard accounting even for locally rejected attempts. Tool schemas
+  // are converted later by the SDK, so count tools without serializing them.
+  const estimatedSystemTokens = Math.ceil(instructions.length / 4);
+  trace.getActiveSpan()?.addEvent('step.context_budget', {
+    'context.estimatedSystemTokens': estimatedSystemTokens,
+    'context.estimatedHistoryTokens': guard.estimatedTokens,
+    'context.estimatedMediaTokens': guard.estimatedMediaTokens,
+    'context.toolPayloadChars': guard.toolChars,
+    'context.otherHistoryChars': guard.historyChars - guard.toolChars,
+    'context.toolCount': Object.keys(params.tools).length,
+    ...(params.contextSize && params.contextSize > 0
+      ? { 'context.windowTokens': params.contextSize }
+      : {}),
+  });
   if (params.contextSize !== undefined) {
     assertFitsContext(
-      guard.estimatedTokens + Math.ceil(instructions.length / 4),
+      guard.estimatedTokens + estimatedSystemTokens,
       params.contextSize,
     );
   }

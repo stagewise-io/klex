@@ -3,9 +3,9 @@ import type { FilePart, ImagePart, TextPart } from 'ai';
 import type { ModelInputCapabilities } from '@/config';
 import {
   BoundedCache,
-  dataContentToBuffer,
   estimatePartSize,
   extractBufferFromUrl,
+  extractInlineFileBuffer,
   loadSharp,
 } from '@/shared-utilities';
 
@@ -91,24 +91,7 @@ export function extractImageBuffer(part: FilePart | ImagePart): Buffer | null {
     return null; // ProviderReference
   }
 
-  const data = part.data;
-  // Bare DataContent
-  if (typeof data === 'string') return Buffer.from(data, 'base64');
-  if (data instanceof Uint8Array) return Buffer.from(data);
-  if (data instanceof ArrayBuffer) return Buffer.from(new Uint8Array(data));
-  // Bare URL
-  if (data instanceof URL) return extractBufferFromUrl(data);
-  // Tagged FileData or ProviderReference
-  if (typeof data === 'object' && data !== null) {
-    const tagged = data as { type?: string; data?: unknown; url?: URL };
-    if (tagged.type === 'data' && tagged.data !== undefined) {
-      return dataContentToBuffer(tagged.data);
-    }
-    if (tagged.type === 'url' && tagged.url instanceof URL) {
-      return extractBufferFromUrl(tagged.url);
-    }
-  }
-  return null;
+  return extractInlineFileBuffer(part);
 }
 
 function buildFilePart(

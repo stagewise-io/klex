@@ -5,6 +5,7 @@ export {
 export {
   dataContentToBuffer,
   extractBufferFromUrl,
+  extractInlineFileBuffer,
 } from './buffer-utils';
 export { loadSharp, type SharpFn } from './sharp';
 export {

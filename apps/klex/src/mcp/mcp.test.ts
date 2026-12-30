@@ -2958,6 +2958,42 @@ describe('MCP Resource Subscriptions', () => {
   });
 });
 
+it('bounds diagnostic payloads and masks credentials without changing execution', async () => {
+  const server = connection('test');
+  const { mcp } = setup(
+    { test: { url: 'https://test.example/mcp' } },
+    async () => server,
+  );
+  const reference = { namespace: 'test', name: 'echo' };
+  const input = { nested: { accessToken: 'secret', count: 3 } };
+  const large = {
+    content: [{ type: 'text' as const, text: '界'.repeat(4000) }],
+  };
+  vi.mocked(server.invoke)
+    .mockResolvedValueOnce(large)
+    .mockRejectedValueOnce(new Error('private'));
+  await mcp.start();
+  try {
+    await waitForNamespace(mcp, 'test');
+    expect(await mcp.invoke(reference, input, toolContext)).toEqual(large);
+    expect(input.nested.accessToken).toBe('secret');
+    expect(mcp.getToolCallHistory()[0]).toMatchObject({
+      input: { nested: { accessToken: '[redacted]', count: 3 } },
+      result: { truncated: true },
+    });
+    await expect(mcp.invoke(reference, large, toolContext)).rejects.toThrow(
+      'private',
+    );
+    expect(mcp.getToolCallHistory()[0]).toMatchObject({
+      input: { truncated: true },
+      isError: true,
+    });
+    expect(JSON.stringify(mcp.getToolCallHistory())).not.toContain('private');
+  } finally {
+    await mcp.close();
+  }
+});
+
 describe('MCP approval gate', () => {
   it.each([undefined, 'http', 'streamable-http'] as const)(
     'never connects pending %s servers, including OAuth; connects after approval',

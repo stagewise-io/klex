@@ -302,52 +302,34 @@ describe('AudioInputOptimizer — no transformation needed', () => {
 });
 
 describe('AudioInputOptimizer — format conversion', () => {
-  it('converts wav to mp3 when wav is not supported', async () => {
-    const audio = makeWavBuffer(200, 44100);
-    const msg = makeUserMessage([makeFilePart(audio, 'audio/wav')]);
-    const content = getContent(
-      await runTransformer(
-        [msg],
-        makeModel({
-          inputCapabilities: {
-            audio: {
-              mediaTypes: ['audio/mpeg'],
-              maxBytes: 25_165_824,
+  it.each([
+    [200, 44100],
+    [100, 8000],
+  ])(
+    'converts a %i ms WAV at %i Hz to a nonempty MP3 when WAV is unsupported',
+    async (durationMs, sampleRate) => {
+      const audio = makeWavBuffer(durationMs, sampleRate);
+      const msg = makeUserMessage([makeFilePart(audio, 'audio/wav')]);
+      const content = getContent(
+        await runTransformer(
+          [msg],
+          makeModel({
+            inputCapabilities: {
+              audio: {
+                mediaTypes: ['audio/mpeg'],
+                maxBytes: 25_165_824,
+              },
             },
-          },
-        }),
-      ),
-      0,
-    );
-    expect(content[0]?.type).toBe('file');
-    expect(content[0]?.mediaType).toBe('audio/mpeg');
-  });
-
-  it('preserves dimensions/content — no resize logic for audio', async () => {
-    // Audio has no dimension concept; conversion preserves duration
-    const audio = makeWavBuffer(100, 8000);
-    const msg = makeUserMessage([makeFilePart(audio, 'audio/wav')]);
-    const content = getContent(
-      await runTransformer(
-        [msg],
-        makeModel({
-          inputCapabilities: {
-            audio: {
-              mediaTypes: ['audio/mpeg'],
-              maxBytes: 25_165_824,
-            },
-          },
-        }),
-      ),
-      0,
-    );
-    expect(content[0]?.mediaType).toBe('audio/mpeg');
-    const part = content[0] as { data: { data: string } };
-    expect(Buffer.from(part.data.data, 'base64').length).toBeGreaterThan(0);
-  });
-});
-
-describe('AudioInputOptimizer — format preference', () => {
+          }),
+        ),
+        0,
+      );
+      expect(content[0]?.type).toBe('file');
+      expect(content[0]?.mediaType).toBe('audio/mpeg');
+      const part = content[0] as { data: { data: string } };
+      expect(Buffer.from(part.data.data, 'base64').length).toBeGreaterThan(0);
+    },
+  );
   it('prefers mp3 when mp3 is in mediaTypes', async () => {
     const audio = makeWavBuffer(200, 44100);
     const msg = makeUserMessage([makeFilePart(audio, 'audio/wav')]);

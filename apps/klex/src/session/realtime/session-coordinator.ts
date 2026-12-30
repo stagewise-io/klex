@@ -218,52 +218,62 @@ class RealtimeSessionCoordinatorModule implements RealtimeSessionCoordinator {
 
   private handlePushNotification(notification: McpPushNotification): void {
     if (!this.started) return;
-    for (const session of this.sessions.values()) {
-      if (
-        session.namespace !== notification.namespace ||
-        session.finish ||
-        session.controller.signal.aborted
-      )
-        continue;
-      const eventId = `${notification.namespace}:${notification.event.eventId}`;
-      if (session.mcpEventIds.has(eventId)) continue;
-      // Voice must never hold up durable MCP ingestion/acknowledgement.
-      // End the voice attachment explicitly rather than silently losing events.
-      if (session.pendingMcpEvents >= 256 || session.mcpEventIds.size >= 4096) {
-        this.failSession(
-          session,
-          new Error('MCP voice context capacity exceeded'),
-          'MCP voice context forwarding failed',
-        );
-        continue;
-      }
-      const serialized = JSON.stringify(
-        notification.occurrence ?? notification.event,
+    const sessionId = notification.event.data?.sessionId;
+    if (typeof sessionId !== 'string' || !sessionId.trim()) return;
+    if (
+      notification.occurrence &&
+      notification.occurrence.data.sessionId !== sessionId
+    )
+      return;
+    const session = this.sessions.get(
+      sessionKey(notification.namespace, sessionId),
+    );
+    if (
+      !session ||
+      session.namespace !== notification.namespace ||
+      session.sessionId !== sessionId ||
+      session.finish ||
+      session.controller.signal.aborted
+    )
+      return;
+    const eventId = `${notification.namespace}:${notification.event.eventId}`;
+    if (session.mcpEventIds.has(eventId)) return;
+    // Voice must never hold up durable MCP ingestion/acknowledgement.
+    // End the voice attachment explicitly rather than silently losing events.
+    if (session.pendingMcpEvents >= 256 || session.mcpEventIds.size >= 4096) {
+      this.failSession(
+        session,
+        new Error('MCP voice context capacity exceeded'),
+        'MCP voice context forwarding failed',
       );
-      const text =
-        serialized.length > 32_000
-          ? `${serialized.slice(0, 32_000)}\n[Event truncated to 32000 characters]`
-          : serialized;
-      session.mcpEventIds.add(eventId);
-      session.pendingMcpEvents++;
-      void session.mcpEvents
-        .push({
-          sequence: ++session.mcpEventCount,
-          eventId,
-          requestResponse: false,
-          event: {
-            eventId,
-            sourceEnv: notification.namespace,
-            urgency: SessionInboxUrgency.Default,
-            context: {
-              sourceEnv: notification.namespace,
-              metadata: { kind: 'call-host-mcp-event' },
-              content: [{ type: 'text', text }],
-            },
-          },
-        })
-        .catch(() => undefined);
+      return;
     }
+    const serialized = JSON.stringify(
+      notification.occurrence ?? notification.event,
+    );
+    const text =
+      serialized.length > 32_000
+        ? `${serialized.slice(0, 32_000)}\n[Event truncated to 32000 characters]`
+        : serialized;
+    session.mcpEventIds.add(eventId);
+    session.pendingMcpEvents++;
+    void session.mcpEvents
+      .push({
+        sequence: ++session.mcpEventCount,
+        eventId,
+        requestResponse: false,
+        event: {
+          eventId,
+          sourceEnv: notification.namespace,
+          urgency: SessionInboxUrgency.Default,
+          context: {
+            sourceEnv: notification.namespace,
+            metadata: { kind: 'call-host-mcp-event' },
+            content: [{ type: 'text', text }],
+          },
+        },
+      })
+      .catch(() => undefined);
   }
 
   private async forwardMcpEvents(

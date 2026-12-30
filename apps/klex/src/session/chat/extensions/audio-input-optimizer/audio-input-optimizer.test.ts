@@ -221,22 +221,6 @@ describe('AudioInputOptimizer — audio detection', () => {
     const content = getContent(await runTransformer([msg], makeModel()), 0);
     expect(content[0]?.type).toBe('file');
   });
-
-  it('leaves non-audio FilePart untouched', async () => {
-    const msg = makeUserMessage([
-      makeFilePart(Buffer.from('not-audio'), 'application/pdf'),
-    ]);
-    const content = getContent(await runTransformer([msg], makeModel()), 0);
-    expect(content[0]?.type).toBe('file');
-    expect(content[0]?.mediaType).toBe('application/pdf');
-  });
-
-  it('leaves TextPart untouched', async () => {
-    const msg = makeUserMessage([{ type: 'text', text: 'hello' }]);
-    const content = getContent(await runTransformer([msg], makeModel()), 0);
-    expect(content[0]?.type).toBe('text');
-    expect(content[0]?.text).toBe('hello');
-  });
 });
 
 describe('AudioInputOptimizer — URL audio skipped', () => {

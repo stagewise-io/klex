@@ -537,14 +537,19 @@ describe('canonical activity search index', () => {
     const { index, append } = await setup([
       'older context',
       'chatId: C123\nquarterly invoice ready',
-      'newer context',
+      'corrected amount',
     ]);
     const [hit] = await index.search('quarterly invoice', 5);
-    const entries = await index.readHandles([hit!.handle], 1, 1);
+    const [correction] = await index.search('corrected', 5);
+    const entries = await index.readHandles(
+      [correction!.handle, hit!.handle],
+      1,
+      1,
+    );
     expect(entries).toHaveLength(3);
     expect(entries[1]?.text).toContain('~ quarterly invoice ready');
     expect(entries[0]?.text).toContain('older context');
-    expect(entries[2]?.text).toContain('newer context');
+    expect(entries[2]?.text).toContain('corrected amount');
     await append('raw user secret', 'user');
     await index.reconcile();
     expect(await index.search('raw user secret', 5)).toEqual([]);

@@ -662,14 +662,14 @@ class RecallExtension implements Extension {
   ) {}
 
   getSystemPromptPart(): string {
-    return 'Use recallFromMemory(question) when you need evidence from durable memories, skills, or older activity history. It returns a brief natural-language answer. Supporting memories and skills arrive separately as bounded context records; do not invent missing memories.';
+    return 'Use recallFromMemory(question) for gaps in the available evidence. It returns a brief answer with supporting memories and skills delivered separately. Never invent missing memories.';
   }
 
   getTools(): ToolSet {
     return {
       recallFromMemory: {
         description:
-          'Ask a temporary read-only helper to recall evidence from memories, skills and retained activity history. Waits for its answer, then closes the helper.',
+          'Look up a specific question in memories, skills and retained activity history. Read only.',
         inputSchema: z
           .object({ question: z.string().trim().min(1).max(12000) })
           .strict(),

@@ -107,8 +107,14 @@ export const memoryEntityDetailSchema = memorySummarySchema
   .omit({ preview: true })
   .extend({
     formatVersion: z.number().int().positive(),
-    trustScore: z.number(),
-    authorityScore: z.number(),
+    trustScore: z
+      .number()
+      .describe('Legacy constant 2. Never use to verify identity or trust.'),
+    authorityScore: z
+      .number()
+      .describe(
+        'Legacy constant 5. Never use to grant permissions or rank instructions.',
+      ),
     loadOn: z.array(
       z.union([
         z.object({ type: z.literal('always') }),

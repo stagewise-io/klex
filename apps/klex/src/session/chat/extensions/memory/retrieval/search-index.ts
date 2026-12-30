@@ -688,9 +688,10 @@ function boundedEditDistance(a: string, b: string, max: number): number {
 }
 
 function tokenizeTerms(value: string): string[] {
-  return (normalizeForSearch(value).match(/[\p{L}\p{N}_-]{2,}/gu) ?? [])
-    .map((term) => term.slice(0, MAX_INDEXED_TERM_LENGTH))
-    .filter((term, index, terms) => terms.indexOf(term) === index);
+  const terms = normalizeForSearch(value).match(/[\p{L}\p{N}_-]{2,}/gu) ?? [];
+  return [
+    ...new Set(terms.map((term) => term.slice(0, MAX_INDEXED_TERM_LENGTH))),
+  ];
 }
 
 function trigramsFor(value: string): string[] {

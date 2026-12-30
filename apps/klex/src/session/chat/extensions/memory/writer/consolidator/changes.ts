@@ -25,7 +25,7 @@ export function collectChanges(
       kind: 'entity' as const,
       id: entity.id,
       writtenAt: entity.frontmatter.LastUpdatedAt,
-      text: entityReadResult(entity, Object.keys(entity.sections)),
+      text: entityReadResult(entity, Object.keys(entity.sections), true),
     })),
     ...skills
       .filter((skill) => skill.namespace === 'learning')

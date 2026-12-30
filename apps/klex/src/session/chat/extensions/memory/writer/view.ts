@@ -36,8 +36,8 @@ const historyView = createHistoryView({
         typeof ACTIVITY_HISTORY_FILTER.context,
         false
       >),
-      metadata: { max: 1_500, truncate: 'middle', json: 'lines' },
-      text: { max: 1_500, truncate: 'middle' },
+      metadata: { max: 1_500, truncate: 'quoted-middle', json: 'lines' },
+      text: { max: 1_500, truncate: 'quoted-middle' },
     },
     tools: {
       ...(ACTIVITY_HISTORY_FILTER.tools as Exclude<

@@ -440,7 +440,13 @@ describe('memory writer tools', () => {
         General: [fact('Helping')],
         Job: [fact('Own releases')],
         Character: [assigned],
-        'Experience & Milestones': [first, second, third, fourth],
+        'Experience & Milestones': [
+          first,
+          second,
+          third,
+          fourth,
+          { ...third, text: 'Follow-up from the same debrief' },
+        ],
       },
     );
     await expect(f.entities.update(self.id, {}, {}, ['Job'])).rejects.toThrow(
@@ -488,6 +494,11 @@ describe('memory writer tools', () => {
     ).toMatchObject({ status: 'updated' });
     expect(await add(1, 1)).toMatchObject({ status: 'rejected' });
     expect(await add(1, 2)).toMatchObject({ status: 'updated' });
+    expect(await add(1, 2)).toMatchObject({
+      status: 'updated',
+      changedSections: [],
+    });
+    expect(await add(3, 4)).toMatchObject({ status: 'rejected' });
     expect(f.entities.get('self')?.sections.Character?.[1]?.sources).toEqual([
       ...first.sources,
       ...second.sources,
@@ -508,6 +519,16 @@ describe('memory writer tools', () => {
     // At most one change per run, even across separate tool calls.
     expect(await refine(2, 3, 4)).toMatchObject({ status: 'rejected' });
     tools = curate();
+    const experiences = await call(tools, 'readEntity', {
+      id: 'self',
+      sections: ['Experience & Milestones'],
+    });
+    expect(experiences).toContain('[ineligible] Short release summary helped');
+    expect(experiences).toContain('[sources 3] Detailed incident debrief');
+    expect(experiences).toContain(
+      '[sources 3] Follow-up from the same debrief',
+    );
+    expect(experiences).toContain('[sources 4] [latest evidence 2026-11-18]');
     expect(await refine(1, 3, 4)).toMatchObject({ status: 'rejected' });
     expect(await refine(2, 1, 4)).toMatchObject({ status: 'rejected' });
     expect(await refine(2, 3, 3)).toMatchObject({ status: 'rejected' });
@@ -537,6 +558,11 @@ describe('memory writer tools', () => {
     expect(profile).not.toContain('[learned]');
     tools = curate();
     // Sources retained in history cannot justify another change.
+    expect(
+      entityReadResult(current, ['Experience & Milestones'], true).match(
+        /\[ineligible\]/g,
+      ),
+    ).toHaveLength(5);
     expect(await add(1, 2)).toMatchObject({ status: 'rejected' });
   });
   it('restricts curation tools and inherits fact sources without conversation evidence', async () => {
@@ -1468,12 +1494,14 @@ describe('memory writer tools', () => {
         sourceIds: [source, 'again'],
       };
       for (let attempt = 0; attempt < 2; attempt++)
-        await call(tools, 'updateEntity', {
-          id,
-          revision: entityRevision(f.entities.get(id)!),
-          fields: {},
-          operations: [op],
-        });
+        expect(
+          await call(tools, 'updateEntity', {
+            id,
+            revision: entityRevision(f.entities.get(id)!),
+            fields: {},
+            operations: [op],
+          }),
+        ).toMatchObject({ status: 'updated' });
       expect(f.entities.get(id)?.sections[section]).toMatchObject([
         { text: op.text, sources: [{ id: source }, { id: 'again' }] },
       ]);

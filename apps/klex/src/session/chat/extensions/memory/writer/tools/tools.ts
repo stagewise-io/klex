@@ -324,8 +324,20 @@ function uniqueMatchers<T>(matchers: readonly T[]): T[] {
 function writerSections(
   entity: MemoryEntity,
   names: readonly string[],
+  curation: boolean,
 ): Record<string, string> {
-  // Give the curator a sense of time without exposing activity IDs.
+  // Local numbers expose overlap within this Self snapshot without leaking IDs.
+  const groups = new Map<string, number>();
+  const used = new Set(
+    (curation && isSelfEntityId(entity.id)
+      ? (entity.sections.Character ?? [])
+      : []
+    ).flatMap((fact) =>
+      [fact, ...fact.history].flatMap((version) =>
+        version.sources.map((s) => s.id),
+      ),
+    ),
+  );
   const context = (name: string, fact: Fact) => {
     if (!isSelfEntityId(entity.id)) return '';
     const learned = name === 'Character' && learnedCharacter(fact);
@@ -334,7 +346,19 @@ function writerSections(
       .flatMap(({ label }) => label.match(/^\d{4}-\d{2}-\d{2}/)?.[0] ?? [])
       .sort();
     const latest = days.at(-1);
+    let evidence = '';
+    if (curation && !learned) {
+      const ids = fact.sources.map(({ id }) => {
+        if (!groups.has(id)) groups.set(id, groups.size + 1);
+        return groups.get(id);
+      });
+      evidence =
+        !ids.length || fact.sources.some((s) => used.has(s.id))
+          ? '[ineligible] '
+          : `[sources ${ids.join(',')}] `;
+    }
     return (
+      evidence +
       (learned ? '[learned] ' : '') +
       (latest ? `[latest evidence ${latest}] ` : '')
     );
@@ -458,9 +482,10 @@ function skillRevision(skill: { description: string; body: string }): string {
 export function entityReadResult(
   entity: MemoryEntity,
   names: readonly string[],
+  curation = false,
 ): string {
   const { LinkedIdentities, LoadOn, RelatedTo, Tags } = entity.frontmatter;
-  const sections = writerSections(entity, names);
+  const sections = writerSections(entity, names, curation);
   return [
     formatMemory(
       {
@@ -1083,7 +1108,7 @@ class WriterToolsModule implements WriterTools {
         execute: guarded(({ id, sections: names }) => {
           const entity = options.entities.get(id);
           if (!entity) return { status: 'not-found' };
-          const record = entityReadResult(entity, names);
+          const record = entityReadResult(entity, names, curation);
           if (!review) return record;
           const citations: Record<string, string[]> = {};
           for (const [section, facts] of Object.entries(entity.sections)) {
@@ -1306,6 +1331,17 @@ class WriterToolsModule implements WriterTools {
               if (job) assigned.push(structuredClone(next));
               // Retrying a later pass can replay a committed add. Preserve
               // earlier sources and history instead of adding another copy.
+              if (
+                character &&
+                !prior &&
+                draft.Character?.some(
+                  (fact) =>
+                    learnedCharacter(fact) &&
+                    fact.text === value &&
+                    isDeepStrictEqual(fact.sources, next.sources),
+                )
+              )
+                return;
               const duplicate =
                 !character &&
                 !job &&

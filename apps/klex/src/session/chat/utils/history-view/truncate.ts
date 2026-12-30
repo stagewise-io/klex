@@ -2,6 +2,7 @@ import { stringify } from 'yaml';
 
 import { headText, tailText } from '@/shared-utilities/text';
 
+import { quote } from './blocks';
 import type { FieldLimit, ValueLimit } from './types';
 
 const MAX_NODES = 200;
@@ -15,6 +16,17 @@ const MAX_DEPTH = 3;
  */
 export function truncateText(text: string, limit: FieldLimit): string {
   const max = Math.max(0, Math.floor(limit.max));
+  if (limit.truncate === 'quoted-middle') {
+    // Fit the unquoted field before the renderer drops an oversized item.
+    let size = Math.min(max, text.length);
+    while (size > 0) {
+      const value = truncateText(text, { max: size, truncate: 'middle' });
+      const rendered = quote(value).join('\n').length;
+      if (rendered <= max) return value;
+      size = Math.floor((size * max) / rendered);
+    }
+    return '';
+  }
   if (text.length <= max) return text;
   switch (limit.truncate) {
     case 'end':

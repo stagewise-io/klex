@@ -25,6 +25,25 @@ const render = (parts: ExtendedUIMessage['parts']) =>
   );
 
 describe('memory writer view', () => {
+  it('keeps multiline sender metadata and message text within the rendered budget', () => {
+    const lines = 'x\n'.repeat(800);
+    const [preview] = render([
+      {
+        type: 'data-context',
+        data: {
+          sourceEnv: 'telegram',
+          metadata: {
+            origin: 'push-notifications',
+            data: { senderId: '42', notes: lines },
+          },
+          content: [{ type: 'text', text: `Start\n${lines}Reply in German` }],
+        },
+      },
+    ]);
+    expect(preview).toContain('data.senderId: 42');
+    expect(preview).toContain('Reply in German');
+    expect(preview!.length).toBeLessThanOrEqual(3600);
+  });
   it('keeps sender metadata and conditional language preferences in the middle of channel messages', () => {
     const padding = 'x'.repeat(500);
     const preference = 'Antworten auf Deutsch, aber PRs bitte auf Englisch.';

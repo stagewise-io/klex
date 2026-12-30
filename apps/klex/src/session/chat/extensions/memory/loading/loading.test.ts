@@ -190,6 +190,7 @@ it('loads Character and a newly assigned Job without triggers or spare budget', 
 it('opens only current participant preferences, and never for a mention or outbound call', async () => {
   const ada = entity();
   ada.frontmatter.Tags = ['people/coworkers'];
+  ada.frontmatter.LoadOn = [];
   ada.frontmatter.LinkedIdentities = [
     { server: 'slack', match: { 'sender.id': '42', team: 'A' } },
     // Older entries may have a separate conversation or quoted-author link.
@@ -256,6 +257,18 @@ it('opens only current participant preferences, and never for a mention or outbo
   expect(loaded).toContain('Reviews in English');
   expect(loaded).not.toContain('Private detail');
   expect(await step([], 'assistant')).toContain('Replies in German');
+  expect(
+    await step([
+      {
+        type: 'data-context',
+        data: {
+          sourceEnv: 'mcp-resource-watcher',
+          metadata: { diffKind: 'full' },
+          content: [],
+        },
+      },
+    ]),
+  ).toContain('Replies in German');
   expect(await step(incoming('B'))).not.toContain('Replies in German');
   expect(await step(incoming('A', 'push-notifications'))).toContain(
     'Replies in German',

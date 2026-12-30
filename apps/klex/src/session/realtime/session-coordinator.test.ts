@@ -106,18 +106,23 @@ function setup(
     acquireInteractionLease: vi.fn(async () => {
       throw new Error('Exclusive execution forbidden');
     }),
-    attachRealtime: vi.fn(async (_request: InteractionLeaseRequest) => {
-      const attachment = interaction.attach('call');
-      const recording = guardRecording(attachment, (event) => {
-        records.push(event);
-      });
-      return {
-        ...attachment,
-        bootstrap,
-        record: recording.record,
-        detach: recording.detach,
-      };
-    }),
+    attachRealtime: vi.fn(
+      async ({ externalSessionId }: InteractionLeaseRequest) => {
+        // Model separate conversation hosts, each with single-call admission.
+        const owner =
+          externalSessionId === 'call' ? interaction : createInteraction();
+        const attachment = owner.attach(externalSessionId);
+        const recording = guardRecording(attachment, (event) => {
+          records.push(event);
+        });
+        return {
+          ...attachment,
+          bootstrap,
+          record: recording.record,
+          detach: recording.detach,
+        };
+      },
+    ),
   };
   const connector = createDeterministicMediaTransportConnector();
   const processors = createDeterministicEchoProcessorFactory();
@@ -140,6 +145,7 @@ function setup(
     method: 'session-offered' | 'session-ended',
     context?: unknown,
     expiresAt = '2026-08-01T19:00:00Z',
+    sessionId = 'call',
   ) =>
     notification!({
       namespace: 'voice',
@@ -147,7 +153,7 @@ function setup(
         jsonrpc: '2.0',
         method: `io.stagewise/realtime-media/${method}`,
         params: {
-          sessionId: 'call',
+          sessionId,
           expiresAt,
           ...(context === undefined ? {} : { context }),
         },
@@ -228,14 +234,18 @@ describe('realtime attachment coordinator', () => {
     await h.stop();
   });
 
-  it('mirrors every call-host event as passive context, without delegating work or waiting for delivery', async () => {
+  it('isolates passive events between simultaneous calls on the same server without blocking ingestion', async () => {
     const h = setup();
     await h.coordinator.start();
     await h.notify('session-offered');
     const processor = await h.processors.nextProcessor();
+    await h.notify('session-offered', undefined, undefined, 'second');
+    const second = await h.processors.nextProcessor();
+    expect(h.coordinator.getActiveSessionCount()).toBe(2);
     const event = (
       namespace: string,
       eventId: string,
+      sessionId = 'call',
     ): McpPushNotification => ({
       namespace,
       event: {
@@ -244,10 +254,22 @@ describe('realtime attachment coordinator', () => {
         type: 'participant.changed',
         createdAt: '2026-08-01T18:00:01Z',
         content: [{ type: 'text', text: 'Maya joined' }],
-        data: { participants: ['Maya'], sessionId: 'different-call' },
+        data: { participants: ['Maya'], sessionId },
       },
     });
     await h.push(event('other-server', 'ignore'));
+    const unscoped = event('voice', 'unscoped');
+    await h.push({ ...unscoped, event: { ...unscoped.event, data: {} } });
+    await h.push(event('voice', 'unknown', 'other'));
+    await h.push({
+      ...event('voice', 'conflict'),
+      occurrence: {
+        eventId: 'conflict',
+        name: 'room.updated',
+        timestamp: '2026-08-01T18:00:02Z',
+        data: { sessionId: 'second' },
+      },
+    });
     await h.push(event('voice', 'participant'));
     await h.push(event('voice', 'participant'));
     await h.push({
@@ -256,9 +278,10 @@ describe('realtime attachment coordinator', () => {
         eventId: 'semantic',
         name: 'room.updated',
         timestamp: '2026-08-01T18:00:02Z',
-        data: { title: 'Planning' },
+        data: { title: 'Planning', sessionId: 'call' },
       },
     });
+    await h.push(event('voice', 'second-only', 'second'));
     await vi.waitFor(() =>
       expect(
         processor.receivedUpdates.filter((u) => u.event.sourceEnv === 'voice'),
@@ -269,7 +292,13 @@ describe('realtime attachment coordinator', () => {
     );
     expect(updates.every((u) => !u.requestResponse)).toBe(true);
     expect(JSON.stringify(updates)).toContain('Maya joined');
-    expect(JSON.stringify(updates)).toContain('different-call');
+    await vi.waitFor(() =>
+      expect(
+        second.receivedUpdates
+          .filter((u) => u.event.sourceEnv === 'voice')
+          .map((u) => u.eventId),
+      ).toEqual(['voice:second-only']),
+    );
     expect(JSON.stringify(updates)).toContain('room.updated');
     expect(h.accepted).not.toHaveBeenCalled();
     const blocked = Promise.withResolvers<void>();
@@ -281,6 +310,7 @@ describe('realtime attachment coordinator', () => {
     await h.push(event('voice', 'behind-slow'));
     blocked.resolve();
     await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(2));
+    await h.notify('session-ended', undefined, undefined, 'second');
     await h.stop();
     expect(h.unsubscribePush).toHaveBeenCalledOnce();
     await h.push(event('voice', 'after-close'));
@@ -296,6 +326,7 @@ describe('realtime attachment coordinator', () => {
       namespace: 'voice',
       event: {
         eventId: 'large',
+        data: { sessionId: 'call' },
         sourceId: 'room',
         type: 'update',
         createdAt: '2026-08-01T18:00:01Z',
@@ -346,6 +377,7 @@ describe('realtime attachment coordinator', () => {
         namespace: 'voice',
         event: {
           eventId: `burst-${id}`,
+          data: { sessionId: 'call' },
           sourceId: 'room',
           type: 'update',
           createdAt: '2026-08-01T18:00:01Z',
@@ -372,6 +404,7 @@ describe('realtime attachment coordinator', () => {
       namespace: 'voice',
       event: {
         eventId: 'during-setup',
+        data: { sessionId: 'call' },
         sourceId: 'room',
         type: 'roster',
         createdAt: '2026-08-01T18:00:01Z',

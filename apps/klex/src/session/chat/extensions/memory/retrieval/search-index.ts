@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 
 import { type Client, createClient } from '@libsql/client';
 
+import { activityOrdinal } from '@/activity-history';
 import type { SqliteStoreDefinition } from '@/local-data';
 import { LOCAL_DATA_MIGRATIONS } from '@/local-data-migrations';
 
@@ -429,14 +430,19 @@ export class EpisodicSearchIndex {
     after = 1,
     owner = 'default',
   ): Promise<ActivityEntry[]> {
-    const result: ActivityEntry[] = [];
-    for (const handle of handles) {
+    const result = new Map<string, ActivityEntry>();
+    for (const handle of new Set(handles)) {
       const row = this.handles.get(handle);
       if (!row || this.handleOwners.get(handle) !== owner) continue;
       const entries = await this.store.readNeighbors(row, before, after);
-      result.push(...entries);
+      for (const entry of entries)
+        result.set(`${entry.sourceId}:${entry.entryOrdinal}`, entry);
     }
-    return result;
+    return [...result.values()].sort(
+      (a, b) =>
+        activityOrdinal(a.sourceId)! - activityOrdinal(b.sourceId)! ||
+        a.entryOrdinal - b.entryOrdinal,
+    );
   }
 
   async close(): Promise<void> {

@@ -551,7 +551,7 @@ class ExtensionHandlerModule implements ExtensionHandler {
   runIdleHooks(history: ExtendedUIMessage[] = []): void {
     for (const ext of this.extensions) {
       try {
-        const parts = ext.onIdle?.(structuredClone(history));
+        const parts = ext.onIdle?.(cloneHistory(history));
         const latest = history.at(-1);
         if (parts?.length && latest) {
           const owned = this.getOwnedDataPartKeys(
@@ -799,7 +799,7 @@ class ExtensionHandlerModule implements ExtensionHandler {
     history: readonly ExtendedUIMessage[],
     signal?: AbortSignal,
   ): Promise<PreparedHistoryPresentation> {
-    let current = structuredClone([...history]);
+    let current = cloneHistory([...history]);
     const providers: NonNullable<
       PreparedHistoryPresentation['recoveryTools']
     >[] = [];
@@ -981,7 +981,7 @@ class ExtensionHandlerModule implements ExtensionHandler {
     for (const ext of this.extensions) {
       if (!ext.getCheckpointCarry) continue;
       try {
-        const carried = await ext.getCheckpointCarry(structuredClone(dropped));
+        const carried = await ext.getCheckpointCarry(cloneHistory(dropped));
         parts.push(...structuredClone(carried));
       } catch (error) {
         this.extensionDeps.logger.error(

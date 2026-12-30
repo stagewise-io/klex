@@ -198,6 +198,12 @@ Model-message conversion projects media for the selected model: if the model dec
 
 Owns the retry loop, model fallback, error classification, message salvage, stream progress tracking, and the ToolDispatcher. On failure, `decideOutcome` (pure) maps classification + content state to a coarse outcome, then `applyOutcome` performs side effects and refines it. A request rejection without content ends the step with `requestRejected: true` and no model fallback; the turn decides how to continue.
 
+### Auditing prompt cache reuse
+
+The base instructions and shared format legend precede extension instructions in factory order. Time and skill updates belong in history. Changes to configured identity, disclosure policy, available tools or checkpoint history can legitimately alter the prefix.
+
+Compare consecutive successful first attempts on the same session, provider and model with unchanged configuration and tools. Separate cold starts and compacted steps. On `step.generation_finished`, divide summed `generation.usage.cacheReadTokens` by summed `generation.usage.inputTokens` over attempts reporting both and a positive input count. Missing read counts are unknown. A reported zero is a measured miss. Write counts are independent. Compare this fraction and first-output latency before and after a prompt change, using the same scripted conversation. Cache reuse alone cannot establish that the prefix changed. This check needs no prompt content or hashes.
+
 ### Replayed Responses state
 
 Responses providers return reasoning items (`rs_…` ids, `encrypted_content`) and `msg_…`/`fc_…` item ids, stored as part metadata under the provider's namespace (`openai`, `azure`, `klex-cloud`, `codex`, or a custom provider type). They are only resolvable by the model and deployment that produced them.

@@ -24,7 +24,7 @@ import {
   isDataPartOf,
   type ProvisionalStepContext,
 } from '../extension-api';
-import systemPromptPart from './system-prompt.md';
+import systemPromptPart from './system-prompt-part.md';
 import {
   MAX_TODO_DESCRIPTION_LENGTH,
   MAX_TODO_TITLE_LENGTH,
@@ -247,6 +247,8 @@ class TodosExtension implements Extension {
   getTools(): ToolSet {
     return {
       createTodo: {
+        description:
+          'Add a self-contained task with an optional reminder. Returns the new ID and current list.',
         inputSchema: z.object({
           title: z
             .string()
@@ -293,6 +295,8 @@ class TodosExtension implements Extension {
         },
       },
       changeTodoReminder: {
+        description:
+          'Set, reschedule or clear a reminder for an existing task by ID.',
         inputSchema: z.object({
           id: z.string().min(1).describe('Todo ID.'),
           reminderTime: z
@@ -319,6 +323,7 @@ class TodosExtension implements Extension {
         },
       },
       clearTodo: {
+        description: 'Remove a task and cancel its reminder by ID.',
         inputSchema: z.object({
           id: z.string().min(1).describe('Todo ID.'),
         }),

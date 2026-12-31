@@ -32,9 +32,6 @@ import type { ExtendedUIMessage } from './message-types';
 vi.mock('./extensions/memory/system-prompt-part.md', () => ({
   default: 'Memory.',
 }));
-vi.mock('@/session/chat/extensions/time/system-prompt.md', () => ({
-  default: 'Time.',
-}));
 vi.mock('./extensions/memory/retrieval', () => ({
   createMemoryRetrievalCoordinator: () => ({
     start: async () => {},

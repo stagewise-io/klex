@@ -13,7 +13,7 @@ import {
   isDataPartOf,
   type ProvisionalStepContext,
 } from '../extension-api';
-import systemPromptPart from './system-prompt.md';
+import systemPromptPart from './system-prompt-part.md';
 
 const TIME_KEY = 'time';
 const TIMEZONE_KEY = 'timezone';

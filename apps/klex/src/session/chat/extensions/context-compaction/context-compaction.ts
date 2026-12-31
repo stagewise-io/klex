@@ -7,8 +7,8 @@ import {
   COMPACTION_SUMMARY_MAX_CHARACTERS,
   CONTEXT_SUMMARY_KEY,
   createCompactionTranscriptView,
-  LINES_FORMAT_PROMPT,
 } from '@/session/chat/utils/history-view';
+import { assembleInferenceInstructions } from '@/session/chat/utils/system-prompt';
 
 import type { ExtendedUIMessage } from '../../message-types';
 import { convertToModelMessagesExtended } from '../../utils/convert-to-model-messages';
@@ -25,7 +25,8 @@ import {
 import compactionPrompt from './compaction-prompt.md';
 import { summaryRejectionReason } from './summary-validation';
 
-const COMPACTION_SYSTEM_PROMPT = `${compactionPrompt}\n\n${LINES_FORMAT_PROMPT}`;
+const COMPACTION_SYSTEM_PROMPT =
+  assembleInferenceInstructions(compactionPrompt);
 
 /**
  * Hard upper bound for the compaction threshold in tokens. The dynamic

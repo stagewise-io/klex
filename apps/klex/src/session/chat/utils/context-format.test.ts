@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 
 import { CHECKPOINT_DATA_PART_TRANSFORMERS } from '../checkpoint';
 import {
@@ -11,10 +11,6 @@ import { projectWatchedEventsData } from '../extensions/mcp-ingress/watched-even
 import { createTimeExt } from '../extensions/time/time';
 import type { ExtendedUIMessage } from '../message-types';
 import { convertToModelMessagesExtended } from './convert-to-model-messages';
-
-vi.mock('../extensions/time/system-prompt.md', () => ({
-  default: 'Time context',
-}));
 
 describe('model-facing context format', () => {
   it('renders stored baselines, updates and checkpoint context without XML wrappers', async () => {

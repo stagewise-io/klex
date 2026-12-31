@@ -8,13 +8,10 @@ import type {
 } from '@/session/chat/extensions/extension-api';
 import type { ExtendedUIMessage } from '@/session/chat/message-types';
 import { convertToModelMessagesExtended } from '@/session/chat/utils/convert-to-model-messages';
-import {
-  field,
-  LINES_FORMAT_PROMPT,
-  renderDataBlock,
-} from '@/session/chat/utils/history-view';
+import { field, renderDataBlock } from '@/session/chat/utils/history-view';
 import { guardOutgoingMessages } from '@/session/chat/utils/outgoing-request-guard';
 import { scopeReplayToProducer } from '@/session/chat/utils/replay-scope';
+import { assembleInferenceInstructions } from '@/session/chat/utils/system-prompt';
 
 import type { InteractionLeaseRequest } from './types';
 
@@ -65,22 +62,7 @@ export function appendExternalInteractionContext(
   ];
 }
 
-/** Assembles the base prompt and extension contributions. */
-export function assembleInferenceInstructions(
-  baseInstructions: string,
-  parts: readonly string[],
-): string {
-  return [
-    baseInstructions,
-    ...(baseInstructions.includes(LINES_FORMAT_PROMPT)
-      ? []
-      : [LINES_FORMAT_PROMPT]),
-    ...parts,
-  ]
-    .map((part) => part.trim())
-    .filter((part) => part.length > 0)
-    .join('\n\n');
-}
+export { assembleInferenceInstructions };
 
 export async function runInferenceHistoryTransformers(
   handler: ExtensionHandler,

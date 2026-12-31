@@ -15,10 +15,6 @@ import {
 
 const activityView = createActivityHistoryView();
 
-vi.mock('@/session/chat/extensions/time/system-prompt.md', () => ({
-  default: 'Time.',
-}));
-
 vi.mock('ai', async (importOriginal) => {
   const actual = await importOriginal<typeof import('ai')>();
   return {

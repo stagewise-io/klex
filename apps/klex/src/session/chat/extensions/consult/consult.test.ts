@@ -21,12 +21,6 @@ const DEEP_THINK_CONFIG = {
   maxReportsPerSession: 3,
 };
 
-vi.mock('./consult-system-prompt.md', () => ({
-  default: 'consult test prompt',
-}));
-vi.mock('./main-system-prompt.md', () => ({ default: 'main test prompt' }));
-vi.mock('../time/system-prompt.md', () => ({ default: 'time test prompt' }));
-
 function child() {
   return {
     sessionId: 'child-1',

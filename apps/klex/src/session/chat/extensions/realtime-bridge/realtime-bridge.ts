@@ -17,7 +17,7 @@ import type {
   ExtensionFactory,
   ProvisionalStepContext,
 } from '../extension-api';
-import systemPrompt from './system-prompt.md';
+import systemPrompt from './system-prompt-part.md';
 
 const SOURCE = 'realtime-bridge';
 const MAX_WORK_STATE_REQUESTS = 20;
@@ -182,7 +182,7 @@ class RealtimeBridgeExtension implements Extension {
       },
       sendRealtimeUpdate: {
         description:
-          'Publish correlated request updates with current callId/requestId/revision. result/failure/cancelled finish work; clarification waits for caller. context always silent, progress defaults silent, other kinds when-idle. Returns delivery admission, not playback.',
+          'Reply to a voice request using the current callId, requestId and revision from voice-work-state or getRealtimeState. result, failure and cancelled finish work. clarification waits for the caller. context is silent. Set delivery to when-idle for audible progress, which otherwise defaults to silent. Other kinds default to when-idle. Acceptance does not confirm playback.',
         inputSchema: updateSchema,
         outputSchema: z.object({
           status: z.enum([

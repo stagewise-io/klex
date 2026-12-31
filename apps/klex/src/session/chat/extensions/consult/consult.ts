@@ -3,10 +3,8 @@ import { randomUUID } from 'node:crypto';
 import type { ToolSet } from 'ai';
 import z from 'zod';
 
-import {
-  createTranscriptHistoryView,
-  LINES_FORMAT_PROMPT,
-} from '@/session/chat/utils/history-view';
+import { createTranscriptHistoryView } from '@/session/chat/utils/history-view';
+import { assembleInferenceInstructions } from '@/session/chat/utils/system-prompt';
 import type { ChildSessionHandle } from '@/session/types';
 
 import { SessionInboxUrgency } from '../../inbox';
@@ -20,8 +18,6 @@ import {
   isDataPartOf,
   type ProvisionalStepContext,
 } from '../extension-api';
-import consultSystemPrompt from './consult-system-prompt.md';
-import mainSystemPrompt from './main-system-prompt.md';
 import {
   CONSULT_REPORT_KEY,
   CONSULTS_KEY,
@@ -33,9 +29,11 @@ import {
   sessionsBlock,
   updatePrompt,
 } from './serializer';
+import consultSystemPrompt from './system-prompt.md';
+import mainSystemPrompt from './system-prompt-part.md';
 
 const CONSULT_CONTEXT_MAX_CHARACTERS = 12_000;
-const CONSULT_BASE_PROMPT = `${consultSystemPrompt.trimEnd()}\n\n${LINES_FORMAT_PROMPT}`;
+const CONSULT_BASE_PROMPT = assembleInferenceInstructions(consultSystemPrompt);
 const CONSULT_DEFAULT_CONTEXT_MESSAGES = 5;
 
 const reportSchema = z.object({
@@ -133,7 +131,7 @@ class ConsultReporter implements Extension {
     return {
       report: {
         description:
-          'Send finding to main. Set final to true if thinking is finished.',
+          'Send an intermediate finding to the main agent or set final to true to deliver the complete answer and end the consultation.',
         inputSchema: reportSchema,
         outputSchema: z.object({ accepted: z.boolean() }),
         execute: async ({ content, final }) => {
@@ -169,6 +167,8 @@ class ConsultExtension implements Extension {
   getTools(): ToolSet {
     return {
       startConsult: {
+        description:
+          'Start asynchronous analysis with a reasoning model. Include constraints and the desired result. Returns a handle for updates or cancellation. The consultant cannot act externally.',
         inputSchema: startSchema,
         outputSchema: z.discriminatedUnion('status', [
           z.object({
@@ -189,7 +189,8 @@ class ConsultExtension implements Extension {
         execute: async ({ task }) => this.start(task),
       },
       updateConsult: {
-        description: 'Send relevant new info',
+        description:
+          'Send new evidence or a correction to a running consultation by handle.',
         inputSchema: updateSchema,
         outputSchema: z.object({
           status: z.enum(['running', 'not-found']),
@@ -197,7 +198,8 @@ class ConsultExtension implements Extension {
         execute: async ({ handle, content }) => this.update(handle, content),
       },
       abortConsult: {
-        description: 'Use if too slow, off rails or no longer needed',
+        description:
+          'Stop a consultation by handle when it is off track or no longer needed.',
         inputSchema: abortSchema,
         outputSchema: z.object({
           status: z.enum(['closed', 'close-failed', 'not-found']),

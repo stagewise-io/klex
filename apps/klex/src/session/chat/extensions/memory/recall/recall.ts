@@ -30,10 +30,8 @@ import {
   type TimeExtConfig,
 } from '@/session/chat/extensions/time';
 import type { ExtendedUIMessage } from '@/session/chat/message-types';
-import {
-  createHistoryView,
-  LINES_FORMAT_PROMPT,
-} from '@/session/chat/utils/history-view';
+import { createHistoryView } from '@/session/chat/utils/history-view';
+import { assembleInferenceInstructions } from '@/session/chat/utils/system-prompt';
 import { SessionInboxUrgency } from '@/session/inbox';
 import type { ChildSessionHandle } from '@/session/types';
 import { headText } from '@/shared-utilities/text';
@@ -246,7 +244,7 @@ class RecallReader implements Extension {
     const tools: ToolSet = {
       answerRecall: {
         description:
-          'Finish recall and close the helper; plain text does not finish it. Answer in 1–3 short sentences by default, with only requested facts and essential caveats. Do not include message IDs, source handles or citations unless requested or necessary to disambiguate. If nothing relevant was found, say so. Include the exact supporting entity IDs and qualified skill IDs so the caller can auto-load them; use empty lists where none apply. Select supporting detail sections and skill references separately; they also select their parents.',
+          'Submit the final answer and close the helper. Plain text does not finish recall. Select exact supporting entity IDs, qualified skill IDs, sections and references in their separate fields. Sections and references also select their parents. Use empty lists where none apply.',
         inputSchema: recallAnswerSchema.strict(),
         execute: async (input) => {
           if (this.answered) return { accepted: false };
@@ -333,7 +331,7 @@ class RecallReader implements Extension {
       },
       readEntity: {
         description:
-          'Read current General facts and requested detail sections. Enable evidence only for provenance, contradictions or historical questions; it includes sources and superseded versions.',
+          'Read current General facts and requested detail sections. Enable evidence to include sources and superseded versions.',
         inputSchema: z
           .object({
             id: z.string().min(1).max(1000),
@@ -441,8 +439,7 @@ class RecallReader implements Extension {
         },
       },
       listHistory: {
-        description:
-          'List retained canonical history sources, newest first. Continue only for a specific missing fact.',
+        description: 'List retained canonical history sources, newest first.',
         inputSchema: z
           .object({ offset: z.number().int().min(0).default(0) })
           .strict(),
@@ -456,7 +453,7 @@ class RecallReader implements Extension {
       },
       searchHistory: {
         description:
-          'Search recent-first canonical history for a specific missing fact. Optional timestamp and exact source-environment hints are not authorization boundaries. Continue only if needed; missing evidence may have expired.',
+          'Search recent-first canonical history for a specific missing fact. Optional timestamp and exact source-environment hints are not authorization boundaries. Older evidence may have expired.',
         inputSchema: z
           .object({
             query: z.string().trim().min(1).max(200),
@@ -555,8 +552,7 @@ class RecallReader implements Extension {
         },
       },
       readHistory: {
-        description:
-          'Read a canonical evidence page by exact source ID. Continue only if a specific needed fact lies beyond this page.',
+        description: 'Read a canonical evidence page by exact source ID.',
         inputSchema: z
           .object({
             id: z.string().min(1),
@@ -734,7 +730,7 @@ class RecallExtension implements Extension {
         modelPurpose: 'memory',
         fallbackModelPurposes: ['chat'],
         firstMessageIsTask: true,
-        basePrompt: `${prompt.trimEnd()}\n\n${LINES_FORMAT_PROMPT}`,
+        basePrompt: assembleInferenceInstructions(prompt),
         extensions: [
           createNameLoaderExt,
           createTimeExt(this.options.time),

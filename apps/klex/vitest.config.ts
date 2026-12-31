@@ -33,6 +33,7 @@ export default defineConfig({
         'src/**/*.test.ts',
         'src/**/index.ts',
         'src/**/test-helpers.ts',
+        'src/session/chat/extensions/audio-input-optimizer/test-ffmpeg.ts',
       ],
     },
   },

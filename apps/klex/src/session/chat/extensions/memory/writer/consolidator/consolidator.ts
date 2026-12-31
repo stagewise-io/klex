@@ -7,10 +7,10 @@ import {
   field,
   inline,
   joinDataBlocks,
-  LINES_FORMAT_PROMPT,
   RECORD_SEPARATOR,
   tableField,
 } from '@/session/chat/utils/history-view';
+import { assembleInferenceInstructions } from '@/session/chat/utils/system-prompt';
 import { SessionInboxUrgency } from '@/session/inbox';
 import type { ChildSessionHandle } from '@/session/types';
 import type { SkillRegistry } from '@/skills';
@@ -104,7 +104,7 @@ class ConsolidatorModule implements Consolidator {
         const child = await deps.createChildSession({
           name: 'memory-consolidator',
           extensionIdentifier: 'io.stagewise/memory-consolidator',
-          basePrompt: [prompt.trimEnd(), LINES_FORMAT_PROMPT].join('\n\n'),
+          basePrompt: assembleInferenceInstructions(prompt),
           modelPurpose: 'memory',
           fallbackModelPurposes: ['chat'],
           firstMessageIsTask: true,

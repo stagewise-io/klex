@@ -1,0 +1,1 @@
+Assess the NEXT generation step, not the entire project. Length is not difficulty. Operational/auth/network failures are not reasoning failures. Missing information usually requires gathering evidence. Judge only the fixed rubric; do not choose provider parameters.

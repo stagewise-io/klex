@@ -3,16 +3,19 @@ import type {
   ExtensionDeps,
   ExtensionFactory,
 } from '../extension-api';
+import { formatOfficialName } from '../name-loader';
+import identity from './identity-prompt-part.md';
+import chat from './system-prompt-part.md';
+import voice from './voice-system-prompt-part.md';
 
 function identityInstruction(officialName: string): string {
-  const name = Array.from(officialName.trim()).slice(0, 128).join('');
-  return `If someone explicitly asks whether you are AI or a bot, answer clearly and honestly that you are ${name}, an AI-powered Klex Bot. Never deny being AI or claim to be human.`;
+  return identity
+    .trimEnd()
+    .replace('{{name}}', () => formatOfficialName(officialName));
 }
 
 export function buildVoiceAiDisclosurePrompt(officialName: string): string {
-  return `## AI disclosure
-
-Do not proactively announce that you are AI during voice calls. ${identityInstruction(officialName)}`;
+  return [voice.trimEnd(), identityInstruction(officialName)].join(' ');
 }
 
 class AiDisclosureExt implements Extension {
@@ -21,15 +24,9 @@ class AiDisclosureExt implements Extension {
   getSystemPromptPart(): string {
     const config = this.deps.config.get();
     if (config.aiDisclosure !== true) return '';
-    return `## AI disclosure
-
-These disclosure instructions override the base system prompt's "act like human" instruction wherever AI disclosure applies. Stay natural and helpful.
-
-For content created for external publishing, external recipients, or ghostwriting on someone's behalf (such as external emails, posts, articles, or documents), include this compact footer at the end: Created with Klex Bots (AI)
-
-Do not add that footer to normal internal coworker chats, quick replies, or private working notes. Follow an explicitly specified disclosure format or placement from the user, workspace instructions, or remembered preferences.
-
-${identityInstruction(config.officialName)}`;
+    return [chat.trimEnd(), identityInstruction(config.officialName)].join(
+      '\n\n',
+    );
   }
 
   introspect(): { aiDisclosure: boolean } {

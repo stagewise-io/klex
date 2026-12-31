@@ -36,11 +36,11 @@ import {
   field,
   inline,
   joinDataBlocks,
-  LINES_FORMAT_PROMPT,
   RECORD_SEPARATOR,
   renderDataRecord,
   renderFittedMessage,
 } from '@/session/chat/utils/history-view';
+import { assembleInferenceInstructions } from '@/session/chat/utils/system-prompt';
 import { SessionInboxUrgency } from '@/session/inbox';
 import type { ChildSessionHandle } from '@/session/types';
 import type { SkillRegistry } from '@/skills';
@@ -367,7 +367,7 @@ class MemoryWriterExtension implements Extension {
       ...this.loader?.tools,
       learn: {
         description:
-          'Queue durable facts, corrections or reusable skills, including taught or researched procedures. Unsupported claims may be rejected. Check getLearningResult(jobId) before claiming a save.',
+          'Queue durable facts, corrections or reusable procedures for review against the current context. Returns a jobId for getLearningResult. A queued job may be rejected.',
         inputSchema: learnSchema,
         execute: async ({ brief }) => this.enqueueLearning(brief),
       },
@@ -918,7 +918,7 @@ class MemoryWriterExtension implements Extension {
       );
       this.tools.reportLearning = {
         description:
-          'Summarize saved, updated, unchanged and rejected learning. This report does not replace actual write operations.',
+          'Submit the final learning report, including when nothing changed. Summarize saved, updated, unchanged and rejected items. Reporting alone saves nothing.',
         inputSchema: z.object({ report: z.string().trim().min(1).max(4_000) }),
         execute: async ({ report }) => {
           if (++calls > LEARNING_MAX_TOOL_CALLS) exhaust();
@@ -1015,11 +1015,10 @@ class MemoryWriterExtension implements Extension {
     const child = await this.deps.createChildSession({
       name: 'memory-writer',
       extensionIdentifier: 'io.stagewise/memory-writer',
-      basePrompt: [
-        prompt.trimEnd(),
-        LINES_FORMAT_PROMPT,
-        ...(intentional ? [intentionalPrompt] : []),
-      ].join('\n\n'),
+      basePrompt: assembleInferenceInstructions(
+        prompt,
+        intentional ? [intentionalPrompt] : [],
+      ),
       modelPurpose: 'memory',
       fallbackModelPurposes: ['chat'],
       firstMessageIsTask: true,

@@ -13,11 +13,8 @@ import { createContextCompactionExt } from '@/session/chat/extensions/context-co
 import type { ExtensionDeps } from '@/session/chat/extensions/extension-api';
 import { createNameLoaderExt } from '@/session/chat/extensions/name-loader';
 import type { ExtendedUIMessage } from '@/session/chat/message-types';
-import {
-  field,
-  LINES_FORMAT_PROMPT,
-  renderDataBlock,
-} from '@/session/chat/utils/history-view';
+import { field, renderDataBlock } from '@/session/chat/utils/history-view';
+import { assembleInferenceInstructions } from '@/session/chat/utils/system-prompt';
 import { getExtensionIdentifier } from '@/session/chat/utils/tracing';
 import { SessionInboxUrgency } from '@/session/inbox';
 import type { ChildSessionHandle } from '@/session/types';
@@ -475,7 +472,7 @@ class MemoryRetrievalCoordinatorImpl implements MemoryRetrievalCoordinator {
         createContextCompactionExt,
         createRetrievalToolsExt(options),
       ],
-      basePrompt: `${retrievalPrompt.trimEnd()}\n\n${LINES_FORMAT_PROMPT}`,
+      basePrompt: assembleInferenceInstructions(retrievalPrompt),
       modelPurpose,
       boundedConversation: true,
     });

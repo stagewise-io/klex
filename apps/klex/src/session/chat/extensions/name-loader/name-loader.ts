@@ -3,6 +3,7 @@ import type {
   ExtensionDeps,
   ExtensionFactory,
 } from '../extension-api';
+import systemPromptPart from './system-prompt-part.md';
 
 /**
  * Maximum allowed length for the official name, in characters.
@@ -11,27 +12,25 @@ import type {
  */
 const MAX_NAME_LENGTH = 128;
 
-class NameLoaderExt implements Extension {
-  /**
-   * Resolves the official name from the config: trims whitespace
-   * and truncates to {@link MAX_NAME_LENGTH} characters.
-   *
-   * Called once per step (via `getSystemPromptPart`) so config
-   * changes are picked up without restarting the session.
-   */
-  private resolveName(): string {
-    const raw = this.deps.config.get().officialName;
-    return Array.from(raw.trim()).slice(0, MAX_NAME_LENGTH).join('');
-  }
+export function formatOfficialName(raw: string): string {
+  return Array.from(raw.trim()).slice(0, MAX_NAME_LENGTH).join('');
+}
 
+export function namePrompt(raw: string): string {
+  return systemPromptPart
+    .trimEnd()
+    .replace('{{name}}', () => formatOfficialName(raw));
+}
+
+class NameLoaderExt implements Extension {
   constructor(private readonly deps: ExtensionDeps) {}
 
   getSystemPromptPart(): string {
-    return `## Your name\n\n${this.resolveName()}`;
+    return namePrompt(this.deps.config.get().officialName);
   }
 
   introspect(): Record<string, unknown> {
-    return { name: this.resolveName() };
+    return { name: formatOfficialName(this.deps.config.get().officialName) };
   }
 }
 

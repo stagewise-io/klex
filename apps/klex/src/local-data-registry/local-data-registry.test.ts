@@ -1,12 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 
 // Store definitions come from extension barrels; stub their prompt imports.
-vi.mock('@/session/chat/extensions/todos/system-prompt.md', () => ({
-  default: '',
-}));
-vi.mock('@/session/chat/extensions/time/system-prompt.md', () => ({
-  default: '',
-}));
 vi.mock('@/session/chat/extensions/memory/system-prompt-part.md', () => ({
   default: '',
 }));

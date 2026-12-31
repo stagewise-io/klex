@@ -1,13 +1,9 @@
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 
 import type { ExtendedUIMessage } from '@/session/chat/message-types';
 import { renderFittedMessage } from '@/session/chat/utils/history-view';
 
 import { writerDetailView, writerView } from './view';
-
-vi.mock('@/session/chat/extensions/time/system-prompt.md', () => ({
-  default: 'Time.',
-}));
 
 const tool = (toolName: string, input: unknown, output: unknown) =>
   ({

@@ -26,11 +26,6 @@ import {
   type TodosDataUIPart,
 } from './todos';
 
-vi.mock('./system-prompt.md', () => ({
-  default:
-    '# Todos\n\nTrack short-term work in <todos> blocks with self-contained descriptions. Keep at most 20 active todos. Use `reminderTime` and `changeTodoReminder`; due work arrives in <todo-reminder>. Prefer an external calendar for recurring events.',
-}));
-
 // ---------------------------------------------------------------------------
 // Test harness
 // ---------------------------------------------------------------------------

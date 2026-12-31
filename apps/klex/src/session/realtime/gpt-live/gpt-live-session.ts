@@ -44,6 +44,7 @@ import {
   type GPTLiveSessionConfig,
   truncateToTokenBudget,
 } from './session-config';
+import defaultFrontendInstructions from './system-prompt-part.md';
 import { createGPTLiveTranscriptGrouper } from './transcript-groups';
 import {
   GPT_LIVE_MEDIA_UNREACHABLE_CLOSE_CODE,
@@ -154,8 +155,6 @@ function isTerminalHandshakeStatus(status: number | undefined): boolean {
     status !== 429
   );
 }
-const DEFAULT_FRONTEND_INSTRUCTIONS =
-  'Use native client delegation for internal thinking and actions.';
 
 class GPTLiveSession implements RealtimeModelSession {
   private readonly outputPlayout = createPcmAudioPlayoutBuffer(
@@ -1220,7 +1219,7 @@ export function createGPTLiveProcessorFactory(options: {
       ((webRTCOptions) => new GPTLiveWebRTCConnection(webRTCOptions)),
     options.video === true && options.config.video !== false,
     options.startupTimeoutMs ?? STARTUP_TIMEOUT_MS,
-    options.frontendInstructions ?? DEFAULT_FRONTEND_INSTRUCTIONS,
+    options.frontendInstructions ?? defaultFrontendInstructions,
     options.voice ?? options.config.voiceId ?? DEFAULT_VOICE,
     options.logging.child({
       name: 'gpt-live',

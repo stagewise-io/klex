@@ -1000,7 +1000,8 @@ class WriterToolsModule implements WriterTools {
         ),
       },
       listEntities: {
-        description: 'Find by exact sender identity first, then by name.',
+        description:
+          'Find entities by name or exact account, e.g. identity: {server:"slack",match:{user:"U42"}}.',
         inputSchema: z
           .object({
             identity: linkedIdentitySchema
@@ -1047,7 +1048,7 @@ class WriterToolsModule implements WriterTools {
       },
       readEntity: {
         description:
-          'Read addressed facts (with was: versions), identities, matchers, relations, revision. Use before edit; reread on conflict.',
+          'Read facts with section-local addresses and previous versions (was), identities, matchers, relations and the current revision.',
         inputSchema: z
           .object({
             id: entityIdSchema,
@@ -1068,7 +1069,7 @@ class WriterToolsModule implements WriterTools {
       },
       createEntity: {
         description:
-          'Create new identity when no match exists. Facts only, no instructions. Need General and sources.',
+          'Create an entity with General facts and supporting source IDs. Entity relationships get automatic inverses. Skill links are one-way.',
         inputSchema: z
           .object({
             fields: entityFieldsSchema,
@@ -1120,7 +1121,11 @@ class WriterToolsModule implements WriterTools {
       },
       updateEntity: {
         description:
-          'Edit the latest revision. Address facts as Section#n. Ordered operations commit together.',
+          'Edit the latest revision atomically in order. Address facts by section, e.g. General#2. Use supersede for changes, reword for clarity, merge for overlap and remove for noise. ' +
+          (curation
+            ? 'Leave sourceIds empty. For add and learned Character revisions cite fact addresses in fromFacts to inherit sources. '
+            : 'To attach independent evidence to an unchanged fact, reword with identical text and new sourceIds. ') +
+          'fields.linkedIdentities adds accounts. removeLinkedIdentities takes exact links. tags and relatedTo replace lists. Entity inverses update automatically. Skill links are one-way. After renaming use the returned ID. Relations follow, prose does not.',
         inputSchema: z
           .object({
             id: entityIdSchema,
@@ -1448,8 +1453,7 @@ class WriterToolsModule implements WriterTools {
         ),
       },
       listSkills: {
-        description:
-          'Find skills, all namespaces. Check before create or update.',
+        description: 'Find skills across all namespaces.',
         inputSchema: z.object({}).strict(),
         execute: guarded(() =>
           options.skillReader

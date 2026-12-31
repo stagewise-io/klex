@@ -21,10 +21,6 @@ it.each([Number.MAX_VALUE, 8_640_000_000_001, -8_640_000_000_001])(
   },
 );
 
-vi.mock('./system-prompt.md', () => ({
-  default: 'time prompt',
-}));
-
 const TIME_KEY = 'time';
 const TIMEZONE_KEY = 'timezone';
 

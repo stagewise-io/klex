@@ -1,5 +1,3 @@
-import { readFileSync } from 'node:fs';
-
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { ModuleLogger, RootLogger } from '@stagewise/logger';
@@ -9,13 +7,8 @@ import { encodingCases, encodingErrors } from './encoding.fixture';
 import { InMemoryToolProvider } from './in-memory-tool-provider.fixture';
 import { createJavaScriptTool, type JavaScriptTool } from './javascript';
 import { createJsReplSandboxExt } from './js-repl-sandbox';
-
-vi.mock('./system-prompt-part.md', () => ({
-  default: readFileSync(
-    new URL('./system-prompt-part.md', import.meta.url),
-    'utf8',
-  ),
-}));
+import readme from './README.md';
+import systemPrompt from './system-prompt-part.md';
 
 const logging = {
   child: () => ({ info: () => undefined }) as unknown as ModuleLogger,
@@ -240,43 +233,43 @@ describe('JavaScriptTool', () => {
     expect(searchSpy).not.toHaveBeenCalled();
   });
 
-  it.each(['system-prompt-part.md', 'README.md'])(
-    'executes the discovery examples from %s across worker executions',
-    async (file) => {
-      const text = readFileSync(new URL(`./${file}`, import.meta.url), 'utf8');
-      const examples = [...text.matchAll(/```js\n([\s\S]*?)```/gu)]
-        .map((match) => match[1] ?? '')
-        .filter((code) => code.includes('tools.search('));
-      expect(examples).toHaveLength(2);
-      for (const example of examples) {
-        await javaScriptTool.execute({
-          code: 'delete globalThis.deploymentTools;',
-        });
-        // Only replace the illustrative query with a registered fixture term.
-        const result = await javaScriptTool.execute({
-          code: example.replace(/(['"])deployment\1/u, '$1echo$1'),
-        });
-        expect(result).toEqual([
-          expect.objectContaining({
-            reference: { namespace: 'git.hub', name: 'echo-value' },
-          }),
-        ]);
-        await expect(
-          javaScriptTool.execute({
-            code: `
+  it('executes discovery examples from the tool description and README across worker executions', async () => {
+    const description = javaScriptTool.tools.runInSandbox?.description;
+    const examples = [
+      ...[description, readme].join('\n').matchAll(/```js\n([\s\S]*?)```/gu),
+    ]
+      .map((match) => match[1] ?? '')
+      .filter((code) => code.includes('tools.search('));
+    expect(examples).toHaveLength(3);
+    for (const example of examples) {
+      await javaScriptTool.execute({
+        code: 'delete globalThis.deploymentTools;',
+      });
+      // Only replace the illustrative query with a registered fixture term.
+      const result = await javaScriptTool.execute({
+        code: example.replace(/(['"])deployment\1/u, '$1echo$1'),
+      });
+      expect(result).toEqual([
+        expect.objectContaining({
+          reference: { namespace: 'git.hub', name: 'echo-value' },
+        }),
+      ]);
+      await expect(
+        javaScriptTool.execute({
+          code: `
               const selected = globalThis.deploymentTools.find(tool =>
                 tool.reference.namespace === 'git.hub' && tool.reference.name === 'echo-value');
               if (!selected) throw new Error('No relevant tool');
               const { namespace, name } = selected.reference;
               return await tools.describe({ namespace, name });
             `,
-          }),
-        ).resolves.toEqual(
-          expect.objectContaining({ inputSchema: expect.any(Object) }),
-        );
-        await expect(
-          javaScriptTool.execute({
-            code: `
+        }),
+      ).resolves.toEqual(
+        expect.objectContaining({ inputSchema: expect.any(Object) }),
+      );
+      await expect(
+        javaScriptTool.execute({
+          code: `
               const selected = globalThis.deploymentTools.find(tool =>
                 tool.reference.namespace === 'git.hub' && tool.reference.name === 'echo-value');
               if (!selected) throw new Error('No relevant tool');
@@ -284,46 +277,42 @@ describe('JavaScriptTool', () => {
               const input = { value: 42 };
               return await mcp[namespace][name](input);
             `,
-          }),
-        ).resolves.toEqual({ value: 42 });
-      }
-    },
-  );
+        }),
+      ).resolves.toEqual({ value: 42 });
+    }
+  });
 
-  it.each(['README.md'])(
-    'executes the enumeration examples from %s and invokes a discovered reference',
-    async (file) => {
-      const text = readFileSync(new URL(`./${file}`, import.meta.url), 'utf8');
-      const examples = [...text.matchAll(/```js\n([\s\S]*?)```/gu)]
-        .map((match) => match[1] ?? '')
-        .filter((code) => code.includes('tools.listNamespaces('));
-      expect(examples).toHaveLength(1);
-      for (const example of examples) {
-        const result = await javaScriptTool.execute({ code: example });
-        expect(result).toEqual({
-          namespaces: [
-            { namespace: 'git.hub', tools: ['echo-value', 'same', 'wait'] },
-            { namespace: 'other', tools: ['same'] },
-            { namespace: 'odd namespace', tools: ['slash/name'] },
-            { namespace: 'stale.namespace', tools: ['temporary-tool'] },
-          ],
-          availableTools: [
-            { reference: { namespace: 'git.hub', name: 'echo-value' } },
-            { reference: { namespace: 'git.hub', name: 'same' } },
-            { reference: { namespace: 'git.hub', name: 'wait' } },
-            { reference: { namespace: 'other', name: 'same' } },
-            { reference: { namespace: 'odd namespace', name: 'slash/name' } },
-            {
-              reference: {
-                namespace: 'stale.namespace',
-                name: 'temporary-tool',
-              },
+  it('executes the enumeration examples from the README and invokes a discovered reference', async () => {
+    const examples = [...readme.matchAll(/```js\n([\s\S]*?)```/gu)]
+      .map((match) => match[1] ?? '')
+      .filter((code) => code.includes('tools.listNamespaces('));
+    expect(examples).toHaveLength(1);
+    for (const example of examples) {
+      const result = await javaScriptTool.execute({ code: example });
+      expect(result).toEqual({
+        namespaces: [
+          { namespace: 'git.hub', tools: ['echo-value', 'same', 'wait'] },
+          { namespace: 'other', tools: ['same'] },
+          { namespace: 'odd namespace', tools: ['slash/name'] },
+          { namespace: 'stale.namespace', tools: ['temporary-tool'] },
+        ],
+        availableTools: [
+          { reference: { namespace: 'git.hub', name: 'echo-value' } },
+          { reference: { namespace: 'git.hub', name: 'same' } },
+          { reference: { namespace: 'git.hub', name: 'wait' } },
+          { reference: { namespace: 'other', name: 'same' } },
+          { reference: { namespace: 'odd namespace', name: 'slash/name' } },
+          {
+            reference: {
+              namespace: 'stale.namespace',
+              name: 'temporary-tool',
             },
-          ],
-        });
-        await expect(
-          javaScriptTool.execute({
-            code: `
+          },
+        ],
+      });
+      await expect(
+        javaScriptTool.execute({
+          code: `
               const selected = globalThis.availableTools.find(
                 tool => tool.reference.namespace === 'odd namespace' && tool.reference.name === 'slash/name',
               );
@@ -331,17 +320,12 @@ describe('JavaScriptTool', () => {
               const { namespace, name } = selected.reference;
               return await mcp[namespace][name]({ value: 7 });
             `,
-          }),
-        ).resolves.toEqual({ value: 7 });
-      }
-    },
-  );
+        }),
+      ).resolves.toEqual({ value: 7 });
+    }
+  });
 
   it('enumerates namespaces and tools from the runtime snapshot with limits and without mutating the system prompt', async () => {
-    const initialPrompt = readFileSync(
-      new URL('./system-prompt-part.md', import.meta.url),
-      'utf8',
-    );
     const initialDescription = javaScriptTool.tools.runInSandbox?.description;
     await expect(
       javaScriptTool.execute({
@@ -411,14 +395,11 @@ describe('JavaScriptTool', () => {
       ],
       tools: [],
     });
-    expect(
-      readFileSync(new URL('./system-prompt-part.md', import.meta.url), 'utf8'),
-    ).toBe(initialPrompt);
     expect(javaScriptTool.tools.runInSandbox?.description).toBe(
       initialDescription,
     );
     for (const namespace of ['git.hub', 'odd namespace', 'stale.namespace']) {
-      expect(initialPrompt).not.toContain(namespace);
+      expect(systemPrompt).not.toContain(namespace);
       expect(initialDescription).not.toContain(namespace);
     }
   });

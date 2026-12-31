@@ -1,4 +1,5 @@
 import type { Extension, ExtensionFactory } from '../extension-api';
+import systemPromptPart from './system-prompt-part.md';
 
 export interface VoiceCapabilityExtConfig {
   /**
@@ -10,15 +11,11 @@ export interface VoiceCapabilityExtConfig {
   hasVoiceModel: () => boolean;
 }
 
-const NO_VOICE_MODEL_PROMPT = `## Voice calls
-
-You have no voice conversation model right now, so you cannot take calls, join voice channels or talk live. When someone asks for that, do not try. Ask them to configure and connect a voice conversation model first.`;
-
 class VoiceCapabilityExt implements Extension {
   constructor(private readonly config: VoiceCapabilityExtConfig) {}
 
   getSystemPromptPart(): string {
-    return this.hasVoiceModel() ? '' : NO_VOICE_MODEL_PROMPT;
+    return this.hasVoiceModel() ? '' : systemPromptPart;
   }
 
   introspect(): Record<string, unknown> {

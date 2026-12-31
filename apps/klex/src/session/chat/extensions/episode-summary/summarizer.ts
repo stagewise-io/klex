@@ -9,7 +9,7 @@ import {
   activityOrdinal,
 } from '@/activity-history';
 import type { ModelSelectionEntry } from '@/config';
-import { LINES_FORMAT_PROMPT } from '@/session/chat/utils/history-view';
+import { assembleInferenceInstructions } from '@/session/chat/utils/system-prompt';
 import { headText, tailText } from '@/shared-utilities/text';
 
 import type { GenerateTextArgs, GenerateTextResult } from '../extension-api';
@@ -50,7 +50,8 @@ export function buildEpisodeInput(text: string): string {
   return `${headText(text, HEAD_CHARACTERS)}${OMITTED_MARKER}${tailText(text, tailCharacters)}`;
 }
 
-export const SUMMARY_SYSTEM_PROMPT = `${summaryPrompt.trim()}\n\n${LINES_FORMAT_PROMPT}`;
+export const SUMMARY_SYSTEM_PROMPT =
+  assembleInferenceInstructions(summaryPrompt);
 
 export interface SummarizerDependencies {
   activities: ActivityHistory;

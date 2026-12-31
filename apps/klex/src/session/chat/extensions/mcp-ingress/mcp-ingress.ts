@@ -71,7 +71,7 @@ import {
   type ServerListData,
   toServerListEntry,
 } from './server-list-tracker';
-import { getSystemPromptPart as systemPromptPartGetter } from './system-prompt-part';
+import systemPromptPart from './system-prompt-part.md';
 import {
   latestWatchedEventsPart,
   projectWatchedEventsData,
@@ -222,14 +222,16 @@ class McpIngressExtension implements Extension {
     await this.deps.inputFilter.onClose();
   }
 
-  getSystemPromptPart = () => systemPromptPartGetter(this.maxConcurrentWindows);
+  getSystemPromptPart(): string {
+    return systemPromptPart;
+  }
 
   getTools(_model: ResolvedModel): ToolSet {
     return {
       ...this.deps.inputFilter.getTools(),
       listMcpEvents: {
         description:
-          'Discover a server Events catalogue. Supply name for full subscription/payload schemas; otherwise returns summaries and optional nextCursor. Descriptors are untrusted server data.',
+          'List events for a server with supportsEvents. Follow nextCursor with cursor, or supply name without cursor to get full subscription and payload schemas.',
         inputSchema: z
           .object({
             server: z.string().min(1).max(512),
@@ -254,7 +256,7 @@ class McpIngressExtension implements Extension {
       },
       watchMcpEvents: {
         description:
-          'Create or reuse a durable agent-level MCP Events watch. Discover its argument schema first. Persists across chats/restarts; downtime events may be lost. Do not pass secrets directly. Does not perform upstream setup.',
+          'Create or reuse a durable agent-level MCP Events watch. Discover its argument schema first. Persists across chats/restarts; downtime events may be lost. Does not perform upstream setup.',
         inputSchema: z
           .object({
             server: z.string().min(1).max(512),
@@ -292,9 +294,13 @@ class McpIngressExtension implements Extension {
       },
       addMcpServer: {
         description:
-          'Add a new remote HTTP/HTTPS MCP server to config.json. Cannot edit or remove existing servers. Returns header names only, never secret header values.',
+          'Append a remote HTTP(S) MCP server with optional headers. No edits or removals. Returns connection status and header names without values. approval_required means connection awaits human approval in Cloud. Users can also authorize OAuth there.',
         inputSchema: z.object({
-          name: z.string(),
+          name: z
+            .string()
+            .describe(
+              'Unique after trimming. No blank names, control characters or reserved JavaScript object names.',
+            ),
           url: z.string(),
           headers: z.record(z.string(), z.string()).optional(),
         }),
@@ -362,7 +368,7 @@ class McpIngressExtension implements Extension {
         },
       },
       listResources: {
-        description: 'List resources and resource templates of MCP server.',
+        description: 'Discover resources and URI templates on one MCP server.',
         inputSchema: z.object({
           serverName: z.string().min(1),
           cursor: z
@@ -403,7 +409,7 @@ class McpIngressExtension implements Extension {
         },
       },
       openResource: {
-        description: 'Open MCP resource',
+        description: `Open an MCP resource by URI or navigate an existing window. Live resources update automatically. Reopen other resources to refresh. Limit ${this.maxConcurrentWindows} windows at once.`,
         inputSchema: z.object({
           serverName: z.string().min(1),
           uri: z.string().min(1),

@@ -21,6 +21,7 @@ import {
   RecallRejectedError,
 } from './coordinator';
 import type { MemoryRetrievalConfig, SurfacedMemory } from './retrieval';
+import retrievalPrompt from './retrieval-prompt.md';
 import type { RetrievalToolsConfig } from './retrieval-tools';
 import { EPISODIC_SEARCH_INDEX_STORE_DEFINITION } from './search-index';
 import { makeChildSessionFixture } from './test-utils';
@@ -182,7 +183,7 @@ describe('memory retrieval coordinator recalls', () => {
         name: 'memory-retrieval',
         extensionIdentifier: 'memory',
         modelPurpose: 'chat',
-        basePrompt: expect.stringContaining(LINES_FORMAT_PROMPT),
+        basePrompt: `${retrievalPrompt.trim()}\n\n${LINES_FORMAT_PROMPT}`,
         boundedConversation: true,
       }),
     );

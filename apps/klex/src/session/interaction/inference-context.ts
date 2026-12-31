@@ -62,8 +62,6 @@ export function appendExternalInteractionContext(
   ];
 }
 
-export { assembleInferenceInstructions };
-
 export async function runInferenceHistoryTransformers(
   handler: ExtensionHandler,
   history: ExtendedUIMessage[],

@@ -13,7 +13,6 @@ import type {
 } from '../extension-api';
 import { createMemoryExt } from './memory';
 
-vi.mock('./system-prompt-part.md', () => ({ default: 'Memory.' }));
 const coordinator = vi.hoisted(() => ({
   start: vi.fn(async () => {}),
   close: vi.fn(async () => {}),

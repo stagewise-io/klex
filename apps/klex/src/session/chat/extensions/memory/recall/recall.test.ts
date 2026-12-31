@@ -12,10 +12,6 @@ import { makeDeps } from '@/shared-utilities/test-utils';
 
 import { createMemoryRecall, RECALL_LIMITS } from './recall';
 
-vi.mock('./system-prompt.md', () => ({
-  default: 'Recall until answerRecall.',
-}));
-
 function tools(extension: Extension): ToolSet {
   if (!extension.getTools) throw new Error('Missing tools');
   return extension.getTools({} as never);

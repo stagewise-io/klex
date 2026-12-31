@@ -213,7 +213,6 @@ vi.mock('@/session/realtime', () => ({
   PRODUCTION_REALTIME_MEDIA_CAPABILITY: {},
 }));
 vi.mock('@/session/session-host', () => ({ createSessionHost: vi.fn() }));
-vi.mock('@/session/chat/utils/system-prompt.md', () => ({ default: '' }));
 vi.mock('@/shutdown-coordinator', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/shutdown-coordinator')>()),
   createShutdownCoordinator: (options: ShutdownCoordinatorOptions) => {

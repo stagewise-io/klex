@@ -12,8 +12,6 @@ import type { ExtensionDeps } from '../extension-api';
 import { createEpisodeSummaryExt } from './episode-summary';
 import { createEpisodeSummaryLog } from './summary-log';
 
-vi.mock('./summary-prompt.md', () => ({ default: 'Title the episode.' }));
-
 /** Memory not ready: the summarizer idles, which keeps these tests model-free. */
 function createActivitySource(): ActivityHistory & { listeners: number } {
   const feed = {

@@ -81,10 +81,6 @@ vi.mock('ai', async (importOriginal) => {
   };
 });
 
-vi.mock('./compaction-prompt.md', () => ({
-  default: 'You are a summarizer. Summarize the conversation.',
-}));
-
 beforeEach(() => {
   vi.clearAllMocks();
   descriptionCache.clear();

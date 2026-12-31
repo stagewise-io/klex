@@ -1,36 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
-
-// Store definitions come from extension barrels; stub their prompt imports.
-vi.mock('@/session/chat/extensions/memory/system-prompt-part.md', () => ({
-  default: '',
-}));
-vi.mock(
-  '@/session/chat/extensions/memory/retrieval/retrieval-prompt.md',
-  () => ({ default: '' }),
-);
-vi.mock(
-  '@/session/chat/extensions/audio-input-optimizer/audio-system-prompt.md',
-  () => ({ default: '' }),
-);
-vi.mock(
-  '@/session/chat/extensions/audio-input-optimizer/audio-tool-system-prompt.md',
-  () => ({ default: '' }),
-);
-vi.mock(
-  '@/session/chat/extensions/image-input-optimizer/vision-system-prompt.md',
-  () => ({ default: '' }),
-);
-vi.mock(
-  '@/session/chat/extensions/image-input-optimizer/vision-tool-system-prompt.md',
-  () => ({ default: '' }),
-);
-vi.mock(
-  '@/session/chat/extensions/context-compaction/compaction-prompt.md',
-  () => ({ default: '' }),
-);
-vi.mock('@/session/chat/extensions/episode-summary/summary-prompt.md', () => ({
-  default: '',
-}));
+import { describe, expect, it } from 'vitest';
 
 import { validateLocalDataRegistry } from '@/local-data';
 import { LOCAL_DATA_MIGRATIONS } from '@/local-data-migrations';

@@ -19,13 +19,13 @@ import {
 
 import type { ModuleLogger } from '@stagewise/logger';
 
-import { assembleInferenceInstructions } from '@/session/interaction';
 import { toWellFormedDeep } from '@/shared-utilities/text';
 
 import type { ExtendedUIMessage } from '../message-types';
 import type { AgentTools } from '../tools';
 import { EmptyStopError } from './empty-stop-error';
 import { guardOutgoingMessages } from './outgoing-request-guard';
+import { assembleInferenceInstructions } from './system-prompt';
 import { boundToolInputErrorText } from './tool-call-input';
 import { toolsWithoutExecute } from './tools-without-execute';
 

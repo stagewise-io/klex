@@ -35,22 +35,6 @@ vi.mock('@/session/chat/extensions/context-compaction', () => ({
     create: vi.fn(() => ({})),
   },
 }));
-vi.mock('../../context-compaction/compaction-prompt.md', () => ({
-  default: '',
-}));
-vi.mock('../../audio-input-optimizer/audio-system-prompt.md', () => ({
-  default: '',
-}));
-vi.mock('../../audio-input-optimizer/audio-tool-system-prompt.md', () => ({
-  default: '',
-}));
-vi.mock('../../image-input-optimizer/vision-system-prompt.md', () => ({
-  default: '',
-}));
-vi.mock('../../image-input-optimizer/vision-tool-system-prompt.md', () => ({
-  default: '',
-}));
-vi.mock('./retrieval-prompt.md', () => ({ default: 'Retrieve memory.' }));
 vi.mock('./retrieval-tools', () => ({
   createRetrievalToolsExt: vi.fn((options: RetrievalToolsConfig) => {
     tools.onSurface.push(options.onSurface);
@@ -198,7 +182,7 @@ describe('memory retrieval coordinator recalls', () => {
         name: 'memory-retrieval',
         extensionIdentifier: 'memory',
         modelPurpose: 'chat',
-        basePrompt: `Retrieve memory.\n\n${LINES_FORMAT_PROMPT}`,
+        basePrompt: expect.stringContaining(LINES_FORMAT_PROMPT),
         boundedConversation: true,
       }),
     );

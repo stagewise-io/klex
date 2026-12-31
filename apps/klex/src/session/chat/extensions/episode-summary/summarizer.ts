@@ -50,8 +50,7 @@ export function buildEpisodeInput(text: string): string {
   return `${headText(text, HEAD_CHARACTERS)}${OMITTED_MARKER}${tailText(text, tailCharacters)}`;
 }
 
-export const SUMMARY_SYSTEM_PROMPT =
-  assembleInferenceInstructions(summaryPrompt);
+const SUMMARY_SYSTEM_PROMPT = assembleInferenceInstructions(summaryPrompt);
 
 export interface SummarizerDependencies {
   activities: ActivityHistory;

@@ -465,13 +465,30 @@ describe('canonical activity search index', () => {
   });
 
   it('treats recency words inside quotes as literal search terms', async () => {
-    const { index } = await setup([
-      'latest billing migration',
-      'billing migration',
+    const { index, append, setTime } = await setup(['latest billing']);
+    setTime('2026-10-02T12:00:00Z');
+    await append('latest billing with additional notes about the migration');
+    await append('billing migration');
+    await append('lattest');
+    await index.reconcile();
+
+    expect(await index.search('"latest"', 5)).toHaveLength(2);
+    const ranked = await index.search('"latest billing"', 5);
+    const recent = await index.search('newest "latest billing"', 5);
+    expect(ranked).toHaveLength(2);
+    expect(ranked[0]!.occurredAt < ranked[1]!.occurredAt).toBe(true);
+    expect(recent.map((hit) => hit.occurredAt)).toEqual([
+      ranked[1]!.occurredAt,
+      ranked[0]!.occurredAt,
     ]);
-    expect(await index.search('"latest"', 5)).toHaveLength(1);
-    expect(await index.search('newest "latest billing"', 5)).toHaveLength(1);
-    expect(await index.search('latest "billing migration"', 5)).toHaveLength(2);
+
+    const options = { onlyUnknown: false };
+    expect(
+      (await index.expandQuery('"latest"', options)).expandedTerms,
+    ).toContain('lattest');
+    expect(
+      (await index.expandQuery('latest billing', options)).expandedTerms,
+    ).not.toContain('lattest');
   });
 
   it('matches quoted phrases containing n as phrases', async () => {

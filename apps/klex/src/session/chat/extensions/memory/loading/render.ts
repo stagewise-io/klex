@@ -561,21 +561,30 @@ export function materializeMemories(
     list.push({ text, sortKey });
     output.set(index, list);
   };
-  for (const [, chain] of ordered) {
-    const snapshot = chain.at(-1)!.snapshot;
-    const required = mandatory(snapshot);
-    let rendered = chain.map((entry, index) => ({
+  const measure = (
+    entry: Entry,
+    previous?: MemorySnapshot,
+    replacement = false,
+  ) => {
+    const rendered = block(entry, previous, replacement);
+    return {
+      ...rendered,
       index: entry.index,
-      ...block(entry, chain[index - 1]?.snapshot),
-    }));
-    let cost = rendered.reduce(
-      (total, item) => total + tokenCost(item.text),
-      0,
+      snapshot: entry.snapshot,
+      cost: tokenCost(rendered.text),
+    };
+  };
+  for (const [, chain] of ordered) {
+    const last = chain.at(-1)!;
+    const required = mandatory(last.snapshot);
+    let rendered = chain.map((entry, index) =>
+      measure(entry, chain[index - 1]?.snapshot),
     );
+    let cost = rendered.reduce((total, item) => total + item.cost, 0);
     if (cost > remaining && chain.length > 1) {
-      const last = chain.at(-1)!;
-      rendered = [{ index: last.index, ...block(last, undefined, true) }];
-      cost = tokenCost(rendered[0]!.text);
+      const replacement = measure(last, undefined, true);
+      rendered = [replacement];
+      cost = replacement.cost;
     }
     // Always-loaded entities include their sections even under budget pressure.
     if (cost > remaining && !required) {
@@ -587,10 +596,15 @@ export function materializeMemories(
       continue;
     }
     remaining = Math.max(0, remaining - cost);
-    if (required) metrics.alwaysMemoryTokenCost += cost;
-    else if (snapshot.kind === 'entity' || snapshot.kind === 'detail')
-      metrics.matchedMemoryTokenCost += cost;
     for (const item of rendered) {
+      const { snapshot } = item;
+      if (
+        !snapshot.removed &&
+        (snapshot.kind === 'entity' || snapshot.kind === 'detail')
+      ) {
+        if (mandatory(snapshot)) metrics.alwaysMemoryTokenCost += item.cost;
+        else metrics.matchedMemoryTokenCost += item.cost;
+      }
       if (item.kind === 'detail') metrics.emittedDetail++;
       else if (item.kind === 'diff') metrics.emittedDiff++;
       else metrics.emittedFull++;

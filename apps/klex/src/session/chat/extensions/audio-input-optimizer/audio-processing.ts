@@ -39,7 +39,7 @@ const FORMAT_PREFERENCE = ['mp3', 'wav', 'ogg', 'flac', 'aac'] as const;
 const FFMPEG_TIMEOUT_MS = 30_000;
 const MAX_CACHE_BYTES = 20 * 1024 * 1024; // 20 MB
 
-type AudioFormat = 'mp3' | 'wav' | 'ogg' | 'flac' | 'aac';
+type AudioFormat = (typeof FORMAT_PREFERENCE)[number];
 export type ProcessedPart = FilePart | TextPart;
 
 export interface EffectiveAudio {
@@ -175,28 +175,15 @@ function formatToFfmpegName(fmt: AudioFormat): string {
 }
 
 function selectTargetFormat(
-  currentFormat: AudioFormat | null,
   supportedMediaTypes: readonly string[],
 ): AudioFormat | null {
-  const supportedMediaSet = new Set(supportedMediaTypes);
-
-  // Only select formats whose emitted canonical MIME is actually
-  // declared by the model — avoids relabeling audio to an undeclared
-  // type (e.g. audio/opus → audio/ogg when only audio/opus is declared).
-  for (const fmt of FORMAT_PREFERENCE) {
-    if (supportedMediaSet.has(formatToMediaType(fmt))) return fmt;
-  }
-
-  // Check other declared MIME types — only use the format if its
-  // canonical MIME is also declared (prevents alias mismatches).
-  for (const mt of supportedMediaTypes) {
-    const fmt = mediaTypeToFormat(mt);
-    if (fmt && supportedMediaSet.has(formatToMediaType(fmt))) return fmt;
-  }
-
-  // No format's canonical MIME is declared — return null so the caller
-  // can preserve the original or fail rather than relabeling.
-  return null;
+  // Match only the canonical MIME the encoder will emit. An alias alone
+  // (e.g. audio/opus for audio/ogg) does not authorize relabeling.
+  return (
+    FORMAT_PREFERENCE.find((format) =>
+      supportedMediaTypes.includes(formatToMediaType(format)),
+    ) ?? null
+  );
 }
 
 interface QualitySetting {
@@ -325,10 +312,7 @@ async function transformAudio(
   maxDuration?: number,
   startSeconds?: number,
 ): Promise<{ buffer: Buffer; mediaType: string }> {
-  const targetFormat = selectTargetFormat(
-    originalFormat,
-    settings.supportedMediaTypes,
-  );
+  const targetFormat = selectTargetFormat(settings.supportedMediaTypes);
   const maxOutputBytes = Math.max(settings.maxDataSize * 4, 50 * 1024 * 1024);
 
   // No format with a declared canonical MIME — try re-encoding in the

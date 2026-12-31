@@ -1,4 +1,4 @@
-import { type Context, context } from '@opentelemetry/api';
+import { context } from '@opentelemetry/api';
 import { describe, expect, it } from 'vitest';
 
 import {

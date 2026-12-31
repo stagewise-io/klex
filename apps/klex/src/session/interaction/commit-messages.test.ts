@@ -152,7 +152,6 @@ describe('realtime canonical messages', () => {
   });
 
   it('refreshes a realtime section at the next prepared context boundary', async () => {
-    const filename = 'extensions/io.stagewise/memory/entities/person/Ada.md';
     const current = {
       id: 'person/Ada',
       name: 'Ada',

@@ -1983,14 +1983,6 @@ function toolResultText(
   });
 }
 
-function safeStringify(value: unknown): string {
-  try {
-    return JSON.stringify(value) ?? 'null';
-  } catch {
-    return '"[unserializable]"';
-  }
-}
-
 function closeSocket(socket: GeminiRealtimeWebSocket | undefined): void {
   if (!socket) return;
   try {

@@ -24,7 +24,7 @@ import {
 // ---------------------------------------------------------------------------
 
 export const textHandler: ResourceHandler = {
-  matches(mimeType) {
+  matches() {
     // Text handler is the fallback — matches anything not JSON or image.
     return true;
   },

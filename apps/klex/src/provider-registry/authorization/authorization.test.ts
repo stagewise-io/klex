@@ -305,7 +305,7 @@ describe('ProviderCredentialManager', () => {
 });
 
 describe('DeviceAuthorizations', () => {
-  function setup(auth: ProviderAuthorization, now?: () => number) {
+  function setup(now?: () => number) {
     const credentials = new ProviderCredentialManager({
       store: new ProviderCredentialStore(filePath),
       runHook,
@@ -324,7 +324,7 @@ describe('DeviceAuthorizations', () => {
 
   it('is idempotent while pending and cancels cleanly', async () => {
     const auth = authorization();
-    const { devices } = setup(auth);
+    const { devices } = setup();
     const [first, second] = await Promise.all([
       devices.start(instance, auth),
       devices.start(instance, auth),
@@ -346,7 +346,7 @@ describe('DeviceAuthorizations', () => {
         ok({ status: 'authorized', credential: credential('granted') }),
       );
     const auth = authorization({ poll });
-    const { credentials, devices, onAuthorized } = setup(auth);
+    const { credentials, devices, onAuthorized } = setup();
     await devices.start(instance, auth);
     await vi.waitFor(() => expect(onAuthorized).toHaveBeenCalledWith('codex'));
     expect(poll).toHaveBeenCalledTimes(2);
@@ -378,7 +378,7 @@ describe('DeviceAuthorizations', () => {
       });
     });
     const auth = authorization({ poll });
-    const { credentials, devices, onAuthorized } = setup(auth);
+    const { credentials, devices, onAuthorized } = setup();
     await devices.start(instance, auth);
     await vi.waitFor(() => expect(poll).toHaveBeenCalled());
     await signOut(devices, credentials);
@@ -400,7 +400,7 @@ describe('DeviceAuthorizations', () => {
         }),
       ),
     });
-    const { credentials, devices, onAuthorized } = setup(auth);
+    const { credentials, devices, onAuthorized } = setup();
     const save = credentials.save.bind(credentials);
     let signedOut: Promise<void> | undefined;
     vi.spyOn(credentials, 'save').mockImplementation(async (...args) => {
@@ -427,7 +427,7 @@ describe('DeviceAuthorizations', () => {
         message: 'Sign-in was denied',
       })),
     });
-    const { devices } = setup(auth);
+    const { devices } = setup();
     await devices.start(instance, auth);
     await vi.waitFor(() =>
       expect(devices.status('codex')).toMatchObject({
@@ -440,7 +440,7 @@ describe('DeviceAuthorizations', () => {
   it('reports an expired attempt', async () => {
     let now = Date.now();
     const auth = authorization();
-    const { devices } = setup(auth, () => now);
+    const { devices } = setup(() => now);
     await devices.start(instance, auth);
     now += 120_000;
     expect(devices.status('codex')?.state).toBe('expired');
@@ -448,7 +448,7 @@ describe('DeviceAuthorizations', () => {
 
   it('does not expose the user code in status', async () => {
     const auth = authorization();
-    const { devices } = setup(auth);
+    const { devices } = setup();
     await devices.start(instance, auth);
     expect(JSON.stringify(devices.status('codex'))).not.toContain(
       'SECRET-CODE',

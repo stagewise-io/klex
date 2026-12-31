@@ -1540,9 +1540,14 @@ describe('memory materialization', () => {
     const instance = loader(async () => [value]);
     delete value.sections.Work;
     const missing = message('missing', await instance.prepare([read], model));
-    expect(texts(materializeMemories([read, missing]))).toContain(
+    const metrics = vi.fn();
+    materializeMemories([read], metrics);
+    expect(texts(materializeMemories([read, missing], metrics))).toContain(
       'section: Work\nremoved: true',
     );
+    const [before, after] = metrics.mock.calls.map(([cost]) => cost);
+    expect(after.emittedTokens).toBeGreaterThan(before.emittedTokens);
+    expect(after.matchedMemoryTokenCost).toBe(before.matchedMemoryTokenCost);
     value.sections.Work = [fact('Recreated detail')];
     const restored = message(
       'restored',

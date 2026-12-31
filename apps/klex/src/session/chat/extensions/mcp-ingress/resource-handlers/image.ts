@@ -5,7 +5,6 @@ import {
   type ContextDataContent,
   isImageMime,
   MAX_RESOURCE_TEXT_CHARS,
-  type ResourceDiffResult,
   type ResourceHandler,
   type ResourceSnapshot,
   type ResourceStateData,

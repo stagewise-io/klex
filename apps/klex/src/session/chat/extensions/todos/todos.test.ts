@@ -354,7 +354,7 @@ describe('Todos extension', () => {
   it('createTodo with after at end of list', async () => {
     const { deps } = createMockDeps();
     const ext = todosExt.create(deps);
-    const _r1 = await callTool(ext, 'createTodo', {
+    await callTool(ext, 'createTodo', {
       description: 'First',
     });
     const r2 = await callTool(ext, 'createTodo', {

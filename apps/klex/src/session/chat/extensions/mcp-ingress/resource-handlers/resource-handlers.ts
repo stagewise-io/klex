@@ -14,7 +14,6 @@ import { audioHandler } from './audio';
 import {
   type ContextDataContent,
   inferMimeType,
-  normalizeMimeType,
   normalizeResourceResult,
   type ResourceDiffResult,
   type ResourceHandler,

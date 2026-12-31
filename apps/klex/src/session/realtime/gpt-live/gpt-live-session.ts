@@ -26,7 +26,6 @@ import {
   type RealtimeDelivery,
   renderInteractionUpdateText,
 } from '@/session/interaction';
-import { headText } from '@/shared-utilities/text';
 
 import { monitorRealtimeAudio } from '../audio-telemetry';
 import { DELEGATION_TOOL } from '../delegation';
@@ -128,7 +127,6 @@ export const GPT_LIVE_OUTPUT_PLAYOUT = {
   underrunBackoff: { stepMs: 120, maxMs: 120, decayAfterMs: 300_000 },
   leadMs: 60,
 } as const;
-const MAX_REPLAYED_UPDATES = 256;
 const MAX_PENDING_OUTPUT_BYTES = 480_000;
 // GPT-Live rejects thinking appends above 500 provider tokens; leave headroom
 // for provider-side framing.

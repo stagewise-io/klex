@@ -2431,17 +2431,25 @@ describe('ContextCompactionExt — threshold computation', () => {
     expect(deps.generateText).toHaveBeenCalledTimes(1);
   });
 
-  it('skips models whose context size cannot be resolved', async () => {
+  it('retries an unresolved fallback even when the model list stays unchanged', async () => {
+    let available = false;
     const deps = depsWithContextSize(
-      (modelId) => {
-        if (modelId === 'remote:gpt-4o') throw new Error('unknown model');
-        return { contextSize: 30_000, displayName: undefined };
+      (id) => {
+        if (id === 'remote:small' && !available)
+          throw new Error('unknown model');
+        return {
+          contextSize: id === 'remote:small' ? 20_000 : 30_000,
+          displayName: undefined,
+        };
       },
-      () => ['remote:gpt-4o', 'remote:claude'],
+      () => ['remote:large', 'remote:small'],
     );
     const ext = createContextCompactionExt.create(deps);
 
-    await step(ext, 15_000);
+    await step(ext, 10_000);
+    expect(deps.generateText).not.toHaveBeenCalled();
+    available = true;
+    await step(ext, 10_000);
 
     expect(deps.generateText).toHaveBeenCalledTimes(1);
   });

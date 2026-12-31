@@ -5,11 +5,11 @@ import type { ExtensionHandler } from '@/session/chat/extension-handler';
 import type { ResolvedModel } from '@/session/chat/extensions/extension-api';
 import type { ExtendedUIMessage } from '@/session/chat/message-types';
 import { LINES_FORMAT_PROMPT } from '@/session/chat/utils/history-view';
+import { assembleInferenceInstructions } from '@/session/chat/utils/system-prompt';
 
 import {
   appendExternalInteractionContext,
   assembleInferenceContext,
-  assembleInferenceInstructions,
 } from './inference-context';
 
 describe('external interaction context', () => {

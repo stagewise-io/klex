@@ -55,14 +55,6 @@ vi.mock('fluent-ffmpeg', async () => {
   return createFfmpegMock(segments);
 });
 
-vi.mock('./audio-system-prompt.md', () => ({
-  default: 'general audio prompt',
-}));
-
-vi.mock('./audio-tool-system-prompt.md', () => ({
-  default: 'audio tool prompt',
-}));
-
 beforeEach(() => {
   vi.clearAllMocks();
   clearAudioInputOptimizerCache();

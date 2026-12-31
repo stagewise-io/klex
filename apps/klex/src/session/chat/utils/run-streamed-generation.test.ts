@@ -11,7 +11,6 @@ import {
 } from 'ai';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { assembleInferenceInstructions } from '@/session/interaction';
 import { classifyGenerationError } from '@/utils/llm';
 
 import type { ExtendedUIMessage } from '../message-types';
@@ -22,6 +21,7 @@ import {
   attachStreamError,
   runStreamedGeneration,
 } from './run-streamed-generation';
+import { assembleInferenceInstructions } from './system-prompt';
 
 // --- mocks (hoisted by vitest) ---
 

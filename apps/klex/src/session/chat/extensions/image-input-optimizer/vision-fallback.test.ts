@@ -22,14 +22,6 @@ import {
 } from './test-helpers';
 import { describeImage } from './vision-helper';
 
-vi.mock('./vision-system-prompt.md', () => ({
-  default: 'general image prompt',
-}));
-
-vi.mock('./vision-tool-system-prompt.md', () => ({
-  default: 'image tool prompt',
-}));
-
 beforeEach(() => {
   vi.clearAllMocks();
   clearImageInputOptimizerCache();

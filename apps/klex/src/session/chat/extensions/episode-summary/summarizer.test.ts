@@ -25,8 +25,6 @@ import type {
   SummaryStore,
 } from './summary-store';
 
-vi.mock('./summary-prompt.md', () => ({ default: 'Title the episode.' }));
-
 function canonical(id: string): string {
   return `history:${Buffer.from(JSON.stringify([Number(id.replace(/\D/gu, '')), 'test', id])).toString('base64url')}`;
 }

@@ -85,7 +85,7 @@ class RetrievalToolsExt implements Extension {
     const { index, retrieval } = this.options;
     return {
       surfaceMemory: tool({
-        description: `Deliver one memory to the main agent. Plain text is discarded. Limit ${retrieval.maxSurfacedMemoriesPerTurn} per turn. Scope is the app plus optional conversation:/user: locators. Set recallId to the # recall ID for every reply, including a brief no-match or scope-mismatch report. Omit it for observations. Optional followUps are short questions this memory could answer.`,
+        description: `Deliver a memory or recall outcome to the main agent. Plain text is discarded. Limit ${retrieval.maxSurfacedMemoriesPerTurn} per turn. Scope is the app plus optional conversation:/user: locators. For replies copy the # recall id into recallId. Omit it for observations. Optional followUps are short questions this memory could answer.`,
         inputSchema: z.object({
           scope: compactRecallScopeSchema,
           memory: z

@@ -716,7 +716,7 @@ export const officeMarkup = `
       <div class="office-stage">
         <svg class="office-drawing" viewBox="-100 100 1600 650" role="img" aria-labelledby="office-drawing-title office-drawing-description">
           <title id="office-drawing-title">${html('Our first office in Bielefeld, Germany')}</title>
-          <desc id="office-drawing-description">${html('Four people sit at the desks: Jakob at the front left, a teammate at the back left, Glenn at the back right, and Julian at the front right. Kristine, a Klex Bot, sits beside the back-left desk. Jonathan and Harry sit on the floor to the left and right of the desks. Hover over a bot to see what they do.')}</desc>
+          <desc id="office-drawing-description">${html('Four people sit at the desks: Jakob at the front left, a teammate at the back left, Glenn at the back right, and Julian at the front right. Kristine, a Klex Bot, sits beside the back-left desk. Jonathan and Harry sit on the floor to the left and right of the desks.')}</desc>
           ${roomDrawing()}
         </svg>
         <div class="office-team-mount"></div>

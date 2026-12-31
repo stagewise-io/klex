@@ -68,19 +68,19 @@ export const heroMessages = {
       'Наши Klex Bots физически не в офисе… но иногда кажется, что они рядом.',
       'لا توجد Klex Bots فعليًا في المكتب… لكننا نشعر أحيانًا وكأنها معنا.',
     ],
-  'Four people sit at the desks: Jakob at the front left, a teammate at the back left, Glenn at the back right, and Julian at the front right. Kristine, a Klex Bot, sits beside the back-left desk. Jonathan and Harry sit on the floor to the left and right of the desks. Hover over a bot to see what they do.':
+  'Four people sit at the desks: Jakob at the front left, a teammate at the back left, Glenn at the back right, and Julian at the front right. Kristine, a Klex Bot, sits beside the back-left desk. Jonathan and Harry sit on the floor to the left and right of the desks.':
     [
-      '四个人坐在办公桌前：Jakob 在左前方，一位同事在左后方，Glenn 在右后方，Julian 在右前方。Klex Bot Kristine 坐在左后方桌旁。Jonathan 和 Harry 坐在桌子两侧的地板上。将鼠标悬停在 Bot 上可查看它们的工作。',
-      'デスクには4人。左手前に Jakob、左奥にチームメイト、右奥に Glenn、右手前に Julian が座っています。Klex Bot の Kristine は左奥のデスクの隣に、Jonathan と Harry はデスクの左右の床に座っています。ボットにカーソルを合わせると仕事が分かります。',
-      '책상에는 네 사람이 앉아 있습니다. 왼쪽 앞에 Jakob, 왼쪽 뒤에 팀원, 오른쪽 뒤에 Glenn, 오른쪽 앞에 Julian이 있습니다. Klex Bot Kristine은 왼쪽 뒤 책상 옆에, Jonathan과 Harry는 책상 양쪽 바닥에 앉아 있습니다. 봇 위에 마우스를 올리면 하는 일을 볼 수 있습니다.',
-      'Vier Menschen sitzen an den Schreibtischen: Jakob vorne links, ein Teammitglied hinten links, Glenn hinten rechts und Julian vorne rechts. Klex Bot Kristine sitzt neben dem Schreibtisch hinten links. Jonathan und Harry sitzen links und rechts auf dem Boden. Fahre mit der Maus über einen Bot, um seine Aufgaben zu sehen.',
-      'Quatre personnes sont aux bureaux : Jakob devant à gauche, un collègue derrière à gauche, Glenn derrière à droite et Julian devant à droite. Kristine, un Klex Bot, est à côté du bureau du fond à gauche. Jonathan et Harry sont au sol de chaque côté. Survolez un bot pour découvrir son travail.',
-      'Cuatro personas están en los escritorios: Jakob delante a la izquierda, un compañero detrás a la izquierda, Glenn detrás a la derecha y Julian delante a la derecha. Kristine, un Klex Bot, está junto al escritorio trasero izquierdo. Jonathan y Harry están en el suelo a ambos lados. Pasa el cursor sobre un bot para ver qué hace.',
-      'Quatro pessoas estão nas mesas: Jakob na frente à esquerda, um colega atrás à esquerda, Glenn atrás à direita e Julian na frente à direita. Kristine, um Klex Bot, está ao lado da mesa de trás à esquerda. Jonathan e Harry estão no chão dos dois lados. Passe o cursor sobre um bot para ver o que faz.',
-      'चार लोग मेज़ों पर बैठे हैं: आगे बाईं ओर Jakob, पीछे बाईं ओर एक साथी, पीछे दाईं ओर Glenn और आगे दाईं ओर Julian। Klex Bot Kristine पीछे बाईं मेज़ के पास बैठी है। Jonathan और Harry मेज़ों के दोनों ओर फ़र्श पर बैठे हैं। किसी बॉट पर कर्सर रखकर उसका काम देखें।',
-      'За столами сидять четверо: Jakob попереду ліворуч, колега позаду ліворуч, Glenn позаду праворуч, Julian попереду праворуч. Klex Bot Kristine сидить біля заднього лівого столу. Jonathan і Harry — на підлозі обабіч столів. Наведіть курсор на бота, щоб дізнатися, що він робить.',
-      'За столами сидят четверо: Jakob впереди слева, коллега сзади слева, Glenn сзади справа, Julian впереди справа. Klex Bot Kristine сидит у заднего левого стола. Jonathan и Harry — на полу по обе стороны столов. Наведите курсор на бота, чтобы узнать, чем он занимается.',
-      'يجلس أربعة أشخاص إلى المكاتب: Jakob في الأمام يسارًا، وزميل في الخلف يسارًا، وGlenn في الخلف يمينًا، وJulian في الأمام يمينًا. تجلس Kristine، وهي Klex Bot، بجانب المكتب الخلفي الأيسر. ويجلس Jonathan وHarry على الأرض على جانبي المكاتب. مرّر المؤشر فوق أي بوت لمعرفة عمله.',
+      '四个人坐在办公桌前：Jakob 在左前方，一位同事在左后方，Glenn 在右后方，Julian 在右前方。Klex Bot Kristine 坐在左后方桌旁。Jonathan 和 Harry 坐在桌子两侧的地板上。',
+      'デスクには4人。左手前に Jakob、左奥にチームメイト、右奥に Glenn、右手前に Julian が座っています。Klex Bot の Kristine は左奥のデスクの隣に、Jonathan と Harry はデスクの左右の床に座っています。',
+      '책상에는 네 사람이 앉아 있습니다. 왼쪽 앞에 Jakob, 왼쪽 뒤에 팀원, 오른쪽 뒤에 Glenn, 오른쪽 앞에 Julian이 있습니다. Klex Bot Kristine은 왼쪽 뒤 책상 옆에, Jonathan과 Harry는 책상 양쪽 바닥에 앉아 있습니다.',
+      'Vier Menschen sitzen an den Schreibtischen: Jakob vorne links, ein Teammitglied hinten links, Glenn hinten rechts und Julian vorne rechts. Klex Bot Kristine sitzt neben dem Schreibtisch hinten links. Jonathan und Harry sitzen links und rechts auf dem Boden.',
+      'Quatre personnes sont aux bureaux : Jakob devant à gauche, un collègue derrière à gauche, Glenn derrière à droite et Julian devant à droite. Kristine, un Klex Bot, est à côté du bureau du fond à gauche. Jonathan et Harry sont au sol de chaque côté.',
+      'Cuatro personas están en los escritorios: Jakob delante a la izquierda, un compañero detrás a la izquierda, Glenn detrás a la derecha y Julian delante a la derecha. Kristine, un Klex Bot, está junto al escritorio trasero izquierdo. Jonathan y Harry están en el suelo a ambos lados.',
+      'Quatro pessoas estão nas mesas: Jakob na frente à esquerda, um colega atrás à esquerda, Glenn atrás à direita e Julian na frente à direita. Kristine, um Klex Bot, está ao lado da mesa de trás à esquerda. Jonathan e Harry estão no chão dos dois lados.',
+      'चार लोग मेज़ों पर बैठे हैं: आगे बाईं ओर Jakob, पीछे बाईं ओर एक साथी, पीछे दाईं ओर Glenn और आगे दाईं ओर Julian। Klex Bot Kristine पीछे बाईं मेज़ के पास बैठी है। Jonathan और Harry मेज़ों के दोनों ओर फ़र्श पर बैठे हैं।',
+      'За столами сидять четверо: Jakob попереду ліворуч, колега позаду ліворуч, Glenn позаду праворуч, Julian попереду праворуч. Klex Bot Kristine сидить біля заднього лівого столу. Jonathan і Harry — на підлозі обабіч столів.',
+      'За столами сидят четверо: Jakob впереди слева, коллега сзади слева, Glenn сзади справа, Julian впереди справа. Klex Bot Kristine сидит у заднего левого стола. Jonathan и Harry — на полу по обе стороны столов.',
+      'يجلس أربعة أشخاص إلى المكاتب: Jakob في الأمام يسارًا، وزميل في الخلف يسارًا، وGlenn في الخلف يمينًا، وJulian في الأمام يمينًا. تجلس Kristine، وهي Klex Bot، بجانب المكتب الخلفي الأيسر. ويجلس Jonathan وHarry على الأرض على جانبي المكاتب.',
     ],
 
   'Review before shipping': [

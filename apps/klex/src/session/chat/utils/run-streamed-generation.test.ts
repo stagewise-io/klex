@@ -1,4 +1,5 @@
 import { APICallError } from '@ai-sdk/provider';
+import { INVALID_SPAN_CONTEXT, trace } from '@opentelemetry/api';
 import {
   EmptyResponseBodyError,
   InvalidToolInputError,
@@ -10,6 +11,7 @@ import {
 } from 'ai';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { assembleInferenceInstructions } from '@/session/interaction';
 import { classifyGenerationError } from '@/utils/llm';
 
 import type { ExtendedUIMessage } from '../message-types';
@@ -79,6 +81,62 @@ function setupSuccessResult(opts: {
 }
 
 // --- tests ---
+
+it.each([1, 128_000])(
+  'reports context budget before preflight for a %i token window',
+  async (contextSize) => {
+    vi.clearAllMocks();
+    const span = trace.wrapSpanContext(INVALID_SPAN_CONTEXT);
+    const event = vi.spyOn(span, 'addEvent');
+    const current = vi.spyOn(trace, 'getActiveSpan').mockReturnValue(span);
+    const basePrompt = 'Reply briefly.';
+    try {
+      setupSuccessResult({
+        messages: [
+          {
+            id: 'response',
+            role: 'assistant',
+            parts: [{ type: 'text', text: 'ok' }],
+          },
+        ],
+      });
+      const attempt = runStreamedGeneration({
+        model,
+        tools,
+        abortSignal,
+        logger,
+        modelContext,
+        contextSize,
+        basePrompt,
+        sessionId: 'test-session',
+        compacted: false,
+        onUpdate: vi.fn(),
+        modelMessages: [{ role: 'user', content: 'hello' }],
+      });
+      if (contextSize === 1) {
+        await expect(attempt).rejects.toThrow('Request not sent');
+        expect(streamText).not.toHaveBeenCalled();
+      } else {
+        await attempt;
+        expect(streamText).toHaveBeenCalledOnce();
+      }
+      expect(event).toHaveBeenCalledWith('step.context_budget', {
+        'context.estimatedSystemTokens': Math.ceil(
+          assembleInferenceInstructions(basePrompt, []).length / 4,
+        ),
+        'context.estimatedHistoryTokens': 2,
+        'context.estimatedMediaTokens': 0,
+        'context.toolPayloadChars': 0,
+        'context.otherHistoryChars': 5,
+        'context.toolCount': 0,
+        'context.windowTokens': contextSize,
+      });
+    } finally {
+      current.mockRestore();
+      event.mockRestore();
+    }
+  },
+);
 
 describe('runStreamedGeneration — success', () => {
   beforeEach(() => {

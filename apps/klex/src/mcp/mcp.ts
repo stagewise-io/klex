@@ -248,16 +248,19 @@ function diagnosticPreview(value: JsonValue): JsonValue;
 function diagnosticPreview(value: JsonValue): JsonValue {
   try {
     let remaining = PREVIEW_BYTES;
-    const json = JSON.stringify(value, (key, item: JsonValue) => {
-      const safe = isAlwaysForbiddenTelemetryAttribute(key)
-        ? '[redacted]'
-        : item;
-      // Stop before copying large strings or traversing a very wide tree.
-      remaining -=
-        key.length + 1 + (typeof safe === 'string' ? safe.length : 0);
-      if (remaining < 0) throw new RangeError();
-      return safe;
-    });
+    const json = JSON.stringify(
+      value,
+      function (this: unknown, key, item: JsonValue) {
+        const safe = isAlwaysForbiddenTelemetryAttribute(key)
+          ? '[redacted]'
+          : item;
+        // Keep this early bound conservative. JSON omits array index names.
+        if (!Array.isArray(this)) remaining -= key.length;
+        remaining -= 1 + (typeof safe === 'string' ? safe.length : 0);
+        if (remaining < 0) throw new RangeError();
+        return safe;
+      },
+    );
     if (Buffer.byteLength(json) <= PREVIEW_BYTES) return JSON.parse(json);
   } catch {
     // Diagnostic limits and serialization failures must never fail a tool call.

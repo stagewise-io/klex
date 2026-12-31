@@ -1099,6 +1099,32 @@ describe('compaction media adaptation', () => {
 });
 
 describe('selectCheckpointAnchor', () => {
+  it.each([true, false])(
+    'sizes only the suffix that can still fit (pin possible: %s)',
+    (canPin) => {
+      const serialized: string[] = [];
+      function track(role: 'user' | 'assistant', text: string) {
+        const message = makeTextMessage(role, text);
+        return {
+          ...message,
+          toJSON() {
+            serialized.push(text);
+            return message;
+          },
+        };
+      }
+      const window = [
+        track('assistant', 'older'),
+        track('user', 'request'),
+        track('assistant', 'reply'),
+      ];
+      expect(selectCheckpointAnchor(window, 1, canPin ? 1000 : 1)).toEqual({
+        anchorIndex: canPin ? 0 : 1,
+      });
+      expect(serialized).toEqual(canPin ? ['reply', 'request'] : ['reply']);
+    },
+  );
+
   it('retains the audio prompt and every tool step in a long active turn', () => {
     const prompt: ExtendedUIMessage = {
       id: 'voice',

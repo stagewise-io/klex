@@ -661,15 +661,11 @@ class RecallExtension implements Extension {
     private readonly source: () => MemoryRecallSource | undefined,
   ) {}
 
-  getSystemPromptPart(): string {
-    return 'Use recallFromMemory(question) for gaps in the available evidence. It returns a brief answer with supporting memories and skills delivered separately. Never invent missing memories.';
-  }
-
   getTools(): ToolSet {
     return {
       recallFromMemory: {
         description:
-          'Look up a specific question in memories, skills and retained activity history. Read only.',
+          'When context lacks a detail that matters, search memories, skills and past activity before guessing or asking someone to repeat themselves. Include relevant names and known IDs as hints. Returns a brief answer with supporting context supplied separately. Read only.',
         inputSchema: z
           .object({ question: z.string().trim().min(1).max(12000) })
           .strict(),

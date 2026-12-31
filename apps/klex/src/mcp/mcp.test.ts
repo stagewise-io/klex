@@ -2965,7 +2965,8 @@ it('bounds diagnostic payloads and masks credentials without changing execution'
     async () => server,
   );
   const reference = { namespace: 'test', name: 'echo' };
-  const input = { nested: { accessToken: 'secret', count: 3 } };
+  const items = Array<number>(2000).fill(0);
+  const input = { items, nested: { accessToken: 'secret', count: 3 } };
   const large = {
     content: [{ type: 'text' as const, text: '界'.repeat(4000) }],
   };
@@ -2978,7 +2979,7 @@ it('bounds diagnostic payloads and masks credentials without changing execution'
     expect(await mcp.invoke(reference, input, toolContext)).toEqual(large);
     expect(input.nested.accessToken).toBe('secret');
     expect(mcp.getToolCallHistory()[0]).toMatchObject({
-      input: { nested: { accessToken: '[redacted]', count: 3 } },
+      input: { items, nested: { accessToken: '[redacted]', count: 3 } },
       result: { truncated: true },
     });
     await expect(mcp.invoke(reference, large, toolContext)).rejects.toThrow(

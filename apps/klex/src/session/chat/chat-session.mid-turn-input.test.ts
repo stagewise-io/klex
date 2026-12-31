@@ -688,7 +688,7 @@ describe('ChatSession mid-turn input', () => {
         expect(prepared.context.instructions).not.toContain(
           'Please book the train to Lyon',
         );
-        expect(prepared.context.startupUserGreeting).toBeUndefined();
+        expect(prepared.context.startupUserGreeting).toBe('Hi');
         expect(createTurn.mock.calls.length).toBe(turnsBefore);
         expect(issues.report).toHaveBeenCalledWith(
           expect.objectContaining({
@@ -790,6 +790,7 @@ describe('ChatSession mid-turn input', () => {
         deadline: Date.now() + 200,
       });
       expect(generate).not.toHaveBeenCalled();
+      expect(prepared.context.startupUserGreeting).toBe('Hi');
       expect(prepared.context.instructions).not.toContain(
         'Please book the train to Lyon',
       );

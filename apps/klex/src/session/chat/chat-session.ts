@@ -1762,9 +1762,9 @@ class ChatSessionModule implements AgentSession {
               .map((line) => `¦ ${line}`)
               .join('\n'),
         ].join('\n\n'),
-        ...(parsed?.success && {
-          startupUserGreeting: parsed.data.startupUserGreeting,
-        }),
+        startupUserGreeting: parsed?.success
+          ? parsed.data.startupUserGreeting
+          : 'Hi',
         messages: appendExternalInteractionContext([], request),
         tools: [],
         model: request.model,

@@ -78,10 +78,9 @@ class SiteContent {
         );
       return text.replace(/([\\`*_[\]])/g, '\\$1');
     };
-    const render = (node) => {
-      if (node.nodeName === '#text') return renderText(node.value, node);
+    const ignored = (node) => {
       const tag = node.tagName;
-      if (
+      return (
         this.attribute(node, 'data-markdown') === 'exclude' ||
         (ignoredTags.has(tag) &&
           !(
@@ -91,8 +90,12 @@ class SiteContent {
           (this.attribute(node, 'aria-hidden') === 'true' ||
             (this.attribute(node, 'hidden') !== undefined &&
               this.attribute(node, 'data-slot') !== 'accordion-content')))
-      )
-        return '';
+      );
+    };
+    const render = (node) => {
+      if (node.nodeName === '#text') return renderText(node.value, node);
+      const tag = node.tagName;
+      if (ignored(node)) return '';
       if (tag === 'pre') {
         const code = this.text(node).trim();
         const fence = '`'.repeat(
@@ -144,7 +147,7 @@ class SiteContent {
       if (tag === 'ol' || tag === 'ul') {
         if (this.attribute(node, 'data-markdown-layout') === 'sections')
           return `\n\n${(node.childNodes ?? [])
-            .filter((child) => child.tagName === 'li')
+            .filter((child) => child.tagName === 'li' && !ignored(child))
             .map((child) =>
               (child.childNodes ?? []).map(render).join('').trim(),
             )
@@ -152,7 +155,7 @@ class SiteContent {
             .join('\n\n')}\n\n`;
         const start = Number(this.attribute(node, 'start') ?? 1);
         return `\n\n${(node.childNodes ?? [])
-          .filter((child) => child.tagName === 'li')
+          .filter((child) => child.tagName === 'li' && !ignored(child))
           .map((child, index) => {
             const content = (child.childNodes ?? [])
               .map(render)

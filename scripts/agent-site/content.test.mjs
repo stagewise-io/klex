@@ -30,6 +30,21 @@ it('preserves ordered lists and includes explicitly marked inactive narrative, n
   expect(result).not.toContain('01020304');
 });
 
+it('omits hidden list items while retaining explicitly included content', () => {
+  const result = markdown(
+    '<ul><li aria-hidden="true" inert>Duplicate quote</li><li>Unique quote</li><li hidden>Hidden item</li><li data-markdown="exclude">Excluded item</li><li aria-hidden="true" data-markdown="include">Included item</li></ul><ol start="3"><li hidden>Hidden step</li><li>Visible step</li></ol><ol data-markdown-layout="sections"><li aria-hidden="true"><h2>Hidden section</h2></li><li><h2>Visible section</h2></li></ol>',
+  );
+  expect(result).not.toContain('Duplicate quote');
+  expect(result).not.toContain('Hidden item');
+  expect(result).not.toContain('Excluded item');
+  expect(result).not.toContain('Hidden step');
+  expect(result).not.toContain('Hidden section');
+  expect(result).toContain('- Unique quote');
+  expect(result).toContain('- Included item');
+  expect(result).toContain('3. Visible step');
+  expect(result).toContain('## Visible section');
+});
+
 it('clarifies scoped bot names and step headings without changing unrelated names', () => {
   const result = markdown(
     '<p>Monica outside the workflow.</p><section data-markdown-bot-names="Monica,Jeff"><ol data-markdown-layout="sections"><li><h3 data-markdown-text="Step 1: Request — Monica starts">Visible title</h3><p>Monica asks Jeff. Jeff (Klex Bot) tests.</p></li><li><h3>Step 2</h3><p data-markdown="include" aria-hidden="true">Jeff reports.</p></li></ol></section>',

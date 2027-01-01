@@ -92,6 +92,13 @@ export const COMPACTION_RETRY_MAX_DELAY_MS = 30 * 60_000;
  */
 export const OVERFLOW_FALLBACK_AFTER_FAILURES = 2;
 
+/**
+ * Smallest output limit for asking again after a summary was cut off. Some
+ * providers report no token count, or leave thinking out of it, so twice the
+ * reported tokens alone could be below the limit that was just reached.
+ */
+const MIN_CUT_OFF_RETRY_OUTPUT_TOKENS = 4_096;
+
 /** The summary text of a checkpoint header, if it has one. */
 function checkpointSummary(
   header: ExtendedUIMessage | undefined,
@@ -801,7 +808,10 @@ class ContextCompactionExt implements Extension {
 
     const validate = (result: GenerateTextResult): GenerateTextResult => {
       if (!result.success) return result;
-      const reason = summaryRejectionReason(result.text);
+      const reason =
+        result.finishReason === 'length'
+          ? 'cut-off'
+          : summaryRejectionReason(result.text);
       if (!reason) return result;
       this.deps.logger.warn(
         { modelId: result.modelId, reason },
@@ -831,8 +841,10 @@ class ContextCompactionExt implements Extension {
                     .inputCapabilities,
               })
             : undefined;
-          const generate = (attachments?: ModelMessage[]) =>
-            this.deps.generateText({
+          const generate = async (
+            attachments?: ModelMessage[],
+          ): Promise<GenerateTextResult> => {
+            const request = {
               modelIds: [candidate],
               system: COMPACTION_SYSTEM_PROMPT,
               ...(attachments
@@ -843,7 +855,29 @@ class ContextCompactionExt implements Extension {
                     ],
                   }
                 : { prompt: transcript }),
+            };
+            const first = await this.deps.generateText(request);
+            if (!first.success || first.finishReason !== 'length') return first;
+            // No limit was sent, so the provider applied its own. Ask once
+            // more with a larger one.
+            const maxOutputTokens = Math.max(
+              (first.usage.outputTokens || 0) * 2,
+              MIN_CUT_OFF_RETRY_OUTPUT_TOKENS,
+            );
+            span.addEvent('compaction.retry_with_larger_output_limit', {
+              maxOutputTokens,
             });
+            const second = await this.deps.generateText({
+              ...request,
+              maxOutputTokens,
+            });
+            // When the larger limit itself fails, the candidate's answer is
+            // still the cut one: reporting the failure instead would read as
+            // a problem with the attachments.
+            return second.success || second.failureReason === 'aborted'
+              ? second
+              : first;
+          };
           let generated = await generate(messages);
           if (!generated.success && generated.requestRejected && messages) {
             // A rejected request with attachments is most often unreadable

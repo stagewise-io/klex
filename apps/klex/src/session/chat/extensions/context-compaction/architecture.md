@@ -72,6 +72,14 @@ Audio-only models can reject text-only helper input; recovery then requires a
 configured text-capable alternate. No alternate model is silently invented.
 Unavailable remote media also aborts rather than authorizing a media-free trim.
 
+A summary that ended with `finishReason: 'length'` was cut off by the output limit, so
+the items after the cut are missing. Compaction sends no limit of its own, but a provider
+may apply one, and thinking counts toward it. Every summary request (the first one, the
+retry without media and the retry with derived text) therefore asks the same model once
+more with twice the used tokens, at least 4,096. If that answer is cut off too, or the
+larger limit fails, the candidate is rejected as `cut-off` and the next one is tried.
+This detects a cut, not items a model left out of a summary that ended normally.
+
 The text guard is deliberately conservative and English-oriented, not a semantic
 summary-quality evaluator. Quoted/historical refusals within a summary remain
 valid facts; undetected or paraphrased non-answers remain a limitation. Rejection

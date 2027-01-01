@@ -5,16 +5,39 @@ import { buttonVariants } from '@stagewise/ui';
 import { html } from '@/i18n';
 
 import { officeMarkup } from './office';
+import { officeMembers } from './office-members';
+
+const escapeText = (value: string) =>
+  value.replace(
+    /[&<>"']/g,
+    (character) =>
+      ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[
+        character
+      ] ?? character,
+  );
+
+const fallbackProfiles = officeMembers
+  .filter((member) => member.kind === 'bot')
+  .map(
+    (member) =>
+      `<li><strong>${escapeText(member.name)}</strong> · ${escapeText(member.role)}<p>${escapeText(member.work)}</p></li>`,
+  )
+  .join('');
 
 export const trustMarkup = `
   <section class="new-trust" id="trust" aria-labelledby="trust-title">
     <div class="trust-content">
       <header class="trust-intro">
         <h2 id="trust-title">${html('How teams work with Klex Bots')}</h2>
-        <p>${html('Who better to show you how Klex Bots work in real organizations than the team behind them?')} <span data-markdown="exclude">${html('Hover over a Klex Bot to see what they do.')}</span></p>
+        <p>${html('Who better to show you how Klex Bots work in real organizations than the team behind them?')} <span class="trust-interaction-hint" data-markdown="exclude">${html('Hover over a Klex Bot to see what they do.')}</span></p>
       </header>
 
       ${officeMarkup}
+
+      <noscript>
+        <style>.trust-interaction-hint { display: none; }</style>
+        <ul class="trust-bot-fallback" role="list" data-markdown="exclude">${fallbackProfiles}</ul>
+      </noscript>
 
       <section class="trust-safety" aria-labelledby="trust-safety-title">
         <header class="trust-safety-intro">

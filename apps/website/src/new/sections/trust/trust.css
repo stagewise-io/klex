@@ -44,6 +44,28 @@
   text-wrap: pretty;
 }
 
+.trust-bot-fallback {
+  display: grid;
+  gap: 1rem;
+  max-width: 38rem;
+  margin: 3rem auto 0;
+  padding: 0;
+  list-style: none;
+}
+
+.trust-bot-fallback li {
+  min-width: 0;
+  padding: 1rem;
+  border: 1px solid var(--border);
+  border-radius: 0.75rem;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.trust-bot-fallback p {
+  margin: 0.5rem 0 0;
+}
+
 .trust-safety {
   margin-top: clamp(5rem, 10vw, 10rem);
   padding-top: clamp(3rem, 5vw, 5rem);

@@ -1901,6 +1901,284 @@ describe('ContextCompactionExt — summary acceptance', () => {
   );
 });
 
+describe('ContextCompactionExt — summaries cut off by the output limit', () => {
+  const entry = (modelId: string) => ({ providerId: 'test', modelId });
+  const CUT = '- T-456 Aiko, 6 March\n- T-459 Greta, 17';
+  const COMPLETE = '- T-456 Aiko, 6 March\n- T-459 Greta, 17 March';
+
+  function genCut(text = CUT, outputTokens: number | undefined = 2048) {
+    return {
+      ...genSuccess(text),
+      finishReason: 'length' as const,
+      usage: { inputTokens: 5000, outputTokens } as LanguageModelUsage,
+    };
+  }
+
+  function setup(
+    results: unknown[],
+    models: { compaction?: string[]; chat?: string[] } = {
+      compaction: ['first'],
+    },
+    window = conversation(),
+  ) {
+    const generateText = vi.fn();
+    for (const result of results) generateText.mockResolvedValueOnce(result);
+    generateText.mockResolvedValue(genFailure());
+    const deps = makeWindowDeps(window, { generateText });
+    vi.mocked(deps.config.getModelSelection).mockImplementation((purpose) =>
+      (
+        models[purpose as keyof typeof models] ??
+        (purpose === 'audioListening' ? ['helper'] : [])
+      ).map(entry),
+    );
+    const ext = createContextCompactionExt.create(deps);
+    const run = async () => {
+      await step(ext, FALLBACK_COMPACTION_THRESHOLD);
+      await vi.waitFor(() =>
+        expect(ext.introspect?.()).toMatchObject({ status: 'idle' }),
+      );
+    };
+    const requests = () => generateText.mock.calls.map(([args]) => args);
+    const asked = () =>
+      requests().map(({ modelIds, maxOutputTokens }) => [
+        modelIds[0].modelId,
+        maxOutputTokens,
+      ]);
+    const saved = () =>
+      deps.checkpoints.commit.mock.calls.map(([request]) => request.summary);
+    return { deps, window, run, requests, asked, saved };
+  }
+
+  it('asks the same model again with a larger limit and saves only the complete summary', async () => {
+    const t = setup([genCut(), genSuccess(COMPLETE)]);
+    await t.run();
+    expect(t.saved()).toEqual([COMPLETE]);
+    expect(t.asked()).toEqual([
+      ['first', undefined],
+      ['first', 4096],
+    ]);
+    const [first, second] = t.requests();
+    expect(second).toEqual({ ...first, maxOutputTokens: 4096 });
+  });
+
+  it('asks again when thinking used the whole limit and no text was written', async () => {
+    const t = setup([genCut(''), genSuccess(COMPLETE)]);
+    await t.run();
+    expect(t.saved()).toEqual([COMPLETE]);
+    expect(t.asked()).toEqual([
+      ['first', undefined],
+      ['first', 4096],
+    ]);
+  });
+
+  it.each([
+    ['twice the used tokens', 4096, 8192],
+    ['twice an odd count', 2501, 5002],
+    ['the minimum when thinking is not counted', 300, 4096],
+    ['the minimum when no tokens are reported', 0, 4096],
+    ['the minimum when the count is missing', undefined, 4096],
+    ['the minimum when the count is not a number', Number.NaN, 4096],
+  ])('uses %s as the larger limit', async (_name, used, limit) => {
+    const cut = genCut();
+    const t = setup([
+      { ...cut, usage: { ...cut.usage, outputTokens: used } },
+      genSuccess(COMPLETE),
+    ]);
+    await t.run();
+    expect(t.asked()).toEqual([
+      ['first', undefined],
+      ['first', limit],
+    ]);
+    expect(t.saved()).toEqual([COMPLETE]);
+  });
+
+  it('asks again only once, then lets the next model write the summary', async () => {
+    const t = setup([genCut(), genCut(CUT, 4096), genSuccess(COMPLETE)], {
+      compaction: ['first', 'second'],
+    });
+    await t.run();
+    expect(t.asked()).toEqual([
+      ['first', undefined],
+      ['first', 4096],
+      ['second', undefined],
+    ]);
+    expect(t.saved()).toEqual([COMPLETE]);
+    expect(t.deps.logger.warn).toHaveBeenCalledWith(
+      { modelId: 'test-model', reason: 'cut-off' },
+      'Compaction summary rejected',
+    );
+    expect(
+      JSON.stringify(vi.mocked(t.deps.logger.warn).mock.calls),
+    ).not.toContain('T-456');
+  });
+
+  it('gives every model its own second try, including the chat fallback', async () => {
+    const t = setup([genCut(), genCut(), genCut(), genSuccess(COMPLETE)], {
+      compaction: ['first'],
+      chat: ['chat'],
+    });
+    await t.run();
+    expect(t.asked()).toEqual([
+      ['first', undefined],
+      ['first', 4096],
+      ['chat', undefined],
+      ['chat', 4096],
+    ]);
+    expect(t.saved()).toEqual([COMPLETE]);
+  });
+
+  it('keeps the old window and tries later when every answer is cut off', async () => {
+    const t = setup([genCut(), genCut(), genCut(), genSuccess(COMPLETE)]);
+    const before = structuredClone(t.window);
+    await t.run();
+    expect(t.saved()).toEqual([]);
+    expect(t.window).toEqual(before);
+    await t.run();
+    expect(t.asked()).toHaveLength(2);
+    skipRetryBackoff();
+    await t.run();
+    expect(t.asked()).toHaveLength(4);
+    expect(t.saved()).toEqual([COMPLETE]);
+  });
+
+  it.each([
+    ['a refused limit', { ...genFailure(), requestRejected: true }],
+    ['a failed call', genFailure()],
+    ['a content filter', genFailure('content-filter')],
+    ['an empty answer', genSuccess(' ')],
+    ['an error answer', genSuccess('{"error":"no summary"}')],
+  ])(
+    'never saves the cut text when the second try ends with %s',
+    async (_name, second) => {
+      const t = setup([genCut(), second, genSuccess(COMPLETE)], {
+        compaction: ['first', 'second'],
+      });
+      await t.run();
+      expect(t.asked()).toEqual([
+        ['first', undefined],
+        ['first', 4096],
+        ['second', undefined],
+      ]);
+      expect(t.saved()).toEqual([COMPLETE]);
+    },
+  );
+
+  it('stops without trying other models when the second try is aborted', async () => {
+    const t = setup([genCut(), genFailure('aborted'), genSuccess(COMPLETE)], {
+      compaction: ['first', 'second'],
+      chat: ['chat'],
+    });
+    await t.run();
+    expect(t.asked()).toHaveLength(2);
+    expect(t.saved()).toEqual([]);
+  });
+
+  it.each(['stop', 'other', 'tool-calls'] as const)(
+    'saves a summary that ended with "%s" after one call without a limit',
+    async (finishReason) => {
+      const t = setup([{ ...genSuccess(COMPLETE), finishReason }]);
+      await t.run();
+      expect(t.saved()).toEqual([COMPLETE]);
+      expect(t.requests()).toHaveLength(1);
+      expect(t.requests()[0]).not.toHaveProperty('maxOutputTokens');
+    },
+  );
+
+  describe('with attachments', () => {
+    const attachment = (mediaType: string, data: string) =>
+      sliceOf(
+        {
+          id: 'attachment',
+          role: 'user',
+          parts: [
+            {
+              type: 'file',
+              mediaType,
+              url: `data:${mediaType};base64,${data}`,
+            },
+          ],
+        },
+        makeTextMessage('user', 'active input'),
+      );
+
+    function setupMedia(results: unknown[], kind: 'image' | 'audio') {
+      const t = setup(
+        results,
+        { compaction: ['first'] },
+        kind === 'image'
+          ? attachment('image/png', PNG)
+          : attachment('audio/wav', 'YXVkaW8='),
+      );
+      vi.mocked(t.deps.modelResolver.resolveModelInfo).mockReturnValue({
+        contextSize: 20_000,
+        inputCapabilities: { [kind]: {} },
+      } as never);
+      return t;
+    }
+
+    it('sends the attachments again with the larger limit', async () => {
+      const t = setupMedia([genCut(), genSuccess(COMPLETE)], 'image');
+      await t.run();
+      const [first, second] = t.requests();
+      expect(JSON.stringify(first.messages)).toContain(PNG);
+      expect(second).toEqual({ ...first, maxOutputTokens: 4096 });
+      expect(t.saved()).toEqual([COMPLETE]);
+    });
+
+    it('asks again when the retry without attachments is cut off', async () => {
+      const t = setupMedia(
+        [
+          { ...genFailure(), requestRejected: true },
+          genCut(),
+          genSuccess(COMPLETE),
+        ],
+        'image',
+      );
+      await t.run();
+      const [, second, third] = t.requests();
+      expect(t.requests()).toHaveLength(3);
+      expect(second.messages).toBeUndefined();
+      expect(third).toEqual({ ...second, maxOutputTokens: 4096 });
+      expect(t.saved()).toEqual([COMPLETE]);
+    });
+
+    it('asks again when the retry with derived text is cut off', async () => {
+      const t = setupMedia(
+        [
+          genSuccess('Sorry, I can’t help with this audio clip.'),
+          genSuccess('The recording lists open tasks.'),
+          genCut(),
+          genSuccess(COMPLETE),
+        ],
+        'audio',
+      );
+      await t.run();
+      expect(t.asked()).toEqual([
+        ['first', undefined],
+        ['helper', undefined],
+        ['first', undefined],
+        ['first', 4096],
+      ]);
+      const [, , third, fourth] = t.requests();
+      expect(JSON.stringify(third.messages)).toContain('# derived-content');
+      expect(fourth).toEqual({ ...third, maxOutputTokens: 4096 });
+      expect(t.saved()).toEqual([COMPLETE]);
+    });
+
+    it('does not blame the attachments when only the larger limit is refused', async () => {
+      const t = setupMedia(
+        [genCut(), { ...genFailure(), requestRejected: true }],
+        'image',
+      );
+      await t.run();
+      expect(t.requests().length).toBeGreaterThanOrEqual(2);
+      // The retry without attachments is the only one that sends a prompt.
+      expect(t.requests().every((request) => request.messages)).toBe(true);
+      expect(t.saved()).toEqual([]);
+    });
+  });
+});
+
 describe('ContextCompactionExt — checkpoint commit', () => {
   it('commits a checkpoint covering everything before the raw tail', async () => {
     const window = conversation();

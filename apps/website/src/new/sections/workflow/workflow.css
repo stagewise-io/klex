@@ -211,6 +211,18 @@
   text-wrap: pretty;
 }
 
+.new-workflow-guide {
+  display: inline-block;
+  max-width: calc(100% - 1rem);
+  margin-top: 0.5rem;
+  margin-inline: 0.5rem;
+  color: var(--foreground);
+  font-size: clamp(0.8125rem, 1.05vw, 1rem);
+  line-height: 1.55;
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+
 .new-workflow-scenes {
   position: relative;
   /* Shrinks long before the gap does, down to 16:10 windows. Past that point,

@@ -20,6 +20,19 @@ export type Translations = readonly [
   ar: string,
 ];
 export const messages = {
+  'Read the Software Engineer guide': [
+    '阅读 Software Engineer 指南',
+    'Software Engineer ガイドを読む',
+    'Software Engineer 가이드 읽기',
+    'Software Engineer Guide lesen',
+    'Lire le guide Software Engineer',
+    'Leer la guía de Software Engineer',
+    'Leia o guia Software Engineer',
+    'Software Engineer गाइड पढ़ें',
+    'Прочитати посібник Software Engineer',
+    'Прочитать руководство Software Engineer',
+    'اقرأ دليل Software Engineer',
+  ],
   'Klex - AI teammates for your business': [
     'Klex - 为企业打造的 AI 队友',
     'Klex - ビジネスのための AI チームメイト',

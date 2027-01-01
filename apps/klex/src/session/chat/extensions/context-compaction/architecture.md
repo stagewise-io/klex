@@ -78,6 +78,7 @@ may apply one, and thinking counts toward it. Every summary request (the first o
 retry without media and the retry with derived text) therefore asks the same model once
 more with twice the used tokens, at least 4,096. If that answer is cut off too, or the
 larger limit fails, the candidate is rejected as `cut-off` and the next one is tried.
+A cancelled second try is different: it stops compaction without trying another model.
 This detects a cut, not items a model left out of a summary that ended normally.
 
 The text guard is deliberately conservative and English-oriented, not a semantic

@@ -229,6 +229,32 @@ function fitSearchPage(
   return `${result}${BOUNDED_NOTICE}`;
 }
 
+/** Finds text without regard to case and returns where it is in the original. */
+function findText(
+  text: string,
+  query: string,
+): { start: number; end: number } | null {
+  const lowerText = text.toLowerCase();
+  const lowerQuery = query.toLowerCase();
+  const lowerStart = lowerText.indexOf(lowerQuery);
+  if (lowerStart < 0) return null;
+  const lowerEnd = lowerStart + lowerQuery.length;
+  if (lowerText.length === text.length)
+    return { start: lowerStart, end: lowerEnd };
+  // Some letters, such as "İ", are longer in lower case. Count them to get the
+  // positions in the original text.
+  let start = 0;
+  let end = 0;
+  let lowerLength = 0;
+  for (const letter of text) {
+    if (lowerLength >= lowerEnd) break;
+    lowerLength += letter.toLowerCase().length;
+    end += letter.length;
+    if (lowerLength <= lowerStart) start = end;
+  }
+  return { start, end };
+}
+
 /** Names the environments of matches for a note, without repeats. */
 function describeSources(matches: SearchMatch[]): string {
   const names = matches.flatMap(({ platforms }) =>
@@ -593,21 +619,20 @@ class RecallReader implements Extension {
             if (!page || page.truncated) unavailable++;
             if (page?.nextOffset != null)
               incomplete.push({ id: source.id, nextOffset: page.nextOffset });
-            const found =
-              page?.text.toLowerCase().indexOf(query.toLowerCase()) ?? -1;
+            const found = page && findText(page.text, query);
             // These cover the whole message, even if only a part of its text was
             // read, so a partly searched source cannot hide an environment.
             const platforms = page?.platforms ?? [];
             for (const platform of platforms) environments.add(platform);
-            if (found >= 0 && page)
+            if (page && found)
               (platforms.some(isNamed) ? named : others).push({
                 id: source.id,
-                before: page.text.slice(Math.max(0, found - 150), found),
-                hit: page.text.slice(found, found + query.length),
-                after: page.text.slice(
-                  found + query.length,
-                  found + query.length + 300,
+                before: page.text.slice(
+                  Math.max(0, found.start - 150),
+                  found.start,
                 ),
+                hit: page.text.slice(found.start, found.end),
+                after: page.text.slice(found.end, found.end + 300),
                 platforms,
                 offset: index - 1,
               });

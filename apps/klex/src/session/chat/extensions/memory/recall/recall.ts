@@ -34,7 +34,7 @@ import { createHistoryView } from '@/session/chat/utils/history-view';
 import { assembleInferenceInstructions } from '@/session/chat/utils/system-prompt';
 import { SessionInboxUrgency } from '@/session/inbox';
 import type { ChildSessionHandle } from '@/session/types';
-import { headText } from '@/shared-utilities/text';
+import { headText, tailText } from '@/shared-utilities/text';
 import type { SkillRegistry } from '@/skills';
 
 import {
@@ -166,14 +166,19 @@ const SEARCH_PAGE_MATCHES = 20;
 
 interface SearchMatch {
   id: string;
-  snippet: string;
+  /** The found text with the text around it. */
+  before: string;
+  hit: string;
+  after: string;
   platforms: string[];
   offset: number;
 }
 
 interface SearchPage {
-  /** How the filter was used and which matches the page leaves out. */
-  notes: string[];
+  /** How the filter was used. */
+  status: string[];
+  /** Which matches neither this page nor its continuation shows. */
+  leftOut: string[];
   matches: string[];
   /** Sources that were not searched completely. */
   partial: string[];
@@ -184,29 +189,44 @@ interface SearchPage {
 /**
  * Builds a search result from whole parts that fit the allowance. A longer
  * result would be cut at its end, which loses matches or the continuation.
+ *
+ * `render` returns a page with at most `limit` matches. `context` is the share
+ * of the text around each found text that it keeps.
  */
 function fitSearchPage(
-  render: (limit: number) => SearchPage,
+  render: (limit: number, context: number) => SearchPage,
   allowance: number,
 ): string {
-  const join = (parts: string[]) => parts.join('\n\n');
   for (let limit = SEARCH_PAGE_MATCHES; limit > 0; limit--) {
-    const { notes, matches, partial, continuation } = render(limit);
-    const result = join([...notes, ...matches, ...partial, ...continuation]);
+    const page = render(limit, 1);
+    const result = [
+      ...page.status,
+      ...page.leftOut,
+      ...page.matches,
+      ...page.partial,
+      ...page.continuation,
+    ].join('\n\n');
     if (result.length <= allowance) return result;
   }
-  // The budget is almost used up: not even one match fits with its notes, so a
-  // continuation would lead to a search that has no room either. Keep the match
-  // and then the notes that fit. The continuation comes after the notes because
-  // they tell which matches it does not reach.
-  const { notes, matches, partial, continuation } = render(1);
-  const parts = [...matches, ...notes, ...continuation, ...partial];
-  while (
-    parts.length > 1 &&
-    join(parts).length + BOUNDED_NOTICE.length > allowance
-  )
-    parts.pop();
-  return `${join(parts)}${BOUNDED_NOTICE}`;
+  // The budget is almost used up: not even one match fits with its notes. Show
+  // the match first, with less text around the found text if necessary. Then
+  // add each note that still fits.
+  const room = allowance - BOUNDED_NOTICE.length;
+  const { status, leftOut, matches, partial, continuation } =
+    [1, 0.5, 0.25]
+      .map((context) => render(1, context))
+      .find((page) => page.matches.join().length <= room) ?? render(1, 0);
+  let result = matches.join();
+  const add = (part: string) => {
+    if (result.length + 2 + part.length > room) return false;
+    result += `\n\n${part}`;
+    return true;
+  };
+  status.forEach(add);
+  // Without this note, the continuation would silently skip matches.
+  if (leftOut.every(add)) continuation.forEach(add);
+  partial.forEach(add);
+  return `${result}${BOUNDED_NOTICE}`;
 }
 
 /** Names the environments of matches for a note, without repeats. */
@@ -582,8 +602,10 @@ class RecallReader implements Extension {
             if (found >= 0 && page)
               (platforms.some(isNamed) ? named : others).push({
                 id: source.id,
-                snippet: page.text.slice(
-                  Math.max(0, found - 150),
+                before: page.text.slice(Math.max(0, found - 150), found),
+                hit: page.text.slice(found, found + query.length),
+                after: page.text.slice(
+                  found + query.length,
                   found + query.length + 300,
                 ),
                 platforms,
@@ -612,12 +634,12 @@ class RecallReader implements Extension {
           const found = [...environments]
             .map((platform) => JSON.stringify(platform))
             .join(', ');
-          const status = ignored
+          const filterNote = ignored
             ? `Ignored sourceEnv ${requested}: no searched message has it. Found: ${found}.`
             : unknown
               ? `No message from sourceEnv ${requested} in this part of the evidence; other parts may have one. Found: ${found}.`
               : `No match in sourceEnv ${requested} in scanned evidence.`;
-          const render = (limit: number): SearchPage => {
+          const render = (limit: number, context: number): SearchPage => {
             const shown = candidates.slice(0, limit);
             const last = shown.at(-1);
             const nextOffset =
@@ -631,26 +653,30 @@ class RecallReader implements Extension {
                     match.offset < nextOffset && !shown.includes(match),
                 )
               : [];
-            const notes = [
-              ...(unknown || (elsewhere && shown.length)
+            const status =
+              unknown || (elsewhere && shown.length)
                 ? [
-                    `${status}${!ignored && shown.length ? ` Matches labelled with another sourceEnv are NOT from ${requested}: say in the answer where they came from.` : ''}`,
+                    `${filterNote}${!ignored && shown.length ? ` Matches labelled with another sourceEnv are NOT from ${requested}: say in the answer where they came from.` : ''}`,
                   ]
-                : []),
-              ...(hidden.length
-                ? [
-                    `${hidden.length} more ${hidden.length === 1 ? 'match' : 'matches'} in other sources: ${describeSources(hidden)}. To see them, search without sourceEnv: ${JSON.stringify({ query, after, before, offset: hidden[0]?.offset })}`,
-                  ]
-                : []),
-            ];
+                : [];
+            const leftOut = hidden.length
+              ? [
+                  `${hidden.length} more ${hidden.length === 1 ? 'match' : 'matches'} in other sources: ${describeSources(hidden)}. To see them, search without sourceEnv: ${JSON.stringify({ query, after, before, offset: hidden[0]?.offset })}`,
+                ]
+              : [];
             const matches = shown.length
-              ? shown.map(
-                  (match) =>
-                    `source ${JSON.stringify(match.id)}${elsewhere && match.platforms.length ? ` (sourceEnv: ${describeSources([match])})` : ''}\n${match.snippet
-                      .split('\n')
-                      .map((line) => `¦${line}`)
-                      .join('\n')}`,
-                )
+              ? shown.map((match) => {
+                  const { id, before, hit, after, platforms } = match;
+                  const label =
+                    elsewhere && platforms.length
+                      ? ` (sourceEnv: ${describeSources([match])})`
+                      : '';
+                  const snippet = `${tailText(before, before.length * context)}${hit}${headText(after, after.length * context)}`;
+                  return `source ${JSON.stringify(id)}${label}\n${snippet
+                    .split('\n')
+                    .map((line) => `¦${line}`)
+                    .join('\n')}`;
+                })
               : ['No match in scanned evidence. This is not proof of absence.'];
             const partial = [
               ...(unavailable || incomplete.length
@@ -671,7 +697,7 @@ class RecallReader implements Extension {
                     `Search continuation (same query and filters): ${JSON.stringify({ query, after, before, sourceEnv, offset: nextOffset })}`,
                   ]
                 : [];
-            return { notes, matches, partial, continuation };
+            return { status, leftOut, matches, partial, continuation };
           };
           return fitSearchPage(render, allowance);
         },

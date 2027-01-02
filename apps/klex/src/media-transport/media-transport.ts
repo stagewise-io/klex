@@ -47,6 +47,8 @@ export interface RealtimeSourceConsumer<T, Metadata> {
 export interface AudioSourceMetadata {
   readonly participantId: string;
   readonly trackId: string;
+  /** The source is another Klex agent's voice. */
+  readonly klexAgent?: true;
 }
 
 export type AudioSource = RealtimeSource<AudioFrame, AudioSourceMetadata>;

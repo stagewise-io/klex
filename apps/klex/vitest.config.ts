@@ -16,6 +16,19 @@ export default defineConfig({
         return (await transform(text, { loader: 'text', format: 'esm' })).code;
       },
     },
+    {
+      // Use the same esbuild binary loader as the production bundle.
+      name: 'klex-opus-binary',
+      // Runs before Vite's asset plugin, which would turn audio into a URL.
+      enforce: 'pre',
+      async load(id) {
+        const path = id.split('?')[0]!;
+        if (!path.endsWith('.opus')) return null;
+        const data = await readFile(path);
+        return (await transform(data, { loader: 'binary', format: 'esm' }))
+          .code;
+      },
+    },
   ],
   resolve: {
     alias: {

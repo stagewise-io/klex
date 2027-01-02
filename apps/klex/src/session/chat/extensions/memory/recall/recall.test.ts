@@ -291,7 +291,11 @@ describe('temporary memory recall', () => {
       );
 
     /** Entries are newest first, the order in which a search reads them. */
-    async function search(entries: Entry[], input: Record<string, unknown>) {
+    async function search(
+      entries: Entry[],
+      input: Record<string, unknown>,
+      unreadable?: string,
+    ) {
       const h = setup();
       h.activities.manifest.mockResolvedValue(
         entries
@@ -304,11 +308,13 @@ describe('temporary memory recall', () => {
       );
       h.activities.readPage.mockImplementation(
         async (...args: unknown[]) =>
-          ({
-            ...entries.find(({ id }) => id === args[0]),
-            scannedBytes: 100,
-            truncated: false,
-          }) as never,
+          (args[0] === unreadable
+            ? null
+            : {
+                ...entries.find(({ id }) => id === args[0]),
+                scannedBytes: 100,
+                truncated: false,
+              }) as never,
       );
       await call(tools(h.extension), 'recallFromMemory', {
         question: 'Recall',
@@ -563,30 +569,67 @@ describe('temporary memory recall', () => {
       );
     });
 
-    it('keeps the notes and the named matches when a long result is cut', async () => {
+    it.each([
+      ['older messages are not searched yet', 101, {}],
+      ['newer messages were on an earlier page', 3, { offset: 1 }],
+      ['a time filter is set', 3, { after: '2026-01-01T00:00:00.000Z' }],
+      ['a message is unreadable', 3, {}, 'whatsapp-1'],
+    ])(
+      'does not call an environment ignored when %s',
+      async (_reason, count, input, unreadable?: string) => {
+        const entries = many(count, whatsapp, 'whatsapp', 'quota');
+        const result = await search(
+          entries,
+          { query: 'quota', sourceEnv: 'slack', ...input },
+          unreadable,
+        );
+        expect(shown(result).length).toBeGreaterThan(0);
+        expect(result).not.toContain('Ignored sourceEnv');
+        expect(result).toContain(
+          'No message from sourceEnv "slack" in this part of the evidence; other parts may have one. Found: "whatsapp".',
+        );
+        expect(result).toContain('NOT from "slack"');
+      },
+    );
+
+    it.each(['slack', 'default', 'whatsapp'])(
+      'pages through long matches without cutting a result (%s)',
+      async (sourceEnv) => {
+        const text = `${'x\n'.repeat(300)} quota ${'x\n'.repeat(300)}`;
+        const entries = [
+          slack('slack-1', 'lunch'),
+          ...many(50, whatsapp, `whatsapp-${'w'.repeat(100)}`, text),
+        ];
+        const pages: string[] = [];
+        let input: Record<string, unknown> | null = {
+          query: 'quota',
+          sourceEnv,
+        };
+        while (input && pages.length < 10) {
+          pages.push(await search(entries, input));
+          input = continuation(pages.at(-1) ?? '');
+        }
+        expect(pages.join()).not.toContain('[Result bounded');
+        expect(pages.flatMap(shown)).toEqual(ids(entries.slice(1)));
+      },
+    );
+
+    it('keeps the named matches and counts the replies that do not fit', async () => {
       const long = `${'x'.repeat(500)} quota ${'x'.repeat(500)}`;
-      const entries = [
-        ...many(40, reply, `reply-${'r'.repeat(300)}`, long),
-        ...many(5, whatsapp, 'whatsapp', long),
-        ...many(3, slack, 'slack', long),
-      ];
-      const named = await search(entries, {
-        query: 'quota',
-        sourceEnv: 'slack',
-      });
-      expect(named).toContain('[Result bounded');
-      expect(named).toContain('more matches in other sources');
-      expect(shown(named).slice(0, 3)).toEqual([
-        'slack-0',
-        'slack-1',
-        'slack-2',
-      ]);
-      const invented = await search(entries, {
-        query: 'quota',
-        sourceEnv: 'default',
-      });
-      expect(invented).toContain('[Result bounded');
-      expect(invented).toContain('Ignored sourceEnv "default"');
+      const result = await search(
+        [
+          ...many(40, reply, `reply-${'r'.repeat(300)}`, long),
+          ...many(3, slack, 'slack', long),
+        ],
+        { query: 'quota', sourceEnv: 'slack' },
+      );
+      const visible = shown(result);
+      expect(result).not.toContain('[Result bounded');
+      expect(visible.slice(0, 3)).toEqual(['slack-0', 'slack-1', 'slack-2']);
+      expect(visible.length).toBeGreaterThan(3);
+      expect(result).toContain(
+        `${43 - visible.length} more matches in other sources: messages without a source`,
+      );
     });
   });
 

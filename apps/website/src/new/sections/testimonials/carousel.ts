@@ -12,9 +12,9 @@ function resolveLength(track: HTMLElement, length: string) {
 }
 
 /** The distance between two copies' first items, so the gaps count too. */
-function copyWidth(track: HTMLElement, itemsPerCopy: number) {
-  const next = track.children[itemsPerCopy] as HTMLElement | undefined;
-  const first = track.children[0] as HTMLElement | undefined;
+function copyWidth(list: HTMLElement, itemsPerCopy: number) {
+  const next = list.children[itemsPerCopy] as HTMLElement | undefined;
+  const first = list.children[0] as HTMLElement | undefined;
   return next && first ? next.offsetLeft - first.offsetLeft : 0;
 }
 
@@ -24,31 +24,36 @@ function copyWidth(track: HTMLElement, itemsPerCopy: number) {
  */
 export function copiesNeeded(
   track: HTMLElement,
+  list: HTMLElement,
   itemsPerCopy: number,
   runway = 3,
 ) {
-  const width = copyWidth(track, itemsPerCopy);
+  const width = copyWidth(list, itemsPerCopy);
   if (!width) return 0;
   // The visible track and the early-wrap margin at the far end take up two
-  // more track widths on each side.
+  // more track widths on each side, and the drift one more copy.
   const side = Math.max(
     2,
-    Math.ceil((track.clientWidth * (runway + 2)) / width),
+    Math.ceil((track.clientWidth * (runway + 2)) / width) + 1,
   );
   return side * 2 + 1;
 }
 
 /**
- * Endless horizontal scroller over identical copies of `itemsPerCopy` items,
- * starting with the middle copy's first item `start` from the left edge.
- * Drifts slowly unless reduced motion is on, pauses on hover and keyboard
- * focus, drags with the mouse, and leaves touch, wheel and keys to native
- * scrolling. Once scrolling settles, the position wraps by whole copies back
- * into the middle one, so the seam is never visible. The copy count may
- * change while it runs.
+ * Endless horizontal scroller `track` over identical copies of
+ * `itemsPerCopy` items in `list`, starting with the middle copy's first item
+ * `start` from the left edge. Drifts slowly unless reduced motion is on,
+ * pauses on hover and keyboard focus, drags with the mouse, and leaves touch,
+ * wheel and keys to native scrolling. Once scrolling settles, the position
+ * wraps by whole copies back into the middle one, so the seam is never
+ * visible. The copy count may change while it runs.
+ *
+ * The drift translates the list by one copy at a time on the compositor, so
+ * it costs no main-thread frames, layout or repaints.
  */
 export function loopCarousel(
   track: HTMLElement,
+  list: HTMLElement,
   itemsPerCopy: number,
   start = '0px',
 ) {
@@ -56,21 +61,40 @@ export function loopCarousel(
   const { signal } = events;
   const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
 
+  let width = 0;
   let position = 0;
   const scrollTo = (value: number) => {
-    const width = copyWidth(track, itemsPerCopy);
     if (width) {
-      const copies = track.children.length / itemsPerCopy;
+      const copies = list.children.length / itemsPerCopy;
       const center = width * Math.floor(copies / 2);
       const offset = (value - center + width / 2) % width;
       value = center + ((offset + width) % width) - width / 2;
     }
-    position = value;
     track.scrollLeft = value;
+    position = value;
   };
+
+  const drift = list.animate(null, { iterations: Number.POSITIVE_INFINITY });
+  drift.pause();
+  const measure = () => {
+    const next = copyWidth(list, itemsPerCopy);
+    if (!next || next === width) return;
+    const progress = width
+      ? ((drift.currentTime as number | null) ?? 0) / (width / speed) / 1000
+      : 0;
+    width = next;
+    const duration = (width / speed) * 1000;
+    (drift.effect as KeyframeEffect).setKeyframes([
+      { transform: 'translateX(0)' },
+      { transform: `translateX(${-width}px)` },
+    ]);
+    // Whole-pixel steps keep the text crisp and repaint 24 times a second.
+    drift.effect?.updateTiming({ duration, easing: `steps(${width})` });
+    drift.currentTime = (progress % 1) * duration;
+  };
+  measure();
   scrollTo(
-    copyWidth(track, itemsPerCopy) *
-      Math.floor(track.children.length / itemsPerCopy / 2) -
+    width * Math.floor(list.children.length / itemsPerCopy / 2) -
       resolveLength(track, start),
   );
 
@@ -80,33 +104,49 @@ export function loopCarousel(
   let touching = false;
   let coasting = false;
   let visible = false;
+  const update = () => {
+    const paused =
+      hovered ||
+      focused ||
+      dragging ||
+      touching ||
+      coasting ||
+      !visible ||
+      reducedMotion.matches ||
+      !width;
+    if (paused) drift.pause();
+    else drift.play();
+  };
+  reducedMotion.addEventListener('change', update, { signal });
 
-  // Writing scrollLeft cancels a native scroll's momentum, so drift and
-  // wrapping wait until touch, wheel or key scrolling has come to rest.
-  // scrollend is the signal; the timeout covers browsers without it.
+  // Writing scrollLeft cancels a native scroll's momentum, so wrapping waits
+  // until touch, wheel or key scrolling has come to rest. scrollend is the
+  // signal; the timeout covers browsers without it.
   let settle = 0;
   const settleNow = () => {
     window.clearTimeout(settle);
     coasting = false;
     if (!touching) scrollTo(track.scrollLeft);
+    update();
   };
   const settleLater = () => {
     coasting = true;
+    update();
     window.clearTimeout(settle);
     settle = window.setTimeout(settleNow, 150);
   };
 
-  // Browsers round scrollLeft, so the drift accumulates in `position` and
-  // only adopts scrollLeft when someone else (touch, wheel, keys) moved it.
   track.addEventListener(
     'scroll',
     () => {
+      // Our own wraps and drags aren't someone else's scroll to wait for.
       if (Math.abs(track.scrollLeft - position) <= 1) return;
       position = track.scrollLeft;
       // The copies leave several track widths to coast into; only a scroll
-      // that still reaches the last one wraps early, momentum or not.
+      // that still reaches the last one wraps early, momentum or not. The
+      // drift shows up to one more copy past the right edge.
       const edge = track.clientWidth;
-      if (position < edge || position > track.scrollWidth - edge * 2)
+      if (position < edge || position > track.scrollWidth - edge * 2 - width)
         scrollTo(position);
       settleLater();
     },
@@ -116,42 +156,33 @@ export function loopCarousel(
     signal,
   });
 
-  let frame = 0;
-  let last = 0;
-  const tick = (now: number) => {
-    const paused =
-      hovered ||
-      focused ||
-      dragging ||
-      touching ||
-      coasting ||
-      !visible ||
-      reducedMotion.matches;
-    if (!paused && last) scrollTo(position + ((now - last) / 1000) * speed);
-    last = now;
-    frame = requestAnimationFrame(tick);
-  };
-  frame = requestAnimationFrame(tick);
-
   const observer = new IntersectionObserver(([entry]) => {
     visible = entry.isIntersecting;
+    update();
   });
   observer.observe(track);
 
   // Keep the carousel the same width when the copies' content resizes, e.g.
   // after the logos load.
-  const resize = new ResizeObserver(() => scrollTo(position));
-  resize.observe(track);
+  const resize = new ResizeObserver(() => {
+    measure();
+    scrollTo(track.scrollLeft);
+    update();
+  });
+  resize.observe(list);
   // Added copies move the middle one; follow it unless a scroll is coasting.
   const added = new MutationObserver(() => {
-    if (!coasting && !touching && !dragging) scrollTo(position);
+    measure();
+    if (!coasting && !touching && !dragging) scrollTo(track.scrollLeft);
+    update();
   });
-  added.observe(track, { childList: true });
+  added.observe(list, { childList: true });
 
   track.addEventListener(
     'pointerenter',
     (event) => {
       if (event.pointerType === 'mouse') hovered = true;
+      update();
     },
     { signal },
   );
@@ -159,20 +190,35 @@ export function loopCarousel(
     'pointerleave',
     (event) => {
       if (event.pointerType === 'mouse') hovered = false;
+      update();
     },
     { signal },
   );
   // Mouse clicks also focus the track; only keyboard focus should hold it.
   track.addEventListener(
     'focusin',
-    () => (focused = track.matches(':focus-visible')),
+    () => {
+      focused = track.matches(':focus-visible');
+      update();
+    },
     { signal },
   );
-  track.addEventListener('focusout', () => (focused = false), { signal });
-  track.addEventListener('touchstart', () => (touching = true), {
-    signal,
-    passive: true,
-  });
+  track.addEventListener(
+    'focusout',
+    () => {
+      focused = false;
+      update();
+    },
+    { signal },
+  );
+  track.addEventListener(
+    'touchstart',
+    () => {
+      touching = true;
+      update();
+    },
+    { signal, passive: true },
+  );
   const endTouch = () => {
     touching = false;
     settleLater();
@@ -190,7 +236,8 @@ export function loopCarousel(
       dragging = true;
       moved = false;
       startX = event.clientX;
-      startScroll = position;
+      startScroll = track.scrollLeft;
+      update();
     },
     { signal },
   );
@@ -206,13 +253,15 @@ export function loopCarousel(
         track.dataset.dragging = '';
       }
       scrollTo(startScroll - distance);
-      startScroll = position + distance;
+      startScroll = track.scrollLeft + distance;
     },
     { signal },
   );
   const endDrag = () => {
+    if (!dragging) return;
     dragging = false;
     delete track.dataset.dragging;
+    update();
   };
   window.addEventListener('pointerup', endDrag, { signal });
   window.addEventListener('pointercancel', endDrag, { signal });
@@ -236,7 +285,7 @@ export function loopCarousel(
     observer.disconnect();
     resize.disconnect();
     added.disconnect();
-    cancelAnimationFrame(frame);
+    drift.cancel();
     window.clearTimeout(settle);
   };
 }

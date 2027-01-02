@@ -27,3 +27,6 @@ minimumReleaseAgeExclude:
   - '@stagewise/ui'
   - blume@1.6.6
   - quickjs-wasi@3.6.3
+
+patchedDependencies:
+  '@klex/mascot@0.14.0': patches/@klex__mascot@0.14.0.patch

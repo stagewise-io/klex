@@ -134,7 +134,7 @@ export function WorkWindow({
         transition={popTransition}
       >
         <WindowLabel title={app.name} icon={app.icon} />
-        <div className="new-work-viewport">
+        <div className="new-work-viewport" data-app={app.icon}>
           <div className="new-work-scene">{children}</div>
         </div>
       </motion.div>

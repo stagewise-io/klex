@@ -32,6 +32,7 @@ import { createRoot } from 'react-dom/client';
 import { t } from '@/i18n';
 
 import { heroLooks } from '../../bot-looks';
+import { useSpotlight } from '../../mascot-spotlight';
 import { botProfileApps, ProfileApps } from '../../profile-card';
 import GradualBlur from './react-bits/GradualBlur';
 import type { WorkState } from './work';
@@ -104,6 +105,7 @@ function HeroBot({
   floorLift,
   selected,
   profileOpen,
+  featured,
   dimmed,
   placed,
   started,
@@ -126,6 +128,8 @@ function HeroBot({
   floorLift: number;
   selected: boolean;
   profileOpen: boolean;
+  /** The bot whose work the hero shows, or whose profile is open. */
+  featured: boolean;
   dimmed: boolean;
   /** The visitor sent this bot somewhere else on the grid. */
   placed: boolean;
@@ -140,6 +144,7 @@ function HeroBot({
 }) {
   const klex = useRef<KlexHandle>(null);
   const [layer, animate] = useAnimate<HTMLLIElement>();
+  const spotlit = useSpotlight(layer, featured);
   const arrived = useRef(false);
   // Where the bot is on its way to its spot in the team.
   const progress = useRef<'waiting' | 'walking' | 'home'>('waiting');
@@ -326,7 +331,10 @@ function HeroBot({
       gsap.ticker.remove(place);
     };
   }, [profileOpen]);
-  const tagBounds = tag.current?.parentElement?.getBoundingClientRect();
+  // Measuring flushes layout, so only the open card's render pays for it.
+  const tagBounds = profileOpen
+    ? tag.current?.parentElement?.getBoundingClientRect()
+    : undefined;
 
   return (
     <li
@@ -347,6 +355,7 @@ function HeroBot({
         size={size}
         width="100%"
         activity={activity}
+        hold={!spotlit}
         initialPosition={initialPosition}
         // App demos can start at the destination while the body settles.
         onMoveArrival={() => {
@@ -770,6 +779,7 @@ function HeroTeam({ entrance }: { entrance: Promise<void> }) {
               floorLift={floorLift}
               selected={selectedId === bot.id}
               profileOpen={focusedId === bot.id}
+              featured={focusedIds.includes(bot.id)}
               dimmed={focusedIds.length > 0 && !focusedIds.includes(bot.id)}
               placed={placed.includes(bot.id)}
               started={started}

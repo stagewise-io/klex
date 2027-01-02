@@ -54,22 +54,22 @@
   pointer-events: none;
 }
 
-.new-work-viewport:has(.new-work-code) {
+.new-work-viewport[data-app="vscode"] {
   --work-app-background: #151922;
   --work-app-border: #2b3240;
 }
 
-.new-work-viewport:has(.new-gh-page, .new-work-pr) {
+.new-work-viewport[data-app="github"] {
   --work-app-background: #0d1117;
   --work-app-border: #3d444d;
 }
 
-.new-work-viewport:has(.new-work-linear) {
+.new-work-viewport[data-app="linear"] {
   --work-app-background: lch(9.232 0.85 272);
   --work-app-border: lch(22.193 1.93 272);
 }
 
-.new-work-viewport:has(.new-gmail) {
+.new-work-viewport[data-app="gmail"] {
   --work-app-background: #f6f8fc;
   --work-app-border: #dde3ea;
 }

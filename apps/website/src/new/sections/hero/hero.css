@@ -217,6 +217,14 @@
   pointer-events: none;
 }
 
+/* Updated every frame a bot moves in depth. Inherited, it would restyle the
+   whole character and make every layout read in the frame pay for it. */
+@property --bot-depth {
+  syntax: "<integer>";
+  inherits: false;
+  initial-value: 0;
+}
+
 .new-bot {
   position: absolute;
   z-index: calc(2 + clamp(0, var(--bot-depth), var(--hero-depth)));

@@ -480,7 +480,7 @@ class RecallReader implements Extension {
             id: string;
             snippet: string;
             platforms: string[];
-            nextOffset: number;
+            offset: number;
           };
           // The caller guesses sourceEnv, so it only narrows a search in which
           // it matches something. Until then, every match is kept.
@@ -522,6 +522,8 @@ class RecallReader implements Extension {
               incomplete.push({ id: source.id, nextOffset: page.nextOffset });
             const found =
               page?.text.toLowerCase().indexOf(query.toLowerCase()) ?? -1;
+            // These cover the whole message, even if only a part of its text was
+            // read, so a partly searched source cannot hide an environment.
             const platforms = page?.platforms ?? [];
             for (const platform of platforms) environments.add(platform);
             if (found >= 0 && page)
@@ -532,7 +534,7 @@ class RecallReader implements Extension {
                   found + query.length + 300,
                 ),
                 platforms,
-                nextOffset: index,
+                offset: index - 1,
               });
           }
           // Replies carry no environment, so a narrowed search keeps them. They
@@ -573,15 +575,23 @@ class RecallReader implements Extension {
               ? `No message from sourceEnv ${requested} in this part of the evidence; other parts may have one. Found: ${found}.`
               : `No match in sourceEnv ${requested} in scanned evidence.`;
           const render = (limit: number) => {
-            const shown = candidates.slice(0, limit);
-            const hidden = named.length
-              ? others.filter((match) => !shown.includes(match))
-              : [];
+            const shown = candidates.slice(0, Math.max(1, limit));
+            const last = shown.at(-1);
+            // At limit 0 the caller cuts even a single match, so repeat it.
             const nextOffset =
-              shown.length < (named.length || others.length)
-                ? (shown.at(-1)?.nextOffset ?? index)
-                : index;
-            return [
+              last && !limit
+                ? last.offset
+                : last && shown.length < (named.length || others.length)
+                  ? last.offset + 1
+                  : index;
+            // The next page reports the matches after nextOffset.
+            const hidden = named.length
+              ? others.filter(
+                  (match) =>
+                    match.offset < nextOffset && !shown.includes(match),
+                )
+              : [];
+            const notes = [
               ...(unknown || (elsewhere && shown.length)
                 ? [
                     `${status}${!ignored && shown.length ? ` Matches labelled with another sourceEnv are NOT from ${requested}: say in the answer where they came from.` : ''}`,
@@ -589,21 +599,20 @@ class RecallReader implements Extension {
                 : []),
               ...(hidden.length
                 ? [
-                    `${hidden.length} more ${hidden.length === 1 ? 'match' : 'matches'} in other sources: ${origins(hidden)}. Search again without sourceEnv to see them.`,
+                    `${hidden.length} more ${hidden.length === 1 ? 'match' : 'matches'} in other sources: ${origins(hidden)}. To see them, search without sourceEnv: ${JSON.stringify({ query, after, before, offset: hidden[0]?.offset })}`,
                   ]
                 : []),
-              ...shown.map(
-                (match) =>
-                  `source ${JSON.stringify(match.id)}${elsewhere && match.platforms.length ? ` (sourceEnv: ${origins([match])})` : ''}\n${match.snippet
-                    .split('\n')
-                    .map((line) => `¦${line}`)
-                    .join('\n')}`,
-              ),
-              ...(!shown.length
-                ? [
-                    'No match in scanned evidence. This is not proof of absence.',
-                  ]
-                : []),
+            ];
+            const matches = shown.length
+              ? shown.map(
+                  (match) =>
+                    `source ${JSON.stringify(match.id)}${elsewhere && match.platforms.length ? ` (sourceEnv: ${origins([match])})` : ''}\n${match.snippet
+                      .split('\n')
+                      .map((line) => `¦${line}`)
+                      .join('\n')}`,
+                )
+              : ['No match in scanned evidence. This is not proof of absence.'];
+            const partial = [
               ...(unavailable || incomplete.length
                 ? [
                     'Some evidence was unavailable or only partly searched. Search inspects at most the first 60000 rendered characters per source.',
@@ -615,22 +624,25 @@ class RecallReader implements Extension {
                   (item) =>
                     `Source continuation: readHistory ${JSON.stringify({ id: item.id, offset: item.nextOffset })}`,
                 ),
-              ...(nextOffset < sources.length
+            ];
+            const continuation =
+              nextOffset < sources.length
                 ? [
                     `Search continuation (same query and filters): ${JSON.stringify({ query, after, before, sourceEnv, offset: nextOffset })}`,
                   ]
-                : []),
-            ].join('\n\n');
+                : [];
+            // The caller cuts at the end, so a match that is too long goes last.
+            return (
+              limit
+                ? [...notes, ...matches, ...partial, ...continuation]
+                : [...continuation, ...notes, ...partial, ...matches]
+            ).join('\n\n');
           };
           // The caller cuts a longer result at its end, which would lose matches
           // and the continuation. Show fewer matches and continue after them.
           let limit = 20;
           let result = render(limit);
-          while (
-            sourceEnv !== undefined &&
-            result.length > allowance &&
-            limit > 1
-          )
+          while (result.length > allowance && limit > 0)
             result = render(--limit);
           return result;
         },

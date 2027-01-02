@@ -20,6 +20,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { ModuleLogger } from '@stagewise/logger';
 
+import {
+  DESCRIPTION_CASES,
+  descriptionCaseFile,
+} from './skill-description.fixture';
 import { createSkillDocumentStore } from './skill-files';
 
 vi.mock('node:fs/promises', async (importOriginal) => {
@@ -189,7 +193,7 @@ describe('skill store', () => {
       'garbage',
     );
     expect(logger.warn).toHaveBeenCalledWith(
-      { skill: 'corrupt' },
+      { skill: 'corrupt', reason: 'missing front matter' },
       'Skipping malformed skill',
     );
   });
@@ -229,5 +233,179 @@ describe('skill store', () => {
       /root is not a plain directory/,
     );
     expect(await readdir(outside)).toEqual([]);
+  });
+});
+
+async function writeSkillFolder(
+  dir: string,
+  name: string,
+  content: string,
+): Promise<void> {
+  await mkdir(join(dir, name), { recursive: true });
+  await writeFile(join(dir, name, 'SKILL.md'), content);
+}
+
+const descriptionCases = DESCRIPTION_CASES.map((c) => [c.id, c] as const);
+
+describe('skill store with YAML descriptions', () => {
+  it.each(descriptionCases)(
+    'loads %s with the full description',
+    async (_, c) => {
+      const dir = await root();
+      await writeSkillFolder(dir, c.id, descriptionCaseFile(c));
+
+      const store = createSkillDocumentStore(dir, logger);
+      await store.start();
+
+      expect(store.get(c.id)?.description).toBe(c.description);
+    },
+  );
+
+  it.each(descriptionCases)(
+    'keeps the description of %s when only the body is edited',
+    async (_, c) => {
+      const dir = await root();
+      await writeSkillFolder(dir, c.id, descriptionCaseFile(c));
+      const first = createSkillDocumentStore(dir, logger);
+      await first.start();
+      const loaded = first.get(c.id);
+      if (!loaded) throw new Error(`${c.id} did not load`);
+
+      await first.write({ ...loaded, body: '# PDF tools\n\nNew body.' });
+
+      const second = createSkillDocumentStore(dir, logger);
+      await second.start();
+      expect(second.get(c.id)?.description).toBe(c.description);
+    },
+  );
+
+  it('says why a skill was skipped', async () => {
+    const dir = await root();
+    await writeSkillFolder(
+      dir,
+      'too-long',
+      `---\nname: too-long\ndescription: ${'x'.repeat(301)}\n---\n\nBody\n`,
+    );
+    await writeSkillFolder(
+      dir,
+      'wrong-folder',
+      '---\nname: other-name\ndescription: d\n---\n\nBody\n',
+    );
+    await writeSkillFolder(
+      dir,
+      'spaced',
+      '---\nname: " spaced "\ndescription: d\n---\n\nBody\n',
+    );
+
+    const store = createSkillDocumentStore(dir, logger);
+    await store.start();
+
+    expect(store.list()).toEqual([]);
+    expect(logger.warn).toHaveBeenCalledWith(
+      { skill: 'too-long', reason: 'description too long' },
+      'Skipping malformed skill',
+    );
+    expect(logger.warn).toHaveBeenCalledWith(
+      {
+        skill: 'wrong-folder',
+        reason: 'name "other-name" does not match folder "wrong-folder"',
+      },
+      'Skipping malformed skill',
+    );
+    expect(logger.warn).toHaveBeenCalledWith(
+      {
+        skill: 'spaced',
+        reason: 'name " spaced " does not match folder "spaced"',
+      },
+      'Skipping malformed skill',
+    );
+  });
+
+  it('saves and reloads the same descriptions it accepts', async () => {
+    const dir = await root();
+    const first = createSkillDocumentStore(dir, logger);
+    await first.start();
+    const quoted = {
+      name: 'quotes',
+      description: '> # blockquote helper',
+      body: 'Body',
+    };
+    await first.write(quoted);
+
+    const second = createSkillDocumentStore(dir, logger);
+    await second.start();
+    expect(second.get('quotes')).toEqual(quoted);
+  });
+
+  it('loads a multi-line description over the limit, warns, and lets it be shortened', async () => {
+    const dir = await root();
+    const words = 'Extract text and tables. '.repeat(14).trim();
+    const folded = `---\nname: long\ndescription: >\n  ${words}\n---\n\nBody\n`;
+    await writeSkillFolder(dir, 'long', folded);
+    await writeSkillFolder(
+      dir,
+      'long-empty-body',
+      folded.replace('name: long', 'name: long-empty-body').replace('Body', ''),
+    );
+    await writeSkillFolder(
+      dir,
+      'long-wrong-folder',
+      folded.replace('name: long', 'name: other-name'),
+    );
+    const first = createSkillDocumentStore(dir, logger);
+    await first.start();
+
+    expect(words.length).toBeGreaterThan(300);
+    expect(first.list().map((skill) => skill.name)).toEqual(['long']);
+    expect(first.get('long')?.description).toBe(words);
+    expect(logger.warn).toHaveBeenCalledWith(
+      { skill: 'long', length: words.length },
+      'Skill description is over 300 characters; shorten it',
+    );
+    expect(logger.warn).toHaveBeenCalledWith(
+      { skill: 'long-empty-body', reason: 'empty body' },
+      'Skipping malformed skill',
+    );
+    expect(logger.warn).toHaveBeenCalledWith(
+      {
+        skill: 'long-wrong-folder',
+        reason: 'name "other-name" does not match folder "long-wrong-folder"',
+      },
+      'Skipping malformed skill',
+    );
+
+    await first.write({
+      name: 'long',
+      description: 'Short text',
+      body: 'Body',
+    });
+    const second = createSkillDocumentStore(dir, logger);
+    await second.start();
+    expect(second.get('long')?.description).toBe('Short text');
+  });
+
+  it('loads a description damaged to ">", warns, and lets it be repaired', async () => {
+    const dir = await root();
+    await writeSkillFolder(
+      dir,
+      'damaged',
+      '---\nname: "damaged"\ndescription: ">"\n---\n\nBody\n',
+    );
+    const first = createSkillDocumentStore(dir, logger);
+    await first.start();
+    expect(first.get('damaged')?.description).toBe('>');
+    expect(logger.warn).toHaveBeenCalledWith(
+      { skill: 'damaged', description: '>' },
+      'Skill description is only a YAML block symbol; rewrite it',
+    );
+
+    await first.write({
+      name: 'damaged',
+      description: 'Fixed text',
+      body: 'Body',
+    });
+    const second = createSkillDocumentStore(dir, logger);
+    await second.start();
+    expect(second.get('damaged')?.description).toBe('Fixed text');
   });
 });

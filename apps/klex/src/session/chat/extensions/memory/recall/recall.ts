@@ -453,7 +453,7 @@ class RecallReader implements Extension {
       },
       searchHistory: {
         description:
-          'Search recent-first canonical history for a specific missing fact. Optional timestamp and exact source-environment hints are not authorization boundaries. Older evidence may have expired.',
+          'Search recent-first canonical history for a specific missing fact. Optional timestamp and source-environment hints are not authorization boundaries. Omit sourceEnv unless the question names a source. Older evidence may have expired.',
         inputSchema: z
           .object({
             query: z.string().trim().min(1).max(200),
@@ -475,7 +475,20 @@ class RecallReader implements Extension {
               );
             })
             .reverse();
-          const matches: { id: string; snippet: string }[] = [];
+          type Match = {
+            id: string;
+            snippet: string;
+            platforms: string[];
+            nextOffset: number;
+          };
+          // The caller guesses sourceEnv, so it only narrows a search in which
+          // it matches something. Until then, every match is kept.
+          const named: Match[] = [];
+          const others: Match[] = [];
+          const environments = new Set<string>();
+          const environment = sourceEnv?.trim().toLowerCase();
+          const isNamed = (platform: string) =>
+            platform.trim().toLowerCase() === environment;
           let index = offset;
           let scannedBytes = 0;
           let unavailable = 0;
@@ -484,7 +497,7 @@ class RecallReader implements Extension {
             index < sources.length &&
             index < offset + 100 &&
             scannedBytes < 2000000 &&
-            matches.length < 20
+            (sourceEnv === undefined ? others : named).length < 20
           ) {
             this.signal.throwIfAborted();
             if (Date.now() - this.startedAt >= RECALL_LIMITS.softMs) break;
@@ -508,28 +521,72 @@ class RecallReader implements Extension {
               incomplete.push({ id: source.id, nextOffset: page.nextOffset });
             const found =
               page?.text.toLowerCase().indexOf(query.toLowerCase()) ?? -1;
-            if (
-              found >= 0 &&
-              page &&
-              (!sourceEnv || page.platforms?.includes(sourceEnv))
-            )
-              matches.push({
+            const platforms = page?.platforms ?? [];
+            for (const platform of platforms) environments.add(platform);
+            if (found >= 0 && page)
+              (platforms.some(isNamed) ? named : others).push({
                 id: source.id,
                 snippet: page.text.slice(
                   Math.max(0, found - 150),
                   found + query.length + 300,
                 ),
+                platforms,
+                nextOffset: index,
               });
           }
+          // Replies carry no environment, so a narrowed search keeps them. They
+          // come last and never displace a named match.
+          const candidates = named.length
+            ? [...named, ...others.filter((match) => !match.platforms.length)]
+            : others;
+          const shown = candidates.slice(0, 20);
+          const hidden = named.length
+            ? others.filter((match) => !shown.includes(match))
+            : [];
+          const nextOffset =
+            !named.length && others.length > shown.length
+              ? (shown.at(-1)?.nextOffset ?? index)
+              : index;
+          const origins = (matches: Match[]) =>
+            [
+              ...new Set(
+                matches.flatMap(({ platforms }) =>
+                  platforms.length
+                    ? platforms.map((platform) => JSON.stringify(platform))
+                    : ['messages without a source'],
+                ),
+              ),
+            ].join(', ');
+          const requested = JSON.stringify(sourceEnv);
+          const elsewhere = sourceEnv !== undefined && !named.length;
+          const unknown =
+            elsewhere &&
+            environments.size > 0 &&
+            ![...environments].some(isNamed);
           return [
-            ...matches.map(
+            ...(unknown
+              ? [
+                  `Ignored sourceEnv ${requested}: no searched message has it. Found: ${[...environments].map((platform) => JSON.stringify(platform)).join(', ')}.`,
+                ]
+              : []),
+            ...(elsewhere && !unknown && shown.length
+              ? [
+                  `No match in sourceEnv ${requested} in scanned evidence. Matches labelled with another sourceEnv are NOT from ${requested}: say in the answer where they came from.`,
+                ]
+              : []),
+            ...(hidden.length
+              ? [
+                  `${hidden.length} more ${hidden.length === 1 ? 'match' : 'matches'} in other sources: ${origins(hidden)}. Search again without sourceEnv to see them.`,
+                ]
+              : []),
+            ...shown.map(
               (match) =>
-                `source ${JSON.stringify(match.id)}\n${match.snippet
+                `source ${JSON.stringify(match.id)}${elsewhere && match.platforms.length ? ` (sourceEnv: ${origins([match])})` : ''}\n${match.snippet
                   .split('\n')
                   .map((line) => `¦${line}`)
                   .join('\n')}`,
             ),
-            ...(!matches.length
+            ...(!shown.length
               ? ['No match in scanned evidence. This is not proof of absence.']
               : []),
             ...(unavailable || incomplete.length
@@ -543,9 +600,9 @@ class RecallReader implements Extension {
                 (item) =>
                   `Source continuation: readHistory ${JSON.stringify({ id: item.id, offset: item.nextOffset })}`,
               ),
-            ...(index < sources.length
+            ...(nextOffset < sources.length
               ? [
-                  `Search continuation (same query and filters): ${JSON.stringify({ query, after, before, sourceEnv, offset: index })}`,
+                  `Search continuation (same query and filters): ${JSON.stringify({ query, after, before, sourceEnv, offset: nextOffset })}`,
                 ]
               : []),
           ].join('\n\n');

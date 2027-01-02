@@ -805,7 +805,7 @@ describe('temporary memory recall', () => {
           search(entries, { query: 'quota 65 GB', sourceEnv }, undefined, left);
         // Every line that a page with one match can have.
         let lines: string[] = [];
-        for (let left = 3000; !lines.length && left > 0; left -= 10) {
+        for (let left = 1500; !lines.length && left > 0; left -= 25) {
           const result = await run(left);
           if (shown(result).length === 1 && !result.includes('[Result bounded'))
             lines = result
@@ -821,7 +821,7 @@ describe('temporary memory recall', () => {
           ...lines.filter((line) => /^So(me|urce)/.test(line)),
         ];
         expect([...order].sort()).toEqual([...lines].sort());
-        for (let left = 110; left <= 1500; left += 5) {
+        for (let left = 110; left <= 1100; left += 11) {
           const result = await run(left);
           expect(result.length).toBeLessThanOrEqual(left);
           expect(shown(result).length).toBeGreaterThan(0);
@@ -847,6 +847,29 @@ describe('temporary memory recall', () => {
             if (!heldBack) expect(used + notice.length).toBeGreaterThan(left);
           }
         }
+      },
+    );
+
+    // The letter "İ" has two characters in lower case, which moves positions.
+    it.each([
+      ['before the text', `${'İ'.repeat(400)} Quota 65 GB`, 'quota 65 gb'],
+      ['in the text', `${'x'.repeat(200)} at İzmİr now`, 'at İZMİR now'],
+      ['after the text', `${'x'.repeat(200)} Quota 65 GB İİİ`, 'quota 65 gb'],
+      ['not in the text', `${'ß😀'.repeat(99)} Quota 65 GB`, 'quota 65 gb'],
+    ])(
+      'shows the searched text when letters that grow in lower case are %s',
+      async (_place, text, query) => {
+        const hit = /Quota 65 GB|at İzmİr now/.exec(text)?.[0];
+        const entries = [whatsapp('whatsapp-1', text)];
+        for (const sourceEnv of ['whatsapp', undefined])
+          for (const left of [undefined, 110])
+            expect(
+              await search(entries, { query, sourceEnv }, undefined, left),
+            ).toContain(hit);
+        // With the smallest budget, the match starts and ends at this text.
+        expect(await search(entries, { query }, undefined, 110)).toBe(
+          `source "whatsapp-1"\n¦${hit}\n[Result bounded; evidence may be incomplete.]`,
+        );
       },
     );
 

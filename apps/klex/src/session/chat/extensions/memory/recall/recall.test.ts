@@ -295,6 +295,7 @@ describe('temporary memory recall', () => {
       entries: Entry[],
       input: Record<string, unknown>,
       unreadable?: string,
+      charactersLeft: number = RECALL_LIMITS.characters,
     ) {
       const h = setup();
       h.activities.manifest.mockResolvedValue(
@@ -320,6 +321,17 @@ describe('temporary memory recall', () => {
         question: 'Recall',
       });
       const set = tools(h.reader());
+      h.skills.snapshot.mockResolvedValue([
+        { id: 'deploy', references: ['flags'] },
+      ] as never);
+      for (let spare = RECALL_LIMITS.characters - charactersLeft; spare > 0; ) {
+        h.skills.readReference.mockReturnValue(
+          'x'.repeat(Math.max(1, Math.min(12000, spare) - 100)) as never,
+        );
+        spare -= String(
+          await call(set, 'readSkill', { skill: 'deploy', reference: 'flags' }),
+        ).length;
+      }
       const { inputSchema } = set.searchHistory as unknown as {
         inputSchema: { parse: (value: unknown) => unknown };
       };
@@ -331,6 +343,22 @@ describe('temporary memory recall', () => {
       const line = /^Search continuation [^{]*(\{.*\})$/m.exec(result)?.[1];
       return line ? (JSON.parse(line) as Record<string, unknown>) : null;
     };
+    const withoutEnvironment = (result: string) => {
+      const line = /search without sourceEnv: (\{.*\})$/m.exec(result)?.[1];
+      return line ? (JSON.parse(line) as Record<string, unknown>) : null;
+    };
+    async function searchAllPages(
+      entries: Entry[],
+      input: Record<string, unknown>,
+    ) {
+      const pages: string[] = [];
+      let next: Record<string, unknown> | null = input;
+      while (next && pages.length < 20) {
+        pages.push(await search(entries, next));
+        next = continuation(pages.at(-1) ?? '');
+      }
+      return pages;
+    }
     const ids = (entries: Entry[]) => entries.map(({ id }) => id);
 
     it('finds a match in another environment when the named one has none', async () => {
@@ -592,7 +620,7 @@ describe('temporary memory recall', () => {
       },
     );
 
-    it.each(['slack', 'default', 'whatsapp'])(
+    it.each(['slack', 'default', 'whatsapp', undefined])(
       'pages through long matches without cutting a result (%s)',
       async (sourceEnv) => {
         const text = `${'x\n'.repeat(300)} quota ${'x\n'.repeat(300)}`;
@@ -630,6 +658,131 @@ describe('temporary memory recall', () => {
       expect(result).toContain(
         `${43 - visible.length} more matches in other sources: messages without a source`,
       );
+    });
+
+    it.each([
+      ['short', 'quota'],
+      ['long', `${'x\n'.repeat(300)} quota ${'x\n'.repeat(300)}`],
+    ])(
+      'says where to continue for replies that a full page leaves out (%s)',
+      async (_length, text) => {
+        const entries = [
+          ...many(3, whatsapp, 'whatsapp', 'lunch'),
+          ...many(3, reply, 'reply-new', text),
+          ...many(30, slack, 'slack', text),
+          ...many(2, reply, 'reply-old', text),
+        ];
+        const pages = await searchAllPages(entries, {
+          query: 'quota',
+          before: '2026-12-01T00:00:00.000Z',
+          sourceEnv: 'slack',
+        });
+        expect(pages.flatMap(shown)).toEqual(
+          ids(entries).filter((id) => /^slack|^reply-old/.test(id)),
+        );
+        expect(pages[0]).toContain('3 more matches in other sources');
+        expect(pages.slice(1).join()).not.toContain('in other sources');
+        const rest = withoutEnvironment(pages[0] ?? '');
+        expect(rest).toEqual({
+          query: 'quota',
+          before: '2026-12-01T00:00:00.000Z',
+          offset: 3,
+        });
+        const unfiltered = await searchAllPages(entries, rest ?? {});
+        expect(unfiltered.join()).not.toContain('[Result bounded');
+        expect(unfiltered.flatMap(shown)).toEqual(ids(entries.slice(3)));
+      },
+    );
+
+    it('counts each match that is left out on one page only', async () => {
+      const text = `${'x\n'.repeat(300)} quota ${'x\n'.repeat(300)}`;
+      const entries = Array.from({ length: 30 }, (_, index) => [
+        slack(`slack-${index}`, text),
+        whatsapp(`whatsapp-${index}`, text),
+      ]).flat();
+      const pages = await searchAllPages(entries, {
+        query: 'quota',
+        sourceEnv: 'slack',
+      });
+      const counts = pages.map((page) =>
+        Number(/^(\d+) more match/m.exec(page)?.[1]),
+      );
+      expect(shown(pages[0] ?? '').length).toBeLessThan(20);
+      expect(pages.flatMap(shown)).toHaveLength(30);
+      expect(counts.reduce((sum, count) => sum + count, 0)).toBe(30);
+    });
+
+    it.each(['slack', 'whatsapp', undefined])(
+      'keeps the continuation when not even one match fits (%s)',
+      async (sourceEnv) => {
+        const result = await search(
+          [
+            ...many(3, slack, 'slack', 'lunch'),
+            ...many(2, whatsapp, 'whatsapp', `quota ${'x\n'.repeat(300)}`),
+          ],
+          { query: 'quota', sourceEnv },
+          undefined,
+          400,
+        );
+        expect(result.length).toBeLessThanOrEqual(400);
+        expect(result).toContain('[Result bounded');
+        // The cut match was not read completely, so the next page repeats it.
+        expect(continuation(result)).toMatchObject({ offset: 3 });
+      },
+    );
+
+    it('knows the environment of a message that is only partly searched', async () => {
+      const fixture = await createActivityFixture();
+      try {
+        const context = (sourceEnv: string) => ({
+          type: 'data-context',
+          data: { sourceEnv, envType: 'chat', metadata: {}, content: [] },
+        });
+        await fixture.sync([
+          {
+            id: 'long',
+            role: 'user',
+            parts: [
+              ...Array.from({ length: 200 }, (_, index) => ({
+                type: 'text',
+                text: `quota ${index} ${'note '.repeat(80)}`,
+              })),
+              context('mail'),
+            ],
+          },
+          {
+            id: 'short',
+            role: 'user',
+            parts: [{ type: 'text', text: 'lunch' }, context('slack')],
+          },
+        ] as never);
+        const h = setup();
+        h.activities.manifest.mockImplementation((() =>
+          fixture.activities.manifest()) as never);
+        h.activities.readPage.mockImplementation(((
+          ...args: Parameters<typeof fixture.activities.readPage>
+        ) => fixture.activities.readPage(...args)) as never);
+        await call(tools(h.extension), 'recallFromMemory', {
+          question: 'Recall',
+        });
+        const find = async (sourceEnv: string) =>
+          String(
+            await call(tools(h.reader()), 'searchHistory', {
+              query: 'quota',
+              offset: 0,
+              sourceEnv,
+            }),
+          );
+        const mail = await find('mail');
+        expect(mail).toContain('Source continuation: readHistory');
+        expect(shown(mail)).toHaveLength(1);
+        expect(mail).not.toContain('sourceEnv "mail"');
+        expect(await find('teams')).toContain(
+          'Ignored sourceEnv "teams": no searched message has it. Found: "slack", "mail".',
+        );
+      } finally {
+        await fixture.close();
+      }
     });
   });
 

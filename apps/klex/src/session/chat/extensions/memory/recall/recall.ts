@@ -464,6 +464,7 @@ class RecallReader implements Extension {
           })
           .strict(),
         execute: async ({ query, offset, after, before, sourceEnv }) => {
+          const allowance = this.currentAllowance;
           const afterTime = after ? Date.parse(after) : -Infinity;
           const beforeTime = before ? Date.parse(before) : Infinity;
           const sources = this.evidence(await activities.manifest())
@@ -539,14 +540,6 @@ class RecallReader implements Extension {
           const candidates = named.length
             ? [...named, ...others.filter((match) => !match.platforms.length)]
             : others;
-          const shown = candidates.slice(0, 20);
-          const hidden = named.length
-            ? others.filter((match) => !shown.includes(match))
-            : [];
-          const nextOffset =
-            !named.length && others.length > shown.length
-              ? (shown.at(-1)?.nextOffset ?? index)
-              : index;
           const origins = (matches: Match[]) =>
             [
               ...new Set(
@@ -563,49 +556,83 @@ class RecallReader implements Extension {
             elsewhere &&
             environments.size > 0 &&
             ![...environments].some(isNamed);
-          return [
-            ...(unknown
-              ? [
-                  `Ignored sourceEnv ${requested}: no searched message has it. Found: ${[...environments].map((platform) => JSON.stringify(platform)).join(', ')}.`,
-                ]
-              : []),
-            ...(elsewhere && !unknown && shown.length
-              ? [
-                  `No match in sourceEnv ${requested} in scanned evidence. Matches labelled with another sourceEnv are NOT from ${requested}: say in the answer where they came from.`,
-                ]
-              : []),
-            ...(hidden.length
-              ? [
-                  `${hidden.length} more ${hidden.length === 1 ? 'match' : 'matches'} in other sources: ${origins(hidden)}. Search again without sourceEnv to see them.`,
-                ]
-              : []),
-            ...shown.map(
-              (match) =>
-                `source ${JSON.stringify(match.id)}${elsewhere && match.platforms.length ? ` (sourceEnv: ${origins([match])})` : ''}\n${match.snippet
-                  .split('\n')
-                  .map((line) => `¦${line}`)
-                  .join('\n')}`,
-            ),
-            ...(!shown.length
-              ? ['No match in scanned evidence. This is not proof of absence.']
-              : []),
-            ...(unavailable || incomplete.length
-              ? [
-                  'Some evidence was unavailable or only partly searched. Search inspects at most the first 60000 rendered characters per source.',
-                ]
-              : []),
-            ...incomplete
-              .slice(0, 5)
-              .map(
-                (item) =>
-                  `Source continuation: readHistory ${JSON.stringify({ id: item.id, offset: item.nextOffset })}`,
+          // Only a search of all evidence can tell that no message has a name.
+          const ignored =
+            unknown &&
+            offset === 0 &&
+            index >= sources.length &&
+            !after &&
+            !before &&
+            !unavailable;
+          const found = [...environments]
+            .map((platform) => JSON.stringify(platform))
+            .join(', ');
+          const status = ignored
+            ? `Ignored sourceEnv ${requested}: no searched message has it. Found: ${found}.`
+            : unknown
+              ? `No message from sourceEnv ${requested} in this part of the evidence; other parts may have one. Found: ${found}.`
+              : `No match in sourceEnv ${requested} in scanned evidence.`;
+          const render = (limit: number) => {
+            const shown = candidates.slice(0, limit);
+            const hidden = named.length
+              ? others.filter((match) => !shown.includes(match))
+              : [];
+            const nextOffset =
+              shown.length < (named.length || others.length)
+                ? (shown.at(-1)?.nextOffset ?? index)
+                : index;
+            return [
+              ...(unknown || (elsewhere && shown.length)
+                ? [
+                    `${status}${!ignored && shown.length ? ` Matches labelled with another sourceEnv are NOT from ${requested}: say in the answer where they came from.` : ''}`,
+                  ]
+                : []),
+              ...(hidden.length
+                ? [
+                    `${hidden.length} more ${hidden.length === 1 ? 'match' : 'matches'} in other sources: ${origins(hidden)}. Search again without sourceEnv to see them.`,
+                  ]
+                : []),
+              ...shown.map(
+                (match) =>
+                  `source ${JSON.stringify(match.id)}${elsewhere && match.platforms.length ? ` (sourceEnv: ${origins([match])})` : ''}\n${match.snippet
+                    .split('\n')
+                    .map((line) => `¦${line}`)
+                    .join('\n')}`,
               ),
-            ...(nextOffset < sources.length
-              ? [
-                  `Search continuation (same query and filters): ${JSON.stringify({ query, after, before, sourceEnv, offset: nextOffset })}`,
-                ]
-              : []),
-          ].join('\n\n');
+              ...(!shown.length
+                ? [
+                    'No match in scanned evidence. This is not proof of absence.',
+                  ]
+                : []),
+              ...(unavailable || incomplete.length
+                ? [
+                    'Some evidence was unavailable or only partly searched. Search inspects at most the first 60000 rendered characters per source.',
+                  ]
+                : []),
+              ...incomplete
+                .slice(0, 5)
+                .map(
+                  (item) =>
+                    `Source continuation: readHistory ${JSON.stringify({ id: item.id, offset: item.nextOffset })}`,
+                ),
+              ...(nextOffset < sources.length
+                ? [
+                    `Search continuation (same query and filters): ${JSON.stringify({ query, after, before, sourceEnv, offset: nextOffset })}`,
+                  ]
+                : []),
+            ].join('\n\n');
+          };
+          // The caller cuts a longer result at its end, which would lose matches
+          // and the continuation. Show fewer matches and continue after them.
+          let limit = 20;
+          let result = render(limit);
+          while (
+            sourceEnv !== undefined &&
+            result.length > allowance &&
+            limit > 1
+          )
+            result = render(--limit);
+          return result;
         },
       },
       readHistory: {

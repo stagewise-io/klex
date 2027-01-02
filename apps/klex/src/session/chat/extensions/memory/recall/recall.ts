@@ -161,6 +161,64 @@ export const RECALL_LIMITS = {
   finalSteps: 2,
 } as const;
 
+const BOUNDED_NOTICE = '\n[Result bounded; evidence may be incomplete.]';
+const SEARCH_PAGE_MATCHES = 20;
+
+interface SearchMatch {
+  id: string;
+  snippet: string;
+  platforms: string[];
+  offset: number;
+}
+
+interface SearchPage {
+  /** How the filter was used and which matches the page leaves out. */
+  notes: string[];
+  matches: string[];
+  /** Sources that were not searched completely. */
+  partial: string[];
+  /** Where the next page starts. */
+  continuation: string[];
+}
+
+/**
+ * Builds a search result from whole parts that fit the allowance. A longer
+ * result would be cut at its end, which loses matches or the continuation.
+ */
+function fitSearchPage(
+  render: (limit: number) => SearchPage,
+  allowance: number,
+): string {
+  const join = (parts: string[]) => parts.join('\n\n');
+  for (let limit = SEARCH_PAGE_MATCHES; limit > 0; limit--) {
+    const { notes, matches, partial, continuation } = render(limit);
+    const result = join([...notes, ...matches, ...partial, ...continuation]);
+    if (result.length <= allowance) return result;
+  }
+  // The budget is almost used up: not even one match fits with its notes, so a
+  // continuation would lead to a search that has no room either. Keep the match
+  // and then the notes that fit. The continuation comes after the notes because
+  // they tell which matches it does not reach.
+  const { notes, matches, partial, continuation } = render(1);
+  const parts = [...matches, ...notes, ...continuation, ...partial];
+  while (
+    parts.length > 1 &&
+    join(parts).length + BOUNDED_NOTICE.length > allowance
+  )
+    parts.pop();
+  return `${join(parts)}${BOUNDED_NOTICE}`;
+}
+
+/** Names the environments of matches for a note, without repeats. */
+function describeSources(matches: SearchMatch[]): string {
+  const names = matches.flatMap(({ platforms }) =>
+    platforms.length
+      ? platforms.map((platform) => JSON.stringify(platform))
+      : ['messages without a source'],
+  );
+  return [...new Set(names)].join(', ');
+}
+
 class RecallReader implements Extension {
   private answered = false;
   private steps = 0;
@@ -476,16 +534,10 @@ class RecallReader implements Extension {
               );
             })
             .reverse();
-          type Match = {
-            id: string;
-            snippet: string;
-            platforms: string[];
-            offset: number;
-          };
           // The caller guesses sourceEnv, so it only narrows a search in which
           // it matches something. Until then, every match is kept.
-          const named: Match[] = [];
-          const others: Match[] = [];
+          const named: SearchMatch[] = [];
+          const others: SearchMatch[] = [];
           const environments = new Set<string>();
           const environment = sourceEnv?.trim().toLowerCase();
           const isNamed = (platform: string) =>
@@ -498,7 +550,8 @@ class RecallReader implements Extension {
             index < sources.length &&
             index < offset + 100 &&
             scannedBytes < 2000000 &&
-            (sourceEnv === undefined ? others : named).length < 20
+            (sourceEnv === undefined ? others : named).length <
+              SEARCH_PAGE_MATCHES
           ) {
             this.signal.throwIfAborted();
             if (Date.now() - this.startedAt >= RECALL_LIMITS.softMs) break;
@@ -542,16 +595,6 @@ class RecallReader implements Extension {
           const candidates = named.length
             ? [...named, ...others.filter((match) => !match.platforms.length)]
             : others;
-          const origins = (matches: Match[]) =>
-            [
-              ...new Set(
-                matches.flatMap(({ platforms }) =>
-                  platforms.length
-                    ? platforms.map((platform) => JSON.stringify(platform))
-                    : ['messages without a source'],
-                ),
-              ),
-            ].join(', ');
           const requested = JSON.stringify(sourceEnv);
           const elsewhere = sourceEnv !== undefined && !named.length;
           const unknown =
@@ -574,16 +617,13 @@ class RecallReader implements Extension {
             : unknown
               ? `No message from sourceEnv ${requested} in this part of the evidence; other parts may have one. Found: ${found}.`
               : `No match in sourceEnv ${requested} in scanned evidence.`;
-          const render = (limit: number) => {
-            const shown = candidates.slice(0, Math.max(1, limit));
+          const render = (limit: number): SearchPage => {
+            const shown = candidates.slice(0, limit);
             const last = shown.at(-1);
-            // At limit 0 the caller cuts even a single match, so repeat it.
             const nextOffset =
-              last && !limit
-                ? last.offset
-                : last && shown.length < (named.length || others.length)
-                  ? last.offset + 1
-                  : index;
+              last && shown.length < (named.length || others.length)
+                ? last.offset + 1
+                : index;
             // The next page reports the matches after nextOffset.
             const hidden = named.length
               ? others.filter(
@@ -599,14 +639,14 @@ class RecallReader implements Extension {
                 : []),
               ...(hidden.length
                 ? [
-                    `${hidden.length} more ${hidden.length === 1 ? 'match' : 'matches'} in other sources: ${origins(hidden)}. To see them, search without sourceEnv: ${JSON.stringify({ query, after, before, offset: hidden[0]?.offset })}`,
+                    `${hidden.length} more ${hidden.length === 1 ? 'match' : 'matches'} in other sources: ${describeSources(hidden)}. To see them, search without sourceEnv: ${JSON.stringify({ query, after, before, offset: hidden[0]?.offset })}`,
                   ]
                 : []),
             ];
             const matches = shown.length
               ? shown.map(
                   (match) =>
-                    `source ${JSON.stringify(match.id)}${elsewhere && match.platforms.length ? ` (sourceEnv: ${origins([match])})` : ''}\n${match.snippet
+                    `source ${JSON.stringify(match.id)}${elsewhere && match.platforms.length ? ` (sourceEnv: ${describeSources([match])})` : ''}\n${match.snippet
                       .split('\n')
                       .map((line) => `¦${line}`)
                       .join('\n')}`,
@@ -631,20 +671,9 @@ class RecallReader implements Extension {
                     `Search continuation (same query and filters): ${JSON.stringify({ query, after, before, sourceEnv, offset: nextOffset })}`,
                   ]
                 : [];
-            // The caller cuts at the end, so a match that is too long goes last.
-            return (
-              limit
-                ? [...notes, ...matches, ...partial, ...continuation]
-                : [...continuation, ...notes, ...partial, ...matches]
-            ).join('\n\n');
+            return { notes, matches, partial, continuation };
           };
-          // The caller cuts a longer result at its end, which would lose matches
-          // and the continuation. Show fewer matches and continue after them.
-          let limit = 20;
-          let result = render(limit);
-          while (result.length > allowance && limit > 0)
-            result = render(--limit);
-          return result;
+          return fitSearchPage(render, allowance);
         },
       },
       readHistory: {
@@ -724,11 +753,10 @@ class RecallReader implements Extension {
                   lineWidth: 0,
                   aliasDuplicateObjects: false,
                 });
-          const notice = '\n[Result bounded; evidence may be incomplete.]';
           const bounded =
             text.length > allowance
               ? headText(
-                  `${headText(text, allowance - notice.length)}${notice}`,
+                  `${headText(text, allowance - BOUNDED_NOTICE.length)}${BOUNDED_NOTICE}`,
                   allowance,
                 )
               : text;

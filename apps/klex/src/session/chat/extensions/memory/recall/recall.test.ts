@@ -273,7 +273,12 @@ describe('temporary memory recall', () => {
   });
 
   describe('search by source environment', () => {
-    type Entry = { id: string; text: string; platforms?: string[] };
+    type Entry = {
+      id: string;
+      text: string;
+      platforms?: string[];
+      nextOffset?: number;
+    };
     const from =
       (...platforms: string[]) =>
       (id: string, text: string): Entry => ({ id, text, platforms });
@@ -324,13 +329,19 @@ describe('temporary memory recall', () => {
       h.skills.snapshot.mockResolvedValue([
         { id: 'deploy', references: ['flags'] },
       ] as never);
-      for (let spare = RECALL_LIMITS.characters - charactersLeft; spare > 0; ) {
-        h.skills.readReference.mockReturnValue(
-          'x'.repeat(Math.max(1, Math.min(12000, spare) - 100)) as never,
-        );
-        spare -= String(
+      const spend = async (characters: number) => {
+        h.skills.readReference.mockReturnValue('x'.repeat(characters) as never);
+        return String(
           await call(set, 'readSkill', { skill: 'deploy', reference: 'flags' }),
         ).length;
+      };
+      let spare = RECALL_LIMITS.characters - charactersLeft;
+      if (spare > 0) {
+        const overhead = (await spend(1)) - 1;
+        spare -= overhead + 1;
+        while (spare > 0)
+          spare -= await spend(Math.min(12000, spare) - overhead);
+        expect(spare).toBe(0);
       }
       const { inputSchema } = set.searchHistory as unknown as {
         inputSchema: { parse: (value: unknown) => unknown };
@@ -770,6 +781,72 @@ describe('temporary memory recall', () => {
         }
         expect(continued).toBeGreaterThan(5);
         expect(single).toBeGreaterThan(0);
+      },
+    );
+
+    it.each([
+      ['another environment', 'slack', 'whatsapp'],
+      ['a long invented name', 'n'.repeat(190), 'whatsapp'],
+      ['the named environment', 'whatsapp', 'whatsapp'],
+      ['no environment', undefined, 'whatsapp'],
+    ])(
+      'shows the searched text and every line that fits, for any budget (%s)',
+      async (_case, sourceEnv, platform) => {
+        const text = `${'a\n'.repeat(75)}quota 65 GB`;
+        const notice = '\n[Result bounded; evidence may be incomplete.]';
+        const entries = [
+          reply('reply-1', text),
+          // Its text is longer than one search reads.
+          { ...from(platform)('match-1', text), nextOffset: 60000 },
+          from(platform)('match-2', text),
+          slack('slack-1', 'lunch'),
+        ];
+        const run = (left?: number) =>
+          search(entries, { query: 'quota 65 GB', sourceEnv }, undefined, left);
+        // Every line that a page with one match can have.
+        let lines: string[] = [];
+        for (let left = 3000; !lines.length && left > 0; left -= 10) {
+          const result = await run(left);
+          if (shown(result).length === 1 && !result.includes('[Result bounded'))
+            lines = result
+              .split('\n\n')
+              .filter((part) => !/^source/.test(part));
+        }
+        expect(lines.length).toBeGreaterThan(0);
+        const leftOut = lines.find((line) => line.includes('in other sources'));
+        // The lines in order of importance: notes, continuation, other sources.
+        const order = [
+          ...lines.filter((line) => /sourceEnv/.test(line) && !/^S/.test(line)),
+          ...lines.filter((line) => line.startsWith('Search continuation')),
+          ...lines.filter((line) => /^So(me|urce)/.test(line)),
+        ];
+        expect([...order].sort()).toEqual([...lines].sort());
+        for (let left = 110; left <= 1500; left += 5) {
+          const result = await run(left);
+          expect(result.length).toBeLessThanOrEqual(left);
+          expect(shown(result).length).toBeGreaterThan(0);
+          expect(result).toContain('¦quota 65 GB');
+          if (!result.includes('[Result bounded')) continue;
+          const parts = result.replace(notice, '').split('\n\n');
+          for (const part of parts.slice(1)) expect(lines).toContain(part);
+          for (const line of order.filter((line) => !parts.includes(line))) {
+            // Only the note about left-out matches may hold back a line: the
+            // continuation would skip these matches without it.
+            const heldBack =
+              line.startsWith('Search continuation') &&
+              leftOut !== undefined &&
+              !parts.includes(leftOut);
+            // Less important lines must not take the space of this one.
+            const used = [
+              parts[0],
+              ...order
+                .slice(0, order.indexOf(line))
+                .filter((other) => parts.includes(other)),
+              line,
+            ].join('\n\n').length;
+            if (!heldBack) expect(used + notice.length).toBeGreaterThan(left);
+          }
+        }
       },
     );
 

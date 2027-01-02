@@ -9,6 +9,7 @@ mod atspi;
 mod keys;
 mod pipewire;
 mod portal;
+mod vnc;
 mod wayland;
 mod x11;
 mod x11_clipboard;
@@ -22,9 +23,9 @@ use std::time::Duration;
 use futures::FutureExt;
 use futures::future::BoxFuture;
 use tokio::io::DuplexStream;
-use tokio::net::UnixStream;
 
 use atspi::{AtspiClient, AtspiConnector};
+use vnc::VncServer;
 use x11::{COMMAND_TIMEOUT, Display, Session};
 
 use crate::desktop::Warn;
@@ -37,10 +38,8 @@ use crate::desktop::provider::{
 };
 
 pub const DEFAULT_VNC_SOCKET_PATH: &str = "/run/klex/vnc.sock";
-const STREAM_CONNECT_TIMEOUT: Duration = Duration::from_secs(2);
 const PROPERTY_TIMEOUT: Duration = Duration::from_secs(2);
 const TYPE_CHUNK_CHARACTERS: usize = 200;
-const STREAM_BUFFER_BYTES: usize = 64 * 1024;
 
 const NO_TREE_HINT: &str = "GTK and Qt apps expose one once accessibility is on, but only if they were started after it was enabled; Chrome and Electron apps also need --force-renderer-accessibility. Use desktop_screenshot instead.";
 
@@ -113,7 +112,7 @@ pub fn provider(warn: Warn, data_dir: Option<&Path>) -> Arc<dyn DesktopProvider>
 pub struct X11DesktopProvider {
     display: Option<String>,
     x: Arc<Display>,
-    vnc_socket: PathBuf,
+    vnc: VncServer,
     /// Set when the display may stream itself; logs go here.
     builtin_stream: Option<Warn>,
     stream: Mutex<Option<Arc<RfbServer>>>,
@@ -141,7 +140,7 @@ impl X11DesktopProvider {
         Self {
             display,
             x,
-            vnc_socket,
+            vnc: VncServer::new(vnc_socket),
             builtin_stream,
             stream: Mutex::new(None),
             atspi: AtspiClient::new(address, connect),
@@ -181,23 +180,6 @@ impl X11DesktopProvider {
             return Err("No desktop is available".into());
         }
         self.x.run(COMMAND_TIMEOUT, op).await
-    }
-
-    async fn connect_stream(&self) -> Result<UnixStream, String> {
-        match tokio::time::timeout(
-            STREAM_CONNECT_TIMEOUT,
-            UnixStream::connect(&self.vnc_socket),
-        )
-        .await
-        {
-            Ok(Ok(socket)) => Ok(socket),
-            Ok(Err(error)) => Err(format!(
-                "connect {} {}",
-                crate::platform::fs::error_code(&error).unwrap_or("EIO"),
-                self.vnc_socket.display()
-            )),
-            Err(_) => Err("VNC socket connect timed out".into()),
-        }
     }
 
     async fn window_id(&self, window: Option<String>) -> Result<u32, String> {
@@ -252,20 +234,6 @@ async fn atspi_address_of(
         return Err("The accessibility bus launcher returned no address".into());
     }
     Ok(address)
-}
-
-/// Relays a VNC socket through the in-process stream the desktop link reads.
-fn bridge(socket: UnixStream) -> DuplexStream {
-    let (ours, theirs) = tokio::io::duplex(STREAM_BUFFER_BYTES);
-    tokio::spawn(async move {
-        let (mut socket_read, mut socket_write) = socket.into_split();
-        let (mut read, mut write) = tokio::io::split(theirs);
-        tokio::select! {
-            _ = tokio::io::copy(&mut read, &mut socket_write) => {}
-            _ = tokio::io::copy(&mut socket_read, &mut write) => {}
-        }
-    });
-    ours
 }
 
 fn launch(display: Option<&str>, options: LaunchOptions) -> Result<u32, String> {
@@ -354,13 +322,13 @@ impl DesktopProvider for X11DesktopProvider {
             }
             let (screen, stream, accessibility) = futures::join!(
                 self.run(|session| Ok((session.screen_size()?, session.has_xtest()))),
-                self.connect_stream(),
+                self.vnc.available(),
                 self.atspi.available(),
             );
             let screen = screen.ok();
             DesktopCapabilities {
                 computer_use: screen.is_some_and(|(_, xtest)| xtest),
-                stream: stream.is_ok() || (self.builtin_stream.is_some() && screen.is_some()),
+                stream: stream || (self.builtin_stream.is_some() && screen.is_some()),
                 accessibility,
                 screen: screen.map(|(size, _)| size),
                 hint: None,
@@ -516,8 +484,8 @@ impl DesktopProvider for X11DesktopProvider {
             if self.display.is_none() {
                 return Err("No X display is configured".into());
             }
-            match (self.connect_stream().await, &self.builtin_stream) {
-                (Ok(socket), _) => Ok(bridge(socket)),
+            match (self.vnc.open().await, &self.builtin_stream) {
+                (Ok(stream), _) => Ok(stream),
                 (Err(_), Some(warn)) => {
                     self.run(|session| session.screen_size()).await?;
                     Ok(self.stream_server(warn).open())
@@ -558,38 +526,21 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn streams_from_the_vnc_socket_and_reports_a_missing_one() {
-        use tokio::io::{AsyncReadExt, AsyncWriteExt};
-
-        let directory = tempfile::tempdir().unwrap();
-        let path = directory.path().join("vnc.sock");
+    async fn reports_a_missing_vnc_socket() {
         let fake = FakeAtspi::new(Vec::new());
         let provider = X11DesktopProvider::new(
             Some(":99".into()),
-            path.clone(),
+            "/nonexistent/vnc.sock".into(),
             None,
             None,
             None,
             fake.connector(),
         );
-        assert!(provider.open_stream().await.is_err());
-
-        let listener = tokio::net::UnixListener::bind(&path).unwrap();
-        tokio::spawn(async move {
-            let (mut socket, _) = listener.accept().await.unwrap();
-            socket.write_all(b"RFB 003.008\n").await.unwrap();
-            let mut reply = [0u8; 12];
-            socket.read_exact(&mut reply).await.unwrap();
-            socket.write_all(&reply).await.unwrap();
-        });
-        let mut stream = provider.open_stream().await.unwrap();
-        let mut version = [0u8; 12];
-        stream.read_exact(&mut version).await.unwrap();
-        assert_eq!(&version, b"RFB 003.008\n");
-        stream.write_all(b"RFB 003.003\n").await.unwrap();
-        stream.read_exact(&mut version).await.unwrap();
-        assert_eq!(&version, b"RFB 003.003\n");
-        assert_eq!(stream.read(&mut version).await.unwrap(), 0);
+        assert_eq!(
+            provider.open_stream().await.unwrap_err(),
+            "connect ENOENT /nonexistent/vnc.sock"
+        );
+        assert!(!provider.probe().await.stream);
     }
 
     #[tokio::test]

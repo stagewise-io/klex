@@ -713,7 +713,7 @@ describe('temporary memory recall', () => {
     });
 
     it.each(['slack', 'whatsapp', undefined])(
-      'keeps the continuation when not even one match fits (%s)',
+      'spends the last of the budget on the match, not on notes (%s)',
       async (sourceEnv) => {
         const result = await search(
           [
@@ -725,9 +725,51 @@ describe('temporary memory recall', () => {
           400,
         );
         expect(result.length).toBeLessThanOrEqual(400);
+        expect(result).toMatch(/^source "whatsapp-0".*\n¦quota x\n/);
         expect(result).toContain('[Result bounded');
-        // The cut match was not read completely, so the next page repeats it.
-        expect(continuation(result)).toMatchObject({ offset: 3 });
+      },
+    );
+
+    it.each(['slack', 'default', undefined])(
+      'never cuts a note or the continuation in the middle (%s)',
+      async (sourceEnv) => {
+        const query = `quota ${'q'.repeat(180)}`;
+        const entries = [
+          ...many(3, reply, 'reply-new', query),
+          ...many(5, slack, 'slack', query),
+          whatsapp('whatsapp-1', query),
+        ];
+        const first = sourceEnv === 'slack' ? 'slack-0' : 'reply-new-0';
+        let continued = 0;
+        let single = 0;
+        for (let left = 300; left <= 3000; left += 50) {
+          const result = await search(
+            entries,
+            { query, sourceEnv },
+            undefined,
+            left,
+          );
+          expect(result.length).toBeLessThanOrEqual(left);
+          expect(shown(result)[0]).toBe(first);
+          const next = continuation(result);
+          expect(next !== null).toBe(result.includes('Search continuation'));
+          expect(withoutEnvironment(result) !== null).toBe(
+            result.includes('more match'),
+          );
+          const complete =
+            shown(result).length === entries.length ||
+            withoutEnvironment(result) !== null;
+          // Otherwise, the result says that matches are missing.
+          if (!next && !complete) expect(result).toContain('[Result bounded');
+          // A continuation never skips matches that no note mentions.
+          if (next && sourceEnv === 'slack')
+            expect(result).toContain('more matches in other sources');
+          if (next) continued++;
+          if (next && shown(result).length === 1 && !result.includes('[Result'))
+            single++;
+        }
+        expect(continued).toBeGreaterThan(5);
+        expect(single).toBeGreaterThan(0);
       },
     );
 

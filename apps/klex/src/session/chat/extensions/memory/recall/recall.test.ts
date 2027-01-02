@@ -272,6 +272,324 @@ describe('temporary memory recall', () => {
     });
   });
 
+  describe('search by source environment', () => {
+    type Entry = { id: string; text: string; platforms?: string[] };
+    const from =
+      (...platforms: string[]) =>
+      (id: string, text: string): Entry => ({ id, text, platforms });
+    const slack = from('slack');
+    const whatsapp = from('whatsapp');
+    const reply = from();
+    const many = (
+      count: number,
+      create: (id: string, text: string) => Entry,
+      prefix: string,
+      text: string,
+    ) =>
+      Array.from({ length: count }, (_, index) =>
+        create(`${prefix}-${index}`, text),
+      );
+
+    /** Entries are newest first, the order in which a search reads them. */
+    async function search(entries: Entry[], input: Record<string, unknown>) {
+      const h = setup();
+      h.activities.manifest.mockResolvedValue(
+        entries
+          .map(({ id }) => ({
+            id,
+            bytes: 100,
+            persistedAt: '2026-02-01T00:00:00.000Z',
+          }))
+          .reverse() as never,
+      );
+      h.activities.readPage.mockImplementation(
+        async (...args: unknown[]) =>
+          ({
+            ...entries.find(({ id }) => id === args[0]),
+            scannedBytes: 100,
+            truncated: false,
+          }) as never,
+      );
+      await call(tools(h.extension), 'recallFromMemory', {
+        question: 'Recall',
+      });
+      const set = tools(h.reader());
+      const { inputSchema } = set.searchHistory as unknown as {
+        inputSchema: { parse: (value: unknown) => unknown };
+      };
+      return String(await call(set, 'searchHistory', inputSchema.parse(input)));
+    }
+    const shown = (result: string) =>
+      [...result.matchAll(/^source "([^"]+)"/gm)].map((match) => match[1]);
+    const continuation = (result: string) => {
+      const line = /^Search continuation [^{]*(\{.*\})$/m.exec(result)?.[1];
+      return line ? (JSON.parse(line) as Record<string, unknown>) : null;
+    };
+    const ids = (entries: Entry[]) => entries.map(({ id }) => id);
+
+    it('finds a match in another environment when the named one has none', async () => {
+      const result = await search(
+        [
+          slack('slack-1', 'lunch at noon'),
+          whatsapp('whatsapp-1', 'the quota is 65 GB'),
+        ],
+        { query: 'quota', sourceEnv: 'slack' },
+      );
+      expect(shown(result)).toEqual(['whatsapp-1']);
+      expect(result).toContain('source "whatsapp-1" (sourceEnv: "whatsapp")');
+      expect(result).toContain('No match in sourceEnv "slack"');
+      expect(result).toContain(
+        'NOT from "slack": say in the answer where they came from',
+      );
+      expect(result).not.toContain('Ignored sourceEnv');
+    });
+
+    it.each(['default', 'any', '*', 'sla', 'slack,whatsapp', '   ', 'a "b"'])(
+      'ignores an environment that no message has and names the real ones (%j)',
+      async (sourceEnv) => {
+        const entries = [
+          slack('slack-1', 'lunch at noon'),
+          reply('reply-1', 'the quota is saved'),
+          whatsapp('whatsapp-1', 'the quota is 65 GB'),
+        ];
+        const result = await search(entries, { query: 'quota', sourceEnv });
+        expect(shown(result)).toEqual(
+          shown(await search(entries, { query: 'quota' })),
+        );
+        expect(shown(result)).toEqual(['reply-1', 'whatsapp-1']);
+        expect(result).toContain(
+          `Ignored sourceEnv ${JSON.stringify(sourceEnv)}`,
+        );
+        expect(result).toContain('Found: "slack", "whatsapp"');
+      },
+    );
+
+    it.each([
+      ['Slack', 'slack'],
+      ['SLACK', 'slack'],
+      [' slack ', 'slack'],
+      ['team-chat', 'Team-Chat'],
+    ])(
+      'matches the environment name without regard to case or outer spaces (%j for %j)',
+      async (sourceEnv, platform) => {
+        const entries = [
+          whatsapp('whatsapp-1', 'the quota is 65 GB'),
+          from(platform)('named-1', 'the quota meeting moved'),
+        ];
+        const match = await search(entries, { query: 'quota', sourceEnv });
+        expect(shown(match)).toEqual(['named-1']);
+        expect(match).not.toContain('Ignored sourceEnv');
+        const miss = await search(entries, { query: '65 GB', sourceEnv });
+        expect(shown(miss)).toEqual(['whatsapp-1']);
+        expect(miss).toContain('No match in sourceEnv');
+        expect(miss).not.toContain('Ignored sourceEnv');
+      },
+    );
+
+    it('keeps other environments hidden but counts them when the named one matches', async () => {
+      const result = await search(
+        [
+          whatsapp('whatsapp-1', 'the quota is 65 GB'),
+          slack('slack-1', 'the quota meeting moved'),
+          from('mail')('mail-1', 'quota report'),
+        ],
+        { query: 'quota', sourceEnv: 'slack' },
+      );
+      expect(shown(result)).toEqual(['slack-1']);
+      expect(result).toContain(
+        '2 more matches in other sources: "whatsapp", "mail"',
+      );
+      expect(result).not.toContain('whatsapp-1');
+      expect(result).not.toContain('No match');
+    });
+
+    it('treats a message with several environments as part of each', async () => {
+      const entries = [from('slack', 'whatsapp')('both-1', 'the quota')];
+      for (const sourceEnv of ['slack', 'whatsapp']) {
+        const result = await search(entries, { query: 'quota', sourceEnv });
+        expect(shown(result)).toEqual(['both-1']);
+        expect(result).not.toContain('sourceEnv');
+      }
+    });
+
+    it('shows replies, which carry no environment, after the named matches', async () => {
+      const result = await search(
+        [
+          reply('reply-1', 'I raised the quota'),
+          slack('slack-1', 'please raise the quota'),
+        ],
+        { query: 'quota', sourceEnv: 'slack' },
+      );
+      expect(shown(result)).toEqual(['slack-1', 'reply-1']);
+      expect(result).not.toContain('other sources');
+    });
+
+    it('does not let a matching reply hide another environment', async () => {
+      const result = await search(
+        [
+          reply('reply-1', 'noted the quota'),
+          whatsapp('whatsapp-1', 'the quota is 65 GB'),
+          slack('slack-1', 'lunch at noon'),
+        ],
+        { query: 'quota', sourceEnv: 'slack' },
+      );
+      expect(shown(result)).toEqual(['reply-1', 'whatsapp-1']);
+    });
+
+    it('does not let newer replies push out the named match', async () => {
+      const result = await search(
+        [
+          ...many(25, reply, 'reply', 'quota'),
+          whatsapp('whatsapp-1', 'quota'),
+          slack('slack-1', 'quota'),
+        ],
+        { query: 'quota', sourceEnv: 'slack' },
+      );
+      expect(shown(result)).toHaveLength(20);
+      expect(shown(result)[0]).toBe('slack-1');
+      expect(result).toContain(
+        '7 more matches in other sources: messages without a source, "whatsapp"',
+      );
+    });
+
+    it('reaches the named environment behind many newer matches elsewhere', async () => {
+      const result = await search(
+        [...many(30, whatsapp, 'whatsapp', 'quota'), slack('slack-1', 'quota')],
+        { query: 'quota', sourceEnv: 'slack' },
+      );
+      expect(shown(result)).toEqual(['slack-1']);
+      expect(result).toContain('30 more matches in other sources: "whatsapp"');
+      expect(continuation(result)).toBeNull();
+    });
+
+    it.each(['slack', 'default'])(
+      'pages through matches elsewhere without gaps or repeats (%s)',
+      async (sourceEnv) => {
+        const entries = [
+          slack('slack-1', 'lunch'),
+          ...many(50, whatsapp, 'whatsapp', 'quota'),
+        ];
+        const pages: string[] = [];
+        let input: Record<string, unknown> | null = {
+          query: 'quota',
+          sourceEnv,
+        };
+        while (input && pages.length < 5) {
+          pages.push(await search(entries, input));
+          input = continuation(pages.at(-1) ?? '');
+        }
+        expect(pages.map((page) => shown(page).length)).toEqual([20, 20, 10]);
+        expect(pages.flatMap(shown)).toEqual(ids(entries.slice(1)));
+      },
+    );
+
+    it('stops after 20 named matches and continues in the same environment', async () => {
+      const entries = many(25, slack, 'slack', 'quota');
+      const first = await search(entries, {
+        query: 'quota',
+        after: '2026-01-01T00:00:00.000Z',
+        sourceEnv: 'slack',
+      });
+      expect(continuation(first)).toEqual({
+        query: 'quota',
+        after: '2026-01-01T00:00:00.000Z',
+        sourceEnv: 'slack',
+        offset: 20,
+      });
+      const second = await search(entries, continuation(first) ?? {});
+      expect([...shown(first), ...shown(second)]).toEqual(ids(entries));
+    });
+
+    it('keeps an environment that only older messages have for the next page', async () => {
+      const entries = [
+        ...many(100, whatsapp, 'whatsapp', 'lunch'),
+        whatsapp('whatsapp-old', 'quota'),
+        slack('slack-old', 'quota'),
+      ];
+      const first = await search(entries, {
+        query: 'quota',
+        sourceEnv: 'slack',
+      });
+      expect(shown(first)).toEqual([]);
+      expect(continuation(first)).toMatchObject({
+        sourceEnv: 'slack',
+        offset: 100,
+      });
+      const second = await search(entries, continuation(first) ?? {});
+      expect(shown(second)).toEqual(['slack-old']);
+    });
+
+    it('does not call an environment unknown when no searched message names one', async () => {
+      const result = await search(
+        [
+          reply('reply-1', 'the quota is saved'),
+          { id: 'unlabelled-1', text: 'quota' },
+        ],
+        { query: 'quota', sourceEnv: 'slack' },
+      );
+      expect(shown(result)).toEqual(['reply-1', 'unlabelled-1']);
+      expect(result).not.toContain('Ignored sourceEnv');
+    });
+
+    it('says only that nothing matched when no environment has a match', async () => {
+      const entries = [slack('slack-1', 'lunch'), whatsapp('whatsapp-1', 'hi')];
+      const plain =
+        'No match in scanned evidence. This is not proof of absence.';
+      expect(
+        await search(entries, { query: 'quota', sourceEnv: 'slack' }),
+      ).toBe(plain);
+      expect(await search([], { query: 'quota', sourceEnv: 'slack' })).toBe(
+        plain,
+      );
+      const invented = await search(entries, {
+        query: 'quota',
+        sourceEnv: 'default',
+      });
+      expect(invented).toContain('Ignored sourceEnv "default"');
+      expect(invented).toContain(plain);
+    });
+
+    it('adds no notes or labels to a search without an environment', async () => {
+      const result = await search(
+        [
+          slack('slack-1', 'the quota'),
+          whatsapp('whatsapp-1', 'quota'),
+          reply('reply-1', 'quota'),
+        ],
+        { query: 'quota' },
+      );
+      expect(result).toBe(
+        'source "slack-1"\n¦the quota\n\nsource "whatsapp-1"\n¦quota\n\nsource "reply-1"\n¦quota',
+      );
+    });
+
+    it('keeps the notes and the named matches when a long result is cut', async () => {
+      const long = `${'x'.repeat(500)} quota ${'x'.repeat(500)}`;
+      const entries = [
+        ...many(40, reply, `reply-${'r'.repeat(300)}`, long),
+        ...many(5, whatsapp, 'whatsapp', long),
+        ...many(3, slack, 'slack', long),
+      ];
+      const named = await search(entries, {
+        query: 'quota',
+        sourceEnv: 'slack',
+      });
+      expect(named).toContain('[Result bounded');
+      expect(named).toContain('more matches in other sources');
+      expect(shown(named).slice(0, 3)).toEqual([
+        'slack-0',
+        'slack-1',
+        'slack-2',
+      ]);
+      const invented = await search(entries, {
+        query: 'quota',
+        sourceEnv: 'default',
+      });
+      expect(invented).toContain('[Result bounded');
+      expect(invented).toContain('Ignored sourceEnv "default"');
+    });
+  });
+
   it('validates section/reference selections and automatically selects their parents', async () => {
     const h = setup();
     h.source.snapshot.mockResolvedValue([
